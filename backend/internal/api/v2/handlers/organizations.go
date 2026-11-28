@@ -867,8 +867,12 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	if newAnsibleAdHocModules != nil {
 		org.AnsibleAdHocModules = *newAnsibleAdHocModules
 	}
+	// The setting is written only when the request supplies it, so a PATCH of other attributes
+	// leaves the stored value as it is.
+	var supplied []repository.OrganizationColumn
 	if attrs.AllowStoredVCSCredentialsOnAgentPools != nil {
 		org.AllowStoredVCSCredentialsOnAgentPools = *attrs.AllowStoredVCSCredentialsOnAgentPools
+		supplied = append(supplied, repository.AllowStoredVCSCredentialsOnAgentPoolsColumn)
 	}
 
 	// tfe_organization_default_settings: the org-wide execution defaults.
@@ -884,7 +888,7 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 
 	// AUD-109: a rename passes the same permanent-reservation check as Create, so an
 	// org cannot be renamed onto a deleted org's name; same 422 as Create.
-	if err := h.orgRepo.UpdateWithRename(org, previousName); err != nil {
+	if err := h.orgRepo.UpdateWithRename(org, previousName, supplied...); err != nil {
 		if errors.Is(err, repository.ErrOrganizationNameReserved) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Organization name is reserved and cannot be reused")
 			return

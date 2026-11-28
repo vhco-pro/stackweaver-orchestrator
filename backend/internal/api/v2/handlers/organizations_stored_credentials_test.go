@@ -210,3 +210,47 @@ func TestOrganizationStoredCredentials_ThroughTheOrgWall(t *testing.T) {
 		t.Errorf("the organization's token clearing it: PATCH = %d, stored %v; want 200 and false (%s)", rec.Code, stored(), rec.Body.String())
 	}
 }
+
+// A PATCH that supplies the setting writes it, and a PATCH of other attributes leaves it as stored.
+func TestOrganizationStoredCredentials_WrittenOnlyWhenSupplied(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	t.Cleanup(func() {
+		f.db.Model(&models.Organization{}).Where("id = ?", f.orgA.ID).Update("allow_stored_vcs_credentials_on_agent_pools", false)
+	})
+	orgRepo := repository.NewOrganizationRepository(f.db)
+	teamRepo := repository.NewTeamRepository(f.db)
+	projectRepo := repository.NewProjectRepository(f.db)
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
+	r := platformAdminRouter()
+	r.PATCH("/api/v2/organizations/:name", h.Update)
+	path := "/api/v2/organizations/" + f.orgA.Name
+
+	patch := func(attributes map[string]any) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"data": map[string]any{"type": "organizations", "attributes": attributes}})
+		if rec := platformAdminCall(t, r, http.MethodPatch, path, browserAs(f.owner), string(body)); rec.Code != http.StatusOK {
+			t.Fatalf("PATCH %v = %d %s", attributes, rec.Code, rec.Body.String())
+		}
+	}
+	stored := func() (bool, string) {
+		t.Helper()
+		var org models.Organization
+		if err := f.db.First(&org, "id = ?", f.orgA.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return org.AllowStoredVCSCredentialsOnAgentPools, org.Description
+	}
+
+	patch(map[string]any{"allow-stored-vcs-credentials-on-agent-pools": true})
+	if allow, _ := stored(); !allow {
+		t.Fatalf("a PATCH supplying true stored false")
+	}
+	patch(map[string]any{"description": "described " + f.sfx})
+	if allow, description := stored(); !allow || description != "described "+f.sfx {
+		t.Errorf("after a PATCH of the description only: setting %v, description %q; want true and the new description", allow, description)
+	}
+	patch(map[string]any{"allow-stored-vcs-credentials-on-agent-pools": false, "description": "again " + f.sfx})
+	if allow, description := stored(); allow || description != "again "+f.sfx {
+		t.Errorf("after a PATCH supplying false and a description: setting %v, description %q; want false and the new description", allow, description)
+	}
+}
