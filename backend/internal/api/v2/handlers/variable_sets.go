@@ -570,6 +570,33 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 	})
 }
 
+// keepsOwner reports whether an update leaves the set with the owner it has: it names none, or names
+// that one. A set's owner is chosen when it is created; as in TFE it cannot change, and moving a set
+// means deleting it and creating it there. It writes the JSON:API error and returns false otherwise.
+func (h *VariableSetHandlerV2) keepsOwner(c *gin.Context, variableSet *models.VariableSet, parent gin.H) bool {
+	if parent == nil {
+		return true
+	}
+	typ, _ := parent["type"].(string)
+	id, _ := parent["id"].(string)
+	same := false
+	if variableSet.ProjectID != nil {
+		project, err := uuid.Parse(id)
+		same = typ == "projects" && err == nil && project == *variableSet.ProjectID
+	} else if typ == "organizations" {
+		org, err := h.orgRepo.GetByID(variableSet.OrganizationID)
+		if err != nil || org == nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load organization for variable set")
+			return false
+		}
+		same = id == org.Name || id == org.ID.String()
+	}
+	if !same {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The organization or project that owns a variable set cannot be changed. Delete the variable set and create it in the other organization or project.")
+	}
+	return same
+}
+
 // UpdateVariableSet handles PATCH /api/v2/varsets/:id or PATCH /api/v2/organizations/:name/varsets/:id
 // TFE spec: PUT/PATCH /api/v2/varsets/:varset_id
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#update-a-variable-set
@@ -626,6 +653,10 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		return
 	}
 
+	if !h.keepsOwner(c, variableSet, req.Data.Relationships.Parent.Data) {
+		return
+	}
+
 	attrs := req.Data.Attributes
 
 	if attrs.Name != nil {
@@ -639,34 +670,6 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 	}
 	if attrs.Priority != nil {
 		variableSet.Priority = *attrs.Priority
-	}
-
-	// Handle parent relationship update if provided. AUD-150: Scope tracks ownership (derived from
-	// ProjectID); `global` is orthogonal and a project-owned set may not be global.
-	if req.Data.Relationships.Parent.Data != nil {
-		parentType, _ := req.Data.Relationships.Parent.Data["type"].(string)
-		parentID, _ := req.Data.Relationships.Parent.Data["id"].(string)
-
-		switch parentType {
-		case "projects":
-			projectUUID, err := uuid.Parse(parentID)
-			if err == nil {
-				project, err := h.projectRepo.GetByID(projectUUID)
-				if err == nil && project.OrganizationID == variableSet.OrganizationID {
-					// If parent is project, global must be false (TFE requirement)
-					if variableSet.Global {
-						jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project-owned variable sets cannot be global")
-						return
-					}
-					variableSet.ProjectID = &projectUUID
-					variableSet.Scope = "project"
-				}
-			}
-		case "organizations":
-			// Organization-owned: clear project ID
-			variableSet.ProjectID = nil
-			variableSet.Scope = "organization"
-		}
 	}
 
 	if err := h.variableSetRepo.Update(variableSet); err != nil {

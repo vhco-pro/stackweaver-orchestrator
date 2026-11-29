@@ -319,6 +319,32 @@ func (h *CredentialHandler) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, formatCredentialResponse(credential))
 }
 
+// mayMove checks that the caller may write credentials in the project an update moves the credential
+// to; an update that leaves it where it is needs nothing more. A grant on the credential itself does
+// not count there. It writes the response and returns false on a refusal.
+func (h *CredentialHandler) mayMove(c *gin.Context, userID uuid.UUID, credential *models.AnsibleCredential, destination *uuid.UUID) bool {
+	if destination == nil || (credential.ProjectID != nil && *credential.ProjectID == *destination) {
+		return true
+	}
+	allowed, err := h.rbacService.CheckAnsibleResourcePermission(
+		c.Request.Context(),
+		userID,
+		rbac.ResourceTypeAnsibleCredential,
+		uuid.Nil.String(),
+		rbac.PermissionAnsibleCredentialWrite,
+		destination,
+	)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to move this credential to that project")
+		return false
+	}
+	return true
+}
+
 // Update updates a credential
 // PATCH /api/v2/ansible/credentials/:id
 func (h *CredentialHandler) Update(c *gin.Context) {
@@ -386,6 +412,9 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 			return
 		}
 		projectID = &pid
+	}
+	if !h.mayMove(c, user.ID, existingCredential, projectID) {
+		return
 	}
 
 	input := ansible.UpdateCredentialInput{
