@@ -422,7 +422,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	// request answers 201 whatever happens to its first sync: a refusal or a database error is
 	// recorded as the inventory's last sync, only when no file sync of it exists yet (#1113, D2).
 	if inventory.VCSConnectionID != nil && inventory.VCSRepository != "" && inventory.InventoryPath != "" && h.workItems != nil {
-		if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
+		if _, err := h.workItems.RequestInventorySyncInProject(c.Request.Context(), inventory, "manual"); err != nil {
 			reason, refused := ansible.FileSyncRefusal(err)
 			if !refused {
 				logger.Warnf("requesting the first sync of inventory %s: %v", inventory.ID, err)
@@ -530,6 +530,34 @@ func (h *InventoryHandler) mayEdit(c *gin.Context, userID uuid.UUID, inventory *
 	}
 	if !allowed {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this inventory")
+		return false
+	}
+	return true
+}
+
+// maySync checks that the caller may sync the inventory where it is. It writes the response and
+// returns false on a refusal.
+func (h *InventoryHandler) maySync(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory) bool {
+	var allowed bool
+	var err error
+	if inventory.ProjectID != nil {
+		allowed, err = h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(),
+			userID,
+			rbac.ResourceTypeAnsibleInventory,
+			inventory.ID.String(),
+			rbac.PermissionAnsibleInventoryWrite,
+			inventory.ProjectID,
+		)
+	} else {
+		allowed, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, inventory.OrganizationID)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory")
 		return false
 	}
 	return true
@@ -963,25 +991,7 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	var hasPermission bool
-	if inventory.ProjectID != nil {
-		hasPermission, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			user.ID,
-			rbac.ResourceTypeAnsibleInventory,
-			inventory.ID.String(),
-			rbac.PermissionAnsibleInventoryWrite,
-			inventory.ProjectID,
-		)
-	} else {
-		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, inventory.OrganizationID)
-	}
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory")
+	if !h.maySync(c, user.ID, inventory) {
 		return
 	}
 
@@ -1015,7 +1025,22 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 	// the transaction that queues the work item, so a refusal or a failure leaves the status as it
 	// was, and nothing this request writes later can overwrite a fast completion (#1113, D2).
 	if h.workItems != nil {
-		if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
+		_, err := h.workItems.RequestInventorySyncInProject(c.Request.Context(), inventory, "manual")
+		for attempt := 1; errors.Is(err, ansible.ErrInventoryMoved) && attempt < inventoryEditAttempts; attempt++ {
+			if inventory, err = h.inventoryRepo.GetByID(id); err != nil {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
+				return
+			}
+			if !h.maySync(c, user.ID, inventory) {
+				return
+			}
+			_, err = h.workItems.RequestInventorySyncInProject(c.Request.Context(), inventory, "manual")
+		}
+		if errors.Is(err, ansible.ErrInventoryMoved) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The inventory is being moved between projects. Try again.")
+			return
+		}
+		if err != nil {
 			if reason, refused := ansible.FileSyncRefusal(err); refused {
 				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", reason)
 				return

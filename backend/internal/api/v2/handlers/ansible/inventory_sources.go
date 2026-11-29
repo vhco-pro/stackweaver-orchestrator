@@ -98,20 +98,26 @@ func (h *InventorySourceHandler) levelRefOptions(c *gin.Context, inventoryID uui
 // against it (item routes Get/Update/Delete/Sync). Returns the source and true
 // when authorized. AUD-100.
 func (h *InventorySourceHandler) authorizeSource(c *gin.Context, sourceID uuid.UUID, write bool) (*models.AnsibleInventorySource, bool) {
+	source, _, ok := h.authorizeSourceInventory(c, sourceID, write)
+	return source, ok
+}
+
+// authorizeSourceInventory is authorizeSource with the inventory the caller was authorized on.
+func (h *InventorySourceHandler) authorizeSourceInventory(c *gin.Context, sourceID uuid.UUID, write bool) (*models.AnsibleInventorySource, *models.AnsibleInventory, bool) {
 	source, err := h.sourceService.GetInventorySource(sourceID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory source not found")
-		return nil, false
+		return nil, nil, false
 	}
 	inventory, err := h.inventoryService.GetInventory(source.InventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
-		return nil, false
+		return nil, nil, false
 	}
 	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write) {
-		return nil, false
+		return nil, nil, false
 	}
-	return source, true
+	return source, inventory, true
 }
 
 // CreateInventorySourceRequest represents the JSON:API request to create an inventory source
@@ -434,7 +440,7 @@ func (h *InventorySourceHandler) Sync(c *gin.Context) {
 	}
 
 	// Verify the source exists and authorize the caller.
-	source, ok := h.authorizeSource(c, id, true)
+	source, inventory, ok := h.authorizeSourceInventory(c, id, true)
 	if !ok {
 		return
 	}
@@ -451,7 +457,17 @@ func (h *InventorySourceHandler) Sync(c *gin.Context) {
 	// Request the sync work item; a launcher of the source's pool runs it (#933, D2). The request
 	// marks the source syncing, keeping its last host count, and puts it back to failed with the
 	// reason when it fails (#885).
-	_, err = h.workItems.RequestSourceSync(c.Request.Context(), source, "manual")
+	_, err = h.workItems.RequestSourceSyncInProject(c.Request.Context(), source, inventory, "manual")
+	for attempt := 1; errors.Is(err, ansible.ErrInventoryMoved) && attempt < inventoryEditAttempts; attempt++ {
+		if source, inventory, ok = h.authorizeSourceInventory(c, id, true); !ok {
+			return
+		}
+		_, err = h.workItems.RequestSourceSyncInProject(c.Request.Context(), source, inventory, "manual")
+	}
+	if errors.Is(err, ansible.ErrInventoryMoved) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The inventory is being moved between projects. Try again.")
+		return
+	}
 	if errors.Is(err, ansible.ErrInventorySourceDisabled) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Inventory source is disabled")
 		return
