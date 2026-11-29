@@ -41,7 +41,9 @@ import (
 )
 
 type varsetAuthzFixture struct {
+	db         *gorm.DB
 	router     *gin.Engine
+	projA      *models.Project
 	orgName    string
 	owner      *models.User // orgA owners team
 	projAdmin  *models.User // orgA, project admin on projA, no org-manage
@@ -137,7 +139,9 @@ func setupVarsetAuthz(t *testing.T) *varsetAuthzFixture {
 	router.POST("/varsets/:id/relationships/vars", h.CreateVariableSetVariable)
 
 	return &varsetAuthzFixture{
+		db:         db,
 		router:     router,
+		projA:      projA,
 		orgName:    orgA.Name,
 		owner:      owner,
 		projAdmin:  projAdmin,
@@ -224,5 +228,76 @@ func TestVarsetAuthz_TwoTierModel(t *testing.T) {
 	}
 	if code := varsetReq(t, f, http.MethodGet, "/varsets/"+f.projVarset, "", f.projAdmin.ID); code != http.StatusOK {
 		t.Fatalf("projAdmin GET project-owned varset = %d, want 200", code)
+	}
+}
+
+// A set keeps the owner it was created with, as in TFE: an update naming another one answers 422 and
+// changes nothing, whoever sends it, and naming the owner it has is no change.
+func TestVarsetAuthz_OwnerCannotChange(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	sfx := uuid.NewString()[:8]
+	other := &models.Project{ID: uuid.New(), OrganizationID: f.projA.OrganizationID, Name: "projB-" + sfx}
+	if err := f.db.Create(other).Error; err != nil {
+		t.Fatal(err)
+	}
+	reset := func(t *testing.T) {
+		t.Helper()
+		for id, owner := range map[string]any{f.projVarset: f.projA.ID, f.orgVarset: nil} {
+			scope := "project"
+			if owner == nil {
+				scope = "organization"
+			}
+			if err := f.db.Model(&models.VariableSet{}).Where("id = ?", id).Updates(map[string]any{"project_id": owner, "scope": scope, "global": false, "description": "stays"}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() {
+		reset(t)
+		f.db.Where("id = ?", other.ID).Delete(&models.Project{})
+	})
+	body := func(attributes, typ, id string) string {
+		return `{"data":{"type":"varsets","attributes":{"description":"changed"` + attributes + `},"relationships":{"parent":{"data":{"type":"` + typ + `","id":"` + id + `"}}}}}`
+	}
+	const global = `,"global":true`
+	for _, tc := range []struct {
+		name, set, body string
+		users           []uuid.UUID
+	}{
+		{"project to organization", f.projVarset, body("", "organizations", f.orgName), []uuid.UUID{f.projAdmin.ID, f.owner.ID}},
+		{"project to organization and global", f.projVarset, body(global, "organizations", f.orgName), []uuid.UUID{f.projAdmin.ID, f.owner.ID}},
+		{"project to another project", f.projVarset, body("", "projects", other.ID.String()), []uuid.UUID{f.projAdmin.ID, f.owner.ID}},
+		{"project to a project that does not exist", f.projVarset, body("", "projects", uuid.NewString()), []uuid.UUID{f.owner.ID}},
+		{"project to an unknown owner type", f.projVarset, body("", "workspaces", f.projA.ID.String()), []uuid.UUID{f.owner.ID}},
+		{"organization to project", f.orgVarset, body("", "projects", f.projA.ID.String()), []uuid.UUID{f.owner.ID}},
+		{"organization to another organization", f.orgVarset, body("", "organizations", "elsewhere-"+sfx), []uuid.UUID{f.owner.ID}},
+	} {
+		for _, user := range tc.users {
+			t.Run("refused: "+tc.name, func(t *testing.T) {
+				reset(t)
+				if code := varsetReq(t, f, http.MethodPatch, "/varsets/"+tc.set, tc.body, user); code != http.StatusUnprocessableEntity {
+					t.Errorf("PATCH = %d, want 422", code)
+				}
+				var vs models.VariableSet
+				if err := f.db.First(&vs, "id = ?", tc.set).Error; err != nil {
+					t.Fatal(err)
+				}
+				inProject := vs.ProjectID != nil && *vs.ProjectID == f.projA.ID
+				if inProject != (tc.set == f.projVarset) || vs.Global || vs.Description != "stays" {
+					t.Errorf("a refused update wrote project %v, global %t, description %q", vs.ProjectID, vs.Global, vs.Description)
+				}
+			})
+		}
+	}
+	for _, tc := range []struct{ name, set, body string }{
+		{"its project", f.projVarset, body("", "projects", f.projA.ID.String())},
+		{"its organization", f.orgVarset, body(global, "organizations", f.orgName)},
+	} {
+		t.Run("allowed: "+tc.name, func(t *testing.T) {
+			reset(t)
+			if code := varsetReq(t, f, http.MethodPatch, "/varsets/"+tc.set, tc.body, f.owner.ID); code != http.StatusOK {
+				t.Errorf("PATCH naming the current owner = %d, want 200", code)
+			}
+		})
 	}
 }
