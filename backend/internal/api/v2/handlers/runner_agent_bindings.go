@@ -70,6 +70,15 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 	return tokenIdentity(decision), nil
 }
 
+// sameProjectID reports whether a and b name the same project, or both none.
+func sameProjectID(a, b *uuid.UUID) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// errSyncInventoryMoved refuses the first token of an inventory sync whose inventory is in another project
+// than the one the sync was queued in.
+var errSyncInventoryMoved = errors.New("the inventory moved to another project after this sync was queued; request a sync again")
+
 // errIdentityNotApplicable refuses a job's first token because the claiming launcher cannot apply
 // the binding it resolves (#1113, D3, owner decision Q9).
 var errIdentityNotApplicable = errors.New("identity not applicable")
@@ -167,11 +176,21 @@ func (h *RunnerAgentHandler) jobBinding(kind models.JobType, jobID string, pool 
 			if err != nil {
 				return nil, nil, err
 			}
+			var in *uuid.UUID
+			if project != nil {
+				in = &project.ID
+			}
+			if !sameProjectID(item.ProjectID, in) {
+				return nil, nil, errSyncInventoryMoved
+			}
 			resolved = settings.EffectiveSourceIdentity(&src, project, org).Value
 		case item.Kind == models.WorkItemInventoryFileSync && item.InventoryID != nil:
 			var inv models.AnsibleInventory
 			if err := h.db.Select("id", "organization_id", "project_id", "identity_binding_id").First(&inv, "id = ?", *item.InventoryID).Error; err != nil {
 				return nil, nil, err
+			}
+			if !sameProjectID(item.ProjectID, inv.ProjectID) {
+				return nil, nil, errSyncInventoryMoved
 			}
 			scope = &models.PlacementScope{ProjectID: inv.ProjectID}
 			if pool != nil {

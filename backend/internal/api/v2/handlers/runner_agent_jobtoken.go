@@ -215,7 +215,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	identity, err := h.attemptIdentity(&runner, kind, jobID, pool, attempt, placement, target)
 	if err != nil {
 		switch {
-		case errors.Is(err, repository.ErrBindingNotOffered):
+		case errors.Is(err, repository.ErrBindingNotOffered), errors.Is(err, errSyncInventoryMoved):
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		case errors.Is(err, errIdentityNotApplicable):
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", strings.TrimPrefix(err.Error(), errIdentityNotApplicable.Error()+": "))
