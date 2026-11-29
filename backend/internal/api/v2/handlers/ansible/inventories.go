@@ -401,7 +401,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		inventory.SourceVars = req.Data.Attributes.SourceVars
 		inventory.ConstructedLimit = req.Data.Attributes.ConstructedLimit
 		inventory.ConstructedCacheTimeout = req.Data.Attributes.ConstructedCacheTimeout
-		if !h.setConstructedInputs(c, org.ID, inventory, req.Data.Attributes.InputInventoryIDs) {
+		if !h.setConstructedInputs(c, inventory, req.Data.Attributes.InputInventoryIDs) {
 			return
 		}
 		if err := h.inventoryRepo.Update(inventory); err != nil {
@@ -500,6 +500,49 @@ func (h *InventoryHandler) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, resp)
 }
 
+// errInventoryMoved ends an edit whose inventory is in another project than the one the caller's
+// permission was checked in.
+var errInventoryMoved = errors.New("the inventory moved to another project")
+
+// inventoryEditAttempts bounds how often an edit follows an inventory that keeps moving.
+const inventoryEditAttempts = 3
+
+// mayEdit checks that the caller may edit the inventory where it is. It writes the response and
+// returns false on a refusal.
+func (h *InventoryHandler) mayEdit(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory) bool {
+	var allowed bool
+	var err error
+	if inventory.ProjectID != nil {
+		allowed, err = h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(),
+			userID,
+			rbac.ResourceTypeAnsibleInventory,
+			inventory.ID.String(),
+			rbac.PermissionAnsibleInventoryWrite,
+			inventory.ProjectID,
+		)
+	} else {
+		allowed, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, inventory.OrganizationID)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this inventory")
+		return false
+	}
+	return true
+}
+
+// updateInventory writes every attribute the request changes, the binding included, in one
+// transaction on the locked row; the binding only when the request sends it (#1113, D1).
+func (h *InventoryHandler) updateInventory(id uuid.UUID, projectID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edit ansible.InventoryEdit) (*models.AnsibleInventory, error) {
+	attrs := &req.Data.Attributes
+	return h.inventoryService.UpdateInventory(id, projectID, attrs.Name, attrs.Description, attrs.Source, attrs.Variables,
+		vcsConnectionID, attrs.VCSRepository, attrs.VCSBranch, attrs.InventoryPath, identity, edit)
+}
+
 // Update updates an inventory
 // PATCH /api/v2/ansible/inventories/:id
 func (h *InventoryHandler) Update(c *gin.Context) {
@@ -521,25 +564,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return
 	}
-	var hasPermission bool
-	if rbacInventory.ProjectID != nil {
-		hasPermission, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			user.ID,
-			rbac.ResourceTypeAnsibleInventory,
-			rbacInventory.ID.String(),
-			rbac.PermissionAnsibleInventoryWrite,
-			rbacInventory.ProjectID,
-		)
-	} else {
-		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, rbacInventory.OrganizationID)
-	}
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this inventory")
+	if !h.mayEdit(c, user.ID, rbacInventory) {
 		return
 	}
 
@@ -587,21 +612,48 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		projectID = &pid
 	}
 
-	inventory, err := h.inventoryService.UpdateInventory(
-		id,
-		projectID,
-		req.Data.Attributes.Name,
-		req.Data.Attributes.Description,
-		req.Data.Attributes.Source,
-		req.Data.Attributes.Variables,
-		vcsConnectionID,
-		req.Data.Attributes.VCSRepository,
-		req.Data.Attributes.VCSBranch,
-		req.Data.Attributes.InventoryPath,
-		// Every attribute the update changes, the binding included, is written in one transaction
-		// on the locked row; the binding only when the request sends it (#1113, D1).
-		ansible.IdentityChange{Set: identitySet, ID: identityID},
-	)
+	var inputs *[]uuid.UUID
+	if rbacInventory.Type == models.InventoryTypeConstructed && req.Data.Attributes.InputInventoryIDs != nil {
+		ids, ok := h.constructedInputs(c, rbacInventory, *req.Data.Attributes.InputInventoryIDs)
+		if !ok {
+			return
+		}
+		inputs = &ids
+	}
+
+	// The permission is the one held where the inventory is when its row is locked: when it moved
+	// since it was checked, it is checked again there and the edit retried.
+	var inventory *models.AnsibleInventory
+	for attempt := 1; ; attempt++ {
+		checked := rbacInventory.ProjectID
+		edit := ansible.InventoryEdit{
+			Authorize: func(locked *models.AnsibleInventory) error {
+				if (checked == nil) != (locked.ProjectID == nil) || (checked != nil && *checked != *locked.ProjectID) {
+					return errInventoryMoved
+				}
+				return nil
+			},
+			SourceVars:              req.Data.Attributes.SourceVars,
+			ConstructedLimit:        req.Data.Attributes.ConstructedLimit,
+			ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
+			ConstructedInputs:       inputs,
+		}
+		inventory, err = h.updateInventory(id, projectID, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, edit)
+		if !errors.Is(err, errInventoryMoved) {
+			break
+		}
+		if attempt == inventoryEditAttempts {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The inventory is being moved between projects. Try again.")
+			return
+		}
+		if rbacInventory, err = h.inventoryRepo.GetByID(id); err != nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
+			return
+		}
+		if !h.mayEdit(c, user.ID, rbacInventory) {
+			return
+		}
+	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
 		return
@@ -616,69 +668,51 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// Constructed inventories: apply rule/limit/input changes
-	if inventory.Type == models.InventoryTypeConstructed {
-		changed := false
-		if req.Data.Attributes.SourceVars != nil {
-			inventory.SourceVars = *req.Data.Attributes.SourceVars
-			changed = true
-		}
-		if req.Data.Attributes.ConstructedLimit != nil {
-			inventory.ConstructedLimit = *req.Data.Attributes.ConstructedLimit
-			changed = true
-		}
-		if req.Data.Attributes.ConstructedCacheTimeout != nil {
-			inventory.ConstructedCacheTimeout = *req.Data.Attributes.ConstructedCacheTimeout
-			changed = true
-		}
-		if changed {
-			if err := h.inventoryRepo.Update(inventory); err != nil {
-				logger.Warnf("Failed to persist constructed inventory fields: %v", err)
-			}
-		}
-		if req.Data.Attributes.InputInventoryIDs != nil {
-			if !h.setConstructedInputs(c, inventory.OrganizationID, inventory, *req.Data.Attributes.InputInventoryIDs) {
-				return
-			}
-		}
-	}
-
 	// Register ADO webhooks if this inventory is linked to an Azure DevOps repository
 	h.maybeRegisterADOWebhook(h.storedVCSConnection(c.Request.Context(), inventory), inventory.VCSRepository)
 
 	jsonapi.WriteDocument(c, http.StatusOK, formatInventoryResponse(inventory))
 }
 
-// setConstructedInputs validates and persists the ordered input list of a
-// constructed inventory. On failure it writes the error response and returns
-// false. Inputs must belong to the same organization and cannot themselves be
-// constructed (no nesting in v1).
-func (h *InventoryHandler) setConstructedInputs(c *gin.Context, orgID uuid.UUID, inventory *models.AnsibleInventory, inputIDs []string) bool {
+// constructedInputs validates the ordered input list of a constructed inventory. On failure it writes
+// the error response and returns false. Inputs must belong to the same organization and cannot
+// themselves be constructed (no nesting in v1).
+func (h *InventoryHandler) constructedInputs(c *gin.Context, inventory *models.AnsibleInventory, inputIDs []string) ([]uuid.UUID, bool) {
 	if len(inputIDs) == 0 {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Constructed inventories need at least one input inventory")
-		return false
+		return nil, false
 	}
 	ids := make([]uuid.UUID, 0, len(inputIDs))
 	for _, raw := range inputIDs {
 		inputID, err := uuid.Parse(raw)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid input inventory ID "+raw)
-			return false
+			return nil, false
 		}
 		input, err := h.inventoryRepo.GetByID(inputID)
-		if err != nil || input.OrganizationID != orgID {
+		if err != nil || input.OrganizationID != inventory.OrganizationID {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Input inventory "+raw+" not found in this organization")
-			return false
+			return nil, false
 		}
 		if input.Type == models.InventoryTypeConstructed {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Constructed inventories cannot be inputs of other constructed inventories")
-			return false
+			return nil, false
 		}
 		if input.ID == inventory.ID {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "An inventory cannot be its own input")
-			return false
+			return nil, false
 		}
 		ids = append(ids, inputID)
+	}
+	return ids, true
+}
+
+// setConstructedInputs validates and persists the ordered input list of a constructed inventory. On
+// failure it writes the error response and returns false.
+func (h *InventoryHandler) setConstructedInputs(c *gin.Context, inventory *models.AnsibleInventory, inputIDs []string) bool {
+	ids, ok := h.constructedInputs(c, inventory, inputIDs)
+	if !ok {
+		return false
 	}
 	if err := h.inventoryRepo.SetConstructedInputs(inventory.ID, ids); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to save input inventories")
