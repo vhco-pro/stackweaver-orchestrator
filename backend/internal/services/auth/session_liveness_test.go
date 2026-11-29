@@ -334,14 +334,25 @@ func TestLiveness_DefiniteAnswerWinsOverAFailedRead(t *testing.T) {
 }
 
 // AC26: a claimant that crashed after claiming leaves the check to the next interval, when the
-// next request runs it.
+// next request runs it. The interval is long and its end is set, not slept for, so a slow database
+// cannot let the claim lapse while the test looks at it.
 func TestLiveness_ACrashedClaimantsCheckRunsAgainWithinOneInterval(t *testing.T) {
-	const interval = time.Second
+	const interval = 5 * time.Minute
 	r := newLivenessRig(t, interval)
 	r.due(t)
+	// Another request loads the session while the check is still due.
+	loaded := r.stored(t)
+	if loaded == nil {
+		t.Fatal("the session is gone")
+	}
 	// A replica claims the check and dies before reading Zitadel.
+	before := time.Now()
 	if won, err := r.repo.ClaimDueCheck(r.session.ID, interval); err != nil || !won {
 		t.Fatalf("claim: won=%v err=%v", won, err)
+	}
+	after := time.Now()
+	if err := r.liveness.Check(context.Background(), loaded); err != nil {
+		t.Fatalf("check: %v", err)
 	}
 	if _, err := r.sessions.Resolve(context.Background(), r.raw); err != nil {
 		t.Fatalf("resolve: %v", err)
@@ -349,7 +360,16 @@ func TestLiveness_ACrashedClaimantsCheckRunsAgainWithinOneInterval(t *testing.T)
 	if n := r.zitadel.count("session"); n != 0 {
 		t.Fatalf("a request checked while another replica held the claim (%d reads)", n)
 	}
-	time.Sleep(interval + 100*time.Millisecond)
+	s := r.stored(t)
+	if s == nil {
+		t.Fatal("the session is gone")
+	}
+	// The database keeps microseconds.
+	if next := s.NextCheckAt; next.Before(before.Add(interval-time.Millisecond)) || next.After(after.Add(interval+time.Millisecond)) {
+		t.Fatalf("the abandoned check is due at %s, want one interval after the claim (%s to %s)", next, before.Add(interval), after.Add(interval))
+	}
+	// The interval passes.
+	r.due(t)
 	if _, err := r.sessions.Resolve(context.Background(), r.raw); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
