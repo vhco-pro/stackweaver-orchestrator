@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -319,6 +320,41 @@ func (h *CredentialHandler) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, formatCredentialResponse(credential))
 }
 
+// errCredentialMoved ends an update whose credential is in another project than the one the caller's
+// permission was checked in.
+var errCredentialMoved = errors.New("the credential moved to another project")
+
+// credentialEditAttempts bounds how often an update follows a credential that keeps moving.
+const credentialEditAttempts = 3
+
+// mayEdit checks that the caller may edit the credential where it is. It writes the response and
+// returns false on a refusal.
+func (h *CredentialHandler) mayEdit(c *gin.Context, userID uuid.UUID, credential *models.AnsibleCredential) bool {
+	var allowed bool
+	var err error
+	if credential.ProjectID != nil {
+		allowed, err = h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(),
+			userID,
+			rbac.ResourceTypeAnsibleCredential,
+			credential.ID.String(),
+			rbac.PermissionAnsibleCredentialWrite,
+			credential.ProjectID,
+		)
+	} else {
+		allowed, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, credential.OrganizationID)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this credential")
+		return false
+	}
+	return true
+}
+
 // mayMove checks that the caller may write credentials in the project an update moves the credential
 // to; an update that leaves it where it is needs nothing more. A grant on the credential itself does
 // not count there. It writes the response and returns false on a refusal.
@@ -368,26 +404,7 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// RBAC: if credential is project-scoped, check project-level permission; otherwise check org-level
-	var hasPermission bool
-	if existingCredential.ProjectID != nil {
-		hasPermission, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			user.ID,
-			rbac.ResourceTypeAnsibleCredential,
-			existingCredential.ID.String(),
-			rbac.PermissionAnsibleCredentialWrite,
-			existingCredential.ProjectID,
-		)
-	} else {
-		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, existingCredential.OrganizationID)
-	}
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this credential")
+	if !h.mayEdit(c, user.ID, existingCredential) {
 		return
 	}
 
@@ -437,7 +454,31 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		SSHBecomeUser:      req.Data.Attributes.SSHBecomeUser,
 	}
 
-	credential, err := h.credentialService.UpdateCredential(id, input)
+	var credential *models.AnsibleCredential
+	for attempt := 1; ; attempt++ {
+		checked := existingCredential.ProjectID
+		input.Authorize = func(locked *models.AnsibleCredential) error {
+			if (checked == nil) != (locked.ProjectID == nil) || (checked != nil && *checked != *locked.ProjectID) {
+				return errCredentialMoved
+			}
+			return nil
+		}
+		credential, err = h.credentialService.UpdateCredential(id, input)
+		if !errors.Is(err, errCredentialMoved) {
+			break
+		}
+		if attempt == credentialEditAttempts {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The credential is being moved between projects. Try again.")
+			return
+		}
+		if existingCredential, err = h.credentialService.GetCredential(id); err != nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Credential not found")
+			return
+		}
+		if !h.mayEdit(c, user.ID, existingCredential) || !h.mayMove(c, user.ID, existingCredential, projectID) {
+			return
+		}
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
