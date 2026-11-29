@@ -428,7 +428,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 				logger.Warnf("requesting the first sync of inventory %s: %v", inventory.ID, err)
 				reason = ansible.FirstSyncRetryReason
 			}
-			if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, reason, ansible.FirstSyncFailure); recErr != nil {
+			if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory, reason, ansible.FirstSyncFailure); recErr != nil {
 				logger.Warnf("recording the failed first sync of inventory %s: %v", inventory.ID, recErr)
 			}
 			if stored, getErr := h.inventoryRepo.GetByID(inventory.ID); getErr == nil {

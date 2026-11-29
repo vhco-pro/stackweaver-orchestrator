@@ -61,7 +61,8 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 		vcsRegistry:    vcs.NewProviderRegistry(nil, nil, nil, nil),
 		storageClient:  store,
 	}
-	h.SetWorkItems(ansible.NewWorkItemRuntime(f.db, export, nil))
+	sources := ansible.NewInventorySourceService(repository.NewAnsibleInventorySourceRepository(f.db), repository.NewAnsibleInventoryRepository(f.db), repository.NewAnsibleCredentialRepository(f.db), nil)
+	h.SetWorkItems(ansible.NewWorkItemRuntime(f.db, export, sources))
 	// The pool's runners declare that they run work items, as a launcher does, and place pods, so
 	// the API issues them an identity binding (#1113, D3).
 	for _, r := range []*models.Runner{f.runnerA1, f.runnerA2} {

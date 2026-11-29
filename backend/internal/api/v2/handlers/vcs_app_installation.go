@@ -187,7 +187,7 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	}
 	recordCtx, recordCancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
 	defer recordCancel()
-	if recErr := h.workItems.RecordFileSyncFailure(recordCtx, inv.ID, reason, coreansible.WebhookSyncFailure); recErr != nil {
+	if recErr := h.workItems.RecordFileSyncFailure(recordCtx, inv, reason, coreansible.WebhookSyncFailure); recErr != nil {
 		logger.Errorf("Error recording the refused sync of inventory %s: %v", inv.ID, recErr)
 	}
 }
