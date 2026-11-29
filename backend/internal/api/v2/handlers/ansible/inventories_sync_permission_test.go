@@ -175,3 +175,53 @@ func TestInventorySyncPermission_SourceSyncFollowsAMove(t *testing.T) {
 		})
 	}
 }
+
+// A create whose inventory moves before its first sync is queued answers 201 and writes nothing on the
+// inventory where it is now, whether the first sync is refused for the move or fails.
+func TestInventorySyncPermission_CreateWritesNothingAfterAMove(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		name := "refused for the move"
+		if failed {
+			name = "failed before the move"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := setupSyncEntry(t)
+			sfx := uuid.NewString()[:6]
+			other := &models.Project{ID: uuid.New(), OrganizationID: f.orgID, Name: "syncperm-" + sfx}
+			if err := f.db.Create(other).Error; err != nil {
+				t.Fatal(err)
+			}
+			invName := "syncentry-move-" + sfx
+			t.Cleanup(func() {
+				var ids []uuid.UUID
+				f.db.Model(&models.AnsibleInventory{}).Where("organization_id = ? AND name = ?", f.orgID, invName).Pluck("id", &ids)
+				f.db.Where("inventory_id IN ?", ids).Delete(&models.WorkItem{})
+				f.db.Where("id IN ?", ids).Delete(&models.AnsibleInventory{})
+				f.db.Where("id = ?", other.ID).Delete(&models.Project{})
+			})
+			move := func() {
+				if err := f.db.Session(&gorm.Session{NewDB: true}).Exec("UPDATE ansible_inventories SET project_id = ? WHERE organization_id = ? AND name = ?", other.ID, f.orgID, invName).Error; err != nil {
+					t.Error(err)
+				}
+			}
+			if failed {
+				f.selectOnProject(t, &f.onRestricted.ID)
+				f.atSecondSyncLock(t, func(*gorm.DB) { move() })
+			} else {
+				f.duringSyncRequest(t, false, move)
+			}
+			if code, body := f.createVCS(t, invName, f.gitlab.ID, nil); code != http.StatusCreated {
+				t.Fatalf("create = %d (%s), want 201", code, body)
+			}
+			var inv models.AnsibleInventory
+			if err := f.db.First(&inv, "organization_id = ? AND name = ?", f.orgID, invName).Error; err != nil {
+				t.Fatal(err)
+			}
+			var items int64
+			f.db.Model(&models.WorkItem{}).Where("inventory_id = ?", inv.ID).Count(&items)
+			if inv.ProjectID == nil || *inv.ProjectID != other.ID || inv.LastSyncStatus == "failed" || inv.LastSyncError != "" || items != 0 {
+				t.Errorf("after the move the inventory is in %v with last sync %q %q and %d work items, want %s and nothing written", inv.ProjectID, inv.LastSyncStatus, inv.LastSyncError, items, other.ID)
+			}
+		})
+	}
+}
