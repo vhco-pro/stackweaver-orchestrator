@@ -186,3 +186,82 @@ func TestInventoryEditPermission_FollowsAMove(t *testing.T) {
 		t.Errorf("a refused edit wrote the inputs %v", got)
 	}
 }
+
+// A move needs inventory write permission in the project the inventory goes to, besides the one it is in.
+func TestInventoryEditPermission_MoveNeedsWriteInTheDestination(t *testing.T) {
+	f := setupInventoryIdentity(t)
+	sfx := uuid.NewString()[:6]
+	other := &models.Project{ID: uuid.New(), OrganizationID: f.orgID, Name: "invedit-" + sfx}
+	if err := f.db.Create(other).Error; err != nil {
+		t.Fatal(err)
+	}
+	var team models.Team
+	if err := f.db.First(&team, "organization_id = ? AND name = ?", f.orgID, "owners").Error; err != nil {
+		t.Fatal(err)
+	}
+	// Under another name the team's member holds only the grants on projects.
+	if err := f.db.Model(&team).Update("name", "editors-"+sfx).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("team_id = ? AND project_id = ?", team.ID, other.ID).Delete(&models.TeamProjectAccess{})
+		f.db.Model(&models.AnsibleInventory{}).Where("id = ?", f.vcs).Updates(map[string]any{"project_id": f.projectID, "description": ""})
+		f.db.Where("id = ?", other.ID).Delete(&models.Project{})
+	})
+	grant := func(t *testing.T, access string) {
+		t.Helper()
+		if err := f.db.Where("team_id = ? AND project_id = ?", team.ID, other.ID).Delete(&models.TeamProjectAccess{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if access == "" {
+			return
+		}
+		if err := f.db.Create(&models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: other.ID, Access: &access}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	move := func(t *testing.T, to uuid.UUID, description string) (int, []byte) {
+		t.Helper()
+		return f.call(t, http.MethodPatch, "/api/v2/ansible/inventories/"+f.vcs.String(),
+			neighbourDocument(t, "ansible-inventories", map[string]any{"description": description}, map[string]string{"project": to.String()}, nil))
+	}
+	stored := func(t *testing.T) models.AnsibleInventory {
+		t.Helper()
+		var inv models.AnsibleInventory
+		if err := f.db.First(&inv, "id = ?", f.vcs).Error; err != nil {
+			t.Fatal(err)
+		}
+		return inv
+	}
+
+	// Naming the project the inventory is in is no move.
+	if code, body := move(t, f.projectID, "stays-"+sfx); code != http.StatusOK {
+		t.Fatalf("an edit naming the inventory's own project = %d, want 200 (%s)", code, body)
+	}
+	for _, access := range []string{"", "read"} {
+		t.Run("refused with access "+access, func(t *testing.T) {
+			grant(t, access)
+			code, body := move(t, other.ID, "refused-"+sfx)
+			if code != http.StatusForbidden {
+				t.Errorf("a move = %d, want 403 (%s)", code, body)
+			}
+			inv := stored(t)
+			if inv.ProjectID == nil || *inv.ProjectID != f.projectID {
+				t.Errorf("a refused move left the inventory in %v, want %s", inv.ProjectID, f.projectID)
+			}
+			if inv.Description != "stays-"+sfx {
+				t.Errorf("a refused move wrote the description %q", inv.Description)
+			}
+			f.db.Model(&models.AnsibleInventory{}).Where("id = ?", f.vcs).Updates(map[string]any{"project_id": f.projectID, "description": "stays-" + sfx})
+		})
+	}
+	t.Run("allowed with write in both projects", func(t *testing.T) {
+		grant(t, "admin")
+		if code, body := move(t, other.ID, "moved-"+sfx); code != http.StatusOK {
+			t.Fatalf("a move = %d, want 200 (%s)", code, body)
+		}
+		if inv := stored(t); inv.ProjectID == nil || *inv.ProjectID != other.ID || inv.Description != "moved-"+sfx {
+			t.Errorf("after the move the inventory is in %v with description %q", inv.ProjectID, inv.Description)
+		}
+	})
+}
