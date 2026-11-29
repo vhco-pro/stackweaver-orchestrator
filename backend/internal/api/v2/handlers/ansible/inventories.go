@@ -535,6 +535,32 @@ func (h *InventoryHandler) mayEdit(c *gin.Context, userID uuid.UUID, inventory *
 	return true
 }
 
+// mayMove checks that the caller may write inventories in the project an edit moves the inventory to;
+// an edit that leaves it where it is needs nothing more. A grant on the inventory itself does not
+// count there. It writes the response and returns false on a refusal.
+func (h *InventoryHandler) mayMove(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory, destination *uuid.UUID) bool {
+	if destination == nil || (inventory.ProjectID != nil && *inventory.ProjectID == *destination) {
+		return true
+	}
+	allowed, err := h.rbacService.CheckAnsibleResourcePermission(
+		c.Request.Context(),
+		userID,
+		rbac.ResourceTypeAnsibleInventory,
+		uuid.Nil.String(),
+		rbac.PermissionAnsibleInventoryWrite,
+		destination,
+	)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to move this inventory to that project")
+		return false
+	}
+	return true
+}
+
 // updateInventory writes every attribute the request changes, the binding included, in one
 // transaction on the locked row; the binding only when the request sends it (#1113, D1).
 func (h *InventoryHandler) updateInventory(id uuid.UUID, projectID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edit ansible.InventoryEdit) (*models.AnsibleInventory, error) {
@@ -611,6 +637,9 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		}
 		projectID = &pid
 	}
+	if !h.mayMove(c, user.ID, rbacInventory, projectID) {
+		return
+	}
 
 	var inputs *[]uuid.UUID
 	if rbacInventory.Type == models.InventoryTypeConstructed && req.Data.Attributes.InputInventoryIDs != nil {
@@ -650,7 +679,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 			return
 		}
-		if !h.mayEdit(c, user.ID, rbacInventory) {
+		if !h.mayEdit(c, user.ID, rbacInventory) || !h.mayMove(c, user.ID, rbacInventory, projectID) {
 			return
 		}
 	}
