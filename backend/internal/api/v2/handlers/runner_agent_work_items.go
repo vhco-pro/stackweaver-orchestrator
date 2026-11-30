@@ -227,15 +227,6 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err != nil {
 			return nil, err
 		}
-		// The command is built from several reads of the live rows, so inputs of a project the
-		// inventory moved to meanwhile are never handed out: the move canceled the item.
-		current, err := h.workItems.WithContext(ctx).Items().GetByID(item.ID)
-		if err != nil {
-			return nil, fmt.Errorf("reading work item %s: %w", item.ID, err)
-		}
-		if current.Finished() {
-			return nil, fmt.Errorf("%s: %w", current.ErrorMessage, ansible.ErrInvalidInput)
-		}
 		art.Inventory = cmd
 	default:
 		return nil, fmt.Errorf("work item kind %q is not served by this API: %w", item.Kind, ansible.ErrInvalidInput)

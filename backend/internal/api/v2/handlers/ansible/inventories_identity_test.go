@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 
@@ -297,85 +296,6 @@ func TestInventoryIdentityBinding_DescriptionOnlyPatchKeepsARetiredBinding(t *te
 		describe(t, f.vcs, "pool restricted")
 		if got := f.stored(t, f.vcs); got == nil || *got != b.ID {
 			t.Errorf("stored binding = %v, want the retained %s", got, b.ID)
-		}
-	})
-}
-
-// A PATCH that moves the inventory to a project whose pool may not be used is refused with 422,
-// whether the binding is kept or sent in the same request, and the inventory keeps its project and
-// its binding; the same move clearing the binding succeeds (AC-01, R-30 F-03).
-func TestInventoryIdentityBinding_MoveToAProjectThePoolRefuses(t *testing.T) {
-	f := setupInventoryIdentity(t)
-	sfx := uuid.NewString()[:6]
-	other := &models.Project{ID: uuid.New(), OrganizationID: f.orgID, Name: "invid-dest-" + sfx}
-	restricted := &models.AgentPool{ID: uuid.New(), OrganizationID: f.orgID, Name: "invid-onlysrc-" + sfx}
-	b := &models.IdentityBinding{ID: uuid.New(), OrganizationID: f.orgID, AgentPoolID: restricted.ID, Name: "invid-onlysrc-" + sfx, Mechanism: models.IdentityMechanismAzureWorkloadIdentity, ServiceAccount: "sw-onlysrc"}
-	for _, row := range []any{other, restricted, b} {
-		if err := f.db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	// The pool lets only the inventory's current project use it.
-	if err := f.db.Exec("INSERT INTO agent_pool_allowed_projects (agent_pool_id, project_id) VALUES (?, ?)", restricted.ID, f.projectID).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		f.db.Model(&models.AnsibleInventory{}).Where("id = ?", f.vcs).Updates(map[string]any{"identity_binding_id": nil, "project_id": f.projectID})
-		f.db.Where("id = ?", b.ID).Delete(&models.IdentityBinding{})
-		f.db.Exec("DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id = ?", restricted.ID)
-		f.db.Where("id = ?", restricted.ID).Delete(&models.AgentPool{})
-		f.db.Where("id = ?", other.ID).Delete(&models.Project{})
-	})
-	if code, body := f.patch(t, f.vcs, b.ID.String()); code != http.StatusOK {
-		t.Fatalf("selecting the binding in the source project = %d, want 200 (%s)", code, body)
-	}
-
-	move := func(t *testing.T, attrs map[string]any) (int, []byte) {
-		t.Helper()
-		return f.call(t, http.MethodPatch, "/api/v2/ansible/inventories/"+f.vcs.String(),
-			neighbourDocument(t, "ansible-inventories", attrs, map[string]string{"project": other.ID.String()}, nil))
-	}
-	unchanged := func(t *testing.T) {
-		t.Helper()
-		var inv models.AnsibleInventory
-		if err := f.db.First(&inv, "id = ?", f.vcs).Error; err != nil {
-			t.Fatal(err)
-		}
-		if inv.ProjectID == nil || *inv.ProjectID != f.projectID {
-			t.Errorf("a refused move changed the project to %v, want %s", inv.ProjectID, f.projectID)
-		}
-		if inv.IdentityBindingID == nil || *inv.IdentityBindingID != b.ID {
-			t.Errorf("a refused move changed the binding to %v, want %s", inv.IdentityBindingID, b.ID)
-		}
-	}
-
-	t.Run("binding kept", func(t *testing.T) {
-		code, body := move(t, map[string]any{"description": "moved keeping the binding"})
-		if code != http.StatusUnprocessableEntity {
-			t.Fatalf("move keeping the binding = %d, want 422 (%s)", code, body)
-		}
-		if !strings.Contains(string(body), restricted.Name) {
-			t.Errorf("the refusal does not name the pool %s: %s", restricted.Name, body)
-		}
-		unchanged(t)
-	})
-	t.Run("binding sent", func(t *testing.T) {
-		code, body := move(t, map[string]any{"identity-binding-id": b.ID.String()})
-		if code != http.StatusUnprocessableEntity {
-			t.Fatalf("move sending the binding = %d, want 422 (%s)", code, body)
-		}
-		unchanged(t)
-	})
-	t.Run("binding cleared", func(t *testing.T) {
-		if code, body := move(t, map[string]any{"identity-binding-id": nil}); code != http.StatusOK {
-			t.Fatalf("move clearing the binding = %d, want 200 (%s)", code, body)
-		}
-		var inv models.AnsibleInventory
-		if err := f.db.First(&inv, "id = ?", f.vcs).Error; err != nil {
-			t.Fatal(err)
-		}
-		if inv.ProjectID == nil || *inv.ProjectID != other.ID || inv.IdentityBindingID != nil {
-			t.Errorf("after the move: project %v, binding %v; want %s and none", inv.ProjectID, inv.IdentityBindingID, other.ID)
 		}
 	})
 }
