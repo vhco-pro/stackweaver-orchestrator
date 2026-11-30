@@ -198,7 +198,7 @@ func TestInventorySyncEntry_FailureRecordKeepsAnotherSyncsStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []ansiblesvc.FailureRecord{ansiblesvc.FirstSyncFailure, ansiblesvc.WebhookSyncFailure} {
-		if err := f.items.RecordFileSyncFailure(context.Background(), inv, "refused", mode); err != nil {
+		if err := f.items.RecordFileSyncFailure(context.Background(), inv.ID, "refused", mode); err != nil {
 			t.Fatal(err)
 		}
 		if status, _, _ := f.state(t, inv.ID); status != "completed" {
@@ -210,13 +210,13 @@ func TestInventorySyncEntry_FailureRecordKeepsAnotherSyncsStatus(t *testing.T) {
 	if err := f.db.Model(other).Update("status", models.WorkItemStatusCompleted).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.items.RecordFileSyncFailure(context.Background(), inv, "refused by create", ansiblesvc.FirstSyncFailure); err != nil {
+	if err := f.items.RecordFileSyncFailure(context.Background(), inv.ID, "refused by create", ansiblesvc.FirstSyncFailure); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, _ := f.state(t, inv.ID); status != "completed" {
 		t.Errorf("a create's failure record with a finished sync present: status %q", status)
 	}
-	if err := f.items.RecordFileSyncFailure(context.Background(), inv, "refused by webhook", ansiblesvc.WebhookSyncFailure); err != nil {
+	if err := f.items.RecordFileSyncFailure(context.Background(), inv.ID, "refused by webhook", ansiblesvc.WebhookSyncFailure); err != nil {
 		t.Fatal(err)
 	}
 	if status, syncErr, _ := f.state(t, inv.ID); status != "failed" || syncErr != "refused by webhook" {

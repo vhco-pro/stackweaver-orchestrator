@@ -422,13 +422,13 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	// request answers 201 whatever happens to its first sync: a refusal or a database error is
 	// recorded as the inventory's last sync, only when no file sync of it exists yet (#1113, D2).
 	if inventory.VCSConnectionID != nil && inventory.VCSRepository != "" && inventory.InventoryPath != "" && h.workItems != nil {
-		if _, err := h.workItems.RequestInventorySyncInProject(c.Request.Context(), inventory, "manual"); err != nil {
+		if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
 			reason, refused := ansible.FileSyncRefusal(err)
 			if !refused {
 				logger.Warnf("requesting the first sync of inventory %s: %v", inventory.ID, err)
 				reason = ansible.FirstSyncRetryReason
 			}
-			if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory, reason, ansible.FirstSyncFailure); recErr != nil {
+			if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, reason, ansible.FirstSyncFailure); recErr != nil {
 				logger.Warnf("recording the failed first sync of inventory %s: %v", inventory.ID, recErr)
 			}
 			if stored, getErr := h.inventoryRepo.GetByID(inventory.ID); getErr == nil {
@@ -500,13 +500,6 @@ func (h *InventoryHandler) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, resp)
 }
 
-// errInventoryMoved ends an edit whose inventory is in another project than the one the caller's
-// permission was checked in.
-var errInventoryMoved = errors.New("the inventory moved to another project")
-
-// inventoryEditAttempts bounds how often an edit follows an inventory that keeps moving.
-const inventoryEditAttempts = 3
-
 // mayEdit checks that the caller may edit the inventory where it is. It writes the response and
 // returns false on a refusal.
 func (h *InventoryHandler) mayEdit(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory) bool {
@@ -535,65 +528,23 @@ func (h *InventoryHandler) mayEdit(c *gin.Context, userID uuid.UUID, inventory *
 	return true
 }
 
-// maySync checks that the caller may sync the inventory where it is. It writes the response and
-// returns false on a refusal.
-func (h *InventoryHandler) maySync(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory) bool {
-	var allowed bool
-	var err error
-	if inventory.ProjectID != nil {
-		allowed, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			userID,
-			rbac.ResourceTypeAnsibleInventory,
-			inventory.ID.String(),
-			rbac.PermissionAnsibleInventoryWrite,
-			inventory.ProjectID,
-		)
-	} else {
-		allowed, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, inventory.OrganizationID)
-	}
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return false
-	}
-	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory")
-		return false
-	}
-	return true
-}
-
-// mayMove checks that the caller may write inventories in the project an edit moves the inventory to;
-// an edit that leaves it where it is needs nothing more. A grant on the inventory itself does not
-// count there. It writes the response and returns false on a refusal.
-func (h *InventoryHandler) mayMove(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory, destination *uuid.UUID) bool {
-	if destination == nil || (inventory.ProjectID != nil && *inventory.ProjectID == *destination) {
+// keepsProject reports whether an update leaves the inventory in the project it has: it names none, or
+// names that one. An inventory's project is chosen when it is created and cannot change. It writes the
+// response and returns false otherwise.
+func (h *InventoryHandler) keepsProject(c *gin.Context, inventory *models.AnsibleInventory, projectID string) bool {
+	named, err := uuid.Parse(projectID)
+	if err == nil && inventory.ProjectID != nil && named == *inventory.ProjectID {
 		return true
 	}
-	allowed, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		userID,
-		rbac.ResourceTypeAnsibleInventory,
-		uuid.Nil.String(),
-		rbac.PermissionAnsibleInventoryWrite,
-		destination,
-	)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return false
-	}
-	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to move this inventory to that project")
-		return false
-	}
-	return true
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The project of an inventory cannot be changed. Create the inventory in the other project and delete this one.")
+	return false
 }
 
 // updateInventory writes every attribute the request changes, the binding included, in one
 // transaction on the locked row; the binding only when the request sends it (#1113, D1).
-func (h *InventoryHandler) updateInventory(id uuid.UUID, projectID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edit ansible.InventoryEdit) (*models.AnsibleInventory, error) {
+func (h *InventoryHandler) updateInventory(id uuid.UUID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edit ansible.InventoryEdit) (*models.AnsibleInventory, error) {
 	attrs := &req.Data.Attributes
-	return h.inventoryService.UpdateInventory(id, projectID, attrs.Name, attrs.Description, attrs.Source, attrs.Variables,
+	return h.inventoryService.UpdateInventory(id, attrs.Name, attrs.Description, attrs.Source, attrs.Variables,
 		vcsConnectionID, attrs.VCSRepository, attrs.VCSBranch, attrs.InventoryPath, identity, edit)
 }
 
@@ -643,29 +594,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		vcsConnectionID = &vid
 	}
 
-	// Parse project ID if provided
-	var projectID *uuid.UUID
-	if req.Data.Relationships.Project.Data != nil {
-		pid, err := uuid.Parse(req.Data.Relationships.Project.Data.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
-			return
-		}
-		// Get existing inventory to verify organization
-		existingInventory, err := h.inventoryRepo.GetByID(id)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
-			return
-		}
-		// Verify project belongs to same organization
-		project, err := h.projectRepo.GetByID(pid)
-		if err != nil || project.OrganizationID != existingInventory.OrganizationID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found or does not belong to organization")
-			return
-		}
-		projectID = &pid
-	}
-	if !h.mayMove(c, user.ID, rbacInventory, projectID) {
+	if project := req.Data.Relationships.Project.Data; project != nil && !h.keepsProject(c, rbacInventory, project.ID) {
 		return
 	}
 
@@ -678,39 +607,12 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		inputs = &ids
 	}
 
-	// The permission is the one held where the inventory is when its row is locked: when it moved
-	// since it was checked, it is checked again there and the edit retried.
-	var inventory *models.AnsibleInventory
-	for attempt := 1; ; attempt++ {
-		checked := rbacInventory.ProjectID
-		edit := ansible.InventoryEdit{
-			Authorize: func(locked *models.AnsibleInventory) error {
-				if (checked == nil) != (locked.ProjectID == nil) || (checked != nil && *checked != *locked.ProjectID) {
-					return errInventoryMoved
-				}
-				return nil
-			},
-			SourceVars:              req.Data.Attributes.SourceVars,
-			ConstructedLimit:        req.Data.Attributes.ConstructedLimit,
-			ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
-			ConstructedInputs:       inputs,
-		}
-		inventory, err = h.updateInventory(id, projectID, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, edit)
-		if !errors.Is(err, errInventoryMoved) {
-			break
-		}
-		if attempt == inventoryEditAttempts {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The inventory is being moved between projects. Try again.")
-			return
-		}
-		if rbacInventory, err = h.inventoryRepo.GetByID(id); err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
-			return
-		}
-		if !h.mayEdit(c, user.ID, rbacInventory) || !h.mayMove(c, user.ID, rbacInventory, projectID) {
-			return
-		}
-	}
+	inventory, err := h.updateInventory(id, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, ansible.InventoryEdit{
+		SourceVars:              req.Data.Attributes.SourceVars,
+		ConstructedLimit:        req.Data.Attributes.ConstructedLimit,
+		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
+		ConstructedInputs:       inputs,
+	})
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
 		return
@@ -991,7 +893,25 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if !h.maySync(c, user.ID, inventory) {
+	var hasPermission bool
+	if inventory.ProjectID != nil {
+		hasPermission, err = h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(),
+			user.ID,
+			rbac.ResourceTypeAnsibleInventory,
+			inventory.ID.String(),
+			rbac.PermissionAnsibleInventoryWrite,
+			inventory.ProjectID,
+		)
+	} else {
+		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, inventory.OrganizationID)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !hasPermission {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory")
 		return
 	}
 
@@ -1025,22 +945,7 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 	// the transaction that queues the work item, so a refusal or a failure leaves the status as it
 	// was, and nothing this request writes later can overwrite a fast completion (#1113, D2).
 	if h.workItems != nil {
-		_, err := h.workItems.RequestInventorySyncInProject(c.Request.Context(), inventory, "manual")
-		for attempt := 1; errors.Is(err, ansible.ErrInventoryMoved) && attempt < inventoryEditAttempts; attempt++ {
-			if inventory, err = h.inventoryRepo.GetByID(id); err != nil {
-				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
-				return
-			}
-			if !h.maySync(c, user.ID, inventory) {
-				return
-			}
-			_, err = h.workItems.RequestInventorySyncInProject(c.Request.Context(), inventory, "manual")
-		}
-		if errors.Is(err, ansible.ErrInventoryMoved) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The inventory is being moved between projects. Try again.")
-			return
-		}
-		if err != nil {
+		if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
 			if reason, refused := ansible.FileSyncRefusal(err); refused {
 				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", reason)
 				return
