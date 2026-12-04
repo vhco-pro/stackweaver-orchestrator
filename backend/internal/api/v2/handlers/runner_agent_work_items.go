@@ -159,6 +159,15 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err := validatedInventoryScope(item, &inventory); err != nil {
 			return nil, err
 		}
+		// An edit of the inventory's source cancels its syncs: one canceled before the row above was
+		// read gets none of the new source's inputs.
+		current, err := h.workItems.WithContext(ctx).Items().GetByID(item.ID)
+		if err != nil {
+			return nil, fmt.Errorf("reading work item %s: %w", item.ID, err)
+		}
+		if current.Finished() {
+			return nil, fmt.Errorf("%s: %w", current.ErrorMessage, ansible.ErrInvalidInput)
+		}
 		clone, err := h.fileSyncCloneSource(ctx, item, &inventory)
 		if err != nil {
 			return nil, err

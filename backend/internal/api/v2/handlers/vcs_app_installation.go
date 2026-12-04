@@ -166,15 +166,18 @@ var webhookSyncTimeout = 30 * time.Second
 // requestInventorySync requests the webhook-triggered sync of an inventory as a work item. The
 // credential the clone needs is resolved when a launcher runs it, never carried on the request. A
 // refused or failed file sync request is recorded on the inventory unless a file sync of it is
-// waiting or running; a request whose wait timed out writes nothing (#1113, D2).
+// waiting or running; a request whose wait timed out writes nothing (#1113, D2). The request is for the
+// source the delivery matched inv by: an inventory whose source changed since gets no sync and no
+// record.
 func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleInventory) {
 	if h.workItems == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
 	defer cancel()
-	_, err := h.workItems.RequestInventorySync(ctx, inv, "webhook")
-	if err == nil {
+	source := coreansible.SourceOf(inv)
+	_, err := h.workItems.RequestInventorySyncOf(ctx, inv, "webhook", source)
+	if err == nil || errors.Is(err, coreansible.ErrSyncSourceChanged) {
 		return
 	}
 	logger.Errorf("Error requesting a sync of inventory %s: %v", inv.ID, err)
@@ -187,7 +190,7 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	}
 	recordCtx, recordCancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
 	defer recordCancel()
-	if recErr := h.workItems.RecordFileSyncFailure(recordCtx, inv.ID, reason, coreansible.WebhookSyncFailure); recErr != nil {
+	if recErr := h.workItems.RecordFileSyncFailure(recordCtx, inv.ID, reason, coreansible.WebhookSyncFailure, source); recErr != nil {
 		logger.Errorf("Error recording the refused sync of inventory %s: %v", inv.ID, recErr)
 	}
 }
