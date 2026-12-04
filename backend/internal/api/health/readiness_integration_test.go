@@ -46,6 +46,10 @@ func withApplicationName(t *testing.T, dsn, name string) string {
 	return u.String()
 }
 
+// outliveResult waits until /readyz no longer reuses the outcome of its last ping, so the next request
+// sees the state the test has just set up.
+func outliveResult() { time.Sleep(ReadinessResultLifetime + 50*time.Millisecond) }
+
 func readyzStatus(t *testing.T, srvURL string) (int, time.Duration) {
 	t.Helper()
 	start := time.Now()
@@ -126,6 +130,7 @@ func TestReadinessOnTheMainPool(t *testing.T) {
 		t.Errorf("pg_stat_activity shows %d sessions under the pool's name, want exactly 5", sessions)
 	}
 
+	outliveResult()
 	code, elapsed := readyzStatus(t, srv.URL)
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("/readyz with every connection held answered %d, want 503", code)
@@ -139,20 +144,33 @@ func TestReadinessOnTheMainPool(t *testing.T) {
 		t.Fatal(err)
 	}
 	held = held[1:]
+	outliveResult()
 	if code, _ := readyzStatus(t, srv.URL); code != http.StatusOK {
 		t.Errorf("/readyz after releasing one connection answered %d, want 200", code)
 	}
 }
 
-// countingPinger counts PingContext calls.
-type countingPinger struct{ calls atomic.Int64 }
+// countingPinger counts PingContext calls and the most that ran at once. Each call takes long enough
+// for concurrent requests to overlap it.
+type countingPinger struct {
+	calls, running, most atomic.Int64
+}
 
 func (c *countingPinger) PingContext(context.Context) error {
 	c.calls.Add(1)
+	n := c.running.Add(1)
+	for {
+		m := c.most.Load()
+		if n <= m || c.most.CompareAndSwap(m, n) {
+			break
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	c.running.Add(-1)
 	return nil
 }
 
-func TestReadinessPingsOncePerRequest(t *testing.T) {
+func TestReadinessRunsOnePingAtATime(t *testing.T) {
 	p := &countingPinger{}
 	srv := newServer(t, p)
 	const requests = 100
@@ -165,8 +183,11 @@ func TestReadinessPingsOncePerRequest(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if got := p.calls.Load(); got != requests {
-		t.Errorf("%d requests made %d PingContext calls, want one each", requests, got)
+	if got := p.most.Load(); got != 1 {
+		t.Errorf("%d PingContext calls ran at once for %d concurrent requests, want 1", got, requests)
+	}
+	if got := p.calls.Load(); got < 1 || got >= requests {
+		t.Errorf("%d concurrent requests made %d PingContext calls, want at least 1 and fewer than one each", requests, got)
 	}
 }
 
@@ -283,6 +304,7 @@ func TestReadinessOnAOneConnectionPool(t *testing.T) {
 		t.Errorf("/readyz under refuse-new with one idle healthy connection answered %d, want 200", code)
 	}
 	setMode("refuse")
+	outliveResult()
 	code, elapsed := readyzStatus(t, srv.URL)
 	if code != http.StatusServiceUnavailable {
 		t.Errorf("/readyz under refuse answered %d, want 503", code)

@@ -48,30 +48,24 @@ func NewRegistryProviderHandler(
 	}
 }
 
-// filterAccessibleProviders keeps every public provider but drops private providers whose org
-// the caller is not a member of (AUD-123), so a list/search never leaks another org's private
-// provider names. Pagination counts stay based on the unfiltered query.
-func (h *RegistryProviderHandler) filterAccessibleProviders(c *gin.Context, providers []models.Provider) []models.Provider {
-	privateOrgIDs := make([]uuid.UUID, 0, len(providers))
-	for i := range providers {
-		if providers[i].RegistryName != "public" {
-			privateOrgIDs = append(privateOrgIDs, providers[i].OrganizationID)
+// listVisible lists the providers matching f that the caller may see: every public provider, and the
+// private providers of the organizations registryAccessibleOrgs grants (AUD-123). The count and the
+// page come from that same set, so paging never reveals a private provider the caller cannot see.
+func (h *RegistryProviderHandler) listVisible(c *gin.Context, f repository.ProviderListFilter, limit, offset int) ([]models.Provider, int64, error) {
+	owners, err := h.providerService.PrivateProviderOwners(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	accessible := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver, owners)
+	visible := make([]uuid.UUID, 0, len(accessible))
+	for id, ok := range accessible {
+		if ok {
+			visible = append(visible, id)
 		}
 	}
-	accessible := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver, privateOrgIDs)
-	kept := make([]models.Provider, 0, len(providers))
-	for _, p := range providers {
-		if p.RegistryName == "public" || accessible[p.OrganizationID] {
-			kept = append(kept, p)
-		}
-	}
-	return kept
+	return h.providerService.ListVisibleProviders(f, visible, limit, offset)
 }
 
-// authorizeProviderRead gates a registry-protocol read/download for a resolved provider:
-// a `public` provider stays anonymously reachable; a `private` one requires a Bearer token
-// whose user belongs to the provider's org (AUD-123). Writes the response and returns false
-// on denial.
 func (h *RegistryProviderHandler) authorizeProviderRead(c *gin.Context, provider *models.Provider) bool {
 	return authorizeRegistryRead(c, h.authService, h.orgRepo, h.orgResolver, provider.OrganizationID, provider.RegistryName == "public")
 }
@@ -109,13 +103,20 @@ func (h *RegistryProviderHandler) ListProviders(c *gin.Context) {
 	if limit > 100 {
 		limit = 100
 	}
+	if limit < 1 {
+		limit = 15
+	}
 
-	providers, total, err := h.providerService.ListProviders(namespace, verified, limit, offset)
+	f, err := h.providerService.ProviderFilter(namespace, "", verified)
+	var providers []models.Provider
+	var total int64
+	if err == nil {
+		providers, total, err = h.listVisible(c, f, limit, offset)
+	}
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusInternalServerError, "Failed to list providers")
 		return
 	}
-	providers = h.filterAccessibleProviders(c, providers)
 
 	// Format response according to Terraform Registry API spec
 	response := RegistryProviderListResponse{
@@ -157,13 +158,20 @@ func (h *RegistryProviderHandler) SearchProviders(c *gin.Context) {
 	if limit > 100 {
 		limit = 100
 	}
+	if limit < 1 {
+		limit = 15
+	}
 
-	providers, total, err := h.providerService.SearchProviders(query, namespace, verified, limit, offset)
+	f, err := h.providerService.ProviderFilter(namespace, query, verified)
+	var providers []models.Provider
+	var total int64
+	if err == nil {
+		providers, total, err = h.listVisible(c, f, limit, offset)
+	}
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusInternalServerError, "Failed to search providers")
 		return
 	}
-	providers = h.filterAccessibleProviders(c, providers)
 
 	response := RegistryProviderListResponse{
 		Meta:      RegistryListMeta{Limit: limit, CurrentOffset: offset},

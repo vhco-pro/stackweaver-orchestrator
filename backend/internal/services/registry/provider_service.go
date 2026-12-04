@@ -38,34 +38,29 @@ func NewProviderService(
 	}
 }
 
-// ListProviders lists providers with optional filters
-func (s *ProviderService) ListProviders(namespace string, verified *bool, limit, offset int) ([]models.Provider, int64, error) {
-	var organizationID *uuid.UUID
-
+// ProviderFilter resolves a registry list or search request to its repository filter: the namespace,
+// when given, names the one organization to list.
+func (s *ProviderService) ProviderFilter(namespace, query string, verified *bool) (repository.ProviderListFilter, error) {
+	f := repository.ProviderListFilter{Verified: verified, Query: query}
 	if namespace != "" {
 		org, err := s.orgRepo.GetByName(namespace)
 		if err != nil {
-			return nil, 0, err
+			return f, err
 		}
-		organizationID = &org.ID
+		f.OrganizationID = &org.ID
 	}
-
-	return s.providerRepo.List(organizationID, verified, limit, offset)
+	return f, nil
 }
 
-// SearchProviders searches providers by keyword
-func (s *ProviderService) SearchProviders(query string, namespace string, verified *bool, limit, offset int) ([]models.Provider, int64, error) {
-	var organizationID *uuid.UUID
+// PrivateProviderOwners returns the organizations owning a non-public provider that matches f.
+func (s *ProviderService) PrivateProviderOwners(f repository.ProviderListFilter) ([]uuid.UUID, error) {
+	return s.providerRepo.PrivateOwners(f)
+}
 
-	if namespace != "" {
-		org, err := s.orgRepo.GetByName(namespace)
-		if err != nil {
-			return nil, 0, err
-		}
-		organizationID = &org.ID
-	}
-
-	return s.providerRepo.Search(query, organizationID, verified, limit, offset)
+// ListVisibleProviders lists the providers matching f that are public or belong to privateOrgs, with
+// the total of that set.
+func (s *ProviderService) ListVisibleProviders(f repository.ProviderListFilter, privateOrgs []uuid.UUID, limit, offset int) ([]models.Provider, int64, error) {
+	return s.providerRepo.ListVisible(f, privateOrgs, limit, offset)
 }
 
 // GetProvider gets a provider by namespace and name

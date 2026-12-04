@@ -17,7 +17,8 @@ import (
 type fakePinger struct {
 	mu       sync.Mutex
 	err      error
-	block    bool // wait until the context ends, then return its error
+	block    bool          // wait until the context ends, then return its error
+	gate     chan struct{} // when set, wait until it is closed or the context ends
 	gotCtx   context.Context
 	received time.Time
 	calls    int
@@ -28,8 +29,15 @@ func (f *fakePinger) PingContext(ctx context.Context) error {
 	f.gotCtx = ctx
 	f.received = time.Now()
 	f.calls++
-	block, err := f.block, f.err
+	block, err, gate := f.block, f.err, f.gate
 	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	if block {
 		<-ctx.Done()
 		return ctx.Err()
@@ -43,10 +51,20 @@ func (f *fakePinger) context() context.Context {
 	return f.gotCtx
 }
 
+func (f *fakePinger) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
 func newServer(t *testing.T, p Pinger) *httptest.Server {
 	t.Helper()
+	return newServerFor(t, NewReadiness(p))
+}
+
+func newServerFor(t *testing.T, r *Readiness) *httptest.Server {
+	t.Helper()
 	mux := http.NewServeMux()
-	r := NewReadiness(p)
 	mux.Handle("/readyz", r)
 	mux.Handle("/livez", Livez())
 	srv := httptest.NewServer(mux)
@@ -150,36 +168,41 @@ func TestReadyzTimesOutAtTwoSeconds(t *testing.T) {
 	}
 }
 
-func TestReadyzCancelledRequestCancelsPing(t *testing.T) {
-	p := &fakePinger{block: true}
+func TestReadyzLeavingDoesNotCancelTheCheck(t *testing.T) {
+	p := &fakePinger{gate: make(chan struct{})}
 	srv := newServer(t, p)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/readyz", http.NoBody)
-		resp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-	}()
-	deadline := time.Now().Add(time.Second)
-	for p.context() == nil && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	// Callers that arrive and leave at once, one after another.
+	for range 5 {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/readyz", http.NoBody)
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}()
+		waitFor(t, "the check", func() bool { return p.context() != nil })
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+		<-done
 	}
-	if p.context() == nil {
-		t.Fatal("the ping never started")
+	if err := p.context().Err(); err != nil {
+		t.Fatalf("the check ended with %v after its callers left", err)
 	}
-	cancel()
-	select {
-	case <-p.context().Done():
-		if !errors.Is(p.context().Err(), context.Canceled) {
-			t.Errorf("ping context ended with %v, want context.Canceled", p.context().Err())
-		}
-	case <-time.After(1500 * time.Millisecond):
-		t.Error("cancelling the request did not cancel the ping")
+	if got := p.callCount(); got != 1 {
+		t.Fatalf("callers that left started %d checks, want 1", got)
 	}
-	<-done
+	staying := make(chan answer, 1)
+	go func() { staying <- do(t, context.Background(), http.MethodGet, srv.URL+"/readyz") }()
+	time.Sleep(50 * time.Millisecond)
+	close(p.gate)
+	if resp := <-staying; resp.code != http.StatusOK {
+		t.Errorf("a caller joining the running check got %d, want 200", resp.code)
+	}
+	if got := p.callCount(); got != 1 {
+		t.Errorf("%d checks, want 1", got)
+	}
 }
 
 func TestLivez(t *testing.T) {
@@ -194,4 +217,109 @@ func TestLivez(t *testing.T) {
 		t.Errorf("HEAD got %d %q, want 200 and no body", resp.code, resp.body)
 	}
 	assertHeaders(t, resp)
+}
+
+// waitFor polls cond until it holds or a second has passed.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestReadyzConcurrentRequestsShareOneCheck(t *testing.T) {
+	p := &fakePinger{gate: make(chan struct{})}
+	srv := newServer(t, p)
+	const callers = 20
+	codes := make(chan int, callers)
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes <- do(t, context.Background(), http.MethodGet, srv.URL+"/readyz").code
+		}()
+	}
+	waitFor(t, "the first check", func() bool { return p.callCount() >= 1 })
+	time.Sleep(100 * time.Millisecond) // give the other requests time to arrive
+	if got := p.callCount(); got != 1 {
+		t.Fatalf("%d checks in flight for %d concurrent requests, want 1", got, callers)
+	}
+	close(p.gate)
+	wg.Wait()
+	close(codes)
+	for code := range codes {
+		if code != http.StatusOK {
+			t.Errorf("a request sharing the check answered %d, want 200", code)
+		}
+	}
+	if got := p.callCount(); got != 1 {
+		t.Errorf("%d checks for one burst of requests, want 1", got)
+	}
+}
+
+func TestReadyzReusesAResultForItsLifetime(t *testing.T) {
+	p := &fakePinger{}
+	r := NewReadiness(p)
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	r.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	srv := newServerFor(t, r)
+	get := func() answer { return do(t, context.Background(), http.MethodGet, srv.URL+"/readyz") }
+
+	if resp := get(); resp.code != http.StatusOK || p.callCount() != 1 {
+		t.Fatalf("first request: %d after %d checks, want 200 after 1", resp.code, p.callCount())
+	}
+	p.mu.Lock()
+	p.err = errors.New("connection refused")
+	p.mu.Unlock()
+	advance(ReadinessResultLifetime - time.Millisecond)
+	if resp := get(); resp.code != http.StatusOK || resp.body != wantOK || p.callCount() != 1 {
+		t.Errorf("within the lifetime: %d %q after %d checks, want the reused 200 after 1", resp.code, resp.body, p.callCount())
+	}
+	advance(time.Millisecond)
+	resp := get()
+	if resp.code != http.StatusServiceUnavailable || resp.body != wantUnavailable || p.callCount() != 2 {
+		t.Errorf("after the lifetime: %d %q after %d checks, want 503 after 2", resp.code, resp.body, p.callCount())
+	}
+	assertHeaders(t, resp)
+	if head := do(t, context.Background(), http.MethodHead, srv.URL+"/readyz"); head.code != http.StatusServiceUnavailable || head.body != "" || p.callCount() != 2 {
+		t.Errorf("HEAD on the reused failure: %d %q after %d checks, want 503, no body, 2 checks", head.code, head.body, p.callCount())
+	}
+}
+
+func TestReadyzOneCallerLeavingKeepsTheSharedCheck(t *testing.T) {
+	p := &fakePinger{gate: make(chan struct{})}
+	srv := newServer(t, p)
+	leaving, leave := context.WithCancel(context.Background())
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		req, _ := http.NewRequestWithContext(leaving, http.MethodGet, srv.URL+"/readyz", http.NoBody)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	waitFor(t, "the shared check", func() bool { return p.context() != nil })
+	staying := make(chan answer, 1)
+	go func() { staying <- do(t, context.Background(), http.MethodGet, srv.URL+"/readyz") }()
+	time.Sleep(100 * time.Millisecond) // let the second request join
+	leave()
+	<-left
+	time.Sleep(50 * time.Millisecond)
+	if err := p.context().Err(); err != nil {
+		t.Fatalf("the shared check ended with %v when one of two callers left", err)
+	}
+	close(p.gate)
+	if resp := <-staying; resp.code != http.StatusOK {
+		t.Errorf("the remaining caller got %d, want 200", resp.code)
+	}
+	if got := p.callCount(); got != 1 {
+		t.Errorf("%d checks, want 1", got)
+	}
 }
