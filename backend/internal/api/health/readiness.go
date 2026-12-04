@@ -3,17 +3,23 @@
 // Package health serves the API's probe endpoints and the healthcheck command that probes them.
 //
 // /livez reports that the process answers. /readyz reports whether the API's own database pool can
-// ping Postgres within ReadinessTimeout. Neither handler logs, and no error text reaches a response.
+// ping Postgres within ReadinessTimeout. Concurrent /readyz requests share one ping, and a finished
+// ping answers for ReadinessResultLifetime, so readiness holds at most one pool connection however
+// many callers probe it. Neither handler logs, and no error text reaches a response.
 package health
 
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 )
 
-// ReadinessTimeout bounds the database ping of one /readyz request, counted from the request's arrival.
+// ReadinessTimeout bounds a /readyz ping, counted from the arrival of the request that started it.
 const ReadinessTimeout = 2 * time.Second
+
+// ReadinessResultLifetime is how long a finished ping answers later /readyz requests without a new one.
+const ReadinessResultLifetime = time.Second
 
 // Pinger is the one method readiness needs from the API's main pool; *sql.DB satisfies it.
 type Pinger interface {
@@ -25,22 +31,71 @@ var (
 	unavailableBody = []byte(`{"status":"unavailable","failing":["postgres"]}`)
 )
 
-// Readiness answers /readyz with one PingContext call on the pool it holds.
+// Readiness answers /readyz from one PingContext call on the pool it holds, shared by every request
+// that arrives while it runs and reused for ReadinessResultLifetime after it ends.
 type Readiness struct {
 	pool Pinger
+	now  func() time.Time
+
+	mu     sync.Mutex
+	flight *check    // the ping in progress, or nil
+	last   error     // the outcome of the last finished ping
+	lastAt time.Time // when it finished; zero before the first
+}
+
+// check is one ping. It runs to its own deadline whatever its callers do, so callers that leave early
+// cannot make readiness start pings faster than they finish.
+type check struct {
+	done chan struct{} // closed when err is set
+	err  error
 }
 
 // NewReadiness returns the /readyz handler for the API's main pool. It opens no pool of its own.
 func NewReadiness(pool Pinger) *Readiness {
-	return &Readiness{pool: pool}
+	return &Readiness{pool: pool, now: time.Now}
 }
 
-// ServeHTTP pings the pool under a context that ends ReadinessTimeout after the request arrived, or
-// when the request is cancelled, and answers 200 on success and 503 on any error.
+// ServeHTTP answers 200 when the ping succeeded and 503 when it failed. A request that leaves before
+// the ping ends stops waiting; the ping goes on for the requests that arrive after it.
 func (r *Readiness) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	ctx, cancel := context.WithTimeout(req.Context(), ReadinessTimeout)
-	defer cancel()
-	if err := r.pool.PingContext(ctx); err != nil {
+	r.mu.Lock()
+	if !r.lastAt.IsZero() && r.now().Sub(r.lastAt) < ReadinessResultLifetime {
+		err := r.last
+		r.mu.Unlock()
+		respond(w, req, err)
+		return
+	}
+	c := r.flight
+	if c == nil {
+		c = &check{done: make(chan struct{})}
+		r.flight = c
+		go r.ping(context.WithoutCancel(req.Context()), c)
+	}
+	r.mu.Unlock()
+
+	select {
+	case <-c.done:
+		respond(w, req, c.err)
+	case <-req.Context().Done():
+		respond(w, req, req.Context().Err())
+	}
+}
+
+// ping runs one check under ReadinessTimeout and records its outcome for later requests.
+func (r *Readiness) ping(parent context.Context, c *check) {
+	ctx, cancel := context.WithTimeout(parent, ReadinessTimeout)
+	err := r.pool.PingContext(ctx)
+	cancel()
+	r.mu.Lock()
+	c.err = err
+	r.flight = nil
+	r.last, r.lastAt = err, r.now()
+	r.mu.Unlock()
+	close(c.done)
+}
+
+func respond(w http.ResponseWriter, req *http.Request, err error) {
+	if err != nil {
 		write(w, req, http.StatusServiceUnavailable, unavailableBody)
 		return
 	}
