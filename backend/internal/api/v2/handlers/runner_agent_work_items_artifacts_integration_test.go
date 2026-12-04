@@ -19,6 +19,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,10 @@ import (
 type fakeTokenGitHub struct {
 	mu     sync.Mutex
 	status int
-	bodies []map[string]any
+	// repositories is the JSON value of a 201 answer's list; empty lists the requested repository of
+	// the account acme, and "absent" leaves the list out.
+	repositories string
+	bodies       []map[string]any
 }
 
 func (g *fakeTokenGitHub) serve(w http.ResponseWriter, r *http.Request) {
@@ -49,14 +53,25 @@ func (g *fakeTokenGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &body)
 	g.mu.Lock()
 	g.bodies = append(g.bodies, body)
-	status := g.status
+	status, list, minted := g.status, g.repositories, len(g.bodies)
 	g.mu.Unlock()
 	if status == 0 {
 		status = http.StatusCreated
 	}
 	w.WriteHeader(status)
 	if status == http.StatusCreated {
-		_, _ = io.WriteString(w, `{"token":"ghs_narrowed","expires_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
+		if list == "" {
+			names, _ := body["repositories"].([]any)
+			if len(names) == 1 {
+				name, _ := names[0].(string)
+				list = `[{"id":1,"full_name":"acme/` + name + `"}]`
+			}
+		}
+		field := `,"repositories":` + list
+		if list == "absent" || list == "" {
+			field = ""
+		}
+		_, _ = fmt.Fprintf(w, `{"token":"ghs_narrowed_%d","expires_at":"%s"%s}`, minted, time.Now().Add(time.Hour).UTC().Format(time.RFC3339), field)
 		return
 	}
 	_, _ = io.WriteString(w, `{"message":"no access to that repository"}`)
@@ -133,7 +148,7 @@ func TestFileSyncArtifacts_NarrowedGitHubAppToken(t *testing.T) {
 	g, conn := f.githubApp(t)
 	_, item := f.syncOnPoolA(t, conn.ID, "fs-customer")
 	rec, art := f.artifacts(t, "fs-customer", item.ID)
-	if rec.Code != http.StatusOK || art.Clone == nil || art.Clone.Token != "ghs_narrowed" {
+	if rec.Code != http.StatusOK || art.Clone == nil || art.Clone.Token != "ghs_narrowed_1" {
 		t.Fatalf("customer-pool artifacts = %d %s, want the narrowed token", rec.Code, rec.Body.String())
 	}
 	reqs := g.requests()
@@ -166,8 +181,11 @@ func TestFileSyncArtifacts_NarrowedGitHubAppToken(t *testing.T) {
 	if code != http.StatusOK || tok.Token == "" {
 		t.Fatalf("hosted token = %d", code)
 	}
-	if rec, art := f.artifacts(t, "fs-hosted", hosted.ID); rec.Code != http.StatusOK || art.Clone == nil || art.Clone.Token != "ghs_narrowed" {
-		t.Errorf("hosted artifacts = %d %s, want the narrowed token", rec.Code, rec.Body.String())
+	// A second artifacts request of the same work item mints its own token.
+	for minted := 2; minted <= 3; minted++ {
+		if rec, art := f.artifacts(t, "fs-hosted", hosted.ID); rec.Code != http.StatusOK || art.Clone == nil || art.Clone.Token != fmt.Sprintf("ghs_narrowed_%d", minted) {
+			t.Errorf("hosted artifacts = %d %s, want narrowed token %d", rec.Code, rec.Body.String(), minted)
+		}
 	}
 	for _, body := range g.requests() {
 		if body["repositories"] == nil {
@@ -191,6 +209,53 @@ func TestFileSyncArtifacts_GitHubRefusalFailsTheWorkItem(t *testing.T) {
 	for _, body := range g.requests() {
 		if body["repositories"] == nil {
 			t.Errorf("a wider token was requested after the refusal: %v", body)
+		}
+	}
+}
+
+func TestFileSyncArtifacts_UnconfirmedRepositoryFailsTheWorkItem(t *testing.T) {
+	for name, list := range map[string]string{"another repository": `[{"id":1,"full_name":"renamed/inventories"}]`, "no list": "absent"} {
+		for _, onHosted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, hosted %t", name, onHosted), func(t *testing.T) {
+				f := setupWorkItemRunner(t)
+				g, conn := f.githubApp(t)
+				g.repositories = list
+				key := "fs-unconfirmed"
+				var item *models.WorkItem
+				if onHosted {
+					hostedPool, _, err := repository.HostedPoolOf(f.db, f.orgA)
+					if err != nil {
+						t.Fatal(err)
+					}
+					runner := f.hostedKubernetesRunner(t, hostedPool)
+					inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
+					if err := f.db.Model(inv).Update("vcs_connection_id", conn.ID).Error; err != nil {
+						t.Fatal(err)
+					}
+					inv.VCSConnectionID = &conn.ID
+					if item, err = f.items.RequestInventorySync(t.Context(), inv, "manual"); err != nil {
+						t.Fatal(err)
+					}
+					f.startAs(t, runner, item.ID)
+					if code, _ := f.mintJobToken(t, f.r, f.svc, "hosted", item.ID, key); code != http.StatusOK {
+						t.Fatalf("hosted token = %d", code)
+					}
+				} else {
+					_, item = f.syncOnPoolA(t, conn.ID, key)
+				}
+				rec, art := f.artifacts(t, key, item.ID)
+				if rec.Code != http.StatusConflict || art.Clone != nil || strings.Contains(rec.Body.String(), "ghs_narrowed") {
+					t.Errorf("artifacts = %d %s, want 409 with no clone inputs and no credential", rec.Code, rec.Body.String())
+				}
+				if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusFailed {
+					t.Errorf("work item = %s, want failed", got.Status)
+				}
+				for _, body := range g.requests() {
+					if body["repositories"] == nil {
+						t.Errorf("a wider token was requested: %v", body)
+					}
+				}
+			})
 		}
 	}
 }

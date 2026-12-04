@@ -708,19 +708,6 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponse(project, org.Name))
 }
 
-// refuseWithInventories answers 409 and returns true when the project still has inventories.
-func (h *ProjectHandlerV2) refuseWithInventories(c *gin.Context, projectID uuid.UUID) bool {
-	has, err := h.projectRepo.HasInventories(projectID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the project's inventories")
-		return true
-	}
-	if has {
-		writeProjectHasInventories(c)
-	}
-	return has
-}
-
 func writeProjectHasInventories(c *gin.Context) {
 	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The project still has Ansible inventories. Delete them before deleting the project; an inventory cannot be moved to another project.")
 }
@@ -762,18 +749,6 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	if h.refuseWithInventories(c, project.ID) {
-		return
-	}
-
-	// Log activity before deletion (non-blocking)
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		_ = h.activityService.LogDelete(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
-	}
-
 	if err := h.projectRepo.Delete(project.ID); err != nil {
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
@@ -781,6 +756,14 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
 		return
+	}
+
+	// Log the deletion once it happened (non-blocking)
+	if h.activityService != nil {
+		activityCtx := helpers.GetActivityContext(c)
+		activityCtx.OrganizationID = &org.ID
+		activityCtx.ProjectID = &project.ID
+		_ = h.activityService.LogDelete(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
 	}
 
 	c.Status(http.StatusNoContent)
@@ -925,18 +908,6 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 		return
 	}
 
-	if h.refuseWithInventories(c, project.ID) {
-		return
-	}
-
-	// Log activity before deletion (non-blocking)
-	if h.activityService != nil && org != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		_ = h.activityService.LogDelete(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
-	}
-
 	if err := h.projectRepo.Delete(project.ID); err != nil {
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
@@ -944,6 +915,14 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
 		return
+	}
+
+	// Log the deletion once it happened (non-blocking)
+	if h.activityService != nil && org != nil {
+		activityCtx := helpers.GetActivityContext(c)
+		activityCtx.OrganizationID = &org.ID
+		activityCtx.ProjectID = &project.ID
+		_ = h.activityService.LogDelete(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
 	}
 
 	c.Status(http.StatusNoContent)

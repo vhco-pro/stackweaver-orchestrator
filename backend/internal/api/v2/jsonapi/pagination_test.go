@@ -12,6 +12,7 @@ package jsonapi
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -236,6 +237,20 @@ func TestNewProviderListMeta(t *testing.T) {
 		}
 		if string(raw) != tt.want {
 			t.Errorf("NewProviderListMeta(%d):\n got  %s\n want %s", tt.got, raw, tt.want)
+		}
+	}
+}
+
+func TestOffset_PageBeyondAnyCollection(t *testing.T) {
+	for _, tc := range []struct{ page, size, want int }{
+		{1, 20, 0},
+		{3, 20, 40},
+		{math.MaxInt, 1, math.MaxInt - 1},
+		{math.MaxInt, 100, math.MaxInt},
+		{math.MaxInt/100 + 2, 100, math.MaxInt},
+	} {
+		if got := Offset(tc.page, tc.size); got != tc.want {
+			t.Errorf("Offset(%d, %d) = %d, want %d", tc.page, tc.size, got, tc.want)
 		}
 	}
 }
