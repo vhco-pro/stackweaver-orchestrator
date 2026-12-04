@@ -3,6 +3,7 @@
 package jsonapi
 
 import (
+	"math"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -42,7 +43,11 @@ func PageParams(c *gin.Context, defaultSize, maxSize int) (page, pageSize int) {
 	return page, pageSize
 }
 
-// Offset is the row offset for a 1-based page of the given size.
+// Offset is the row offset for a 1-based page of the given size. A page whose offset does not fit an
+// int is beyond any collection, so it is the largest int.
 func Offset(page, pageSize int) int {
+	if pageSize > 0 && page-1 > math.MaxInt/pageSize {
+		return math.MaxInt
+	}
 	return (page - 1) * pageSize
 }

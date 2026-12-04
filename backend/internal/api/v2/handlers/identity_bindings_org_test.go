@@ -14,6 +14,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"testing"
 
@@ -257,6 +258,15 @@ func TestOrganizationIdentityBindings_PagingPoolNameAndInventoryFilter(t *testin
 		}
 		if e.Attributes["agent-pool-name"] != want {
 			t.Errorf("binding %s agent-pool-name = %v, want %q", e.ID, e.Attributes["agent-pool-name"], want)
+		}
+	}
+
+	// A page far beyond the list is an empty page, filtered or not.
+	for _, q := range []string{"", "&filter[inventory]=" + inX.ID.String()} {
+		for _, page := range []int{math.MaxInt, math.MaxInt/100 + 2} {
+			if code, p := get(f.owner, fmt.Sprintf("?page[size]=100&page[number]=%d%s", page, q)); code != http.StatusOK || len(p.Data) != 0 {
+				t.Errorf("page %d%s = %d with %d rows, want 200 and none", page, q, code, len(p.Data))
+			}
 		}
 	}
 
