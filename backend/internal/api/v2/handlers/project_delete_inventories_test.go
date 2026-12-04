@@ -11,13 +11,16 @@ package handlers
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 func TestProjectDelete_WithInventories(t *testing.T) {
@@ -66,6 +69,78 @@ func TestProjectDelete_WithInventories(t *testing.T) {
 			}
 			if code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, ""); code != http.StatusNoContent {
 				t.Errorf("deleting the project without inventories = %d (%s), want 204", code, body)
+			}
+		})
+	}
+}
+
+// An inventory created between the first check and the locked one refuses the delete, and only a
+// delete that happened is recorded.
+func TestProjectDelete_WithInventories_RecordsOnlyADelete(t *testing.T) {
+	f := setupOrgVersionFixture(t)
+	org := f.createOrg(t, "projdel-"+f.sfx)
+	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)
+	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), repository.NewTagBindingRepository(f.db),
+		auth.NewService(repository.NewUserRepository(f.db)), activity.NewService(repository.NewAuditLogRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	router := storedAsSentRouter()
+	router.DELETE("/api/v2/organizations/:name/projects/:project_name", h.Delete)
+	router.DELETE("/api/v2/projects/:id", h.DeleteByID)
+
+	for name, path := range map[string]func(models.Project) string{
+		"by name": func(p models.Project) string { return "/api/v2/organizations/" + org.Name + "/projects/" + p.Name },
+		"by ID":   func(p models.Project) string { return "/api/v2/projects/" + p.ID.String() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "projdel-" + uuid.NewString()[:8]}
+			if err := f.db.Create(&project).Error; err != nil {
+				t.Fatal(err)
+			}
+			inv := models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project.ID, Name: "projdel-" + uuid.NewString()[:8], Type: models.InventoryTypeStatic}
+			t.Cleanup(func() {
+				f.db.Where("project_id = ?", project.ID).Delete(&models.AuditLog{})
+				f.db.Where("id = ?", inv.ID).Delete(&models.AnsibleInventory{})
+				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+			})
+			recorded := func() int64 {
+				var n int64
+				if err := f.db.Model(&models.AuditLog{}).Where("project_id = ? AND action = ?", project.ID, "delete").Count(&n).Error; err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			var once sync.Once
+			cb := "test:create-before-project-lock-" + uuid.NewString()[:8]
+			if err := f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
+				if _, locking := tx.Statement.Clauses["FOR"]; locking && tx.Statement.Table == "projects" {
+					once.Do(func() {
+						if err := f.db.Session(&gorm.Session{NewDB: true}).Create(&inv).Error; err != nil {
+							t.Error(err)
+						}
+					})
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, "")
+			_ = f.db.Callback().Query().Remove(cb)
+			if code != http.StatusConflict {
+				t.Errorf("delete = %d (%s), want 409", code, body)
+			}
+			if err := f.db.First(&models.Project{}, "id = ?", project.ID).Error; err != nil {
+				t.Errorf("the refused delete removed the project: %v", err)
+			}
+			if n := recorded(); n != 0 {
+				t.Errorf("the refused delete recorded %d deletions", n)
+			}
+
+			if err := f.db.Where("id = ?", inv.ID).Delete(&models.AnsibleInventory{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, ""); code != http.StatusNoContent {
+				t.Errorf("delete = %d (%s), want 204", code, body)
+			}
+			if n := recorded(); n != 1 {
+				t.Errorf("the delete recorded %d deletions, want 1", n)
 			}
 		})
 	}

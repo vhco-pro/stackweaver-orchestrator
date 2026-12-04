@@ -539,3 +539,50 @@ func TestInventorySyncEntry_StoredCredentialRefusalForEachConnectionType(t *test
 		}
 	}
 }
+
+// Every inventory with a VCS source syncs as a file sync, whatever its type says: an inherited
+// customer-pool binding places it there under the same pool and credential rules.
+func TestInventorySyncEntry_OtherTypesWithAVCSSource(t *testing.T) {
+	for _, typ := range []models.InventoryType{models.InventoryTypeStatic, models.InventoryTypeDynamic} {
+		for name, tc := range map[string]struct {
+			restricted, allowStored bool
+			want                    int
+		}{
+			"pool does not allow the project": {restricted: true, allowStored: true, want: http.StatusUnprocessableEntity},
+			"stored credential not allowed":   {want: http.StatusUnprocessableEntity},
+			"allowed":                         {allowStored: true, want: http.StatusAccepted},
+		} {
+			t.Run(string(typ)+", "+name, func(t *testing.T) {
+				f := setupSyncEntry(t)
+				f.allowStored(t, tc.allowStored)
+				if tc.restricted {
+					f.selectOnProject(t, &f.onRestricted.ID)
+				} else {
+					f.selectOnProject(t, &f.onOpen.ID)
+				}
+				inv := f.inventory(t, f.gitlab.ID, nil)
+				if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("type", typ).Error; err != nil {
+					t.Fatal(err)
+				}
+				code, body := f.sync(t, inv.ID)
+				status, _, n := f.state(t, inv.ID)
+				if code != tc.want {
+					t.Fatalf("manual sync = %d (%s), want %d", code, body, tc.want)
+				}
+				if tc.want != http.StatusAccepted {
+					if n != 0 || status != "completed" {
+						t.Errorf("a refused sync left %d work items and status %q", n, status)
+					}
+					return
+				}
+				var item models.WorkItem
+				if err := f.db.First(&item, "inventory_id = ?", inv.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				if item.Kind != models.WorkItemInventoryFileSync || item.AgentPoolID == nil || *item.AgentPoolID != f.open.ID {
+					t.Errorf("queued %s on %v, want a file sync on the binding's pool %s", item.Kind, item.AgentPoolID, f.open.ID)
+				}
+			})
+		}
+	}
+}
