@@ -1111,7 +1111,9 @@ func SetupV2Routes(
 				repository.NewAnsibleJobTemplateRepository(db),
 				newWebhookTemplateLaunchService(db, ansibleQueueForWebhook, vcsRegistry, vcsConnectionRepo),
 			)
-			vcsWebhook.POST("/webhook", appHandler.HandleInstallationWebhook)
+			// GitHub sends no delivery above 25 MB, so a larger body is refused before it is read
+			// and before the signature check.
+			vcsWebhook.POST("/webhook", middleware.MaxBodyBytes(25<<20), appHandler.HandleInstallationWebhook)
 		}
 	}
 
@@ -1460,7 +1462,8 @@ func SetupV2Routes(
 		repository.NewAnsibleInventoryRepository(db),
 		ansibleServices.JobService,
 	)
-	r.POST("/api/v2/ansible/job-templates/:id/callback", provisioningCallbackHandler.Handle)
+	// The body is one short key, so anything past 64 KiB is refused before it is read.
+	r.POST("/api/v2/ansible/job-templates/:id/callback", middleware.MaxBodyBytes(64<<10), provisioningCallbackHandler.Handle)
 
 	// ==========================================
 	// Runner Agent API (for self-hosted runners)
