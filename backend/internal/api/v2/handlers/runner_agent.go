@@ -2029,9 +2029,37 @@ func (h *RunnerAgentHandler) GetJobArtifacts(c *gin.Context) {
 		}
 	}
 
-	// Get extra vars (already in job)
+	// The job's extra vars, with its sensitive variables decrypted: the executor is the only
+	// reader of those values.
 	if job.ExtraVars != nil {
 		response.ExtraVars = job.ExtraVars
+	}
+	if len(job.SecretExtraVars) > 0 {
+		// Only the job token of the job's current attempt, which authorizeRunnerForAnsibleJob has
+		// bound above, receives them: never a launcher's own token.
+		if _, ok := callingJob(c); !ok {
+			writeRunnerForbidden(c, "this job's sensitive variables are given only to its job token")
+			return
+		}
+		if h.cryptoService == nil {
+			logger.Errorf("Job %s: its sensitive variables cannot be decrypted: no encryption key", job.ID)
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		secret, err := ansible.OpenSecretVars(job.SecretExtraVars, h.cryptoService.Decrypt)
+		if err != nil {
+			logger.Errorf("Job %s: %v", job.ID, err)
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		merged := make(models.JobExtraVars, len(job.ExtraVars)+len(secret))
+		for k, v := range job.ExtraVars {
+			merged[k] = v
+		}
+		for k, v := range secret {
+			merged[k] = v
+		}
+		response.ExtraVars = merged
 	}
 
 	// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same

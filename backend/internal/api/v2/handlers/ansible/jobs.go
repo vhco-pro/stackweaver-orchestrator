@@ -931,6 +931,22 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusCreated, formatJobResponse(job))
 }
 
+// shownExtraVars is a job's extra vars as the job API shows them: the stored values, and each
+// sensitive variable's key with models.EncryptedPlaceholder in place of its value.
+func shownExtraVars(job *models.AnsibleJob) models.JobExtraVars {
+	if len(job.SecretExtraVars) == 0 {
+		return job.ExtraVars
+	}
+	shown := make(models.JobExtraVars, len(job.ExtraVars)+len(job.SecretExtraVars))
+	for k, v := range job.ExtraVars {
+		shown[k] = v
+	}
+	for k := range job.SecretExtraVars {
+		shown[k] = models.EncryptedPlaceholder
+	}
+	return shown
+}
+
 // formatJobResponse formats a job for JSON:API response
 func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 	attributes := JobAttributes{
@@ -938,7 +954,7 @@ func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 		JobType:          job.JobType,
 		PlaybookName:     job.PlaybookName,
 		Status:           job.Status,
-		ExtraVars:        job.ExtraVars,
+		ExtraVars:        shownExtraVars(job),
 		Limit:            job.Limit,
 		Tags:             job.Tags,
 		SkipTags:         job.SkipTags,

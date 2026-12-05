@@ -23,14 +23,32 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 )
 
+// secretVarsTestKey is the Ansible encryption key jobTokenRouterWithCrypto's handler holds.
+var secretVarsTestKey = []byte("0123456789abcdef0123456789abcdef")
+
 // jobTokenRouter wires the job-token route and the job-data routes the way SetupV2Routes does.
 func (f *agentPrepFixture) jobTokenRouter() (*gin.Engine, *apikey.Service) {
+	return f.jobTokenRouterWith(nil)
+}
+
+// jobTokenRouterWithCrypto is jobTokenRouter with a handler that holds secretVarsTestKey.
+func (f *agentPrepFixture) jobTokenRouterWithCrypto(t *testing.T) (*gin.Engine, *apikey.Service) {
+	t.Helper()
+	cs, err := crypto.NewCryptoService(secretVarsTestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.jobTokenRouterWith(cs)
+}
+
+func (f *agentPrepFixture) jobTokenRouterWith(cs *crypto.CryptoService) (*gin.Engine, *apikey.Service) {
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
 	playbookRepo := repository.NewAnsiblePlaybookRepository(f.db)
 	registry := vcs.NewProviderRegistry(nil, nil, nil, nil)
@@ -42,6 +60,7 @@ func (f *agentPrepFixture) jobTokenRouter() (*gin.Engine, *apikey.Service) {
 		playbookRepo:   playbookRepo,
 		vcsRegistry:    registry,
 		storageClient:  newSnapshotStore(),
+		cryptoService:  cs,
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
