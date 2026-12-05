@@ -168,21 +168,24 @@ var webhookSyncTimeout = 30 * time.Second
 // refused or failed file sync request is recorded on the inventory unless a file sync of it is
 // waiting or running; a request whose wait timed out writes nothing (#1113, D2). The request is for the
 // source the delivery matched inv by: an inventory whose source changed since gets no sync and no
-// record.
-func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleInventory) {
+// record, and requestInventorySync reports false so the delivery does not count it.
+func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleInventory) bool {
 	if h.workItems == nil {
-		return
+		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
 	defer cancel()
 	source := coreansible.SourceOf(inv)
 	_, err := h.workItems.RequestInventorySyncOf(ctx, inv, "webhook", source)
-	if err == nil || errors.Is(err, coreansible.ErrSyncSourceChanged) {
-		return
+	if errors.Is(err, coreansible.ErrSyncSourceChanged) {
+		return false
+	}
+	if err == nil {
+		return true
 	}
 	logger.Errorf("Error requesting a sync of inventory %s: %v", inv.ID, err)
 	if inv.Type == models.InventoryTypeConstructed || ctx.Err() != nil {
-		return
+		return true
 	}
 	reason, refused := coreansible.FileSyncRefusal(err)
 	if !refused {
@@ -193,6 +196,7 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	if recErr := h.workItems.RecordFileSyncFailure(recordCtx, inv.ID, reason, coreansible.WebhookSyncFailure, source); recErr != nil {
 		logger.Errorf("Error recording the refused sync of inventory %s: %v", inv.ID, recErr)
 	}
+	return true
 }
 
 // requestPlaybookSync requests the webhook-triggered snapshot of a playbook as a work item.
@@ -502,9 +506,11 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 			continue
 		}
 		inv := inventory
+		if !h.requestInventorySync(&inv) {
+			continue
+		}
 		syncedInventories++
 		attribution.tally(reached, inv.VCSConnectionID).inventories++
-		h.requestInventorySync(&inv)
 	}
 	if h.playbookRepo != nil {
 		playbooks, _ := h.playbookRepo.ListByVCSRepositoryAndBranch(wp.Repository, branchName)
@@ -1368,9 +1374,11 @@ func (h *VCSAppInstallationHandlerV2) syncAnsibleOnGitHubPush(repositoryFullName
 			continue
 		}
 		logger.Infof("Triggering sync for inventory: %s (ID: %s)", inventory.Name, inventory.ID)
+		if !h.requestInventorySync(&inventory) {
+			continue
+		}
 		syncedInventories++
 		attribution.tally(reached, inventory.VCSConnectionID).inventories++
-		h.requestInventorySync(&inventory)
 	}
 
 	if h.playbookRepo == nil {

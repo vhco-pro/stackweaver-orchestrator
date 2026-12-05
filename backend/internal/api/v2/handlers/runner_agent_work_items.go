@@ -120,6 +120,19 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	c.JSON(http.StatusOK, art)
 }
 
+// stillRunning reads the work item again and refuses one that finished meanwhile, as a cancellation
+// finishes it, with ansible.ErrInvalidInput and its reason.
+func (h *RunnerAgentHandler) stillRunning(ctx context.Context, id string) error {
+	current, err := h.workItems.WithContext(ctx).Items().GetByID(id)
+	if err != nil {
+		return fmt.Errorf("reading work item %s: %w", id, err)
+	}
+	if current.Finished() {
+		return fmt.Errorf("%s: %w", current.ErrorMessage, ansible.ErrInvalidInput)
+	}
+	return nil
+}
+
 // workItemArtifacts builds what the sync executor needs for a work item.
 func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models.WorkItem) (*runnercontract.WorkItemArtifacts, error) {
 	art := &runnercontract.WorkItemArtifacts{
@@ -159,17 +172,18 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err := validatedInventoryScope(item, &inventory); err != nil {
 			return nil, err
 		}
-		// An edit of the inventory's source cancels its syncs: one canceled before the row above was
-		// read gets none of the new source's inputs.
-		current, err := h.workItems.WithContext(ctx).Items().GetByID(item.ID)
-		if err != nil {
-			return nil, fmt.Errorf("reading work item %s: %w", item.ID, err)
-		}
-		if current.Finished() {
-			return nil, fmt.Errorf("%s: %w", current.ErrorMessage, ansible.ErrInvalidInput)
+		// An edit of the inventory's source cancels its syncs. The work item is read again after the
+		// row above, so a sync canceled before that read gets none of the new source's inputs, and once
+		// more after the token is fetched, with no lock held meanwhile, so one canceled while the token
+		// was fetched gets no credential either.
+		if err := h.stillRunning(ctx, item.ID); err != nil {
+			return nil, err
 		}
 		clone, err := h.fileSyncCloneSource(ctx, item, &inventory)
 		if err != nil {
+			return nil, err
+		}
+		if err := h.stillRunning(ctx, item.ID); err != nil {
 			return nil, err
 		}
 		art.Clone, art.InventoryPath = clone, inventory.InventoryPath
