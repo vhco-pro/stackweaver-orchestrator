@@ -120,15 +120,20 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	c.JSON(http.StatusOK, art)
 }
 
-// stillRunning reads the work item again and refuses one that finished meanwhile, as a cancellation
-// finishes it, with ansible.ErrInvalidInput and its reason.
-func (h *RunnerAgentHandler) stillRunning(ctx context.Context, id string) error {
-	current, err := h.workItems.WithContext(ctx).Items().GetByID(id)
+// stillHeld reads the work item again and refuses it with ansible.ErrInvalidInput unless the claim
+// the request was authorized for still holds it: running, reserved by the same runner, in the same
+// attempt. A canceled sync is refused with its reason, a requeued or reclaimed one as no longer held.
+func (h *RunnerAgentHandler) stillHeld(ctx context.Context, item *models.WorkItem) error {
+	current, err := h.workItems.WithContext(ctx).Items().GetByID(item.ID)
 	if err != nil {
-		return fmt.Errorf("reading work item %s: %w", id, err)
+		return fmt.Errorf("reading work item %s: %w", item.ID, err)
 	}
 	if current.Finished() {
 		return fmt.Errorf("%s: %w", current.ErrorMessage, ansible.ErrInvalidInput)
+	}
+	sameRunner := current.RunnerID != nil && item.RunnerID != nil && *current.RunnerID == *item.RunnerID
+	if current.Status != models.WorkItemStatusRunning || !sameRunner || max(current.Attempt, 1) != max(item.Attempt, 1) {
+		return fmt.Errorf("the work item is no longer held by this attempt: %w", ansible.ErrInvalidInput)
 	}
 	return nil
 }
@@ -172,24 +177,25 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err := validatedInventoryScope(item, &inventory); err != nil {
 			return nil, err
 		}
-		// An edit of the inventory's source cancels its syncs. The work item is read again after the
-		// row above, so a sync canceled before that read gets none of the new source's inputs, and once
-		// more after the token is fetched, with no lock held meanwhile, so one canceled while the token
-		// was fetched gets no credential either.
-		if err := h.stillRunning(ctx, item.ID); err != nil {
+		// An edit of the inventory's source, or the removal of its connection, cancels its syncs, and
+		// the lost-launcher monitor requeues a sync whose launcher went away. The work item is read
+		// again after the row above, so a sync canceled before that read gets none of the new source's
+		// inputs, and last after every other read and the token fetch, with no lock held meanwhile, so
+		// clone inputs leave only while the claim this request was authorized for still holds it.
+		if err := h.stillHeld(ctx, item); err != nil {
 			return nil, err
 		}
 		clone, err := h.fileSyncCloneSource(ctx, item, &inventory)
 		if err != nil {
 			return nil, err
 		}
-		if err := h.stillRunning(ctx, item.ID); err != nil {
-			return nil, err
-		}
 		art.Clone, art.InventoryPath = clone, inventory.InventoryPath
 		art.AzureSubscriptionID, err = h.orgAzureSubscription(item.OrganizationID)
 		if err != nil {
 			return nil, fmt.Errorf("loading the organization's Azure subscription: %w", err)
+		}
+		if err := h.stillHeld(ctx, item); err != nil {
+			return nil, err
 		}
 	case models.WorkItemConfigurationSnapshot:
 		if item.RunID == nil {
