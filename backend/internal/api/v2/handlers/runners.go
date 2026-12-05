@@ -316,6 +316,15 @@ func (h *RunnerHandlerV2) Delete(c *gin.Context) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
 			return
 		}
+		if errors.Is(err, repository.ErrRunnerBusy) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The launcher's work is changing. Try again in a moment.")
+			return
+		}
+		if errors.Is(err, repository.ErrRunnerHasActiveWork) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict",
+				"The launcher is running work. Drain it, or wait until its runs, jobs and syncs have finished, then delete it.")
+			return
+		}
 		logger.Errorf("deleting launcher %s: %v", id, err)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
