@@ -364,8 +364,8 @@ func TestLauncherClaim_ArtifactsAfterTheTokenWasIssued(t *testing.T) {
 				return
 			}
 			var se *executor.StatusError
-			if !errors.As(got.err, &se) || se.Code != http.StatusConflict || got.art.Clone != nil {
-				t.Errorf("artifacts after the move = %v, clone %+v; want 409 and no clone inputs", got.err, got.art.Clone)
+			if !errors.As(got.err, &se) || se.Code != http.StatusForbidden || got.art.Clone != nil {
+				t.Errorf("artifacts after the move = %v, clone %+v; want the coded terminal 403 and no clone inputs", got.err, got.art.Clone)
 			}
 		})
 	}

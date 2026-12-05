@@ -17,6 +17,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -88,7 +89,10 @@ func (h *RunnerAgentHandler) offersWorkItems(runner *models.Runner) bool {
 	return h.workItems != nil && runner.HasCapability(runnercontract.CapabilityWorkItems)
 }
 
-// getWorkItemArtifacts serves a work item's artifacts to the executor holding its job token.
+// getWorkItemArtifacts serves a work item's artifacts to the executor holding its job token. Every
+// outcome of preparing them is decided by the final authorization (#1262, D3): a deleted organization
+// or a claim that no longer holds the item is refused there, and an invalid input settles the item
+// inside it before the coded terminal answer (D4).
 func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	item, ok := h.loadWorkItem(c, id)
 	if !ok || !h.authorizeRunnerForWorkItem(c, item, true) {
@@ -98,26 +102,87 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the work item has finished")
 		return
 	}
-	art, err := h.workItemArtifacts(c.Request.Context(), item)
-	if err != nil {
-		if !errors.Is(err, ansible.ErrInvalidInput) && !errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
+	ctx := c.Request.Context()
+	var gate handoutGate
+	art, prepErr := h.workItemArtifacts(ctx, item, &gate)
+	// A missing required source or invalid configuration ends this work item.
+	settle := prepErr != nil && (errors.Is(prepErr, ansible.ErrInvalidInput) || errors.Is(prepErr, gorm.ErrRecordNotFound))
+	var refusal string
+	if settle {
+		refusal = prepErr.Error()
+	}
+	authorized := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
+		return lockHeldWorkItem(c, tx, item)
+	}, func(tx *gorm.DB) error {
+		if refusal == "" && prepErr == nil && gate.storedRefusal != "" {
+			// The organization row is locked: the setting read here is the one this handout is
+			// authorized against (#1262, D3).
+			var org models.Organization
+			if err := tx.Select("id", "allow_stored_vcs_credentials_on_agent_pools").First(&org, "id = ?", item.OrganizationID).Error; err != nil {
+				return fmt.Errorf("loading organization %s: %w", item.OrganizationID, err)
+			}
+			if !org.AllowStoredVCSCredentialsOnAgentPools {
+				refusal = gate.storedRefusal
+			}
 		}
-		// A missing required source or invalid configuration ends this work item.
-		finished, finishErr := h.workItems.FinishedContext(c.Request.Context(), item, models.WorkItemStatusFailed, err.Error(), nil)
-		if finishErr != nil {
-			logger.Warnf("failing work item %s: %v", item.ID, finishErr)
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
+		if refusal == "" {
+			return nil
+		}
+		finished, err := ansible.NewWorkItemRuntime(tx, nil, nil).FinishedContext(ctx, item, models.WorkItemStatusFailed, refusal, nil)
+		if err != nil {
+			return fmt.Errorf("failing work item %s: %w", item.ID, err)
 		}
 		if finished {
-			h.revokeWorkItemAttempt(item)
+			if err := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil).RevokeJobAttemptTokens(models.JobTypeWorkItem, item.ID, max(item.Attempt, 1)); err != nil {
+				return fmt.Errorf("revoking the job tokens of work item %s: %w", item.ID, err)
+			}
 		}
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return nil
+	})
+	if !authorized {
+		if refusal != "" {
+			logger.Warnf("work item %s: the refusal %q was not settled", item.ID, refusal)
+		}
 		return
 	}
-	c.JSON(http.StatusOK, art)
+	switch {
+	case refusal != "":
+		writeHandoutTerminal(c, refusal)
+	case prepErr != nil:
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+	default:
+		c.JSON(http.StatusOK, art)
+	}
+}
+
+// handoutGate is what preparation tells the final authorization about the credential it produced.
+type handoutGate struct {
+	// storedRefusal is set when the response carries a stored VCS credential for a non-hosted pool:
+	// the refusal to give if the setting is off when the handout is authorized.
+	storedRefusal string
+}
+
+// lockHeldWorkItem locks the work item FOR UPDATE in tx and refuses with the coded terminal answer
+// unless the claim the request was authorized for still holds it: unfinished, running, reserved by
+// the same runner, in the same attempt (#1262, D3; the locked form of stillHeld). FOR UPDATE, not
+// FOR SHARE: a refusal settles the item in the same transaction, and two requests that each held a
+// shared lock would deadlock upgrading it (R-1 implementation F-03).
+func lockHeldWorkItem(c *gin.Context, tx *gorm.DB, item *models.WorkItem) bool {
+	var current models.WorkItem
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", item.ID).Error; err != nil {
+		writeRunnerJobReadError(c, err)
+		return false
+	}
+	if current.Finished() {
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the work item has finished")
+		return false
+	}
+	sameRunner := current.RunnerID != nil && item.RunnerID != nil && *current.RunnerID == *item.RunnerID
+	if current.Status != models.WorkItemStatusRunning || !sameRunner || max(current.Attempt, 1) != max(item.Attempt, 1) {
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the work item is no longer held by this attempt")
+		return false
+	}
+	return true
 }
 
 // stillHeld reads the work item again and refuses it with ansible.ErrInvalidInput unless the claim
@@ -139,7 +204,7 @@ func (h *RunnerAgentHandler) stillHeld(ctx context.Context, item *models.WorkIte
 }
 
 // workItemArtifacts builds what the sync executor needs for a work item.
-func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models.WorkItem) (*runnercontract.WorkItemArtifacts, error) {
+func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models.WorkItem, gate *handoutGate) (*runnercontract.WorkItemArtifacts, error) {
 	art := &runnercontract.WorkItemArtifacts{
 		ContractVersion: runnercontract.Version, JobID: item.ID, Kind: item.Kind, Mirror: h.mirror, TimeoutSeconds: item.TimeoutSeconds,
 	}
@@ -185,7 +250,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err := h.stillHeld(ctx, item); err != nil {
 			return nil, err
 		}
-		clone, err := h.fileSyncCloneSource(ctx, item, &inventory)
+		clone, err := h.fileSyncCloneSource(ctx, item, &inventory, gate)
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +353,7 @@ func validatedInventoryScope(item *models.WorkItem, inv *models.AnsibleInventory
 // ProviderRegistry.RepositoryToken: limited to the inventory's repository, read-only, for a GitHub
 // App connection. GitHub's refusal of that token fails the work item; any other failure answers 500
 // and leaves it for a retry. No database lock is held while the token is fetched.
-func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *models.WorkItem, inv *models.AnsibleInventory) (*runnercontract.CloneSource, error) {
+func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *models.WorkItem, inv *models.AnsibleInventory, gate *handoutGate) (*runnercontract.CloneSource, error) {
 	if h.vcsRegistry == nil {
 		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
 	}
@@ -309,6 +374,10 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 			if !org.AllowStoredVCSCredentialsOnAgentPools {
 				return nil, fmt.Errorf("%s: %w", ansible.StoredCredentialRefusal(conn, pool.Name), ansible.ErrInvalidInput)
 			}
+			// A stored credential bound for a customer pool: the final authorization reads the
+			// setting again (#1262, D3). A narrowable GitHub App connection yields only a
+			// repository-scoped token or an error, never a stored credential.
+			gate.storedRefusal = ansible.StoredCredentialRefusal(conn, pool.Name)
 		}
 	}
 	provider, err := h.vcsRegistry.GetProvider(conn)
@@ -417,17 +486,6 @@ func (h *RunnerAgentHandler) jobOutputWorkItem(c *gin.Context, id string, req Jo
 		}
 	}
 	response.Status(c, http.StatusOK, "ok")
-}
-
-// revokeWorkItemAttempt revokes the job tokens of the attempt of item the request was authorized
-// for, never a later attempt's.
-func (h *RunnerAgentHandler) revokeWorkItemAttempt(item *models.WorkItem) {
-	if h.apiKeyService == nil {
-		return
-	}
-	if err := h.apiKeyService.RevokeJobAttemptTokens(models.JobTypeWorkItem, item.ID, max(item.Attempt, 1)); err != nil {
-		logger.Warnf("revoking the job tokens of work item %s attempt %d: %v", item.ID, item.Attempt, err)
-	}
 }
 
 // workItemStatus answers a work item's status poll.

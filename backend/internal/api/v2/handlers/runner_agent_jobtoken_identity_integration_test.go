@@ -1044,8 +1044,8 @@ func (f *workItemRunnerFixture) clearedScopeGuardsArtifacts(t *testing.T, item *
 	if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inventory).Update("project_id", moveTo).Error; err != nil {
 		t.Fatal(err)
 	}
-	if rec, art := f.artifacts(t, name, item.ID); rec.Code != http.StatusConflict || art.Clone != nil {
-		t.Errorf("artifacts after the inventory moved = %d %s, want 409 and no clone inputs", rec.Code, rec.Body.String())
+	if rec, art := f.artifacts(t, name, item.ID); rec.Code != http.StatusForbidden || art.Clone != nil {
+		t.Errorf("artifacts after the inventory moved = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
 	}
 }
 

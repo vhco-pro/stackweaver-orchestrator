@@ -298,7 +298,7 @@ func (f *captureFixture) servedClone(t *testing.T, run *models.Run) (token, comm
 		t.Fatal(err)
 	}
 	h := &RunnerAgentHandler{db: f.db, vcsRegistry: f.handler.vcsRegistry}
-	art, err := h.workItemArtifacts(context.Background(), item)
+	art, err := h.workItemArtifacts(context.Background(), item, &handoutGate{})
 	if err != nil || art.Clone == nil {
 		t.Fatalf("artifacts of capture %s: %v", item.ID, err)
 	}
@@ -720,7 +720,7 @@ func TestWebhookCapture_ATokenlessConnectionServesNoClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &RunnerAgentHandler{db: f.db, vcsRegistry: f.handler.vcsRegistry}
-	if art, err := h.workItemArtifacts(context.Background(), item); err == nil {
+	if art, err := h.workItemArtifacts(context.Background(), item, &handoutGate{}); err == nil {
 		t.Errorf("a connection that cannot mint a token served clone %+v, want the capture refused", art.Clone)
 	}
 }

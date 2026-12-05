@@ -330,7 +330,7 @@ func TestConfigurationCapture_ACanceledArtifactsRequestDoesNotWaitForAConnection
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		_, err := f.h.workItemArtifacts(ctx, item)
+		_, err := f.h.workItemArtifacts(ctx, item, &handoutGate{})
 		done <- err
 	}()
 	time.Sleep(300 * time.Millisecond)
