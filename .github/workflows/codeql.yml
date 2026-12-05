@@ -16,7 +16,7 @@ permissions: {}
 jobs:
   analyze:
     if: ${{ github.event.repository.visibility == 'public' }}
-    uses: vhco-pro/.github/.github/workflows/reusable-codeql-go.yml@f7397eb203bc6b49331c48f2be89d1df20f051f7 # v1.1.2
+    uses: vhco-pro/.github/.github/workflows/reusable-codeql-go.yml@0f4298beb8a4c0b838db37fe1d2592d0c3c07fb1 # v1.2.6
     with:
       # Pin the exact Go release rather than "stable": actions/setup-go resolves
       # "stable" from its own versions-manifest, which lags a Go release by days.
