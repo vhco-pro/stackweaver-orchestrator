@@ -100,11 +100,21 @@ func TestFileSyncHandout_ConnectionRemovedDuringTheTokenFetch(t *testing.T) {
 				t.Fatal(err)
 			}
 			repo := repository.NewVCSConnectionRepository(f.db)
+			// A connection of the same organization on another installation, which neither removal may touch.
+			other := &models.VCSConnection{ID: uuid.New(), OrganizationID: f.orgA, Provider: models.VCSProviderGitHub, InstallationID: uniqueInstallationID(), AccountName: "acme-" + uuid.NewString()[:6]}
+			if err := f.db.Create(other).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.db.Where("id = ?", other.ID).Delete(&models.VCSConnection{}) })
 			g.beforeAnswer = func() {
 				g.beforeAnswer = nil
 				if uninstall {
-					if _, err := repo.DeleteByInstallationID(conn.InstallationID); err != nil {
+					removed, err := repo.DeleteByInstallationID(conn.InstallationID)
+					if err != nil {
 						t.Error(err)
+					}
+					if len(removed) != 1 || removed[0] != conn.ID {
+						t.Errorf("uninstall removed %d connections, want only the fixture's %s", len(removed), conn.ID)
 					}
 				} else if err := repo.Delete(conn.ID); err != nil {
 					t.Error(err)
@@ -115,6 +125,10 @@ func TestFileSyncHandout_ConnectionRemovedDuringTheTokenFetch(t *testing.T) {
 			f.wantCanceledBySourceEdit(t, item.ID)
 			if waiting.ID != item.ID {
 				f.wantCanceledBySourceEdit(t, waiting.ID)
+			}
+			var kept int64
+			if err := f.db.Model(&models.VCSConnection{}).Where("id = ?", other.ID).Count(&kept).Error; err != nil || kept != 1 {
+				t.Errorf("the other installation's connection is gone (%d, %v)", kept, err)
 			}
 		})
 	}
