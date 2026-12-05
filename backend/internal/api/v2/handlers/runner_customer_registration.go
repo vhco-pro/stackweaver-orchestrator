@@ -77,6 +77,7 @@ func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req Reg
 			}
 		} else {
 			runner.Status = models.RunnerStatusOnline
+			runner.SettleAfter = nil // a deregistration's grace ends with the launcher's return
 			runner.AgentPoolID = &poolID
 			runner.IPAddress = clientIP
 			now := time.Now()
