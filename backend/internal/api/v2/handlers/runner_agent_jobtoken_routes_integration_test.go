@@ -53,6 +53,7 @@ func (f *agentPrepFixture) jobDataRouter(t *testing.T) (*gin.Engine, *apikey.Ser
 	f.jobDataStore = h.storageClient.(*snapshotStore)
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
+		authed.POST("/deregister", middleware.RequireRunnerToken(), h.Deregister)
 		authed.POST("/jobs/:id/output", h.JobOutput)
 		authed.GET("/jobs/:id/status", h.GetJobStatus)
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)

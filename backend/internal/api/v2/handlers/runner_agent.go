@@ -500,6 +500,7 @@ func (h *RunnerAgentHandler) registerHosted(c *gin.Context, req RegisterRequest)
 		status = http.StatusCreated
 	}
 	runner.Status = models.RunnerStatusOnline
+	runner.SettleAfter = nil // a deregistration's grace ends with the launcher's return
 	runner.HostedGroup = group
 	runner.RunnerType = runnerTypeFor(req.Engines, req.TofuVersion, req.AnsibleVersion)
 	runner.Hostname, runner.IPAddress, runner.OSType, runner.OSVersion = req.Hostname, c.ClientIP(), req.OSType, req.OSVersion
@@ -1468,9 +1469,9 @@ func (h *RunnerAgentHandler) Deregister(c *gin.Context) {
 	runnerID := runner.ID
 	_ = h.apiKeyService.DeleteAPIKeysForRunner(runnerID)
 
-	// Simply mark the runner as offline rather than deleting
-	// Admins can delete through the management API
-	if err := h.runnerRepo.UpdateStatus(runnerID, models.RunnerStatusOffline); err != nil {
+	// Mark the runner offline rather than deleting it (admins delete through the management API),
+	// and leave the jobs it stopped on its way out their grace to report before they are settled.
+	if err := h.runnerRepo.Deregister(runnerID); err != nil {
 		if err == gorm.ErrRecordNotFound {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
 		} else {
