@@ -23,6 +23,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,12 +110,18 @@ func (f *workItemRunnerFixture) githubApp(t *testing.T) (*fakeTokenGitHub, *mode
 	}
 	manager.SetEndpoints(api.URL, api.URL)
 	f.h.vcsRegistry = vcs.NewProviderRegistry(manager, nil, nil, nil)
-	conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: f.orgA, Provider: models.VCSProviderGitHub, InstallationID: "77", AccountName: "acme-" + uuid.NewString()[:6]}
+	conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: f.orgA, Provider: models.VCSProviderGitHub, InstallationID: uniqueInstallationID(), AccountName: "acme-" + uuid.NewString()[:6]}
 	if err := f.db.Create(conn).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", conn.ID).Delete(&models.VCSConnection{}) })
 	return g, conn
+}
+
+// uniqueInstallationID returns a GitHub App installation ID no other test or dev data uses, so a
+// test that deletes by installation removes only the connections it created.
+func uniqueInstallationID() string {
+	return strconv.FormatUint(uint64(uuid.New().ID())+9_000_000_000, 10)
 }
 
 // syncOnPoolA queues and claims, as a1 with token key name, a file sync of a fresh project
