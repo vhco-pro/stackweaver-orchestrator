@@ -69,7 +69,9 @@ func TestInventorySyncSource_WebhookForAnEditedSourceQueuesNothing(t *testing.T)
 					}
 				})
 			})
-			h.requestInventorySync(inv)
+			if h.requestInventorySync(inv) {
+				t.Error("the delivery counted an inventory whose source changed")
+			}
 			if status, syncErr, n := f.webhookState(t, inv.ID); status != "completed" || syncErr != "" || n != 0 {
 				t.Errorf("a webhook for the former source: status %q error %q, %d active; want nothing queued or written", status, syncErr, n)
 			}
@@ -170,4 +172,24 @@ func TestInventorySyncSource_EditTakesTheSyncLockFirst(t *testing.T) {
 	}
 	holder.Rollback()
 	<-done
+}
+
+// A source edit that commits while an artifacts request waits for its clone token leaves that request
+// without clone inputs or credential.
+func TestInventorySyncSource_EditWhileTheTokenIsFetched(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	g, conn := f.githubApp(t)
+	inv, item := f.syncOnPoolA(t, conn.ID, "srcedit-token")
+	g.beforeAnswer = func() {
+		g.beforeAnswer = nil
+		f.editSource(t, inv.ID, "acme/replaced-"+uuid.NewString()[:6])
+	}
+	rec, art := f.artifacts(t, "srcedit-token", item.ID)
+	if len(g.requests()) != 1 {
+		t.Fatalf("GitHub received %d token requests, want the one the edit interrupted", len(g.requests()))
+	}
+	if rec.Code == http.StatusOK || art.Clone != nil || strings.Contains(rec.Body.String(), "ghs_narrowed") {
+		t.Errorf("artifacts of a sync canceled while its token was fetched = %d %s, want no clone inputs and no credential", rec.Code, rec.Body.String())
+	}
+	f.wantCanceledBySourceEdit(t, item.ID)
 }

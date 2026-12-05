@@ -45,6 +45,8 @@ type fakeTokenGitHub struct {
 	// the account acme, and "absent" leaves the list out.
 	repositories string
 	bodies       []map[string]any
+	// beforeAnswer, when set, runs while a token request waits for its answer.
+	beforeAnswer func()
 }
 
 func (g *fakeTokenGitHub) serve(w http.ResponseWriter, r *http.Request) {
@@ -53,8 +55,11 @@ func (g *fakeTokenGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(raw, &body)
 	g.mu.Lock()
 	g.bodies = append(g.bodies, body)
-	status, list, minted := g.status, g.repositories, len(g.bodies)
+	status, list, minted, hook := g.status, g.repositories, len(g.bodies), g.beforeAnswer
 	g.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if status == 0 {
 		status = http.StatusCreated
 	}
