@@ -16,6 +16,7 @@
 package handlers
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -210,4 +211,32 @@ func storedText(t *testing.T, store *snapshotStore, key string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// Deleting the launcher of a canceled apply whose executor still holds its job token is refused, so
+// the executor's final state upload is still accepted afterwards.
+func TestJobToken_ARefusedLauncherDeleteKeepsTheFinalReport(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, svc := f.jobDataRouter(t)
+
+	run := f.seedApplyingRun(t)
+	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
+		t.Fatalf("mint: %d", code)
+	}
+	f.cancelAsTheAPIDoes(t, run.ID)
+
+	if err := repository.NewRunnerRepository(f.db).Delete(f.runnerA1.ID); !errors.Is(err, repository.ErrRunnerHasActiveWork) {
+		t.Fatalf("deleting the launcher of a canceled apply that can still report = %v, want ErrRunnerHasActiveWork", err)
+	}
+	call := jobDataCall{method: http.MethodPost, path: "/api/v2/runner/jobs/" + run.ID + "/state", body: f.stateUpload()}
+	if code, ecode, body := f.doJobData(t, r, "job", call); code != http.StatusOK {
+		t.Fatalf("state upload after the refused delete: status %d code %q, want 200 (%s)", code, ecode, body)
+	}
+	var versions int64
+	if err := f.db.Model(&models.StateVersion{}).Where("run_id = ?", run.ID).Count(&versions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if versions != 1 {
+		t.Errorf("state versions of the canceled run = %d, want 1", versions)
+	}
 }

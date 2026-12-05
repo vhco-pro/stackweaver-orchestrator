@@ -17,6 +17,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -176,5 +177,39 @@ func TestRunnerDelete_RemovesTheLaunchersTokens(t *testing.T) {
 	}
 	if keptLeft != 1 {
 		t.Errorf("another launcher's token was removed")
+	}
+}
+
+// A launcher whose executor may still report (here, through a live job token) is not deleted: the
+// answer is 409 and says how to proceed. Once nothing can report, the delete goes through.
+func TestRunnerDelete_RefusesALauncherThatIsRunningWork(t *testing.T) {
+	f := setupRunnerDeleteFixture(t)
+	expires := time.Now().Add(time.Hour)
+	token := &models.APIKey{
+		ID: uuid.New(), Name: "job token", Kind: models.APIKeyKindJob, KeyHash: uuid.NewString(), ExpiresAt: &expires,
+		Scopes: models.StringArray{"job:ansible_job:" + uuid.NewString() + ":*", "job-runner:" + f.runner.ID.String(), "job-attempt:1"},
+	}
+	if err := f.db.Create(token).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", token.ID).Delete(&models.APIKey{}) })
+
+	path := "/api/v2/runners/" + f.runner.ID.String()
+	rec := platformAdminCall(t, f.router, http.MethodDelete, path, browserAs(f.owner), "")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Drain it") {
+		t.Fatalf("delete of a launcher running work = %d %s, want 409 naming the drain", rec.Code, rec.Body.String())
+	}
+	var left int64
+	f.db.Model(&models.Runner{}).Where("id = ?", f.runner.ID).Count(&left)
+	if left != 1 {
+		t.Fatal("the refused delete removed the launcher")
+	}
+
+	// Past the grace a just-expired token keeps for a report it authenticated in time.
+	if err := f.db.Model(token).Update("expires_at", time.Now().Add(-11*time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rec := platformAdminCall(t, f.router, http.MethodDelete, path, browserAs(f.owner), ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete once nothing can report = %d %s, want 204", rec.Code, rec.Body.String())
 	}
 }

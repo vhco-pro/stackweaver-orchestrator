@@ -289,9 +289,16 @@ func TestModuleTagCapture_EachTagIsCapturedOnce(t *testing.T) {
 		t.Fatalf("a repeated tag push while its capture is pending made %d captures, want 1", len(first))
 	}
 
-	// Reserved by a runner, then running: still one.
-	runner := uuid.New()
-	for _, step := range []map[string]any{{"runner_id": runner}, {"status": models.WorkItemStatusRunning}} {
+	// Reserved by a runner, then running: still one. work_items.runner_id references runners.
+	holder := &models.Runner{
+		ID: uuid.New(), Name: "tagcap-" + uuid.NewString()[:8], Kind: models.RunnerKindHosted,
+		HostedGroup: "test-" + uuid.NewString()[:8], RunnerType: models.RunnerTypeTofu, Status: models.RunnerStatusOnline,
+	}
+	if err := f.db.Create(holder).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", holder.ID).Delete(&models.Runner{}) })
+	for _, step := range []map[string]any{{"runner_id": holder.ID}, {"status": models.WorkItemStatusRunning}} {
 		if err := f.db.Model(&models.WorkItem{}).Where("id = ?", first[0].ID).Updates(step).Error; err != nil {
 			t.Fatal(err)
 		}
