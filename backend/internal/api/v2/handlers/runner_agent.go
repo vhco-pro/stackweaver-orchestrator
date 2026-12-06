@@ -1286,8 +1286,9 @@ func readStateUpload(c *gin.Context) ([]byte, bool) {
 // claim lock. Only a committed replacement is returned to the executor.
 func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (*runnercontract.RegistryBlock, bool) {
 	principal, isJob := callingJob(c)
+	orgID := run.Workspace.Project.OrganizationID
 	if !isJob {
-		return nil, true
+		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run), nil)
 	}
 	values, supplied := c.Request.Header[http.CanonicalHeaderKey(runnercontract.ArtifactSequenceHeader)]
 	var sequence int64
@@ -1307,14 +1308,25 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 		return nil, false
 	}
 	if h.registryHost == "" {
-		return nil, true
+		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run), nil)
 	}
 	if h.apiKeyService == nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return nil, false
 	}
 	var token string
+	raw, _ := c.Get("api_key")
+	presented, _ := raw.(*models.APIKey)
+	if presented == nil {
+		writeRunnerForbidden(c, "job token is unavailable")
+		return nil, false
+	}
+	// This transaction is the run's final credential authorization (#1262, D1 and D3): the
+	// organization row first, then the run, then the presenting job token.
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if !lockLiveOrganization(c, tx, orgID) {
+			return errHandoutRefused
+		}
 		var current models.Run
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Workspace.Project.Organization").First(&current, "id = ?", run.ID).Error; err != nil {
 			writeRunnerJobReadError(c, err)
@@ -1324,6 +1336,9 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 		scoped.db = tx
 		if !authorizeJobPrincipal(c, principal, models.JobTypeTofuRun, current.ID, current.RunnerID, current.Attempt, false) || !scoped.authorizeRunnerForRun(c, &current, true) {
 			return errors.New("artifact claim authorization refused")
+		}
+		if !jobKeyStillAuthorizes(c, tx, presented, principal) {
+			return errHandoutRefused
 		}
 		phase := current.ClaimedPhase
 		if phase != "plan" && phase != "apply" {
@@ -1377,6 +1392,31 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 		return nil, false
 	}
 	return &runnercontract.RegistryBlock{Hosts: []runnercontract.RegistryHostToken{{Host: h.registryHost, Token: token}}}, true
+}
+
+// lockActiveRun is the run's job check inside a final authorization (#1262, D3): it locks the run
+// FOR SHARE and refuses unless the calling claim still holds it and it has not finished.
+func (h *RunnerAgentHandler) lockActiveRun(c *gin.Context, run *models.Run) func(tx *gorm.DB) bool {
+	return func(tx *gorm.DB) bool {
+		var current models.Run
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Preload("Workspace.Project.Organization").First(&current, "id = ?", run.ID).Error; err != nil {
+			writeRunnerJobReadError(c, err)
+			return false
+		}
+		if runFinished(&current) {
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the run has finished; its artifacts are no longer served")
+			return false
+		}
+		// A claim that ended or changed hands after admission gets the coded refusal the executor
+		// stops on (#1262, R-1 implementation F-02).
+		if run.RunnerID != nil && (current.Attempt != run.Attempt || current.RunnerID == nil || *current.RunnerID != *run.RunnerID) {
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the run is no longer held by this attempt")
+			return false
+		}
+		scoped := *h
+		scoped.db = tx
+		return scoped.authorizeRunnerForRun(c, &current, false)
+	}
 }
 
 // recordPlacement merges a launcher's or executor's placement report into the job's placement
@@ -1755,329 +1795,371 @@ func (h *RunnerAgentHandler) GetJobArtifacts(c *gin.Context) {
 		return
 	}
 
-	jobID, err := uuid.Parse(jobIDStr)
-	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid job ID")
-		return
-	}
+	h.getAnsibleJobArtifacts(c, jobIDStr)
+}
 
-	// Check if repos are available
-	if h.ansibleJobRepo == nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotImplemented, "Job artifacts not configured")
-		return
-	}
-
-	// Get the ansible job
-	job, err := h.ansibleJobRepo.GetByID(jobID)
-	if err != nil {
-		writeRunnerJobReadError(c, err)
-		return
-	}
-
-	// AUD-001: artifacts contain decrypted credentials, vault passwords, and minted
-	// OIDC tokens. Only a runner in the job's org+pool (and, once claimed, the
-	// assignee) may fetch them. This is the crown-jewel disclosure the finding names.
-	if !h.authorizeRunnerForAnsibleJob(c, job, false) {
-		return
-	}
-	if refuseFinishedAnsibleJob(c, job) {
-		return
-	}
-
-	// A runner that announces playbook-snapshot gets the playbook-source contract:
-	// project_id, playbook_source, and a clone URL only when this run clones. One that
-	// does not (a runner built before the capability existed) can only clone, so it gets
-	// the response it has always got, with no new fields and no side effects.
-	capabilities := runnerCapabilities(c)
-	verifiedSnapshot := capabilities[runnercontract.CapabilityVerifiedPlaybookSnapshot]
-	snapshotCapable := verifiedSnapshot || capabilities[runnerCapabilityPlaybookSnapshot]
-
-	response := JobArtifactsResponse{
-		JobID:           job.ID.String(),
-		JobType:         "ansible_job",
-		ContractVersion: runnercontract.Version,
-		Mirror:          h.mirror,
-		JobConfig: &AnsibleJobConfig{
-			Limit:          job.Limit,
-			Tags:           job.Tags,
-			SkipTags:       job.SkipTags,
-			Verbosity:      job.Verbosity,
-			Forks:          job.Forks,
-			BecomeEnabled:  job.BecomeEnabled,
-			DiffMode:       job.DiffMode,
-			TimeoutSeconds: job.TimeoutSeconds,
-		},
-	}
-	if snapshotCapable {
-		response.ProjectID = job.ProjectID.String()
-	}
-
-	// Ad hoc jobs have no playbook: ship the generated transient playbook as
-	// content; the agent writes it into the job workspace and runs it.
-	if job.JobType == models.AnsibleJobTypeAdHoc {
-		if content, adhocErr := ansible.BuildAdHocPlaybook(job.Module, job.ModuleArgs); adhocErr != nil {
-			logger.Warnf("Failed to build ad hoc playbook for job %s: %v", job.ID, adhocErr)
-		} else {
-			response.PlaybookContent = string(content)
-			response.PlaybookPath = "adhoc.yml"
-		}
-	}
-
-	// Resolve the job's assigned capture before handing out any execution artifacts.
-	if h.playbookRepo != nil && job.PlaybookID != nil {
-		playbook, err := h.playbookRepo.GetByID(*job.PlaybookID)
-		if errors.Is(err, gorm.ErrRecordNotFound) && job.PlaybookSnapshotUploadID != nil {
-			writeAssignedSnapshotError(c, errAssignedSnapshotUnavailable)
-			return
-		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
-		}
-		if err == nil {
-			response.PlaybookPath = playbook.PlaybookPath
-			_, executorWithJobToken := callingJob(c)
-			var sourceErr error
-			switch {
-			case !isVCSBacked(playbook) && job.PlaybookSnapshotUploadID == nil:
-			case job.PlaybookSnapshotUploadID != nil || executorWithJobToken ||
-				verifiedSnapshot ||
-				(snapshotCapable && playbookSourceMode(playbook) == models.PlaybookSourceModeCached):
-				if job.PlaybookSnapshotUploadID != nil && !snapshotCapable && !executorWithJobToken {
-					writeAssignedSnapshotError(c, errAssignedSnapshotUnavailable)
-					return
-				}
-				upload, err := h.assignedPlaybookSnapshot(c.Request.Context(), job, playbook)
-				if err != nil {
-					writeAssignedSnapshotError(c, err)
-					return
-				}
-				response.PlaybookPath = job.PlaybookSnapshotPath
-				response.PlaybookSource = &PlaybookSourceArtifact{
-					Mode: job.PlaybookSnapshotMode, Commit: upload.Commit, CapturedAt: upload.StoredAt, SizeBytes: upload.SizeBytes,
-				}
-				if verifiedSnapshot {
-					response.PlaybookSource.SHA256 = upload.SHA256
-					response.PlaybookSource.Validator = assignedSnapshotValidator(upload.ID)
-				}
-			default:
-				// Pre-upgrade jobs that explicitly use the runner-token clone path.
-				response.VCS, sourceErr = h.playbookVCSArtifact(c.Request.Context(), playbook)
-				if snapshotCapable {
-					response.PlaybookSource = &PlaybookSourceArtifact{Mode: models.PlaybookSourceModeFresh}
-				}
-			}
-			if sourceErr != nil {
-				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-				return
-			}
-		}
-	}
-
-	// Resolve every credential attached to the job: the template's
-	// multi-credential set plus the job's own credential (legacy single
-	// machine credential; skipped when already in the set).
-	//
-	// The job's own credential set, snapshotted at launch - not the template's live set, so an
-	// edit to the template cannot change what an already-dispatched job authenticates with.
-	credIDs, ok := h.ansibleJobCredentialIDs(c, job)
-	if !ok {
-		return
-	}
-	var decryptedPassword string
-	if h.credentialRepo != nil && h.cryptoService != nil {
-		decrypt := func(v string) string {
-			if v == "" {
-				return ""
-			}
-			if d, derr := h.cryptoService.Decrypt(v); derr == nil {
-				return d
-			}
-			return ""
-		}
-		if len(credIDs) > 0 && response.EnvironmentVars == nil {
-			response.EnvironmentVars = map[string]string{}
-		}
-		for _, id := range credIDs {
-			cred, err := h.credentialRepo.GetByID(id)
-			if err != nil {
-				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-				return
-			}
-			switch cred.Type {
-			case models.CredentialTypeSSH, models.CredentialTypeMachineSSH:
-				credArtifact := &CredentialArtifact{Type: string(cred.Type), Username: cred.Username}
-				credArtifact.Password = decrypt(cred.Password)
-				if cred.Type == models.CredentialTypeMachineSSH && credArtifact.Password != "" {
-					decryptedPassword = credArtifact.Password
-				}
-				credArtifact.SSHKey = decrypt(cred.SSHPrivateKey)
-				credArtifact.BecomePassword = decrypt(cred.BecomePassword)
-				response.Credential = credArtifact
-			case models.CredentialTypeVault:
-				if pw := decrypt(cred.VaultPassword); pw != "" {
-					response.Vaults = append(response.Vaults, VaultArtifact{Password: pw, VaultID: cred.VaultID})
-				}
-			case models.CredentialTypeAWSAccessKey:
-				if v := decrypt(cred.AWSAccessKeyID); v != "" {
-					response.EnvironmentVars["AWS_ACCESS_KEY_ID"] = v
-				}
-				if v := decrypt(cred.AWSSecretAccessKey); v != "" {
-					response.EnvironmentVars["AWS_SECRET_ACCESS_KEY"] = v
-				}
-			case models.CredentialTypeAzure:
-				if cred.AzureTenantID != "" {
-					response.EnvironmentVars["AZURE_TENANT_ID"] = cred.AzureTenantID
-					response.EnvironmentVars["AZURE_TENANT"] = cred.AzureTenantID
-				}
-				if cred.AzureClientID != "" {
-					response.EnvironmentVars["AZURE_CLIENT_ID"] = cred.AzureClientID
-				}
-				if v := decrypt(cred.AzureClientSecret); v != "" {
-					response.EnvironmentVars["AZURE_CLIENT_SECRET"] = v
-					response.EnvironmentVars["AZURE_SECRET"] = v
-				}
-			case models.CredentialTypeGCP:
-				if v := decrypt(cred.GCPServiceAccount); v != "" {
-					response.GCPServiceAccount = v
-				}
-			case models.CredentialTypeVMware:
-				if cred.Username != "" {
-					response.EnvironmentVars["VMWARE_USER"] = cred.Username
-				}
-				if v := decrypt(cred.Password); v != "" {
-					response.EnvironmentVars["VMWARE_PASSWORD"] = v
-				}
-			case models.CredentialTypeRegistry:
-				// Never served to a job: only the launcher pulls a run image with it (#933, D6).
-			}
-		}
-	}
-
-	// Generate inventory content using the inventory service (same approach as platform-managed runner)
-	if h.inventoryService != nil {
-		inventoryJSON, err := h.inventoryService.GenerateInventoryJSON(job.InventoryID)
+// getAnsibleJobArtifacts prepares an Ansible job's artifacts, which carry decrypted credentials and
+// minted identity tokens, into a held response and sends it, or any error it produced, only after
+// the final authorization commits (#1262, D3): a deleted organization or an ended claim is refused
+// there instead.
+func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr string) {
+	held := holdResponse(c)
+	var prepared *models.AnsibleJob
+	var sliceFailure string
+	func() {
+		jobID, err := uuid.Parse(jobIDStr)
 		if err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid job ID")
 			return
 		}
-		// Job slicing: keep only this slice's modulo-partition of the hosts.
-		if err == nil && job.SliceCount > 1 {
-			inventoryJSON, err = ansible.FilterInventoryJSONForSlice(inventoryJSON, job.SliceNumber, job.SliceCount)
-			if err != nil {
-				// Fail the job rather than shipping no inventory (which would run
-				// against zero hosts and report success) - mirrors the platform
-				// runner, which hard-fails the same slice error.
-				logger.Warnf("Failed to slice inventory for job %s: %v", job.ID, err)
-				job.Status = models.AnsibleJobStatusFailed
-				job.ErrorMessage = fmt.Sprintf("failed to slice inventory: %v", err)
-				if updateErr := h.ansibleJobRepo.UpdateColumns(job, "status", "error_message"); updateErr != nil {
-					logger.Warnf("Failed to mark sliced job %s failed: %v", job.ID, updateErr)
-				}
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to slice inventory: "+err.Error())
-				return
+
+		// Check if repos are available
+		if h.ansibleJobRepo == nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusNotImplemented, "Job artifacts not configured")
+			return
+		}
+
+		// Get the ansible job
+		job, err := h.ansibleJobRepo.GetByID(jobID)
+		if err != nil {
+			writeRunnerJobReadError(c, err)
+			return
+		}
+		prepared = job
+
+		// AUD-001: artifacts contain decrypted credentials, vault passwords, and minted
+		// OIDC tokens. Only a runner in the job's org+pool (and, once claimed, the
+		// assignee) may fetch them. This is the crown-jewel disclosure the finding names.
+		if !h.authorizeRunnerForAnsibleJob(c, job, false) {
+			return
+		}
+		if refuseFinishedAnsibleJob(c, job) {
+			return
+		}
+
+		// A runner that announces playbook-snapshot gets the playbook-source contract:
+		// project_id, playbook_source, and a clone URL only when this run clones. One that
+		// does not (a runner built before the capability existed) can only clone, so it gets
+		// the response it has always got, with no new fields and no side effects.
+		capabilities := runnerCapabilities(c)
+		verifiedSnapshot := capabilities[runnercontract.CapabilityVerifiedPlaybookSnapshot]
+		snapshotCapable := verifiedSnapshot || capabilities[runnerCapabilityPlaybookSnapshot]
+
+		response := JobArtifactsResponse{
+			JobID:           job.ID.String(),
+			JobType:         "ansible_job",
+			ContractVersion: runnercontract.Version,
+			Mirror:          h.mirror,
+			JobConfig: &AnsibleJobConfig{
+				Limit:          job.Limit,
+				Tags:           job.Tags,
+				SkipTags:       job.SkipTags,
+				Verbosity:      job.Verbosity,
+				Forks:          job.Forks,
+				BecomeEnabled:  job.BecomeEnabled,
+				DiffMode:       job.DiffMode,
+				TimeoutSeconds: job.TimeoutSeconds,
+			},
+		}
+		if snapshotCapable {
+			response.ProjectID = job.ProjectID.String()
+		}
+
+		// Ad hoc jobs have no playbook: ship the generated transient playbook as
+		// content; the agent writes it into the job workspace and runs it.
+		if job.JobType == models.AnsibleJobTypeAdHoc {
+			if content, adhocErr := ansible.BuildAdHocPlaybook(job.Module, job.ModuleArgs); adhocErr != nil {
+				logger.Warnf("Failed to build ad hoc playbook for job %s: %v", job.ID, adhocErr)
+			} else {
+				response.PlaybookContent = string(content)
+				response.PlaybookPath = "adhoc.yml"
 			}
 		}
-		if err == nil {
-			// If we have a Machine SSH credential with a password, inject it into the inventory
-			if decryptedPassword != "" {
-				if injected, err := injectPasswordIntoInventory(inventoryJSON, decryptedPassword); err == nil {
-					inventoryJSON = injected
-				}
+
+		// Resolve the job's assigned capture before handing out any execution artifacts.
+		if h.playbookRepo != nil && job.PlaybookID != nil {
+			playbook, err := h.playbookRepo.GetByID(*job.PlaybookID)
+			if errors.Is(err, gorm.ErrRecordNotFound) && job.PlaybookSnapshotUploadID != nil {
+				writeAssignedSnapshotError(c, errAssignedSnapshotUnavailable)
+				return
 			}
-			// If we have a credential with a username, inject ansible_user so the runner uses it
-			// (avoids falling back to the runner process user e.g. "iac" in Docker)
-			if h.credentialRepo != nil {
-				for _, id := range credIDs {
-					cred, err := h.credentialRepo.GetByID(id)
-					if err != nil {
-						jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return
+			}
+			if err == nil {
+				response.PlaybookPath = playbook.PlaybookPath
+				_, executorWithJobToken := callingJob(c)
+				var sourceErr error
+				switch {
+				case !isVCSBacked(playbook) && job.PlaybookSnapshotUploadID == nil:
+				case job.PlaybookSnapshotUploadID != nil || executorWithJobToken ||
+					verifiedSnapshot ||
+					(snapshotCapable && playbookSourceMode(playbook) == models.PlaybookSourceModeCached):
+					if job.PlaybookSnapshotUploadID != nil && !snapshotCapable && !executorWithJobToken {
+						writeAssignedSnapshotError(c, errAssignedSnapshotUnavailable)
 						return
 					}
-					if cred.Username == "" {
-						continue
+					upload, err := h.assignedPlaybookSnapshot(c.Request.Context(), job, playbook)
+					if err != nil {
+						writeAssignedSnapshotError(c, err)
+						return
 					}
-					if cred.Type != models.CredentialTypeSSH && cred.Type != models.CredentialTypeMachineSSH {
-						continue
+					response.PlaybookPath = job.PlaybookSnapshotPath
+					response.PlaybookSource = &PlaybookSourceArtifact{
+						Mode: job.PlaybookSnapshotMode, Commit: upload.Commit, CapturedAt: upload.StoredAt, SizeBytes: upload.SizeBytes,
 					}
-					if injected, err := injectUserIntoInventory(inventoryJSON, cred.Username); err == nil {
-						inventoryJSON = injected
+					if verifiedSnapshot {
+						response.PlaybookSource.SHA256 = upload.SHA256
+						response.PlaybookSource.Validator = assignedSnapshotValidator(upload.ID)
 					}
-					break
+				default:
+					// Pre-upgrade jobs that explicitly use the runner-token clone path.
+					response.VCS, sourceErr = h.playbookVCSArtifact(c.Request.Context(), playbook)
+					if snapshotCapable {
+						response.PlaybookSource = &PlaybookSourceArtifact{Mode: models.PlaybookSourceModeFresh}
+					}
+				}
+				if sourceErr != nil {
+					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+					return
 				}
 			}
-			response.InventoryContent = inventoryJSON
 		}
-	}
 
-	// Get ansible.cfg for the job's project
-	if h.ansibleConfigRepo != nil {
-		// Get project to find workspace
-		var project models.Project
-		if err := h.db.First(&project, "id = ?", job.ProjectID).Error; err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		// Resolve every credential attached to the job: the template's
+		// multi-credential set plus the job's own credential (legacy single
+		// machine credential; skipped when already in the set).
+		//
+		// The job's own credential set, snapshotted at launch - not the template's live set, so an
+		// edit to the template cannot change what an already-dispatched job authenticates with.
+		credIDs, ok := h.ansibleJobCredentialIDs(c, job)
+		if !ok {
 			return
 		}
-		// Try project config first, then org (no workspace for ansible jobs)
-		// GetForWorkspace signature: (workspaceID string, projectID, orgID uuid.UUID)
-		config, err := h.ansibleConfigRepo.GetForWorkspace("", job.ProjectID, project.OrganizationID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
+		var decryptedPassword string
+		if h.credentialRepo != nil && h.cryptoService != nil {
+			decrypt := func(v string) string {
+				if v == "" {
+					return ""
+				}
+				if d, derr := h.cryptoService.Decrypt(v); derr == nil {
+					return d
+				}
+				return ""
+			}
+			if len(credIDs) > 0 && response.EnvironmentVars == nil {
+				response.EnvironmentVars = map[string]string{}
+			}
+			for _, id := range credIDs {
+				cred, err := h.credentialRepo.GetByID(id)
+				if err != nil {
+					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+					return
+				}
+				switch cred.Type {
+				case models.CredentialTypeSSH, models.CredentialTypeMachineSSH:
+					credArtifact := &CredentialArtifact{Type: string(cred.Type), Username: cred.Username}
+					credArtifact.Password = decrypt(cred.Password)
+					if cred.Type == models.CredentialTypeMachineSSH && credArtifact.Password != "" {
+						decryptedPassword = credArtifact.Password
+					}
+					credArtifact.SSHKey = decrypt(cred.SSHPrivateKey)
+					credArtifact.BecomePassword = decrypt(cred.BecomePassword)
+					response.Credential = credArtifact
+				case models.CredentialTypeVault:
+					if pw := decrypt(cred.VaultPassword); pw != "" {
+						response.Vaults = append(response.Vaults, VaultArtifact{Password: pw, VaultID: cred.VaultID})
+					}
+				case models.CredentialTypeAWSAccessKey:
+					if v := decrypt(cred.AWSAccessKeyID); v != "" {
+						response.EnvironmentVars["AWS_ACCESS_KEY_ID"] = v
+					}
+					if v := decrypt(cred.AWSSecretAccessKey); v != "" {
+						response.EnvironmentVars["AWS_SECRET_ACCESS_KEY"] = v
+					}
+				case models.CredentialTypeAzure:
+					if cred.AzureTenantID != "" {
+						response.EnvironmentVars["AZURE_TENANT_ID"] = cred.AzureTenantID
+						response.EnvironmentVars["AZURE_TENANT"] = cred.AzureTenantID
+					}
+					if cred.AzureClientID != "" {
+						response.EnvironmentVars["AZURE_CLIENT_ID"] = cred.AzureClientID
+					}
+					if v := decrypt(cred.AzureClientSecret); v != "" {
+						response.EnvironmentVars["AZURE_CLIENT_SECRET"] = v
+						response.EnvironmentVars["AZURE_SECRET"] = v
+					}
+				case models.CredentialTypeGCP:
+					if v := decrypt(cred.GCPServiceAccount); v != "" {
+						response.GCPServiceAccount = v
+					}
+				case models.CredentialTypeVMware:
+					if cred.Username != "" {
+						response.EnvironmentVars["VMWARE_USER"] = cred.Username
+					}
+					if v := decrypt(cred.Password); v != "" {
+						response.EnvironmentVars["VMWARE_PASSWORD"] = v
+					}
+				case models.CredentialTypeRegistry:
+					// Never served to a job: only the launcher pulls a run image with it (#933, D6).
+				}
+			}
 		}
-		if err == nil && config != nil {
-			response.AnsibleCfg = config.ConfigContent
-		}
-	}
 
-	// The job's extra vars, with its sensitive variables decrypted: the executor is the only
-	// reader of those values.
-	if job.ExtraVars != nil {
-		response.ExtraVars = job.ExtraVars
-	}
-	if len(job.SecretExtraVars) > 0 {
-		// Only the job token of the job's current attempt, which authorizeRunnerForAnsibleJob has
-		// bound above, receives them: never a launcher's own token.
-		if _, ok := callingJob(c); !ok {
-			writeRunnerForbidden(c, "this job's sensitive variables are given only to its job token")
-			return
+		// Generate inventory content using the inventory service (same approach as platform-managed runner)
+		if h.inventoryService != nil {
+			inventoryJSON, err := h.inventoryService.GenerateInventoryJSON(job.InventoryID)
+			if err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return
+			}
+			// Job slicing: keep only this slice's modulo-partition of the hosts.
+			if err == nil && job.SliceCount > 1 {
+				inventoryJSON, err = ansible.FilterInventoryJSONForSlice(inventoryJSON, job.SliceNumber, job.SliceCount)
+				if err != nil {
+					// Fail the job rather than shipping no inventory (which would run
+					// against zero hosts and report success) - mirrors the platform
+					// runner, which hard-fails the same slice error.
+					logger.Warnf("Failed to slice inventory for job %s: %v", job.ID, err)
+					// The job's failure is written by the final authorization, only while this
+					// request's attempt still holds the job (#1262, R-1 implementation F-01).
+					sliceFailure = fmt.Sprintf("failed to slice inventory: %v", err)
+					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to slice inventory: "+err.Error())
+					return
+				}
+			}
+			if err == nil {
+				// If we have a Machine SSH credential with a password, inject it into the inventory
+				if decryptedPassword != "" {
+					if injected, err := injectPasswordIntoInventory(inventoryJSON, decryptedPassword); err == nil {
+						inventoryJSON = injected
+					}
+				}
+				// If we have a credential with a username, inject ansible_user so the runner uses it
+				// (avoids falling back to the runner process user e.g. "iac" in Docker)
+				if h.credentialRepo != nil {
+					for _, id := range credIDs {
+						cred, err := h.credentialRepo.GetByID(id)
+						if err != nil {
+							jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+							return
+						}
+						if cred.Username == "" {
+							continue
+						}
+						if cred.Type != models.CredentialTypeSSH && cred.Type != models.CredentialTypeMachineSSH {
+							continue
+						}
+						if injected, err := injectUserIntoInventory(inventoryJSON, cred.Username); err == nil {
+							inventoryJSON = injected
+						}
+						break
+					}
+				}
+				response.InventoryContent = inventoryJSON
+			}
 		}
-		if h.cryptoService == nil {
-			logger.Errorf("Job %s: its sensitive variables cannot be decrypted: no encryption key", job.ID)
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
+
+		// Get ansible.cfg for the job's project
+		if h.ansibleConfigRepo != nil {
+			// Get project to find workspace
+			var project models.Project
+			if err := h.db.First(&project, "id = ?", job.ProjectID).Error; err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return
+			}
+			// Try project config first, then org (no workspace for ansible jobs)
+			// GetForWorkspace signature: (workspaceID string, projectID, orgID uuid.UUID)
+			config, err := h.ansibleConfigRepo.GetForWorkspace("", job.ProjectID, project.OrganizationID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return
+			}
+			if err == nil && config != nil {
+				response.AnsibleCfg = config.ConfigContent
+			}
 		}
-		secret, err := ansible.OpenSecretVars(job.SecretExtraVars, h.cryptoService.Decrypt)
+
+		// The job's extra vars, with its sensitive variables decrypted: the executor is the only
+		// reader of those values.
+		if job.ExtraVars != nil {
+			response.ExtraVars = job.ExtraVars
+		}
+		if len(job.SecretExtraVars) > 0 {
+			// Only the job token of the job's current attempt, which authorizeRunnerForAnsibleJob has
+			// bound above, receives them: never a launcher's own token.
+			if _, ok := callingJob(c); !ok {
+				writeRunnerForbidden(c, "this job's sensitive variables are given only to its job token")
+				return
+			}
+			if h.cryptoService == nil {
+				logger.Errorf("Job %s: its sensitive variables cannot be decrypted: no encryption key", job.ID)
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return
+			}
+			secret, err := ansible.OpenSecretVars(job.SecretExtraVars, h.cryptoService.Decrypt)
+			if err != nil {
+				logger.Errorf("Job %s: %v", job.ID, err)
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return
+			}
+			merged := make(models.JobExtraVars, len(job.ExtraVars)+len(secret))
+			for k, v := range job.ExtraVars {
+				merged[k] = v
+			}
+			for k, v := range secret {
+				merged[k] = v
+			}
+			response.ExtraVars = merged
+		}
+
+		// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same
+		// four an OpenTofu run's artifacts carry (#933, D2, D8, AC37).
+		// A job never starts without an identity its organization configured.
+		environment, err := h.ansibleWorkloadIdentityEnv(job, response.EnvironmentVars)
 		if err != nil {
-			logger.Errorf("Job %s: %v", job.ID, err)
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			refuseWithoutIdentity(c, jobIDStr, err)
 			return
 		}
-		merged := make(models.JobExtraVars, len(job.ExtraVars)+len(secret))
-		for k, v := range job.ExtraVars {
-			merged[k] = v
+		response.EnvironmentVars = environment
+		// A runner that cannot start from a snapshot predates the cache too, and gets neither.
+		if org, _, err := h.ansibleJobOrgAndPool(job); err == nil && snapshotCapable {
+			response.Cache = h.ansibleCacheDescriptor(c.Request.Context(), org, job)
 		}
-		for k, v := range secret {
-			merged[k] = v
-		}
-		response.ExtraVars = merged
-	}
 
-	// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same
-	// four an OpenTofu run's artifacts carry (#933, D2, D8, AC37).
-	// A job never starts without an identity its organization configured.
-	environment, err := h.ansibleWorkloadIdentityEnv(job, response.EnvironmentVars)
-	if err != nil {
-		refuseWithoutIdentity(c, jobIDStr, err)
+		c.JSON(http.StatusOK, response)
+	}()
+	if prepared == nil {
+		held.release()
 		return
 	}
-	response.EnvironmentVars = environment
-	// A runner that cannot start from a snapshot predates the cache too, and gets neither.
-	if org, _, err := h.ansibleJobOrgAndPool(job); err == nil && snapshotCapable {
-		response.Cache = h.ansibleCacheDescriptor(c.Request.Context(), org, job)
+	held.discard()
+	if !h.finalizeHandout(c, prepared.Project.OrganizationID, func(tx *gorm.DB) bool {
+		var current models.AnsibleJob
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Preload("Project").First(&current, "id = ?", prepared.ID).Error; err != nil {
+			writeRunnerJobReadError(c, err)
+			return false
+		}
+		// A claim that ended or changed hands after admission gets the coded refusal the executor
+		// stops on (#1262, R-1 implementation F-02).
+		if prepared.RunnerID != nil && (current.Attempt != prepared.Attempt || current.RunnerID == nil || *current.RunnerID != *prepared.RunnerID) {
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the job is no longer held by this attempt")
+			return false
+		}
+		scoped := *h
+		scoped.db = tx
+		return scoped.authorizeRunnerForAnsibleJob(c, &current, false) && !refuseFinishedAnsibleJob(c, &current)
+	}, func(tx *gorm.DB) error {
+		if sliceFailure == "" {
+			return nil
+		}
+		return tx.Model(&models.AnsibleJob{}).Where("id = ? AND status = ?", prepared.ID, models.AnsibleJobStatusRunning).
+			Updates(map[string]any{"status": models.AnsibleJobStatusFailed, "error_message": sliceFailure, "updated_at": time.Now()}).Error
+	}) {
+		return
 	}
-
-	c.JSON(http.StatusOK, response)
+	held.release()
 }
 
 // runConfigurationVersion loads the configuration version a run names, within the run's
@@ -2091,6 +2173,26 @@ func (h *RunnerAgentHandler) runConfigurationVersion(run *models.Run) (*models.C
 // getTerraformRunArtifacts returns artifacts needed for a self-hosted Terraform runner
 // to execute a run: configuration tarball, variables, environment variables, and workspace metadata.
 func (h *RunnerAgentHandler) getTerraformRunArtifacts(c *gin.Context, runID string) {
+	held := holdResponse(c)
+	run, finalized := h.prepareTerraformRunArtifacts(c, runID)
+	if run == nil || finalized {
+		// Nothing was loaded to authorize, or the registry block's transaction was the final
+		// authorization and has committed.
+		held.release()
+		return
+	}
+	// Preparation ended in an error before the final authorization: a deleted organization or an
+	// ended claim is refused instead of the error (#1262, D3).
+	held.discard()
+	if !h.finalizeHandout(c, run.Workspace.Project.OrganizationID, h.lockActiveRun(c, run), nil) {
+		return
+	}
+	held.release()
+}
+
+// prepareTerraformRunArtifacts writes a run's artifacts, or the error that stopped them, to the held
+// response. It returns the loaded run, and whether the final authorization ran and committed.
+func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID string) (prepared *models.Run, finalized bool) {
 	scoped := *h
 	scoped.db = h.db.WithContext(c.Request.Context())
 	h = &scoped
@@ -2099,6 +2201,7 @@ func (h *RunnerAgentHandler) getTerraformRunArtifacts(c *gin.Context, runID stri
 		writeRunnerJobReadError(c, err)
 		return
 	}
+	prepared = &run
 
 	// AUD-001: this response embeds decrypted cloud credentials, a fresh VCS clone
 	// token, minted OIDC workload-identity tokens, all variables (incl. sensitive),
@@ -2299,12 +2402,15 @@ func (h *RunnerAgentHandler) getTerraformRunArtifacts(c *gin.Context, runID stri
 		}
 	}
 
+	// The registry block's transaction is the final authorization; its answer stands either way.
+	finalized = true
 	registry, ok := h.jobRegistryBlock(c, &run)
 	if !ok {
 		return
 	}
 	response.Registry = registry
 	c.JSON(http.StatusOK, response)
+	return
 }
 
 // projectNameByID returns a project's name for display on offered jobs, or "" if

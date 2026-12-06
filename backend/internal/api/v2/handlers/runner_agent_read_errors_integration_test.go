@@ -437,8 +437,8 @@ func TestRunnerReadErrors_PermanentWorkItemInput(t *testing.T) {
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", item.ID).Delete(&models.WorkItem{}) })
 	rec := runnerGet(t, r, "a1", "/api/v2/runner/jobs/"+item.ID+"/artifacts")
-	if rec.Code != http.StatusConflict {
-		t.Errorf("invalid constructed source = %d, want 409", rec.Code)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+		t.Errorf("invalid constructed source = %d %s, want the coded terminal 403", rec.Code, rec.Body.String())
 	}
 	var after models.WorkItem
 	if err := f.db.First(&after, "id = ?", item.ID).Error; err != nil {

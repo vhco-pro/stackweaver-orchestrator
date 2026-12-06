@@ -91,6 +91,17 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	)
 	metadata := map[string]any{}
 	deployment := settings.DeploymentRunTimeout(os.Getenv)
+	// The organization row comes first: organization deletion locks it FOR UPDATE before expiring the
+	// organization's job tokens, so the token is either refused here or issued before that expiry
+	// (#1262, D1 and D2). A hosted launcher serves several organizations, so the job names it.
+	jobOrg, err := h.jobOrganizationID(jobID)
+	if err != nil {
+		writeRunnerJobReadError(c, err)
+		return nil, false
+	}
+	if !lockLiveOrganization(c, h.db, jobOrg) {
+		return nil, false
+	}
 	locked := h.db.Clauses(clause.Locking{Strength: "UPDATE"})
 	switch {
 	case isWorkItem(jobID):
@@ -175,6 +186,10 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		if timeout <= 0 {
 			timeout = deployment
 		}
+	}
+	if orgID != jobOrg {
+		writeRunnerClaimError(c, repository.ErrClaimConflict)
+		return nil, false
 	}
 	var runner models.Runner
 	if err := h.db.First(&runner, "id = ?", runnerID).Error; err != nil {
@@ -289,4 +304,48 @@ func (h *RunnerAgentHandler) poolSettings(poolID *uuid.UUID) (*runnercontract.Po
 		KeepFailedForSeconds: pool.KeepFailedJobsFor, CPULimit: pool.CPULimit, MemoryLimit: pool.MemoryLimit, LimitsRequired: pool.LimitsRequired,
 		NoLocalReadthrough: pool.LocalReadthroughDisabled,
 	}, nil
+}
+
+// jobOrganizationID reads, without a lock, the organization a job belongs to, so the caller can lock
+// the organization row before the job row.
+func (h *RunnerAgentHandler) jobOrganizationID(jobID string) (uuid.UUID, error) {
+	var org struct{ ID uuid.UUID }
+	var q *gorm.DB
+	switch {
+	case isWorkItem(jobID):
+		q = h.db.Table("work_items").Select("organization_id AS id").Where("id = ?", jobID)
+	case strings.HasPrefix(jobID, "run-"):
+		q = h.db.Table("runs").Select("projects.organization_id AS id").
+			Joins("JOIN workspaces ON workspaces.id = runs.workspace_id").
+			Joins("JOIN projects ON projects.id = workspaces.project_id").
+			Where("runs.id = ?", jobID)
+	default:
+		id, err := uuid.Parse(jobID)
+		if err != nil {
+			return uuid.Nil, gorm.ErrRecordNotFound
+		}
+		q = h.db.Table("ansible_jobs").Select("projects.organization_id AS id").
+			Joins("JOIN projects ON projects.id = ansible_jobs.project_id").
+			Where("ansible_jobs.id = ?", id)
+	}
+	if err := q.Take(&org).Error; err != nil {
+		return uuid.Nil, err
+	}
+	return org.ID, nil
+}
+
+// lockLiveOrganization locks the organization row FOR SHARE in tx, the first lock of a credential
+// handout (#1262, D1), and answers the coded job-deleted refusal when the organization is gone.
+func lockLiveOrganization(c *gin.Context, tx *gorm.DB, orgID uuid.UUID) bool {
+	var org models.Organization
+	err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&org, "id = ?", orgID).Error
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteCodedError(c, http.StatusNotFound, runnercontract.ErrorCodeJobDeleted, "Job not found", "the job's organization was deleted")
+	default:
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+	}
+	return false
 }

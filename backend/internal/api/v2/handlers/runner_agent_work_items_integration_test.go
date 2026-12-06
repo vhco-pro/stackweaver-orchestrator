@@ -428,8 +428,8 @@ func TestWorkItemRunner_NoCredentialForAnotherOrganizationsConnection(t *testing
 	f.offered(t, "a1")
 	f.claim(t, "a1", item.ID, "wi")
 	rec := runnerDo(t, f.r, "wi", http.MethodGet, "/api/v2/runner/jobs/"+item.ID+"/artifacts", nil)
-	if rec.Code != http.StatusConflict {
-		t.Errorf("artifacts for another organization's connection = %d, want 409", rec.Code)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+		t.Errorf("artifacts for another organization's connection = %d %s, want the coded terminal 403", rec.Code, rec.Body.String())
 	}
 	if strings.Contains(rec.Body.String(), other.AccessToken) {
 		t.Error("the refusal carries the other organization's token")

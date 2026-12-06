@@ -212,8 +212,8 @@ func TestFileSyncArtifacts_GitHubRefusalFailsTheWorkItem(t *testing.T) {
 	g.status = http.StatusNotFound
 	_, item := f.syncOnPoolA(t, conn.ID, "fs-refused")
 	rec, art := f.artifacts(t, "fs-refused", item.ID)
-	if rec.Code != http.StatusConflict || art.Clone != nil || !strings.Contains(rec.Body.String(), "no access to that repository") {
-		t.Fatalf("refused narrowed token = %d %s, want 409 with GitHub's reason and no clone inputs", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden || art.Clone != nil || !strings.Contains(rec.Body.String(), "no access to that repository") {
+		t.Fatalf("refused narrowed token = %d %s, want the coded terminal 403 with GitHub's reason and no clone inputs", rec.Code, rec.Body.String())
 	}
 	if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusFailed {
 		t.Errorf("work item = %s, want failed", got.Status)
@@ -256,8 +256,8 @@ func TestFileSyncArtifacts_UnconfirmedRepositoryFailsTheWorkItem(t *testing.T) {
 					_, item = f.syncOnPoolA(t, conn.ID, key)
 				}
 				rec, art := f.artifacts(t, key, item.ID)
-				if rec.Code != http.StatusConflict || art.Clone != nil || strings.Contains(rec.Body.String(), "ghs_narrowed") {
-					t.Errorf("artifacts = %d %s, want 409 with no clone inputs and no credential", rec.Code, rec.Body.String())
+				if rec.Code != http.StatusForbidden || art.Clone != nil || strings.Contains(rec.Body.String(), "ghs_narrowed") {
+					t.Errorf("artifacts = %d %s, want the coded terminal 403 with no clone inputs and no credential", rec.Code, rec.Body.String())
 				}
 				if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusFailed {
 					t.Errorf("work item = %s, want failed", got.Status)
@@ -299,8 +299,8 @@ func TestFileSyncArtifacts_MovedInventoryOrNoDecisionGetsNoCloneInputs(t *testin
 	if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("project_id", other.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if rec, art := f.artifacts(t, "fs-moved", item.ID); rec.Code != http.StatusConflict || art.Clone != nil {
-		t.Errorf("artifacts after a move = %d %s, want 409 and no clone inputs", rec.Code, rec.Body.String())
+	if rec, art := f.artifacts(t, "fs-moved", item.ID); rec.Code != http.StatusForbidden || art.Clone != nil {
+		t.Errorf("artifacts after a move = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
 	}
 
 	// An attempt that holds an executor token from before decisions were recorded.
@@ -321,8 +321,8 @@ func TestFileSyncArtifacts_MovedInventoryOrNoDecisionGetsNoCloneInputs(t *testin
 	t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
 	f.keys["fs-pre"] = key
 	rec, art := f.artifacts(t, "fs-pre", preItem.ID)
-	if rec.Code != http.StatusConflict || art.Clone != nil || !strings.Contains(rec.Body.String(), "no validated inventory scope") {
-		t.Errorf("artifacts for an attempt with no decision = %d %s, want 409 naming the missing scope", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden || art.Clone != nil || !strings.Contains(rec.Body.String(), "no validated inventory scope") {
+		t.Errorf("artifacts for an attempt with no decision = %d %s, want the coded terminal 403 naming the missing scope", rec.Code, rec.Body.String())
 	}
 }
 
@@ -333,8 +333,8 @@ func TestFileSyncArtifacts_StoredCredentialAfterTheSettingIsTurnedOff(t *testing
 		t.Fatal(err)
 	}
 	rec, art := f.artifacts(t, "fs-stored", item.ID)
-	if rec.Code != http.StatusConflict || art.Clone != nil {
-		t.Fatalf("artifacts with the setting off = %d %s, want 409 and no clone inputs", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden || art.Clone != nil {
+		t.Fatalf("artifacts with the setting off = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
 	}
 	for _, term := range []string{"stored credential", "Allow stored VCS credentials on agent pools"} {
 		if !strings.Contains(rec.Body.String(), term) {
@@ -510,8 +510,8 @@ func TestFileSyncArtifacts_PreUpgradeAttemptAfterARecoveredToken(t *testing.T) {
 
 				second := map[string]string{"pre-upgrade": "recovered", "recovered": "pre-upgrade"}[first]
 				rec, art := f.artifacts(t, first, item.ID)
-				if rec.Code != http.StatusConflict || art.Clone != nil || !strings.Contains(rec.Body.String(), "no validated inventory scope") {
-					t.Errorf("artifacts with the %s token = %d %s, want 409 naming the missing scope and no clone inputs", first, rec.Code, rec.Body.String())
+				if rec.Code != http.StatusForbidden || art.Clone != nil || !strings.Contains(rec.Body.String(), "no validated inventory scope") {
+					t.Errorf("artifacts with the %s token = %d %s, want the coded terminal 403 naming the missing scope and no clone inputs", first, rec.Code, rec.Body.String())
 				}
 				if rec, art := f.artifacts(t, second, item.ID); rec.Code == http.StatusOK || art.Clone != nil {
 					t.Errorf("artifacts with the %s token after = %d %s, want no clone inputs", second, rec.Code, rec.Body.String())
@@ -571,8 +571,8 @@ func TestFileSyncArtifacts_StoredCredentialRefusalMakesNoTokenRequest(t *testing
 	}
 	f.allowStoredOnOrgA(t, false)
 	rec, art := f.artifacts(t, "fs-stored-off", item.ID)
-	if rec.Code != http.StatusConflict || art.Clone != nil {
-		t.Fatalf("artifacts with the setting off = %d %s, want 409 and no clone inputs", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden || art.Clone != nil {
+		t.Fatalf("artifacts with the setting off = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
 	}
 	for _, term := range []string{"stored credential", "Allow stored VCS credentials on agent pools", conn.AccountName} {
 		if !strings.Contains(rec.Body.String(), term) {

@@ -1,0 +1,165 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+package handlers
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/runnercontract"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// errHandoutRefused marks a refusal the final authorization has already answered.
+var errHandoutRefused = errors.New("credential handout refused")
+
+// finalizeHandout runs the final authorization of a credential handout (#1262, D1). In one
+// transaction it locks the organization row FOR SHARE, then lets lockJob lock the job row and check
+// that the requesting attempt still holds it, then, for a request made with a job token, locks that
+// token's key row FOR SHARE and checks it still authorizes the attempt, and last runs issue for any
+// write the handout makes, such as a registry key. Organization deletion locks the same organization
+// row FOR UPDATE first, so it is ordered before or after this transaction as a whole: the commit is
+// the cut-off. Every refusal is answered on c; the caller sends its prepared response only when this
+// returns true, after the commit.
+func (h *RunnerAgentHandler) finalizeHandout(c *gin.Context, orgID uuid.UUID, lockJob func(tx *gorm.DB) bool, issue func(tx *gorm.DB) error) bool {
+	principal, viaJobToken := callingJob(c)
+	var presented *models.APIKey
+	if viaJobToken {
+		raw, _ := c.Get("api_key")
+		presented, _ = raw.(*models.APIKey)
+		if presented == nil {
+			writeRunnerForbidden(c, "job token is unavailable")
+			return false
+		}
+	}
+	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if !lockLiveOrganization(c, tx, orgID) {
+			return errHandoutRefused
+		}
+		if !lockJob(tx) {
+			return errHandoutRefused
+		}
+		if viaJobToken && !jobKeyStillAuthorizes(c, tx, presented, principal) {
+			return errHandoutRefused
+		}
+		if issue != nil {
+			return issue(tx)
+		}
+		return nil
+	})
+	if err != nil {
+		if !c.Writer.Written() {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		}
+		return false
+	}
+	return true
+}
+
+// jobKeyStillAuthorizes locks the presented job token's key row FOR SHARE and checks that it still
+// exists, is unexpired, belongs to the organization it was issued in and names the same attempt
+// (#1262, D1), as revalidateBlobClaim does for a required-content read. A token that expired or was
+// revoked while the response was prepared gets the coded token-revoked refusal.
+func jobKeyStillAuthorizes(c *gin.Context, tx *gorm.DB, presented *models.APIKey, principal apikey.JobPrincipal) bool {
+	var key models.APIKey
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&key, "id = ?", presented.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the job token was revoked")
+		} else {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		}
+		return false
+	}
+	actual, valid := apikey.ParseJobPrincipal(key.Scopes)
+	if key.Kind != models.APIKeyKindJob || !valid || actual != principal ||
+		key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now()) ||
+		key.OrganizationID == nil || presented.OrganizationID == nil || *key.OrganizationID != *presented.OrganizationID {
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the job token no longer authorizes this claim")
+		return false
+	}
+	return true
+}
+
+// writeHandoutTerminal answers a settled refusal with the coded terminal 403 that the executor's
+// client and the launcher both treat as the end of the job, so no failed-start report follows
+// (#1262, D4).
+func writeHandoutTerminal(c *gin.Context, detail string) {
+	jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", detail)
+}
+
+// heldResponse buffers what a handler writes while it prepares a credential-bearing response, so
+// nothing reaches the client before the final authorization commits (#1262, D3). Headers go to the
+// real writer's header map; the status and body wait in the buffer.
+type heldResponse struct {
+	gin.ResponseWriter
+	real   gin.ResponseWriter
+	c      *gin.Context
+	status int
+	body   bytes.Buffer
+}
+
+// holdResponse swaps c's writer for a buffer until release or discard.
+func holdResponse(c *gin.Context) *heldResponse {
+	held := &heldResponse{ResponseWriter: c.Writer, real: c.Writer, c: c}
+	c.Writer = held
+	return held
+}
+
+func (w *heldResponse) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+}
+
+func (w *heldResponse) WriteHeaderNow() {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+}
+
+func (w *heldResponse) Write(data []byte) (int, error) {
+	w.WriteHeaderNow()
+	return w.body.Write(data)
+}
+
+func (w *heldResponse) WriteString(s string) (int, error) {
+	w.WriteHeaderNow()
+	return w.body.WriteString(s)
+}
+
+func (w *heldResponse) Status() int {
+	if w.status == 0 {
+		return http.StatusOK
+	}
+	return w.status
+}
+
+func (w *heldResponse) Size() int {
+	if w.status == 0 {
+		return -1
+	}
+	return w.body.Len()
+}
+
+func (w *heldResponse) Written() bool { return w.status != 0 }
+
+// discard drops what was held and restores the real writer, for a refusal to answer instead.
+func (w *heldResponse) discard() { w.c.Writer = w.real }
+
+// release restores the real writer and sends what was held.
+func (w *heldResponse) release() {
+	w.c.Writer = w.real
+	if w.status == 0 {
+		return
+	}
+	w.real.WriteHeader(w.status)
+	_, _ = w.real.Write(w.body.Bytes())
+}

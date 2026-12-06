@@ -329,7 +329,7 @@ func TestModuleTagCapture_CloneUsesTheModulesConnection(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("%d captures, want 1", len(items))
 	}
-	art, err := h.workItemArtifacts(context.Background(), &items[0])
+	art, err := h.workItemArtifacts(context.Background(), &items[0], &handoutGate{})
 	if err != nil || art.Clone == nil {
 		t.Fatalf("artifacts of capture %s: %v", items[0].ID, err)
 	}
@@ -347,7 +347,7 @@ func TestModuleTagCapture_CloneUsesTheModulesConnection(t *testing.T) {
 	if err := f.db.Create(item).Error; err != nil {
 		t.Fatal(err)
 	}
-	if art, err := h.workItemArtifacts(context.Background(), item); err == nil {
+	if art, err := h.workItemArtifacts(context.Background(), item, &handoutGate{}); err == nil {
 		t.Errorf("a connection without a token served %+v, want the capture refused", art.Clone)
 	}
 }
