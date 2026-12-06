@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,18 @@ func assertHeaders(t *testing.T, resp answer) {
 	}
 }
 
+// assertSameHeaders checks that a HEAD answer carries every header of the
+// GET answer with the same values, apart from Date (AC-01, AC-03).
+func assertSameHeaders(t *testing.T, get, head answer) {
+	t.Helper()
+	for _, h := range []http.Header{get.header, head.header} {
+		h.Del("Date")
+	}
+	if !reflect.DeepEqual(get.header, head.header) {
+		t.Errorf("HEAD headers %v differ from GET headers %v", head.header, get.header)
+	}
+}
+
 const (
 	wantOK          = `{"status":"ok"}`
 	wantUnavailable = `{"status":"unavailable","failing":["postgres"]}`
@@ -133,6 +146,7 @@ func TestReadyzAnswers(t *testing.T) {
 				t.Errorf("GET body = %q, want %q", resp.body, tc.wantBody)
 			}
 			assertHeaders(t, resp)
+			get := resp
 
 			resp = do(t, context.Background(), http.MethodHead, srv.URL+"/readyz")
 			if resp.code != tc.wantCode {
@@ -142,6 +156,7 @@ func TestReadyzAnswers(t *testing.T) {
 				t.Errorf("HEAD body = %q, want empty", resp.body)
 			}
 			assertHeaders(t, resp)
+			assertSameHeaders(t, get, resp)
 		})
 	}
 }
@@ -158,13 +173,18 @@ func TestReadyzTimesOutAtTwoSeconds(t *testing.T) {
 	if elapsed > 2500*time.Millisecond {
 		t.Errorf("answered after %v, want within 2.5s", elapsed)
 	}
+	// The deadline is set when the check starts, just before it calls the pinger, so it is measured
+	// from the fake's entry time, not from the client's send: middleware and transport time stay out.
 	ctx := p.context()
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		t.Fatal("the ping context has no deadline")
 	}
-	if d := deadline.Sub(start); d < 1900*time.Millisecond || d > 2100*time.Millisecond {
-		t.Errorf("deadline %v after the request, want about 2s", d)
+	p.mu.Lock()
+	entered := p.received
+	p.mu.Unlock()
+	if d := deadline.Sub(entered); d < 1900*time.Millisecond || d > 2*time.Second {
+		t.Errorf("deadline %v after the check called the pinger, want between 1.9s and 2s", d)
 	}
 }
 
@@ -212,11 +232,13 @@ func TestLivez(t *testing.T) {
 		t.Errorf("GET got %d %q, want 200 %q", resp.code, resp.body, wantOK)
 	}
 	assertHeaders(t, resp)
+	get := resp
 	resp = do(t, context.Background(), http.MethodHead, srv.URL+"/livez")
 	if resp.code != http.StatusOK || resp.body != "" {
 		t.Errorf("HEAD got %d %q, want 200 and no body", resp.code, resp.body)
 	}
 	assertHeaders(t, resp)
+	assertSameHeaders(t, get, resp)
 }
 
 // waitFor polls cond until it holds or a second has passed.

@@ -11,11 +11,12 @@ package health
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
 
-// ReadinessTimeout bounds a /readyz ping, counted from the arrival of the request that started it.
+// ReadinessTimeout bounds a /readyz ping, counted from when the ping starts.
 const ReadinessTimeout = 2 * time.Second
 
 // ReadinessResultLifetime is how long a finished ping answers later /readyz requests without a new one.
@@ -114,6 +115,9 @@ func write(w http.ResponseWriter, req *http.Request, code int, body []byte) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
+	// Set the length on both methods: net/http adds it to a GET answer by
+	// itself, so without this a HEAD answer would carry one header less.
+	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(code)
 	if req.Method == http.MethodHead {
 		return
