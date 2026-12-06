@@ -1156,6 +1156,13 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	}
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		expected := runnercontract.JobStartRequest{RunnerID: req.RunnerID, Attempt: req.Attempt, Phase: req.Phase}
+		// A failed start ends a work item through its terminal path, so the inventory's sync lock comes
+		// before the claim's lock (#1166, D1).
+		if isWorkItem(id) {
+			if err := ansible.LockWorkItemInventory(tx, id); err != nil {
+				return err
+			}
+		}
 		if tofu {
 			var run models.Run
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, "id = ?", id).Error; err != nil {

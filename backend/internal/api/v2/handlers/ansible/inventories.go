@@ -361,6 +361,21 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		return
 	}
 
+	// A constructed inventory's ordered inputs are validated before anything is written, and its
+	// rules and inputs are inserted with the row in one transaction (#1166, D2 rule 1).
+	var edits []ansible.InventoryEdit
+	if invType == models.InventoryTypeConstructed {
+		inputs, ok := h.constructedInputs(c, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
+		if !ok {
+			return
+		}
+		attrs := req.Data.Attributes
+		edits = append(edits, ansible.InventoryEdit{
+			SourceVars: &attrs.SourceVars, ConstructedLimit: &attrs.ConstructedLimit,
+			ConstructedCacheTimeout: &attrs.ConstructedCacheTimeout, ConstructedInputs: &inputs,
+		})
+	}
+
 	inventory, err := h.inventoryService.CreateInventory(
 		org.ID,
 		projectID,
@@ -376,6 +391,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		// The binding is inserted with the inventory, in the transaction that locks and checks
 		// it, before the first sync is requested (#1113, D1, D2).
 		ansible.IdentityChange{Set: identitySet, ID: identityID},
+		edits...,
 	)
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
@@ -395,23 +411,21 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	// Register ADO webhooks if this inventory is linked to an Azure DevOps repository
 	h.maybeRegisterADOWebhook(h.storedVCSConnection(c.Request.Context(), inventory), inventory.VCSRepository)
 
-	// Constructed inventories: persist rules + ordered inputs, then request the
+	// Constructed inventories: the rules and ordered inputs were inserted with the row; request the
 	// initial build.
 	if inventory.Type == models.InventoryTypeConstructed {
-		inventory.SourceVars = req.Data.Attributes.SourceVars
-		inventory.ConstructedLimit = req.Data.Attributes.ConstructedLimit
-		inventory.ConstructedCacheTimeout = req.Data.Attributes.ConstructedCacheTimeout
-		if !h.setConstructedInputs(c, inventory, req.Data.Attributes.InputInventoryIDs) {
-			return
-		}
-		if err := h.inventoryRepo.Update(inventory); err != nil {
-			logger.Warnf("Failed to persist constructed inventory fields: %v", err)
-		}
-		h.setSyncStatus(inventory, "syncing", "")
+		// The request marks the inventory syncing in the transaction that queues the build; a failed
+		// request is recorded only while nothing newer wrote the status (#1166, D2 rules 1 and 2).
 		if h.workItems != nil {
+			observed := inventory.SyncStatusVersion
 			if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
 				logger.Warnf("Failed to request the initial constructed inventory build: %v", err)
-				h.setSyncStatus(inventory, "pending", inventory.LastSyncError)
+				if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, "Failed to request the build: "+err.Error(),
+					ansible.FirstSyncFailure, ansible.ObservedVersion(observed)); recErr != nil {
+					logger.Warnf("recording the failed first build of inventory %s: %v", inventory.ID, recErr)
+				}
+			} else {
+				inventory.LastSyncStatus, inventory.LastSyncError = "syncing", ""
 			}
 		}
 		jsonapi.WriteDocument(c, http.StatusCreated, formatInventoryResponse(inventory))
@@ -422,13 +436,18 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	// request answers 201 whatever happens to its first sync: a refusal or a database error is
 	// recorded as the inventory's last sync, only when no file sync of it exists yet (#1113, D2).
 	if inventory.VCSConnectionID != nil && inventory.VCSRepository != "" && inventory.InventoryPath != "" && h.workItems != nil {
+		// The failure record is bound to the status and source this request read, so it never
+		// overwrites a status written since, such as another refusal that queued nothing (#1166, D2
+		// rule 2).
+		observed, source := inventory.SyncStatusVersion, ansible.SourceOf(inventory)
 		if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
 			reason, refused := ansible.FileSyncRefusal(err)
 			if !refused {
 				logger.Warnf("requesting the first sync of inventory %s: %v", inventory.ID, err)
 				reason = ansible.FirstSyncRetryReason
 			}
-			if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, reason, ansible.FirstSyncFailure); recErr != nil {
+			if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, reason, ansible.FirstSyncFailure,
+				ansible.ObservedVersion(observed), ansible.ForSource(source)); recErr != nil {
 				logger.Warnf("recording the failed first sync of inventory %s: %v", inventory.ID, recErr)
 			}
 			if stored, getErr := h.inventoryRepo.GetByID(inventory.ID); getErr == nil {
@@ -664,20 +683,6 @@ func (h *InventoryHandler) constructedInputs(c *gin.Context, inventory *models.A
 		ids = append(ids, inputID)
 	}
 	return ids, true
-}
-
-// setConstructedInputs validates and persists the ordered input list of a constructed inventory. On
-// failure it writes the error response and returns false.
-func (h *InventoryHandler) setConstructedInputs(c *gin.Context, inventory *models.AnsibleInventory, inputIDs []string) bool {
-	ids, ok := h.constructedInputs(c, inventory, inputIDs)
-	if !ok {
-		return false
-	}
-	if err := h.inventoryRepo.SetConstructedInputs(inventory.ID, ids); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to save input inventories")
-		return false
-	}
-	return true
 }
 
 // Delete deletes an inventory
@@ -924,18 +929,19 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 	}
 
 	if inventory.Type == models.InventoryTypeConstructed {
-		// A constructed rebuild is marked syncing first, as before (#1113 leaves rebuilds as they are).
-		if err := h.inventoryRepo.SetSyncStatus(inventory.ID, "syncing", ""); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update sync status")
-			return
-		}
-		inventory.LastSyncStatus, inventory.LastSyncError = "syncing", ""
+		// The request marks the inventory syncing in the transaction that queues the rebuild; a failed
+		// request is recorded only while nothing newer wrote the status (#1166, D2 rules 1 and 2).
 		if h.workItems != nil {
+			observed := inventory.SyncStatusVersion
 			if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
-				h.setSyncStatus(inventory, "failed", "Failed to request the sync: "+err.Error())
+				if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, "Failed to request the sync: "+err.Error(),
+					ansible.WebhookSyncFailure, ansible.ObservedVersion(observed)); recErr != nil {
+					logger.Warnf("recording the failed rebuild request of inventory %s: %v", inventory.ID, recErr)
+				}
 				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to request the sync")
 				return
 			}
+			inventory.LastSyncStatus, inventory.LastSyncError = "syncing", ""
 		}
 		jsonapi.WriteDocument(c, http.StatusAccepted, formatInventoryResponse(inventory))
 		return
@@ -958,18 +964,6 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 	}
 
 	jsonapi.WriteDocument(c, http.StatusAccepted, formatInventoryResponse(inventory))
-}
-
-// setSyncStatus records a sync status on the inventory row and on the struct the response is
-// written from. The row is written by identifier: the struct may have been loaded with its hosts
-// and groups, and only the status columns are this write's to change (#927). A failure is logged,
-// because the request the status belongs to has already succeeded or failed on its own.
-func (h *InventoryHandler) setSyncStatus(inventory *models.AnsibleInventory, status, syncError string) {
-	if err := h.inventoryRepo.SetSyncStatus(inventory.ID, status, syncError); err != nil {
-		logger.Warnf("Failed to set the sync status of inventory %s: %v", inventory.ID, err)
-		return
-	}
-	inventory.LastSyncStatus, inventory.LastSyncError = status, syncError
 }
 
 // formatInventoryResponse formats an inventory for JSON:API response

@@ -193,8 +193,12 @@ func TestInventorySyncEntry_FailureRecordKeepsAnotherSyncsStatus(t *testing.T) {
 	// Another request queued a file sync meanwhile: neither a create's nor a webhook's failure
 	// record may take the status from it.
 	queued := time.Now()
-	other := &models.WorkItem{OrganizationID: f.orgID, ProjectID: &f.projectID, Kind: models.WorkItemInventoryFileSync, InventoryID: &inv.ID, AgentPoolID: &f.open.ID, Status: models.WorkItemStatusPending, QueuedAt: &queued}
+	// Numbered as the inventory's current request, as a request numbers it (#1166, D2).
+	other := &models.WorkItem{OrganizationID: f.orgID, ProjectID: &f.projectID, Kind: models.WorkItemInventoryFileSync, InventoryID: &inv.ID, AgentPoolID: &f.open.ID, Status: models.WorkItemStatusPending, QueuedAt: &queued, SyncSequence: 1}
 	if err := f.db.Create(other).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("last_sync_sequence", 1).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []ansiblesvc.FailureRecord{ansiblesvc.FirstSyncFailure, ansiblesvc.WebhookSyncFailure} {
@@ -584,5 +588,88 @@ func TestInventorySyncEntry_OtherTypesWithAVCSSource(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// constructedCreate posts a constructed inventory named name with rules and inputs, as the UI does.
+func (f *syncEntryFixture) constructedCreate(t *testing.T, name string, inputs ...string) (int, []byte) {
+	t.Helper()
+	body := neighbourDocument(t, "ansible-inventories", map[string]any{
+		"name": name, "inventory-type": "constructed", "source-vars": "groups:\n  web: true\n",
+		"constructed-limit": "web", "input-inventory-ids": inputs,
+	}, map[string]string{"project": f.projectID.String()}, nil)
+	return f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/inventories", body)
+}
+
+func (f *syncEntryFixture) inventoriesNamed(t *testing.T, name string) []models.AnsibleInventory {
+	t.Helper()
+	var rows []models.AnsibleInventory
+	if err := f.db.Where("organization_id = ? AND name = ?", f.orgID, name).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := range rows {
+		id := rows[i].ID
+		t.Cleanup(func() {
+			f.db.Where("constructed_id = ?", id).Delete(&models.AnsibleConstructedInput{})
+			f.db.Where("inventory_id = ?", id).Delete(&models.WorkItem{})
+			f.db.Where("id = ?", id).Delete(&models.AnsibleInventory{})
+		})
+	}
+	return rows
+}
+
+// R-15 F-02 (AC-05): a constructed inventory is created whole or not at all. A refused input leaves
+// no row; a created one has its rules and ordered inputs as soon as it exists; and an input that fails
+// to save rolls the inventory back with it.
+func TestInventorySyncEntry_ConstructedCreateIsWhole(t *testing.T) {
+	f := setupSyncEntry(t)
+	input := f.inventory(t, f.gitlab.ID, nil)
+
+	refused := "syncentry-cons-bad-" + uuid.NewString()[:6]
+	if code, body := f.constructedCreate(t, refused, uuid.NewString()); code != http.StatusBadRequest {
+		t.Errorf("create with an unknown input = %d %s, want 400", code, body)
+	}
+	if rows := f.inventoriesNamed(t, refused); len(rows) != 0 {
+		t.Errorf("a refused create left %d inventory row(s)", len(rows))
+	}
+
+	created := "syncentry-cons-ok-" + uuid.NewString()[:6]
+	if code, body := f.constructedCreate(t, created, input.ID.String()); code != http.StatusCreated {
+		t.Fatalf("create = %d %s, want 201", code, body)
+	}
+	rows := f.inventoriesNamed(t, created)
+	if len(rows) != 1 || rows[0].SourceVars == "" || rows[0].ConstructedLimit != "web" {
+		t.Fatalf("created %d row(s), rules %+v, want one with its rules", len(rows), rows)
+	}
+	var inputs []uuid.UUID
+	f.db.Model(&models.AnsibleConstructedInput{}).Where("constructed_id = ?", rows[0].ID).Order("position").Pluck("input_id", &inputs)
+	if len(inputs) != 1 || inputs[0] != input.ID {
+		t.Errorf("created inventory inputs = %v, want [%s]", inputs, input.ID)
+	}
+
+	// An input whose save fails, as a database error would, takes the inventory with it.
+	fn := "syncentry_fail_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	if err := f.db.Exec(`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.input_id = '` + input.ID.String() + `' THEN
+				RAISE EXCEPTION 'injected failure for the test';
+			END IF;
+			RETURN NEW;
+		END $$`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec(`CREATE TRIGGER ` + fn + ` BEFORE INSERT ON ansible_constructed_inputs FOR EACH ROW EXECUTE FUNCTION ` + fn + `()`).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Exec(`DROP TRIGGER IF EXISTS ` + fn + ` ON ansible_constructed_inputs`)
+		f.db.Exec(`DROP FUNCTION IF EXISTS ` + fn + `()`)
+	})
+	failed := "syncentry-cons-fail-" + uuid.NewString()[:6]
+	if code, body := f.constructedCreate(t, failed, input.ID.String()); code < 500 {
+		t.Errorf("create whose input save fails = %d %s, want a server error", code, body)
+	}
+	if rows := f.inventoriesNamed(t, failed); len(rows) != 0 {
+		t.Errorf("a create whose input save failed left %d inventory row(s)", len(rows))
 	}
 }

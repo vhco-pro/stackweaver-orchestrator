@@ -333,6 +333,10 @@ func (h *RunnerAgentHandler) completeRunPhase(run *models.Run, phase string, now
 }
 
 func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
+	// The inventory's sync lock comes before the work item (#1166, D1).
+	if err := ansible.LockWorkItemInventory(h.db, effect.id); err != nil {
+		return err
+	}
 	var item models.WorkItem
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, "id = ?", effect.id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

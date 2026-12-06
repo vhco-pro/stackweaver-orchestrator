@@ -11,6 +11,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/gorm"
 )
 
@@ -161,16 +162,64 @@ func (s *MonitorService) markStaleRunners(ctx context.Context) {
 		logger.Warnf("Settling a runner monitor cycle: %v", err)
 		return
 	}
+	// Inventory syncs of lost launchers are settled one at a time, each under its inventory's sync
+	// lock, after the offline marking above has committed (#1166, D1). An item a pass does not reach
+	// stays running for its offline runner, so the next pass finds it again.
+	recovered := s.recoverLostSyncs(cycleCtx, observed)
 	if marked > 0 {
 		logger.Infof("Marked %d runner(s) as offline (no heartbeat for %v)", marked, s.threshold)
 	}
 	if ansibleReservations+runReservations+workReservations > 0 {
 		logger.Infof("Released stranded reservations: %d Ansible job(s), %d run(s), %d work item(s)", ansibleReservations, runReservations, workReservations)
 	}
-	if len(lost.RedispatchedRuns)+len(lost.FailedRuns)+len(lost.FailedJobs)+len(lost.RedispatchedWorkItems) > 0 {
-		logger.Infof("Lost launchers: %d plan(s) and %d sync(s) re-dispatched, %d apply(s) and %d job(s) ended",
-			len(lost.RedispatchedRuns), len(lost.RedispatchedWorkItems), len(lost.FailedRuns), len(lost.FailedJobs))
+	if len(lost.RedispatchedRuns)+len(lost.FailedRuns)+len(lost.FailedJobs)+len(lost.RedispatchedWorkItems)+recovered > 0 {
+		logger.Infof("Lost launchers: %d plan(s), %d capture(s) and %d inventory sync(s) re-dispatched, %d apply(s) and %d job(s) ended",
+			len(lost.RedispatchedRuns), len(lost.RedispatchedWorkItems), recovered, len(lost.FailedRuns), len(lost.FailedJobs))
 	}
+}
+
+// recoverLostSyncs settles the running inventory syncs of lost launchers, each in its own transaction
+// that takes the inventory's sync lock first, then the work item and the runner row, re-queues the
+// item and revokes its job tokens (#1166, D1). It returns how many it settled.
+func (s *MonitorService) recoverLostSyncs(ctx context.Context, started time.Time) int {
+	if s.runRepo == nil || s.revoker == nil {
+		return 0
+	}
+	ids, err := repository.NewRunnerRepository(s.runnerRepo.DB().WithContext(ctx)).LostInventorySyncs(nil)
+	if err != nil {
+		logger.Warnf("Listing the inventory syncs of lost launchers: %v", err)
+		return 0
+	}
+	recovered := 0
+	for _, id := range ids {
+		if s.budgetError(ctx, started) != nil {
+			break
+		}
+		err := s.runnerRepo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := ansible.LockWorkItemInventory(tx, id); err != nil {
+				return err
+			}
+			settled, err := repository.NewRunnerRepository(tx).RecoverLostSync(id)
+			if err != nil || !settled {
+				return err
+			}
+			if transactional, ok := s.revoker.(interface {
+				RevokeJobTokensInTransaction(*gorm.DB, models.JobType, string) error
+			}); ok {
+				if err := transactional.RevokeJobTokensInTransaction(tx, models.JobTypeWorkItem, id); err != nil {
+					return fmt.Errorf("revoking the job tokens of lost sync %s: %w", id, err)
+				}
+			} else if err := s.revoker.RevokeJobTokens(models.JobTypeWorkItem, id); err != nil {
+				return fmt.Errorf("revoking the job tokens of lost sync %s: %w", id, err)
+			}
+			recovered++
+			return nil
+		})
+		if err != nil {
+			logger.Warnf("Settling lost inventory sync %s: %v", id, err)
+		}
+	}
+	return recovered
 }
 
 func (s *MonitorService) budgetError(ctx context.Context, started time.Time) error {
