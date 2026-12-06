@@ -62,20 +62,27 @@ type SubmoduleInfo struct {
 	Outputs []OutputDefinition `json:"outputs,omitempty"`
 }
 
-// ModuleParser parses Terraform modules to extract metadata
+// ModuleParser parses Terraform modules to extract metadata. It is safe for concurrent use: the API
+// shares one across every module publication.
 type ModuleParser struct {
+	// parser is set only on the copy one ParseModule call works with. hclparse.Parser caches every
+	// file it parses in a map without a lock, so a parser shared between publications could end
+	// the process with a concurrent map write, and its cache would grow forever and answer a reused
+	// path with an earlier file.
 	parser *hclparse.Parser
 }
 
 // NewModuleParser creates a new module parser
 func NewModuleParser() *ModuleParser {
-	return &ModuleParser{
-		parser: hclparse.NewParser(),
-	}
+	return &ModuleParser{}
 }
 
-// ParseModule parses a Terraform module directory and extracts metadata
+// ParseModule parses a Terraform module directory and extracts metadata, with a parser of its own.
 func (p *ModuleParser) ParseModule(dir string) (*ModuleMetadata, error) {
+	return (&ModuleParser{parser: hclparse.NewParser()}).parseModule(dir)
+}
+
+func (p *ModuleParser) parseModule(dir string) (*ModuleMetadata, error) {
 	metadata := &ModuleMetadata{
 		Inputs:       []InputDefinition{},
 		Outputs:      []OutputDefinition{},

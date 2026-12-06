@@ -702,3 +702,39 @@ func TestConfigurationCapture_ALegacyCaptureFollowsTheSameRules(t *testing.T) {
 		}
 	})
 }
+
+// A run deleted while its configuration is being captured leaves nothing to record the capture's
+// end on. The capture's failure report is still accepted, and so is a request for its artifacts,
+// which ends it: neither answers 500, which its launcher would retry until the job token expired.
+func TestConfigurationCapture_ARunDeletedMeanwhileStillEndsItsCapture(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	deleteRun := func(t *testing.T, run *models.Run) {
+		t.Helper()
+		if err := f.db.Where("id = ?", run.ID).Delete(&models.Run{}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("the failure report", func(t *testing.T) {
+		run, _ := f.fetchingRun(t, "", "")
+		item := f.captureClaimed(t, run)
+		deleteRun(t, run)
+		done := JobCompleteRequest{RunnerID: f.runnerA2.ID.String(), Status: "failed", ErrorMessage: "clone failed", WorkResult: &runnercontract.WorkResult{}}
+		if rec := runnerDo(t, f.r, "wi", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/complete", done); rec.Code != http.StatusOK {
+			t.Fatalf("the failure report of a capture whose run is gone = %d %s, want 200", rec.Code, rec.Body.String())
+		}
+		if st := f.reload(t, item.ID).Status; st != models.WorkItemStatusFailed {
+			t.Errorf("the capture is %s, want failed", st)
+		}
+	})
+	t.Run("the artifacts", func(t *testing.T) {
+		run, _ := f.fetchingRun(t, "", "")
+		item := f.captureClaimed(t, run)
+		deleteRun(t, run)
+		if rec := runnerDo(t, f.r, "wi", http.MethodGet, "/api/v2/runner/jobs/"+item.ID+"/artifacts", nil); rec.Code == http.StatusInternalServerError || rec.Code == http.StatusOK {
+			t.Fatalf("the artifacts of a capture whose run is gone = %d %s, want it ended", rec.Code, rec.Body.String())
+		}
+		if st := f.reload(t, item.ID).Status; st != models.WorkItemStatusFailed {
+			t.Errorf("the capture is %s, want failed", st)
+		}
+	})
+}
