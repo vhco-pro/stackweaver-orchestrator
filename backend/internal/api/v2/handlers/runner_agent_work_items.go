@@ -112,6 +112,12 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		refusal = prepErr.Error()
 	}
 	authorized := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
+		// A refusal settles the item here, so the inventory's sync lock comes before the work item
+		// (#1166, D1).
+		if err := ansible.LockWorkItemInventory(tx, item.ID); err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return false
+		}
 		return lockHeldWorkItem(c, tx, item)
 	}, func(tx *gorm.DB) error {
 		if refusal == "" && prepErr == nil && gate.storedRefusal != "" {
@@ -148,6 +154,9 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	switch {
 	case refusal != "":
 		writeHandoutTerminal(c, refusal)
+	case errors.Is(prepErr, ansible.ErrSnapshotBusy):
+		// Retryable: the executor retries a 503 (#1166, D1).
+		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Service Unavailable")
 	case prepErr != nil:
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 	default:
@@ -193,6 +202,12 @@ func (h *RunnerAgentHandler) stillHeld(ctx context.Context, item *models.WorkIte
 	if err != nil {
 		return fmt.Errorf("reading work item %s: %w", item.ID, err)
 	}
+	return heldBy(current, item)
+}
+
+// heldBy reports whether current, the work item as read now, is still held by the attempt item was
+// authorized for: running, claimed by the same launcher, in the same attempt.
+func heldBy(current, item *models.WorkItem) error {
 	if current.Finished() {
 		return fmt.Errorf("%s: %w", current.ErrorMessage, ansible.ErrInvalidInput)
 	}
@@ -231,10 +246,24 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		// One statement: the scope check and the clone inputs come from the same row, so a move
 		// that commits after this read never sends the destination's repository to a pool validated
 		// for the old project (#1113, D2).
+		// The attempt is checked under a share lock on the work item in the transaction that reads
+		// the inventory, so a canceled attempt reads none of its inputs (#1166, D1).
 		var inventory models.AnsibleInventory
-		if err := h.db.WithContext(ctx).Select("id", "organization_id", "project_id", "vcs_connection_id", "vcs_repository", "vcs_branch", "inventory_path").
-			First(&inventory, "id = ?", *item.InventoryID).Error; err != nil {
-			return nil, fmt.Errorf("loading inventory: %w", err)
+		if err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var current models.WorkItem
+			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&current, "id = ?", item.ID).Error; err != nil {
+				return fmt.Errorf("reading work item %s: %w", item.ID, err)
+			}
+			if err := heldBy(&current, item); err != nil {
+				return err
+			}
+			if err := tx.Select("id", "organization_id", "project_id", "vcs_connection_id", "vcs_repository", "vcs_branch", "inventory_path").
+				First(&inventory, "id = ?", *item.InventoryID).Error; err != nil {
+				return fmt.Errorf("loading inventory: %w", err)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		if inventory.VCSConnectionID == nil || inventory.VCSRepository == "" || inventory.InventoryPath == "" {
 			return nil, fmt.Errorf("inventory has no VCS connection configured: %w", ansible.ErrInvalidInput)
@@ -317,7 +346,9 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		}
 		art.Clone = clone
 	case models.WorkItemConstructedRebuild, models.WorkItemDynamicSourceSync:
-		cmd, err := h.workItems.Command(item)
+		// The attempt is checked under a share lock on the work item, and the inputs are read as one
+		// committed state in the same transaction, so a canceled attempt reads none (#1166, D1).
+		cmd, err := h.workItems.CommandSnapshot(ctx, item)
 		if err != nil {
 			return nil, err
 		}
@@ -478,12 +509,26 @@ func (h *RunnerAgentHandler) jobOutputWorkItem(c *gin.Context, id string, req Jo
 	if !ok || !h.authorizeRunnerForWorkItem(c, item, true) {
 		return
 	}
-	h.recordPlacement(models.JobTypeWorkItem, id, req.Placement)
-	if req.Output != "" {
-		if err := h.workItems.AppendOutput(item, req.Output); err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
+	// The attempt fence (#1166, D1): the placement record and the output are written in one
+	// transaction that locks the work item and checks the attempt still holds it, so a cancel or a
+	// terminal write is ordered before or after the whole call.
+	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if !lockHeldWorkItem(c, tx, item) {
+			return errHandoutRefused
 		}
+		scoped := *h
+		scoped.db = tx
+		scoped.recordPlacement(models.JobTypeWorkItem, id, req.Placement)
+		if req.Output != "" {
+			return ansible.NewWorkItemRuntime(tx, nil, nil).AppendOutput(item, req.Output)
+		}
+		return nil
+	})
+	if err != nil {
+		if !c.Writer.Written() {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		}
+		return
 	}
 	response.Status(c, http.StatusOK, "ok")
 }

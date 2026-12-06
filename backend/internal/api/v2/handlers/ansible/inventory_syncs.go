@@ -133,7 +133,10 @@ func formatInventorySyncResponse(sync *models.AnsibleInventorySync, includeOutpu
 		FinishedAt:       jsonapi.FormatTimePtr(sync.FinishedAt),
 		CreatedAt:        jsonapi.FormatTime(sync.CreatedAt),
 	}
-	if sync.Source != nil {
+	// The row names its source by the name recorded when it opened, so it keeps naming a source that
+	// was deleted since (#1166, D4); a row stored before that column falls back to the live source.
+	attrs.SourceName = sync.SourceName
+	if attrs.SourceName == "" && sync.Source != nil {
 		attrs.SourceName = sync.Source.Name
 	}
 	if includeOutput {

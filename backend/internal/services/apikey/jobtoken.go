@@ -26,11 +26,11 @@ import (
 // They are not ScopeChecker scopes: a job token is recognised by its kind (models.APIKeyKindJob) and
 // read with ParseJobPrincipal, never by the generic scope machinery.
 const (
-	jobScopePrefix        = "job:"
+	jobScopePrefix        = repository.JobScopePrefix
 	jobRunnerScopePrefix  = "job-runner:"
 	jobAttemptScopePrefix = "job-attempt:"
 	// A job's registry token carries registry:read and names its job with this prefix.
-	jobRegistryScopePrefix = "job-registry:"
+	jobRegistryScopePrefix = repository.JobRegistryScopePrefix
 	registryReadScope      = "registry:read"
 )
 
@@ -131,10 +131,7 @@ func (s *Service) CreateJobToken(orgID uuid.UUID, poolID *uuid.UUID, p JobPrinci
 // re-dispatched. A job token is expired rather than deleted, so an executor still presenting it is
 // answered job-token-revoked and stops (IsRevokedJobToken, AC67, AC72).
 func (s *Service) RevokeJobTokens(kind models.JobType, jobID string) error {
-	if err := s.apiKeyRepo.ExpireByScopePrefix(jobScopePrefix+string(kind)+":"+jobID+":", time.Now().UTC()); err != nil {
-		return fmt.Errorf("revoking job tokens: %w", err)
-	}
-	return s.RevokeJobRegistryTokens(kind, jobID)
+	return s.apiKeyRepo.RevokeJobTokens(kind, jobID, time.Now().UTC())
 }
 
 // RevokeJobTokensInTransaction binds credential cleanup to the job's settlement transaction.

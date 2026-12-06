@@ -59,11 +59,12 @@ func TestWebhookInventorySync_RefusalIsRecordedUnlessASyncIsActive(t *testing.T)
 	// With a file sync waiting, the refusal leaves the status to it.
 	busy := f.fileSyncInventory(t, models.InventoryTypeVCS)
 	queued := time.Now()
-	waiting := &models.WorkItem{OrganizationID: f.orgA, ProjectID: &f.projectA, Kind: models.WorkItemInventoryFileSync, InventoryID: &busy.ID, AgentPoolID: &f.poolA, Status: models.WorkItemStatusPending, QueuedAt: &queued}
+	// Numbered as the inventory's current request, as a request numbers it (#1166, D2).
+	waiting := &models.WorkItem{OrganizationID: f.orgA, ProjectID: &f.projectA, Kind: models.WorkItemInventoryFileSync, InventoryID: &busy.ID, AgentPoolID: &f.poolA, Status: models.WorkItemStatusPending, QueuedAt: &queued, SyncSequence: 1}
 	if err := f.db.Create(waiting).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.Model(busy).Updates(map[string]any{"identity_binding_id": b.ID, "last_sync_status": "syncing"}).Error; err != nil {
+	if err := f.db.Model(busy).Updates(map[string]any{"identity_binding_id": b.ID, "last_sync_status": "syncing", "last_sync_sequence": 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	h.requestInventorySync(busy)

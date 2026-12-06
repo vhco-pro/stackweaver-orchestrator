@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
@@ -108,7 +109,7 @@ func TestInventorySyncSource_EditCancelsTheSyncsOfTheOldSource(t *testing.T) {
 	if err := f.db.First(&history, "id = ?", f.reload(t, running.ID).SyncRunID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if history.Status != models.InventorySyncStatusFailed || !strings.Contains(history.Error, "sync source changed") {
+	if history.Status != models.InventorySyncStatusCanceled || !strings.Contains(history.Error, "sync source changed") {
 		t.Errorf("history = %s %q, want the canceled sync", history.Status, history.Error)
 	}
 
@@ -131,24 +132,57 @@ func TestInventorySyncSource_ArtifactsRequestDuringAnEdit(t *testing.T) {
 	f.onPool(t, item)
 	f.claim(t, "a1", item.ID, "srcedit-art")
 
-	// The edit commits after the artifacts request loaded its work item and before it reads the
-	// inventory.
+	// The edit starts while the artifacts request reads the inventory. The request holds a share lock
+	// on the work item from its attempt check to that read (#1166, D1), so the edit takes the
+	// inventory's sync lock and then waits for the work item until the read's transaction ends; it
+	// commits before the request's final authorization, which waits on that same sync lock and then
+	// finds the sync canceled.
 	// The flag is taken before the edit, whose own reads of the inventory pass through this hook.
 	var started atomic.Bool
-	cb := "test:edit-before-artifacts-read-" + uuid.NewString()[:8]
+	edited := make(chan struct{})
+	cb := "test:edit-during-artifacts-read-" + uuid.NewString()[:8]
 	if err := f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
 		if tx.Statement.Table == "ansible_inventories" && started.CompareAndSwap(false, true) {
-			f.editSource(t, inv.ID, "acme/replaced-"+uuid.NewString()[:6])
+			go func() {
+				defer close(edited)
+				f.editSource(t, inv.ID, "acme/replaced-"+uuid.NewString()[:6])
+			}()
+			f.waitForRowLockWaiter(t)
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(cb) })
 	rec, art := f.artifacts(t, "srcedit-art", item.ID)
+	select {
+	case <-edited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the edit never finished")
+	}
 	if rec.Code == http.StatusOK || art.Clone != nil {
 		t.Errorf("artifacts while the source changed = %d %s, want no clone inputs", rec.Code, rec.Body.String())
 	}
 	f.wantCanceledBySourceEdit(t, item.ID)
+}
+
+// waitForRowLockWaiter waits until another session waits for a row lock, as an edit waiting for a
+// work item a request holds does.
+func (f *workItemRunnerFixture) waitForRowLockWaiter(t *testing.T) {
+	t.Helper()
+	db := f.db.Session(&gorm.Session{NewDB: true})
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int64
+		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple') AND query ILIKE '%work_items%'`).Scan(&n).Error; err != nil {
+			t.Error(err)
+			return
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("no session started waiting for a row lock")
 }
 
 // An edit takes the inventory's sync lock before its work items and its row, as a sync request does.
