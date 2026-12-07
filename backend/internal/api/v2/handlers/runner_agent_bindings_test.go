@@ -96,6 +96,30 @@ func TestFileSyncIdentity_CustomerBindingOnTheToken(t *testing.T) {
 	}
 }
 
+// The file sync of a static and a dynamic inventory with a VCS source inherits the project's
+// customer-pool binding, and its first token carries that binding (#1113, D2, D3; AC-01, AC-03).
+func TestFileSyncIdentity_OtherTypesInheritTheBindingOnTheToken(t *testing.T) {
+	for _, typ := range []models.InventoryType{models.InventoryTypeStatic, models.InventoryTypeDynamic} {
+		t.Run(string(typ), func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			b := f.binding(t, f.poolA, "files")
+			f.selectOnProject(t, b.ID)
+			inv := f.fileSyncInventory(t, typ)
+			item, err := f.items.RequestInventorySync(t.Context(), inv, "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if item.Kind != models.WorkItemInventoryFileSync || item.AgentPoolID == nil || *item.AgentPoolID != f.poolA {
+				t.Fatalf("queued %s on %v, want a file sync on the binding's pool %s", item.Kind, item.AgentPoolID, f.poolA)
+			}
+			tok := f.claim(t, "a1", item.ID, "fs-"+string(typ))
+			if id := tok.Identity; id == nil || id.BindingID != b.ID.String() {
+				t.Errorf("identity in the %s inventory's file sync token = %+v, want the inherited binding %s", typ, id, b.ID)
+			}
+		})
+	}
+}
+
 func TestFileSyncIdentity_ConstructedRebuildHasNone(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	b := f.binding(t, f.poolA, "files")

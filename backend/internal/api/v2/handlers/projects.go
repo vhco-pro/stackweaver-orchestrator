@@ -754,6 +754,10 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 			writeProjectHasInventories(c)
 			return
 		}
+		if errors.Is(err, repository.ErrProjectNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
 		return
 	}
@@ -911,6 +915,10 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 	if err := h.projectRepo.Delete(project.ID); err != nil {
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
+			return
+		}
+		if errors.Is(err, repository.ErrProjectNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")

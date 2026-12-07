@@ -35,16 +35,32 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
 
-// tokenResponses records the status of every job token response the launcher API sent, by job.
+// tokenResponses records the status of every job token and start response the launcher API sent,
+// by job. beforeToken, when set, runs before the token handler of each token request.
 type tokenResponses struct {
-	mu       sync.Mutex
-	statuses map[string][]int
+	mu          sync.Mutex
+	statuses    map[string][]int
+	starts      map[string][]int
+	beforeToken func(jobID string)
 }
 
 func (r *tokenResponses) of(jobID string) []int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]int(nil), r.statuses[jobID]...)
+}
+
+func (r *tokenResponses) startsOf(jobID string) []int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]int(nil), r.starts[jobID]...)
+}
+
+// onToken sets the hook that runs before the token handler.
+func (r *tokenResponses) onToken(hook func(jobID string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.beforeToken = hook
 }
 
 // launcherAPI serves the runner routes a launcher calls, authenticating its bearer tokens as the
@@ -95,13 +111,31 @@ func (f *workItemRunnerFixture) launcherAPI(t *testing.T) (*httptest.Server, *to
 		}
 		c.Next()
 	})
-	tokens := &tokenResponses{statuses: map[string][]int{}}
+	tokens := &tokenResponses{statuses: map[string][]int{}, starts: map[string][]int{}}
 	r.Use(func(c *gin.Context) {
-		c.Next()
-		if strings.HasSuffix(c.Request.URL.Path, "/token") {
+		path := c.Request.URL.Path
+		// The job ID is the path segment before the last one; the route's params are not set yet.
+		parts := strings.Split(strings.TrimSuffix(path, "/"), "/")
+		jobID := ""
+		if len(parts) >= 2 {
+			jobID = parts[len(parts)-2]
+		}
+		if strings.HasSuffix(path, "/token") {
 			tokens.mu.Lock()
-			tokens.statuses[c.Param("id")] = append(tokens.statuses[c.Param("id")], c.Writer.Status())
+			hook := tokens.beforeToken
 			tokens.mu.Unlock()
+			if hook != nil {
+				hook(jobID)
+			}
+		}
+		c.Next()
+		tokens.mu.Lock()
+		defer tokens.mu.Unlock()
+		switch {
+		case strings.HasSuffix(path, "/token"):
+			tokens.statuses[jobID] = append(tokens.statuses[jobID], c.Writer.Status())
+		case strings.HasSuffix(path, "/start"):
+			tokens.starts[jobID] = append(tokens.starts[jobID], c.Writer.Status())
 		}
 	})
 	h := f.h
@@ -243,6 +277,96 @@ func TestLauncherClaim_BindingChangedBeforeTheClaim(t *testing.T) {
 	}
 	if next.AgentPoolID == nil || *next.AgentPoolID != elsewhere.AgentPoolID {
 		t.Errorf("the next sync queued on %v, want the binding's pool %s", next.AgentPoolID, elsewhere.AgentPoolID)
+	}
+}
+
+// The project's selection changes after the launcher's start request answered 200 and before the
+// token handler runs: a binding the queued pool does not offer is refused at the first token with
+// 409 and the work item fails with that reason, which its sync history row and the inventory carry;
+// a cleared selection gives a token with no identity, and the job is placed on the queued pool
+// (#1113, D2, D3; AC-19).
+func TestLauncherClaim_SelectionChangedBetweenStartAndToken(t *testing.T) {
+	for _, change := range []string{"another pool's binding", "cleared"} {
+		t.Run(change, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			b := f.binding(t, f.poolA, "files")
+			f.selectOnProject(t, b.ID)
+			inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
+			item, err := f.items.RequestInventorySync(t.Context(), inv, "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var elsewhere *models.IdentityBinding
+			if change != "cleared" {
+				elsewhere = f.otherPoolBinding(t)
+			}
+			srv, tokens := f.launcherAPI(t)
+			var changed sync.Once
+			tokens.onToken(func(jobID string) {
+				if jobID != item.ID {
+					return
+				}
+				changed.Do(func() {
+					if starts := tokens.startsOf(item.ID); len(starts) != 1 || starts[0] != http.StatusOK {
+						t.Errorf("start responses before the token = %v, want one 200", starts)
+					}
+					if elsewhere != nil {
+						f.selectOnProject(t, elsewhere.ID)
+					} else {
+						f.selectOnProject(t, nil)
+					}
+				})
+			})
+			placed := make(chan string, 4)
+			f.runLauncher(t, srv, placed)
+
+			if elsewhere == nil {
+				select {
+				case job := <-placed:
+					if job != item.ID {
+						t.Errorf("placed %s, want %s", job, item.ID)
+					}
+				case <-time.After(20 * time.Second):
+					t.Fatal("the sync with a cleared selection was never placed")
+				}
+				got := f.reload(t, item.ID)
+				if got.Placement.Identity == nil || got.Placement.Identity.BindingID != nil || got.Placement.Identity.Mechanism != models.PlacementMechanismPlatform {
+					t.Errorf("decision = %+v, want the platform identity", got.Placement.Identity)
+				}
+				if got.AgentPoolID == nil || *got.AgentPoolID != f.poolA {
+					t.Errorf("the sync ran on %v, want the queued pool %s", got.AgentPoolID, f.poolA)
+				}
+				return
+			}
+
+			waitFor(t, "the work item to fail", func() bool { return f.reload(t, item.ID).Status == models.WorkItemStatusFailed })
+			got := f.reload(t, item.ID)
+			if !strings.Contains(got.ErrorMessage, "belongs to another pool than the one the job runs on") || !strings.Contains(got.ErrorMessage, elsewhere.Name) {
+				t.Errorf("work item error = %q, want the not-offered reason naming %s", got.ErrorMessage, elsewhere.Name)
+			}
+			if statuses := tokens.of(item.ID); len(statuses) == 0 || statuses[0] != http.StatusConflict {
+				t.Errorf("job token responses = %v, want 409", statuses)
+			}
+			var stored models.AnsibleInventory
+			if err := f.db.First(&stored, "id = ?", inv.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored.LastSyncStatus != "failed" || stored.LastSyncError != got.ErrorMessage {
+				t.Errorf("inventory last sync = %q %q, want failed with the work item's reason %q", stored.LastSyncStatus, stored.LastSyncError, got.ErrorMessage)
+			}
+			var history models.AnsibleInventorySync
+			if err := f.db.Where("inventory_id = ?", inv.ID).Order("created_at DESC").First(&history).Error; err != nil {
+				t.Fatalf("reading the sync history: %v", err)
+			}
+			if history.Status != models.InventorySyncStatusFailed || !strings.Contains(history.Error, got.ErrorMessage) {
+				t.Errorf("sync history = %s %q, want failed with the work item's reason", history.Status, history.Error)
+			}
+			select {
+			case job := <-placed:
+				t.Errorf("job %s was placed after its token was refused", job)
+			default:
+			}
+		})
 	}
 }
 

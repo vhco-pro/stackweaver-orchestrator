@@ -591,6 +591,41 @@ func TestInventorySyncEntry_OtherTypesWithAVCSSource(t *testing.T) {
 	}
 }
 
+// A static and a dynamic inventory with a VCS source, created under a customer-pool binding their
+// project selects, queue their first sync on that binding's pool (#1113, D2; AC-01, AC-03).
+func TestInventorySyncEntry_OtherTypesInheritTheBindingAtCreate(t *testing.T) {
+	for _, typ := range []string{"static", "dynamic"} {
+		t.Run(typ, func(t *testing.T) {
+			f := setupSyncEntry(t)
+			f.allowStored(t, true)
+			f.selectOnProject(t, &f.onOpen.ID)
+			body := neighbourDocument(t, "ansible-inventories", map[string]any{
+				"name": "syncentry-" + typ + "-" + uuid.NewString()[:6], "inventory-type": typ, "vcs_repository": "acme/inventory", "vcs_branch": "main",
+				"inventory_path": "hosts.yml",
+			}, map[string]string{"vcs_connection": f.gitlab.ID.String(), "project": f.projectID.String()}, nil)
+			code, resp := f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/inventories", body)
+			if code != http.StatusCreated {
+				t.Fatalf("create = %d %s, want 201", code, resp)
+			}
+			id := uuid.MustParse(inventoryID(t, resp))
+			var inv models.AnsibleInventory
+			if err := f.db.First(&inv, "id = ?", id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if string(inv.Type) != typ || inv.IdentityBindingID != nil {
+				t.Fatalf("created a %s inventory with its own binding %v, want a %s inventory that inherits", inv.Type, inv.IdentityBindingID, typ)
+			}
+			var item models.WorkItem
+			if err := f.db.First(&item, "inventory_id = ?", id).Error; err != nil {
+				t.Fatalf("no first sync queued: %v", err)
+			}
+			if item.Kind != models.WorkItemInventoryFileSync || item.AgentPoolID == nil || *item.AgentPoolID != f.open.ID {
+				t.Errorf("first sync = %s on %v, want a file sync on the inherited binding's pool %s", item.Kind, item.AgentPoolID, f.open.ID)
+			}
+		})
+	}
+}
+
 // constructedCreate posts a constructed inventory named name with rules and inputs, as the UI does.
 func (f *syncEntryFixture) constructedCreate(t *testing.T, name string, inputs ...string) (int, []byte) {
 	t.Helper()

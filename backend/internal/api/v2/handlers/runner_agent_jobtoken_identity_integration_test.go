@@ -360,6 +360,60 @@ func TestJobTokenIdentity_TemplateReadFailureRecordsNothing(t *testing.T) {
 	}
 }
 
+// An Ansible job whose template was deleted after the job was created resolves from its project:
+// its first token carries the project's customer binding and records it (#1113, D3; AC-22).
+func TestJobTokenIdentity_DeletedTemplateResolvesFromTheProject(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	if err := f.db.Model(f.runnerA1).Updates(map[string]any{"driver": "kubernetes", "hosted_strict": false}).Error; err != nil {
+		t.Fatal(err)
+	}
+	r, _ := f.jobDataRouter(t)
+	pb := f.seedPlaybook(t, playbookSpec{noVCS: true})
+	template := seedTemplate(t, f, "identity-deleted-"+uuid.NewString(), pb.ID)
+	b := &models.IdentityBinding{
+		OrganizationID: f.orgA, AgentPoolID: f.poolA, Name: "proj-" + uuid.NewString()[:6], Mechanism: models.IdentityMechanismAzureWorkloadIdentity,
+		ServiceAccount: "sw-project", Annotations: models.JSONB{"azure.workload.identity/client-id": "11111111-2222-3333-4444-555555555555"},
+	}
+	if err := f.db.Create(b).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", b.ID).Delete(&models.IdentityBinding{}) })
+	if err := f.db.Model(&models.Project{}).Where("id = ?", f.projectA).Update("identity_binding_id", b.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Model(&models.Project{}).Where("id = ?", f.projectA).Update("identity_binding_id", nil) })
+	job := f.seedJob(t, &pb.ID, f.runnerA1)
+	if err := f.db.Model(job).Updates(map[string]any{"template_id": template.ID, "agent_pool_id": f.poolA}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("kind = ? AND name LIKE ?", models.APIKeyKindJob, fmt.Sprintf("job ansible_job %s attempt %%", job.ID)).Delete(&models.APIKey{})
+	})
+	// The template is deleted after the job was created.
+	if err := f.db.Where("id = ?", template.ID).Delete(&models.AnsibleJobTemplate{}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rec := runnerDo(t, r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+job.ID.String()+"/token", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first token of a job whose template was deleted = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	var tok runnercontract.JobToken
+	if err := json.Unmarshal(rec.Body.Bytes(), &tok); err != nil {
+		t.Fatal(err)
+	}
+	if tok.Identity == nil || tok.Identity.BindingID != b.ID.String() || tok.Identity.ServiceAccount != "sw-project" {
+		t.Errorf("identity in the token = %+v, want the project's binding %s", tok.Identity, b.ID)
+	}
+	var stored models.AnsibleJob
+	if err := f.db.First(&stored, "id = ?", job.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Placement.Identity == nil || stored.Placement.Identity.BindingID == nil || *stored.Placement.Identity.BindingID != b.ID {
+		t.Errorf("stored decision = %+v, want the project's binding %s", stored.Placement.Identity, b.ID)
+	}
+}
+
 // otherPoolBinding is a binding of organization A on its second pool, the one runner a3 serves,
 // which pool A does not offer.
 func (f *workItemRunnerFixture) otherPoolBinding(t *testing.T) *models.IdentityBinding {
@@ -500,6 +554,15 @@ func (f *workItemRunnerFixture) hostedCapacity(t *testing.T, name string) (uuid.
 // defers to the project's selection, on hosted capacity and claims it as runner.
 func (f *workItemRunnerFixture) hostedSourceSync(t *testing.T, hostedPool uuid.UUID, runner *models.Runner) *models.WorkItem {
 	t.Helper()
+	sync := f.queuedHostedSourceSync(t, hostedPool)
+	f.startAs(t, runner, sync.ID)
+	return sync
+}
+
+// queuedHostedSourceSync queues a cloud-source sync of a fresh dynamic inventory of project A, which
+// defers to the project's selection, on hosted capacity, and leaves it waiting.
+func (f *workItemRunnerFixture) queuedHostedSourceSync(t *testing.T, hostedPool uuid.UUID) *models.WorkItem {
+	t.Helper()
 	inv := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: f.orgA, ProjectID: &f.projectA, Name: "hosted-dyn-" + uuid.NewString()[:8], Type: models.InventoryTypeDynamic}
 	if err := f.db.Create(inv).Error; err != nil {
 		t.Fatal(err)
@@ -521,8 +584,22 @@ func (f *workItemRunnerFixture) hostedSourceSync(t *testing.T, hostedPool uuid.U
 	if sync.AgentPoolID == nil || *sync.AgentPoolID != hostedPool {
 		t.Fatalf("cloud-source sync queued on %v, want the hosted pool", sync.AgentPoolID)
 	}
-	f.startAs(t, runner, sync.ID)
 	return sync
+}
+
+// queuedJob is an Ansible job of project A waiting on pool and reserved to runner, as a heartbeat
+// offers it; the launcher claims it through the start route.
+func (f *workItemRunnerFixture) queuedJob(t *testing.T, pool uuid.UUID, runner *models.Runner) *models.AnsibleJob {
+	t.Helper()
+	pb := f.seedPlaybook(t, playbookSpec{noVCS: true})
+	job := f.seedJob(t, &pb.ID, nil)
+	if err := f.db.Model(job).Updates(map[string]any{"agent_pool_id": pool, "runner_id": runner.ID, "status": models.AnsibleJobStatusPending, "queued_at": time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("kind = ? AND name LIKE ?", models.APIKeyKindJob, fmt.Sprintf("job ansible_job %s attempt %%", job.ID)).Delete(&models.APIKey{})
+	})
+	return job
 }
 
 // runningJob is an Ansible job of project A running its first attempt on pool, held by runner.
@@ -564,17 +641,17 @@ func (f *workItemRunnerFixture) hostedRun(t *testing.T, hostedPool, binding uuid
 }
 
 // After a rename or a disable and an API restart, a file sync requested for an inventory still
-// selecting the old hosted ID is accepted on hosted capacity, and it, an Ansible job and a
-// cloud-source sync selecting the old ID are refused at their first token with 409 naming the
-// binding as no longer existing (#1113, D3, AC-06).
+// selecting the old hosted ID is accepted on hosted capacity. It, and an Ansible job and a
+// cloud-source sync queued before the change, are claimed through the start route, and each is
+// refused at its first token with 409 naming the binding as no longer existing (#1113, D3, AC-06).
 func TestJobTokenIdentity_OldHostedIDRefusedForJobAndSource(t *testing.T) {
 	for name, after := range map[string]string{"renamed": "renamed-identity", "disabled": ""} {
 		t.Run(name, func(t *testing.T) {
 			f := setupWorkItemRunner(t)
 			old, hostedPool, runner := f.hostedCapacity(t, "hosted-workload-identity")
 			f.selectOnProject(t, old)
-			sync := f.hostedSourceSync(t, hostedPool, runner)
-			job := f.runningJob(t, hostedPool, runner)
+			sync := f.queuedHostedSourceSync(t, hostedPool)
+			job := f.queuedJob(t, hostedPool, runner)
 			inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
 			if err := f.db.Model(inv).Update("identity_binding_id", old).Error; err != nil {
 				t.Fatal(err)
@@ -592,6 +669,11 @@ func TestJobTokenIdentity_OldHostedIDRefusedForJobAndSource(t *testing.T) {
 			}
 			if fileSync.AgentPoolID == nil || *fileSync.AgentPoolID != hostedPool {
 				t.Fatalf("file sync selecting the old hosted ID queued on %v, want the hosted pool", fileSync.AgentPoolID)
+			}
+			// Every claim against the retired ID succeeds; the refusal comes at the first token.
+			f.startAs(t, runner, sync.ID)
+			if rec := runnerDo(t, f.r, "hosted", http.MethodPost, "/api/v2/runner/jobs/"+job.ID.String()+"/start", runnercontract.JobStartRequest{RunnerID: runner.ID.String()}); rec.Code != http.StatusOK {
+				t.Fatalf("claiming the Ansible job: %d %s", rec.Code, rec.Body.String())
 			}
 			f.startAs(t, runner, fileSync.ID)
 			for kind, id := range map[string]string{"cloud-source sync": sync.ID, "Ansible job": job.ID.String(), "file sync": fileSync.ID} {
@@ -747,13 +829,15 @@ func TestJobTokenIdentity_DecisionRecordsTheValidatedScope(t *testing.T) {
 	}
 }
 
-func TestJobTokenIdentity_MovedInventoryIsCheckedAgainstItsNewProject(t *testing.T) {
+// An inventory whose project was written outside the API, which keeps it fixed, is checked against
+// the project it names at the first token (AC-23).
+func TestJobTokenIdentity_ProjectChangedOutsideTheAPIIsCheckedAgainstItsNewProject(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	f.kubernetesRunners(t)
 	b := f.binding(t, f.poolA, "files")
 	f.selectOnProject(t, b.ID)
 	inv, item := f.fileSyncClaimed(t)
-	// The inventory moves to a project pool A does not allow before the first token.
+	// A direct write gives the inventory a project pool A does not allow before the first token.
 	other := &models.Project{ID: uuid.New(), OrganizationID: f.orgA, Name: "moved-" + uuid.NewString()[:8], IdentityBindingID: &b.ID}
 	if err := f.db.Create(other).Error; err != nil {
 		t.Fatal(err)
@@ -767,7 +851,7 @@ func TestJobTokenIdentity_MovedInventoryIsCheckedAgainstItsNewProject(t *testing
 	}
 	rec := runnerDo(t, f.r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/token", nil)
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("first token after a move to a project the pool does not allow = %d %s, want 409", rec.Code, rec.Body.String())
+		t.Fatalf("first token after the project changed to one the pool does not allow = %d %s, want 409", rec.Code, rec.Body.String())
 	}
 	if got := f.reload(t, item.ID).Placement; got.Identity != nil {
 		t.Errorf("a refused first token recorded %+v", got.Identity)
@@ -969,8 +1053,8 @@ func TestJobTokenIdentity_PreUpgradeTokenOnALauncherThatCannotApplyIt(t *testing
 
 // A customer-pool sync whose selection is cleared before its first token records the platform
 // decision with the inventory scope it validated, and the artifacts route accepts that scope and
-// refuses it once the inventory moved, for a project inventory and an organization-scoped one
-// (AC-22, AC-23).
+// refuses it once the inventory's project was written outside the API, which keeps it fixed, for a
+// project inventory and an organization-scoped one (AC-22, AC-23).
 func TestJobTokenIdentity_ClearedSelectionScopeGuardsTheArtifacts(t *testing.T) {
 	t.Run("project inventory", func(t *testing.T) {
 		f := setupWorkItemRunner(t)
@@ -1022,8 +1106,8 @@ func TestJobTokenIdentity_ClearedSelectionScopeGuardsTheArtifacts(t *testing.T) 
 }
 
 // clearedScopeGuardsArtifacts issues item's first token, asserts the platform decision records
-// scope as its project, that the artifacts route serves the clone, and that it refuses once the
-// inventory moved to moveTo.
+// scope as its project, that the artifacts route serves the clone, and that it refuses once a direct
+// write gave the inventory the project moveTo.
 func (f *workItemRunnerFixture) clearedScopeGuardsArtifacts(t *testing.T, item *models.WorkItem, scope, moveTo *uuid.UUID, inventory uuid.UUID) {
 	t.Helper()
 	name := "scope-" + uuid.NewString()[:6]
@@ -1045,7 +1129,7 @@ func (f *workItemRunnerFixture) clearedScopeGuardsArtifacts(t *testing.T, item *
 		t.Fatal(err)
 	}
 	if rec, art := f.artifacts(t, name, item.ID); rec.Code != http.StatusForbidden || art.Clone != nil {
-		t.Errorf("artifacts after the inventory moved = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
+		t.Errorf("artifacts after the inventory's project changed = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
 	}
 }
 

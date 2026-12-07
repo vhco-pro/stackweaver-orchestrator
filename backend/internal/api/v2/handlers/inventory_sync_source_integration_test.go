@@ -11,6 +11,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/gorm"
 )
@@ -120,6 +123,67 @@ func TestInventorySyncSource_EditCancelsTheSyncsOfTheOldSource(t *testing.T) {
 	}
 	f.editSource(t, inv.ID, "acme/replaced-"+uuid.NewString()[:6])
 	f.wantCanceledBySourceEdit(t, waiting.ID)
+}
+
+// After an edit of the source cancels a running sync, a job token request naming its claim is
+// refused and writes no job token row, and a completion sent with the token issued before the edit
+// applies nothing: the inventory's hosts, groups and sync status and the cancellation stay as they
+// were (#1113, D2; AC-23).
+func TestInventorySyncSource_CanceledSyncGetsNoTokenAndAppliesNothing(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
+	running, err := f.items.RequestInventorySync(t.Context(), inv, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.onPool(t, running)
+	f.claim(t, "a1", running.ID, "srcedit-late")
+	f.editSource(t, inv.ID, "acme/replaced-"+uuid.NewString()[:6])
+	f.wantCanceledBySourceEdit(t, running.ID)
+	canceled := f.reload(t, running.ID)
+	var before models.AnsibleInventory
+	if err := f.db.First(&before, "id = ?", inv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	tokens := func() int64 {
+		var n int64
+		if err := f.db.Model(&models.APIKey{}).Where("kind = ? AND name LIKE ?", models.APIKeyKindJob, fmt.Sprintf("job %s %s attempt %%", models.JobTypeWorkItem, running.ID)).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	held := tokens()
+	if held == 0 {
+		t.Fatal("found no job token row of the claim, so the count proves nothing")
+	}
+	if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", running.ID, "srcedit-after"); code == http.StatusOK {
+		t.Errorf("a token request for the canceled sync = %d, want a refusal", code)
+	}
+	if n := tokens(); n != held {
+		t.Errorf("the refused token request left %d job token rows, want %d", n, held)
+	}
+
+	late := JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Status: "completed", WorkResult: &runnercontract.WorkResult{
+		Inventory: json.RawMessage(`{"_meta":{"hostvars":{"late1":{}}},"all":{"children":["late"]},"late":{"hosts":["late1"]}}`), Commit: "late",
+	}}
+	runnerDo(t, f.r, "srcedit-late", http.MethodPost, "/api/v2/runner/jobs/"+running.ID+"/complete", late)
+	var hosts, groups int64
+	f.db.Model(&models.AnsibleInventoryHost{}).Where("inventory_id = ?", inv.ID).Count(&hosts)
+	f.db.Model(&models.AnsibleInventoryGroup{}).Where("inventory_id = ?", inv.ID).Count(&groups)
+	if hosts != 0 || groups != 0 {
+		t.Errorf("the late completion applied %d hosts and %d groups, want none", hosts, groups)
+	}
+	var after models.AnsibleInventory
+	if err := f.db.First(&after, "id = ?", inv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.LastSyncStatus != before.LastSyncStatus || after.LastSyncError != before.LastSyncError {
+		t.Errorf("inventory sync = %q %q after the late completion, want %q %q", after.LastSyncStatus, after.LastSyncError, before.LastSyncStatus, before.LastSyncError)
+	}
+	if got := f.reload(t, running.ID); got.Status != models.WorkItemStatusCanceled || got.ErrorMessage != canceled.ErrorMessage {
+		t.Errorf("work item after the late completion = %s %q, want canceled with %q", got.Status, got.ErrorMessage, canceled.ErrorMessage)
+	}
 }
 
 func TestInventorySyncSource_ArtifactsRequestDuringAnEdit(t *testing.T) {

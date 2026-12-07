@@ -168,7 +168,9 @@ var webhookSyncTimeout = 30 * time.Second
 // refused or failed file sync request is recorded on the inventory unless a file sync of it is
 // waiting or running; a request whose wait timed out writes nothing (#1113, D2). The request is for the
 // source the delivery matched inv by: an inventory whose source changed since gets no sync and no
-// record, and requestInventorySync reports false so the delivery does not count it.
+// record. requestInventorySync reports whether the delivery counts the inventory: true when it queued
+// a sync, recorded the refusal or failure, or left it to an active sync; false when the source
+// changed before the queueing or the record, or when the queueing or the record failed.
 func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleInventory) bool {
 	if h.workItems == nil {
 		return true
@@ -184,8 +186,9 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 		return true
 	}
 	logger.Errorf("Error requesting a sync of inventory %s: %v", inv.ID, err)
+	// A queueing that failed or timed out started nothing and records nothing, so it is not counted.
 	if inv.Type == models.InventoryTypeConstructed || ctx.Err() != nil {
-		return true
+		return false
 	}
 	reason, refused := coreansible.FileSyncRefusal(err)
 	if !refused {
@@ -193,8 +196,14 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	}
 	recordCtx, recordCancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
 	defer recordCancel()
+	// The refusal or failure is counted once it is recorded, or left to an active sync of the
+	// inventory or a later status write; a record refused because the source changed, or one that
+	// failed, is not.
 	if recErr := h.workItems.RecordFileSyncFailure(recordCtx, inv.ID, reason, coreansible.WebhookSyncFailure, coreansible.ForSource(source), coreansible.ObservedVersion(inv.SyncStatusVersion)); recErr != nil {
-		logger.Errorf("Error recording the refused sync of inventory %s: %v", inv.ID, recErr)
+		if !errors.Is(recErr, coreansible.ErrSyncSourceChanged) {
+			logger.Errorf("Error recording the refused sync of inventory %s: %v", inv.ID, recErr)
+		}
+		return false
 	}
 	return true
 }
@@ -487,21 +496,33 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 	}
 
 	// Sync inventories and playbooks for the repo and branch, whether or not a workspace matched.
-	// When the delivery lists the changed files, the same path checks as a GitHub push apply
-	// (Azure DevOps paths start with "/"); a delivery that lists none syncs every one, as it
-	// triggers every workspace.
-	changed := make([]string, 0, len(wp.ChangedFiles))
-	for _, f := range wp.ChangedFiles {
-		changed = append(changed, strings.TrimPrefix(f, "/"))
-	}
-	changedCommits := []pushCommitFiles{{Modified: changed}}
-	syncedInventories, syncedPlaybooks := 0, 0
 	attribution := h.adoAttribution(wp.Organization)
 	reached := tallies{}
 	attribution.addWorkspaces(reached, filteredWorkspaces)
-	inventories, _ := h.inventoryRepo.FindByVCSRepositoryAndBranch(wp.Repository, branchName)
+	syncedInventories, syncedPlaybooks := h.syncAnsibleOnADOPush(wp.Repository, branchName, wp.Organization, wp.ChangedFiles, attribution, reached)
+
+	_, eventMessage := pushEventSummary(filteredWorkspaces, syncedPlaybooks, syncedInventories)
+	h.recordAttributed(attribution, reached, pushTallySummary,
+		"push", "azure_devops", wp.Repository, branchName, commitHash, http.StatusOK, string(payload))
+
+	response.Message(c, http.StatusOK, "Azure DevOps push event processed: "+eventMessage)
+}
+
+// syncAnsibleOnADOPush syncs the inventories and playbooks of an Azure DevOps push to repository
+// and branch, connected through the delivery's Azure DevOps organization adoOrg. When the delivery
+// lists the changed files, the same path checks as a GitHub push apply (Azure DevOps paths start
+// with "/"); a delivery that lists none syncs every one, as it triggers every workspace. Only
+// inventories of type vcs match (FindByVCSRepositoryAndBranch). Returns how many inventories and
+// playbooks were synced.
+func (h *VCSAppInstallationHandlerV2) syncAnsibleOnADOPush(repositoryName, branchName, adoOrg string, changedFiles []string, attribution deliveryAttribution, reached tallies) (syncedInventories, syncedPlaybooks int) {
+	changed := make([]string, 0, len(changedFiles))
+	for _, f := range changedFiles {
+		changed = append(changed, strings.TrimPrefix(f, "/"))
+	}
+	changedCommits := []pushCommitFiles{{Modified: changed}}
+	inventories, _ := h.inventoryRepo.FindByVCSRepositoryAndBranch(repositoryName, branchName)
 	// AUD-102 (ADO residual): only sync inventories connected through THIS delivery's ADO org.
-	for _, inventory := range h.filterInventoriesByADOOrg(inventories, wp.Organization) {
+	for _, inventory := range h.filterInventoriesByADOOrg(inventories, adoOrg) {
 		if len(changed) > 0 && !h.isInventoryAffected(inventory, changedCommits) {
 			continue
 		}
@@ -513,9 +534,9 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 		attribution.tally(reached, inv.VCSConnectionID).inventories++
 	}
 	if h.playbookRepo != nil {
-		playbooks, _ := h.playbookRepo.ListByVCSRepositoryAndBranch(wp.Repository, branchName)
+		playbooks, _ := h.playbookRepo.ListByVCSRepositoryAndBranch(repositoryName, branchName)
 		// Only sync playbooks connected through THIS delivery's Azure DevOps organization.
-		for _, playbook := range h.filterPlaybooksByADOOrg(playbooks, wp.Organization) {
+		for _, playbook := range h.filterPlaybooksByADOOrg(playbooks, adoOrg) {
 			if len(changed) > 0 && !h.isPlaybookAffected(playbook, changedCommits) {
 				continue
 			}
@@ -523,15 +544,10 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 			syncedPlaybooks++
 			attribution.tally(reached, pb.VCSConnectionID).playbooks++
 			h.requestPlaybookSync(&pb)
-			h.launchWebhookTemplates(pb.ID, pb.Name, wp.Repository, branchName)
+			h.launchWebhookTemplates(pb.ID, pb.Name, repositoryName, branchName)
 		}
 	}
-
-	_, eventMessage := pushEventSummary(filteredWorkspaces, syncedPlaybooks, syncedInventories)
-	h.recordAttributed(attribution, reached, pushTallySummary,
-		"push", "azure_devops", wp.Repository, branchName, commitHash, http.StatusOK, string(payload))
-
-	response.Message(c, http.StatusOK, "Azure DevOps push event processed: "+eventMessage)
+	return syncedInventories, syncedPlaybooks
 }
 
 // handleAzureDevOpsPullRequestEvent handles Azure DevOps git.pullrequest.* events - triggers speculative plan runs.

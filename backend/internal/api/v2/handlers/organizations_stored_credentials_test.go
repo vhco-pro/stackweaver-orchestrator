@@ -96,6 +96,83 @@ func TestOrganizationStoredCredentials(t *testing.T) {
 	}
 }
 
+// A member of a team with delegated manage-membership permission, not in the owners team, reads,
+// sets and clears the setting; a member who may not manage the organization reads it and gets 403
+// from a PATCH that leaves it unchanged (AC-27).
+func TestOrganizationStoredCredentials_DelegatedMembership(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	t.Cleanup(func() {
+		f.db.Model(&models.Organization{}).Where("id = ?", f.orgA.ID).Update("allow_stored_vcs_credentials_on_agent_pools", false)
+	})
+	orgRepo := repository.NewOrganizationRepository(f.db)
+	teamRepo := repository.NewTeamRepository(f.db)
+	projectRepo := repository.NewProjectRepository(f.db)
+	h := NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(f.db), f.authSvc, nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), f.db)
+	r := platformAdminRouter()
+	r.GET("/api/v2/organizations/:name", h.Get)
+	r.PATCH("/api/v2/organizations/:name", h.Update)
+	path := "/api/v2/organizations/" + f.orgA.Name
+
+	delegate := f.user(t, "delegate")
+	team := f.team(t, f.orgA, "membership-managers", delegate)
+	access := &models.TeamOrganizationAccess{ID: uuid.New(), TeamID: team.ID, ManageMembership: true}
+	if err := teamRepo.CreateOrganizationAccess(access); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", access.ID).Delete(&models.TeamOrganizationAccess{}) })
+
+	read := func(as identity) any {
+		t.Helper()
+		rec := platformAdminCall(t, r, http.MethodGet, path, as, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET = %d %s", rec.Code, rec.Body.String())
+		}
+		var doc struct {
+			Data struct {
+				Attributes map[string]any `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Data.Attributes["allow-stored-vcs-credentials-on-agent-pools"]
+	}
+	patch := func(as identity, value bool) int {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"data": map[string]any{
+			"type": "organizations", "attributes": map[string]any{"allow-stored-vcs-credentials-on-agent-pools": value},
+		}})
+		return platformAdminCall(t, r, http.MethodPatch, path, as, string(body)).Code
+	}
+	stored := func() bool {
+		t.Helper()
+		var org models.Organization
+		if err := f.db.First(&org, "id = ?", f.orgA.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return org.AllowStoredVCSCredentialsOnAgentPools
+	}
+
+	if got := read(browserAs(delegate)); got != false {
+		t.Errorf("the delegate reads %v, want false", got)
+	}
+	if code := patch(browserAs(delegate), true); code != http.StatusOK || !stored() {
+		t.Fatalf("the delegate's PATCH to true = %d, stored %v; want 200 and true", code, stored())
+	}
+	if got := read(browserAs(delegate)); got != true {
+		t.Errorf("the delegate reads %v after setting it, want true", got)
+	}
+	if got := read(browserAs(f.member)); got != true {
+		t.Errorf("a member who may not manage the organization reads %v, want true", got)
+	}
+	if code := patch(browserAs(f.member), false); code != http.StatusForbidden || !stored() {
+		t.Errorf("a member who may not manage the organization: PATCH = %d, stored %v; want 403 and true", code, stored())
+	}
+	if code := patch(browserAs(delegate), false); code != http.StatusOK || stored() {
+		t.Errorf("the delegate's PATCH to false = %d, stored %v; want 200 and false", code, stored())
+	}
+}
+
 // An organization row written without the setting's column, as every organization that existed
 // before the column did, reads false; an organization token reaches GET and PATCH through the
 // production authentication and org wall chain, and a token of another organization is refused
