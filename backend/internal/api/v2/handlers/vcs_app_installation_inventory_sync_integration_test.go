@@ -88,9 +88,12 @@ func TestWebhookInventorySync_TimedOutLockWaitWritesNothing(t *testing.T) {
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", ansible.InventorySyncLockKey(inv.ID)).Error; err != nil {
 		t.Fatal(err)
 	}
-	h.requestInventorySync(inv)
+	counted := h.requestInventorySync(inv)
 	status, _, n := f.webhookState(t, inv.ID)
 	tx.Rollback()
+	if counted {
+		t.Error("the delivery counted an inventory whose lock wait timed out")
+	}
 	if status != "completed" || n != 0 {
 		t.Fatalf("a webhook whose lock wait timed out: status %q, %d queued; want nothing written", status, n)
 	}

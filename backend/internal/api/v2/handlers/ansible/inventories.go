@@ -41,15 +41,15 @@ func (h *InventoryHandler) SetLevelRefs(c *levelrefs.Checker) { h.levelRefs = c 
 
 // identityBinding checks the identity-binding-id a create or update sends for an inventory of
 // typ in org (#1113, D1): absent leaves the selection, null or empty inherits, an id must name a
-// binding of the organization or the hosted binding. Only a VCS inventory may select one, because
-// only its file syncs run with it. It writes the error and returns false when the request must
-// stop.
+// binding of the organization or the hosted binding. Only an inventory of type vcs selects one;
+// the file sync of a static or dynamic inventory with a VCS source inherits the binding of its
+// project or organization. It writes the error and returns false when the request must stop.
 func (h *InventoryHandler) identityBinding(c *gin.Context, typ models.InventoryType, org uuid.UUID, attr jsonapi.Nullable[string]) (id *uuid.UUID, set, ok bool) {
 	if !attr.Present {
 		return nil, false, true
 	}
 	if typ != models.InventoryTypeVCS {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "identity-binding-id applies to a VCS inventory only: its file syncs are what run with the binding")
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "identity-binding-id is set only on an inventory of type vcs; every file sync, of any inventory type, inherits the binding of its project or organization")
 		return nil, false, false
 	}
 	if h.levelRefs == nil {

@@ -164,9 +164,10 @@ func TestJobTokenIdentity_ConcurrentFirstRequests(t *testing.T) {
 	}
 }
 
-// An inventory move that commits after the token transaction read the inventory row never yields a
-// decision whose binding and recorded scope come from different projects (AC-23).
-func TestJobTokenIdentity_MoveAfterTheInventoryRead(t *testing.T) {
+// A project change written outside the API (which keeps an inventory's project fixed) that commits
+// after the token transaction read the inventory row never yields a decision whose binding and
+// recorded scope come from different projects (AC-23).
+func TestJobTokenIdentity_ProjectChangeAfterTheInventoryRead(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	f.kubernetesRunners(t)
 	b := f.binding(t, f.poolA, "files")

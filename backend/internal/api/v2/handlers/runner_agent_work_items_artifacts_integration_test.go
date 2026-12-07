@@ -1,8 +1,9 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
 // A file sync's clone inputs (#1113, D2; AC-23, AC-25, AC-26): the artifacts route reads the
-// inventory once and builds the clone from that row; an attempt whose inventory moved project, or
-// that holds no recorded decision, gets 409 and no clone inputs; a stored credential bound for an
+// inventory once and builds the clone from that row; an attempt whose inventory's project was
+// changed outside the API (the API keeps an inventory's project fixed), or that holds no recorded
+// decision, gets 409 and no clone inputs; a stored credential bound for an
 // agent pool the organization no longer allows it on gets 409 before any token is fetched; and a
 // GitHub App connection's clone token is narrowed to the inventory's repository, read-only, with
 // GitHub's refusal failing the work item and an outage left for a retry.
@@ -23,6 +24,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +38,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"gorm.io/gorm"
 )
 
 // fakeTokenGitHub answers installation token requests with status, recording each request body.
@@ -285,7 +288,9 @@ func TestFileSyncArtifacts_GitHubOutageIsLeftForARetry(t *testing.T) {
 	}
 }
 
-func TestFileSyncArtifacts_MovedInventoryOrNoDecisionGetsNoCloneInputs(t *testing.T) {
+// An attempt whose inventory's project was written outside the API, which keeps it fixed, is refused
+// by the recorded scope, as is an attempt with no recorded decision (AC-23).
+func TestFileSyncArtifacts_ProjectChangedOutsideTheAPIOrNoDecisionGetsNoCloneInputs(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	inv, item := f.syncOnPoolA(t, f.vcsConn, "fs-moved")
 	other := &models.Project{ID: uuid.New(), OrganizationID: f.orgA, Name: "artifacts-moved-" + uuid.NewString()[:8]}
@@ -300,7 +305,7 @@ func TestFileSyncArtifacts_MovedInventoryOrNoDecisionGetsNoCloneInputs(t *testin
 		t.Fatal(err)
 	}
 	if rec, art := f.artifacts(t, "fs-moved", item.ID); rec.Code != http.StatusForbidden || art.Clone != nil {
-		t.Errorf("artifacts after a move = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
+		t.Errorf("artifacts after the project changed = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
 	}
 
 	// An attempt that holds an executor token from before decisions were recorded.
@@ -361,9 +366,9 @@ func (h *holdingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, io.ErrUnexpectedEOF
 }
 
-// The artifacts route holds no database lock while it fetches the provider token: a move of the
-// inventory commits while GetFreshToken waits on the provider, and the response carries the clone
-// inputs of the inventory as the route read it (#1113, D2; AC-23).
+// The artifacts route holds no database lock while it fetches the provider token: a write to the
+// inventory row commits while GetFreshToken waits on the provider, and the response carries the
+// clone inputs of the inventory (#1113, D2; AC-23).
 func TestFileSyncArtifacts_NoLockWhileFetchingTheToken(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	t.Setenv("AZURE_DEVOPS_CLIENT_ID", "artifacts-test")
@@ -406,30 +411,22 @@ func TestFileSyncArtifacts_NoLockWhileFetchingTheToken(t *testing.T) {
 		t.Fatal("the route never asked the provider for a token")
 	}
 
-	// While the provider holds the token request, the inventory moves to another project and
-	// repository; this commits only if the route holds no lock on it.
-	other := &models.Project{ID: uuid.New(), OrganizationID: f.orgA, Name: "no-lock-" + uuid.NewString()[:8]}
-	if err := f.db.Create(other).Error; err != nil {
-		t.Fatal(err)
-	}
-	origin := f.projectA
-	t.Cleanup(func() {
-		f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("project_id", origin)
-		f.db.Where("id = ?", other.ID).Delete(&models.Project{})
-	})
-	moved := make(chan error, 1)
+	// While the provider holds the token request, a direct write changes the row's description; this
+	// commits only if the route holds no lock on it. (A change of the source is refused by the last
+	// check, TestFileSyncHandout_SourceGoneWithoutACancellation.)
+	written := make(chan error, 1)
 	go func() {
-		moved <- f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).
-			Updates(map[string]any{"project_id": other.ID, "vcs_repository": "proj/other"}).Error
+		written <- f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).
+			Update("description", "written while the token was fetched").Error
 	}()
 	select {
-	case err := <-moved:
+	case err := <-written:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(10 * time.Second):
 		release()
-		t.Fatal("the move waited on a lock the artifacts route held while it fetched the token")
+		t.Fatal("the write waited on a lock the artifacts route held while it fetched the token")
 	}
 	release()
 
@@ -441,64 +438,58 @@ func TestFileSyncArtifacts_NoLockWhileFetchingTheToken(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &art); err != nil {
 		t.Fatal(err)
 	}
-	if art.Clone == nil || !strings.Contains(art.Clone.URL, "proj/_git/inventories") || strings.Contains(art.Clone.URL, "other") {
-		t.Errorf("clone inputs = %+v, want the repository the route read (proj/inventories)", art.Clone)
+	if art.Clone == nil || !strings.Contains(art.Clone.URL, "proj/_git/inventories") {
+		t.Errorf("clone inputs = %+v, want the inventory's repository (proj/inventories)", art.Clone)
 	}
 }
 
-// An attempt that holds an executor token from before the upgrade gets 409 and no clone inputs from
-// the artifacts route also after a recovered token was issued for it, with the inventory's
-// selection changed in one case and its project in the other (#1113, D2, D3; AC-23). Either token
-// may ask first: the first request gets 409 naming the missing scope, and the request after it,
-// with the work item failed, gets no clone inputs either.
+// A VCS file sync attempt that holds an executor token from before the upgrade, whose inventory keeps
+// its VCS configuration, gets 409 naming the missing scope from its first artifacts request, without
+// a recovered token and with one issued after the selection changed, whichever token asks first. The
+// work item read back from the database is then failed with that reason, and the next request gets
+// no clone inputs (#1113, D2, D3; AC-23).
 func TestFileSyncArtifacts_PreUpgradeAttemptAfterARecoveredToken(t *testing.T) {
-	for _, change := range []string{"selection", "project"} {
-		for _, first := range []string{"pre-upgrade", "recovered"} {
-			t.Run(change+" changed, "+first+" token first", func(t *testing.T) {
-				f := setupWorkItemRunner(t)
-				f.kubernetesRunners(t)
-				b := f.binding(t, f.poolA, "pre")
-				inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
-				if err := f.db.Model(inv).Update("identity_binding_id", b.ID).Error; err != nil {
-					t.Fatal(err)
-				}
-				inv.IdentityBindingID = &b.ID
-				item, err := f.items.RequestInventorySync(t.Context(), inv, "manual")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if rec := runnerDo(t, f.r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/start", runnercontract.JobStartRequest{RunnerID: f.keyRunner("a1")}); rec.Code != http.StatusOK {
-					t.Fatalf("claiming: %d %s", rec.Code, rec.Body.String())
-				}
-				// The executor's token, minted before the upgrade: no decision is recorded.
-				claimed := f.reload(t, item.ID)
-				key, _, err := f.svc.CreateJobToken(f.orgA, f.runnerA1.AgentPoolID, apikey.JobPrincipal{Kind: models.JobTypeWorkItem, JobID: item.ID, RunnerID: f.runnerA1.ID, Attempt: claimed.Attempt}, time.Now().Add(time.Hour))
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
-				f.keys["pre-upgrade"] = key
+	cases := []struct {
+		name      string
+		recovered bool
+		first     string
+	}{
+		{"no recovered token", false, "pre-upgrade"},
+		{"selection changed, pre-upgrade token first", true, "pre-upgrade"},
+		{"selection changed, recovered token first", true, "recovered"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			f.kubernetesRunners(t)
+			b := f.binding(t, f.poolA, "pre")
+			inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
+			if err := f.db.Model(inv).Update("identity_binding_id", b.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			inv.IdentityBindingID = &b.ID
+			item, err := f.items.RequestInventorySync(t.Context(), inv, "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec := runnerDo(t, f.r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/start", runnercontract.JobStartRequest{RunnerID: f.keyRunner("a1")}); rec.Code != http.StatusOK {
+				t.Fatalf("claiming: %d %s", rec.Code, rec.Body.String())
+			}
+			// The executor's token, minted before the upgrade: no decision is recorded.
+			claimed := f.reload(t, item.ID)
+			key, _, err := f.svc.CreateJobToken(f.orgA, f.runnerA1.AgentPoolID, apikey.JobPrincipal{Kind: models.JobTypeWorkItem, JobID: item.ID, RunnerID: f.runnerA1.ID, Attempt: claimed.Attempt}, time.Now().Add(time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
+			f.keys["pre-upgrade"] = key
 
-				switch change {
-				case "selection":
-					other := f.binding(t, f.poolA, "pre-new")
-					if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("identity_binding_id", other.ID).Error; err != nil {
-						t.Fatal(err)
-					}
-				case "project":
-					moved := &models.Project{ID: uuid.New(), OrganizationID: f.orgA, Name: "pre-upgrade-moved-" + uuid.NewString()[:8]}
-					if err := f.db.Create(moved).Error; err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() {
-						f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("project_id", f.projectA)
-						f.db.Where("id = ?", moved.ID).Delete(&models.Project{})
-					})
-					if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("project_id", moved.ID).Error; err != nil {
-						t.Fatal(err)
-					}
+			second := "pre-upgrade"
+			if c.recovered {
+				other := f.binding(t, f.poolA, "pre-new")
+				if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("identity_binding_id", other.ID).Error; err != nil {
+					t.Fatal(err)
 				}
-
 				// The launcher recovers its claim and asks for a token again.
 				code, tok := f.mintJobToken(t, f.r, f.svc, "a1", item.ID, "recovered")
 				if code != http.StatusOK || tok.Identity != nil {
@@ -507,17 +498,20 @@ func TestFileSyncArtifacts_PreUpgradeAttemptAfterARecoveredToken(t *testing.T) {
 				if got := f.reload(t, item.ID).Placement; got.IdentityAttempt != 0 || got.Identity != nil {
 					t.Fatalf("the recovered token recorded a decision: attempt %d, %+v", got.IdentityAttempt, got.Identity)
 				}
+				second = map[string]string{"pre-upgrade": "recovered", "recovered": "pre-upgrade"}[c.first]
+			}
 
-				second := map[string]string{"pre-upgrade": "recovered", "recovered": "pre-upgrade"}[first]
-				rec, art := f.artifacts(t, first, item.ID)
-				if rec.Code != http.StatusForbidden || art.Clone != nil || !strings.Contains(rec.Body.String(), "no validated inventory scope") {
-					t.Errorf("artifacts with the %s token = %d %s, want the coded terminal 403 naming the missing scope and no clone inputs", first, rec.Code, rec.Body.String())
-				}
-				if rec, art := f.artifacts(t, second, item.ID); rec.Code == http.StatusOK || art.Clone != nil {
-					t.Errorf("artifacts with the %s token after = %d %s, want no clone inputs", second, rec.Code, rec.Body.String())
-				}
-			})
-		}
+			rec, art := f.artifacts(t, c.first, item.ID)
+			if rec.Code != http.StatusForbidden || art.Clone != nil || !strings.Contains(rec.Body.String(), "no validated inventory scope") {
+				t.Fatalf("artifacts with the %s token = %d %s, want the coded terminal 403 naming the missing scope and no clone inputs", c.first, rec.Code, rec.Body.String())
+			}
+			if failed := f.reload(t, item.ID); failed.Status != models.WorkItemStatusFailed || !strings.Contains(failed.ErrorMessage, "no validated inventory scope") {
+				t.Errorf("the work item after the first refusal = %s %q, want failed with the missing-scope reason", failed.Status, failed.ErrorMessage)
+			}
+			if rec, art := f.artifacts(t, second, item.ID); rec.Code == http.StatusOK || art.Clone != nil {
+				t.Errorf("artifacts with the %s token after = %d %s, want no clone inputs", second, rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 
@@ -540,8 +534,11 @@ func (c *countingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // setting off answers 409 with no clone inputs and never asks the provider for a token (#1113, D2;
 // AC-26). The connection is an Azure DevOps one whose token has expired, so any token fetch is a
 // request to Microsoft; with the setting on, the same route does make that request.
-func TestFileSyncArtifacts_StoredCredentialRefusalMakesNoTokenRequest(t *testing.T) {
-	f := setupWorkItemRunner(t)
+// storedAzureDevOpsConnection gives the handler an Azure DevOps provider and returns a stored-credential
+// connection of organization A whose access token has expired, so the artifacts route asks Microsoft
+// to refresh it and falls back to the stored token when that fails.
+func (f *workItemRunnerFixture) storedAzureDevOpsConnection(t *testing.T) *models.VCSConnection {
+	t.Helper()
 	t.Setenv("AZURE_DEVOPS_CLIENT_ID", "artifacts-test")
 	t.Setenv("AZURE_DEVOPS_CLIENT_SECRET", "artifacts-test")
 	t.Setenv("AZURE_DEVOPS_TENANT_ID", "artifacts-test")
@@ -559,6 +556,12 @@ func TestFileSyncArtifacts_StoredCredentialRefusalMakesNoTokenRequest(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", conn.ID).Delete(&models.VCSConnection{}) })
+	return conn
+}
+
+func TestFileSyncArtifacts_StoredCredentialRefusalMakesNoTokenRequest(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	conn := f.storedAzureDevOpsConnection(t)
 	counter := &countingTransport{host: "login.microsoftonline.com", next: http.DefaultTransport}
 	prev := http.DefaultTransport
 	http.DefaultTransport = counter
@@ -591,4 +594,77 @@ func TestFileSyncArtifacts_StoredCredentialRefusalMakesNoTokenRequest(t *testing
 	if counter.n.Load() == 0 {
 		t.Error("with the setting on the route made no token request, so the probe proves nothing")
 	}
+}
+
+// A stored-credential file sync on a customer pool is refused when the setting is off at the final
+// authorization, which reads it under the organization row's lock (#1262, D3): a disable that commits
+// before the request's setting read, and one that commits while the request waits on the provider,
+// both refuse that request with the coded terminal answer and no clone inputs (#1113, D2; AC-26).
+func TestFileSyncArtifacts_SettingDisabledDuringTheRequest(t *testing.T) {
+	t.Run("before the setting is read", func(t *testing.T) {
+		f := setupWorkItemRunner(t)
+		conn := f.storedAzureDevOpsConnection(t)
+		f.allowStoredOnOrgA(t, true)
+		inv, item := f.syncOnPoolA(t, conn.ID, "fs-off-before")
+		if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("vcs_repository", "proj/inventories").Error; err != nil {
+			t.Fatal(err)
+		}
+		counter := &countingTransport{host: "login.microsoftonline.com", next: http.DefaultTransport}
+		prev := http.DefaultTransport
+		http.DefaultTransport = counter
+		t.Cleanup(func() { http.DefaultTransport = prev })
+		var fired atomic.Bool
+		cb := "test:disable-before-setting-read-" + uuid.NewString()[:8]
+		if err := f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
+			if tx.Statement.Table != "organizations" || !slices.Contains(tx.Statement.Selects, "allow_stored_vcs_credentials_on_agent_pools") {
+				return
+			}
+			if fired.CompareAndSwap(false, true) {
+				if err := f.db.Session(&gorm.Session{NewDB: true}).Model(&models.Organization{}).Where("id = ?", f.orgA).Update("allow_stored_vcs_credentials_on_agent_pools", false).Error; err != nil {
+					t.Error(err)
+				}
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.db.Callback().Query().Remove(cb) })
+		rec, art := f.artifacts(t, "fs-off-before", item.ID)
+		if !fired.Load() {
+			t.Fatal("the artifacts request never read the setting")
+		}
+		if rec.Code != http.StatusForbidden || art.Clone != nil {
+			t.Errorf("artifacts = %d %s, want the coded terminal 403 and no clone inputs", rec.Code, rec.Body.String())
+		}
+		if n := counter.n.Load(); n != 0 {
+			t.Errorf("the provider was asked for a token %d times, want none", n)
+		}
+	})
+
+	t.Run("while the provider holds the token", func(t *testing.T) {
+		f := setupWorkItemRunner(t)
+		conn := f.storedAzureDevOpsConnection(t)
+		f.allowStoredOnOrgA(t, true)
+		inv, item := f.syncOnPoolA(t, conn.ID, "fs-off-during")
+		if err := f.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv.ID).Update("vcs_repository", "proj/inventories").Error; err != nil {
+			t.Fatal(err)
+		}
+		holder := &holdingTransport{host: "login.microsoftonline.com", next: http.DefaultTransport, held: make(chan struct{}), release: make(chan struct{})}
+		prev := http.DefaultTransport
+		http.DefaultTransport = holder
+		t.Cleanup(func() { http.DefaultTransport = prev })
+		go func() {
+			<-holder.held
+			if err := f.db.Session(&gorm.Session{NewDB: true}).Model(&models.Organization{}).Where("id = ?", f.orgA).Update("allow_stored_vcs_credentials_on_agent_pools", false).Error; err != nil {
+				t.Error(err)
+			}
+			close(holder.release)
+		}()
+		rec, art := f.artifacts(t, "fs-off-during", item.ID)
+		if rec.Code != http.StatusForbidden || art.Clone != nil {
+			t.Errorf("artifacts = %d %s, want the coded terminal 403: the final authorization reads the setting after the disable", rec.Code, rec.Body.String())
+		}
+		if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusFailed || !strings.Contains(got.ErrorMessage, "stored credential") {
+			t.Errorf("work item = %s %q, want failed with the stored-credential reason", got.Status, got.ErrorMessage)
+		}
+	})
 }

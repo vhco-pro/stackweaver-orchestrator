@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -153,8 +154,9 @@ func TestInventoryIdentityBinding_Update(t *testing.T) {
 	if code, body := f.patch(t, f.vcs, f.foreign.ID.String()); code != http.StatusUnprocessableEntity {
 		t.Errorf("another organization's binding = %d, want 422 (%s)", code, body)
 	}
-	if code, body := f.patch(t, f.static, f.binding.ID.String()); code != http.StatusUnprocessableEntity {
-		t.Errorf("binding on a static inventory = %d, want 422 (%s)", code, body)
+	if code, body := f.patch(t, f.static, f.binding.ID.String()); code != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(body), "only on an inventory of type vcs") || !strings.Contains(string(body), "every file sync, of any inventory type, inherits") {
+		t.Errorf("binding on a static inventory = %d, want 422 saying only type vcs selects one and every file sync inherits (%s)", code, body)
 	}
 	if got := f.stored(t, f.static); got != nil {
 		t.Errorf("the static inventory stored binding %s", *got)

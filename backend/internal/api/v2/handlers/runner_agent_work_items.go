@@ -120,6 +120,18 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		}
 		return lockHeldWorkItem(c, tx, item)
 	}, func(tx *gorm.DB) error {
+		if refusal == "" && prepErr == nil && gate.fileSyncSource != nil {
+			// The inventory still has the source the clone inputs were built from, on a connection
+			// that still exists. A source edit or a connection delete that cancels the sync locks it
+			// first, so it waits for this transaction; one that canceled nothing (a delete overlapping
+			// a concurrent attach, #1113 D2) is refused here (R-53 F-01).
+			if err := sourceStillCurrent(tx, gate.fileSyncSource); err != nil {
+				if !errors.Is(err, ansible.ErrInvalidInput) {
+					return err
+				}
+				refusal = err.Error()
+			}
+		}
 		if refusal == "" && prepErr == nil && gate.storedRefusal != "" {
 			// The organization row is locked: the setting read here is the one this handout is
 			// authorized against (#1262, D3).
@@ -169,6 +181,9 @@ type handoutGate struct {
 	// storedRefusal is set when the response carries a stored VCS credential for a non-hosted pool:
 	// the refusal to give if the setting is off when the handout is authorized.
 	storedRefusal string
+	// fileSyncSource is the inventory row a file sync's clone inputs were built from, which the final
+	// authorization confirms is still the inventory's source.
+	fileSyncSource *models.AnsibleInventory
 }
 
 // lockHeldWorkItem locks the work item FOR UPDATE in tx and refuses with the coded terminal answer
@@ -192,6 +207,24 @@ func lockHeldWorkItem(c *gin.Context, tx *gorm.DB, item *models.WorkItem) bool {
 		return false
 	}
 	return true
+}
+
+// sourceStillCurrent refuses a file sync's handout with ansible.ErrInvalidInput unless the inventory
+// still has the connection, repository, branch and path read as inv, and that connection still exists.
+func sourceStillCurrent(tx *gorm.DB, inv *models.AnsibleInventory) error {
+	var n int64
+	err := tx.Model(&models.AnsibleInventory{}).
+		Joins("JOIN vcs_connections ON vcs_connections.id = ansible_inventories.vcs_connection_id").
+		Where("ansible_inventories.id = ? AND ansible_inventories.vcs_connection_id = ? AND ansible_inventories.vcs_repository = ? AND ansible_inventories.vcs_branch = ? AND ansible_inventories.inventory_path = ?",
+			inv.ID, *inv.VCSConnectionID, inv.VCSRepository, inv.VCSBranch, inv.InventoryPath).
+		Count(&n).Error
+	if err != nil {
+		return fmt.Errorf("reading the source of inventory %s: %w", inv.ID, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("the inventory's sync source or its VCS connection changed: %w", ansible.ErrInvalidInput)
+	}
+	return nil
 }
 
 // stillHeld reads the work item again and refuses it with ansible.ErrInvalidInput unless the claim
@@ -291,6 +324,8 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err := h.stillHeld(ctx, item); err != nil {
 			return nil, err
 		}
+		// The final authorization confirms this source under the work item's lock.
+		gate.fileSyncSource = &inventory
 	case models.WorkItemConfigurationSnapshot:
 		if item.RunID == nil {
 			return nil, fmt.Errorf("the work item names no run: %w", ansible.ErrInvalidInput)

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -141,6 +142,68 @@ func TestProjectDelete_WithInventories_RecordsOnlyADelete(t *testing.T) {
 			}
 			if n := recorded(); n != 1 {
 				t.Errorf("the delete recorded %d deletions, want 1", n)
+			}
+		})
+	}
+}
+
+// Two deletes of one project race: the second runs to completion just before the first takes its
+// project lock. One answers 204 and records the deletion; the other removed no row, answers 404 and
+// records nothing (AC-23).
+func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
+	f := setupOrgVersionFixture(t)
+	org := f.createOrg(t, "projdel-"+f.sfx)
+	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)
+	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), repository.NewTagBindingRepository(f.db),
+		auth.NewService(repository.NewUserRepository(f.db)), activity.NewService(repository.NewAuditLogRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	router := storedAsSentRouter()
+	router.DELETE("/api/v2/organizations/:name/projects/:project_name", h.Delete)
+	router.DELETE("/api/v2/projects/:id", h.DeleteByID)
+
+	for name, path := range map[string]func(models.Project) string{
+		"by name": func(p models.Project) string { return "/api/v2/organizations/" + org.Name + "/projects/" + p.Name },
+		"by ID":   func(p models.Project) string { return "/api/v2/projects/" + p.ID.String() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "projdel-" + uuid.NewString()[:8]}
+			if err := f.db.Create(&project).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				f.db.Where("project_id = ?", project.ID).Delete(&models.AuditLog{})
+				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+			})
+			var raced atomic.Bool
+			secondCode := make(chan int, 1)
+			cb := "test:delete-before-project-lock-" + uuid.NewString()[:8]
+			if err := f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
+				if _, locking := tx.Statement.Clauses["FOR"]; !locking || tx.Statement.Table != "projects" {
+					return
+				}
+				if raced.CompareAndSwap(false, true) {
+					code, _ := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, "")
+					secondCode <- code
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, "")
+			_ = f.db.Callback().Query().Remove(cb)
+			if !raced.Load() {
+				t.Fatal("the delete never took its project lock")
+			}
+			if second := <-secondCode; second != http.StatusNoContent {
+				t.Errorf("the delete that ran first = %d, want 204", second)
+			}
+			if code != http.StatusNotFound {
+				t.Errorf("the delete that found the project gone = %d (%s), want 404", code, body)
+			}
+			var n int64
+			if err := f.db.Model(&models.AuditLog{}).Where("project_id = ? AND action = ?", project.ID, "delete").Count(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			if n != 1 {
+				t.Errorf("%d deletions recorded, want 1", n)
 			}
 		})
 	}
