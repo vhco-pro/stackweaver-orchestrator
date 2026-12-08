@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/runtask"
@@ -122,7 +123,8 @@ func formatTaskResultOutcome(o *models.TaskResultOutcome) jsonapi.Resource[TaskR
 	}
 }
 
-// callerCanOverride quietly checks the caller's apply permission on the run (no error responses).
+// callerCanOverride quietly checks the caller's apply permission on the run (no error responses),
+// and that the org wall would let the caller's token write, since override is a write.
 func (h *RunHandlerV2) callerCanOverride(c *gin.Context, run *models.Run) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -130,6 +132,9 @@ func (h *RunHandlerV2) callerCanOverride(c *gin.Context, run *models.Run) bool {
 	}
 	ws, err := h.workspaceRepo.GetByID(run.WorkspaceID)
 	if err != nil {
+		return false
+	}
+	if !middleware.TokenMayWriteOrg(c, ws.Project.OrganizationID) {
 		return false
 	}
 	allowed, err := h.rbacService.CheckRunPermission(c.Request.Context(), user.ID, run.WorkspaceID, ws.ProjectID, "apply")

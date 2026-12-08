@@ -18,22 +18,31 @@ import (
 // the same mapping helpers, so a list of workspaces costs the same queries as one workspace.
 //
 // It is a snapshot for one request: grants changed after it was loaded are not seen.
+//
+// A request authenticated by a scoped organization token is answered for the subject the checks
+// judge it as (see Subject): a team token by its team alone, and a project-scoped key by its
+// owner's grants within its project and level, with no organization-level permission.
 type WorkspaceGrants struct {
 	s         *Service
 	inOrg     bool
 	owner     bool
+	project   *Subject                                 // a project-scoped key's cap, nil otherwise
 	orgPerms  map[Permission]bool                      // from the teams' organization access
 	projects  map[uuid.UUID][]models.TeamProjectAccess // project id -> the teams' rows
 	workspace map[string][]models.TeamWorkspaceAccess  // workspace id -> the teams' rows
 }
 
-// LoadWorkspaceGrants loads the user's grants in the organization.
+// LoadWorkspaceGrants loads the caller's grants in the organization: the user's, or the scoped
+// token's subject carried by ctx.
 func (s *Service) LoadWorkspaceGrants(ctx context.Context, userID, organizationID uuid.UUID) (*WorkspaceGrants, error) {
 	g := &WorkspaceGrants{
 		s: s, orgPerms: map[Permission]bool{},
 		projects: map[uuid.UUID][]models.TeamProjectAccess{}, workspace: map[string][]models.TeamWorkspaceAccess{},
 	}
-	inOrg, err := s.orgRepo.WithContext(ctx).UserInOrg(userID, organizationID)
+	if subj, ok := subjectFrom(ctx); ok && subj.kind == subjectProject {
+		g.project = &subj
+	}
+	inOrg, err := s.inOrg(ctx, userID, organizationID)
 	if err != nil {
 		return nil, fmt.Errorf("checking membership of %s: %w", organizationID, err)
 	}
@@ -45,7 +54,7 @@ func (s *Service) LoadWorkspaceGrants(ctx context.Context, userID, organizationI
 		return nil, fmt.Errorf("team repository not available")
 	}
 	repo := s.teamRepo.WithContext(ctx)
-	teams, err := repo.GetTeamsByUserID(userID, organizationID)
+	teams, err := s.teamsOf(ctx, userID, organizationID)
 	if err != nil {
 		return nil, fmt.Errorf("getting teams of user %s: %w", userID, err)
 	}
@@ -82,14 +91,23 @@ func (s *Service) LoadWorkspaceGrants(ctx context.Context, userID, organizationI
 // InOrganization reports whether the user belongs to the organization.
 func (g *WorkspaceGrants) InOrganization() bool { return g.inOrg }
 
-// ManagesWorkspaces answers CheckOrgManageWorkspaces.
+// ManagesWorkspaces answers CheckOrgManageWorkspaces. A project-scoped key holds no
+// organization-level permission.
 func (g *WorkspaceGrants) ManagesWorkspaces() bool {
+	return g.project == nil && g.ownerManagesWorkspaces()
+}
+
+// ownerManagesWorkspaces is ManagesWorkspaces before a project-scoped key's cap.
+func (g *WorkspaceGrants) ownerManagesWorkspaces() bool {
 	return g.inOrg && (g.owner || g.orgPerms[PermissionOrgManageWorkspaces])
 }
 
 // Has answers CheckWorkspacePermission for a workspace of the organization.
 func (g *WorkspaceGrants) Has(projectID uuid.UUID, workspaceID string, permission Permission) bool {
 	if !g.inOrg {
+		return false
+	}
+	if g.project != nil && !g.project.projectScopeAllows(permission, &projectID) {
 		return false
 	}
 	if g.owner || g.orgPerms[permission] {
@@ -109,8 +127,13 @@ func (g *WorkspaceGrants) Has(projectID uuid.UUID, workspaceID string, permissio
 }
 
 // IsWorkspaceAdmin answers CheckWorkspaceAdminPermission for a workspace of the organization.
+// A project-scoped key reaches it only through an admin scope on the project, and then holds what
+// its owner holds, as CheckWorkspaceAdminPermission judges it.
 func (g *WorkspaceGrants) IsWorkspaceAdmin(projectID uuid.UUID, workspaceID string) bool {
-	if g.ManagesWorkspaces() {
+	if g.project != nil && (g.project.projectID != projectID || g.project.level != "admin") {
+		return false
+	}
+	if g.ownerManagesWorkspaces() {
 		return true
 	}
 	for _, pa := range g.projects[projectID] {

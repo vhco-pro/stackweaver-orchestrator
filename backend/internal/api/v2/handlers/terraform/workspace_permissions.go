@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -28,6 +29,11 @@ import (
 // The caller's grants are loaded once per organization per request (rbac.WorkspaceGrants), and
 // every workspace is answered in memory, so a list costs the same queries as one workspace. A
 // caller the request does not identify, or grants that fail to load, get false.
+//
+// The caller is the principal the actions judge: a scoped organization token is answered as its
+// team or project (rbac.Subject, carried by the request context), never as its owner. Every flag
+// but can-read-settings names a write, so a token whose scope the org wall caps at read gets
+// false for them (middleware.TokenMayWriteOrg).
 type workspacePermissionResolver struct {
 	h          *WorkspaceHandlerV2
 	c          *gin.Context
@@ -110,8 +116,12 @@ func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.W
 	p := &res.Attributes.Permissions
 	p.CanQueueRun, p.CanQueueDestroy, p.CanUpdateVariable, p.CanReadSettings = false, false, false, false
 	p.CanUpdate, p.CanDestroy, p.CanLock, p.CanUnlock, p.CanForceUnlock = false, false, false, false, false
-	g := r.grantsFor(ws.ProjectID)
+	g, orgID := r.grantsFor(ws.ProjectID)
 	if g == nil {
+		return
+	}
+	p.CanReadSettings = g.InOrganization()
+	if !middleware.TokenMayWriteOrg(r.c, orgID) {
 		return
 	}
 	has := func(perm rbac.Permission) bool { return g.Has(ws.ProjectID, ws.ID, perm) }
@@ -120,7 +130,6 @@ func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.W
 	p.CanQueueRun = has(rbac.PermissionRuns) && write
 	p.CanQueueDestroy = p.CanQueueRun && ws.AllowDestroyPlan
 	p.CanUpdateVariable = has(rbac.PermissionVariables) && write
-	p.CanReadSettings = g.InOrganization()
 	p.CanUpdate = g.ManagesWorkspaces() || write
 	p.CanDestroy = p.CanUpdate
 	p.CanLock = has(rbac.PermissionWorkspaceLocking)
@@ -129,25 +138,25 @@ func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.W
 }
 
 // grantsFor returns the caller's grants in the organization that owns the project, loading them
-// on first use.
-func (r *workspacePermissionResolver) grantsFor(projectID uuid.UUID) *rbac.WorkspaceGrants {
+// on first use, and that organization.
+func (r *workspacePermissionResolver) grantsFor(projectID uuid.UUID) (*rbac.WorkspaceGrants, uuid.UUID) {
 	if !r.known {
-		return nil
+		return nil, uuid.Nil
 	}
 	orgID, ok := r.projectOrg[projectID]
 	if !ok {
 		if r.h.projectRepo == nil {
-			return nil
+			return nil, uuid.Nil
 		}
 		project, err := r.h.projectRepo.GetByID(projectID)
 		if err != nil {
-			return nil
+			return nil, uuid.Nil
 		}
 		orgID = project.OrganizationID
 		r.projectOrg[projectID] = orgID
 	}
 	if g, ok := r.grants[orgID]; ok {
-		return g
+		return g, orgID
 	}
 	g, err := r.h.rbacService.LoadWorkspaceGrants(r.c.Request.Context(), r.userID, orgID)
 	if err != nil {
@@ -155,5 +164,5 @@ func (r *workspacePermissionResolver) grantsFor(projectID uuid.UUID) *rbac.Works
 		g = nil
 	}
 	r.grants[orgID] = g
-	return g
+	return g, orgID
 }
