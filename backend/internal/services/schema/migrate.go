@@ -1,0 +1,298 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+package schema
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
+)
+
+// Options configure one migration.
+type Options struct {
+	// SkipUnversioned leaves a database without a recorded version untouched: the first upgrade onto
+	// the version gate runs through the API's own start. The chart's migration Job sets it.
+	SkipUnversioned bool
+	// StateCrypto encrypts sensitive outputs while legacy state history is materialized; nil keeps
+	// them in plaintext, as without an encryption key.
+	StateCrypto *crypto.CryptoService
+
+	// hook, set only by tests in this package, runs at each named point of the sequence; an error it
+	// returns fails the migration there. connHook, also test-only, runs before each recorded step's
+	// transaction with the migrating session.
+	hook     func(point string) error
+	connHook func(point string, conn *gorm.DB) error
+}
+
+// ErrSkippedUnversioned reports a migration that SkipUnversioned left untouched.
+var ErrSkippedUnversioned = errors.New("the database records no schema version, so this run leaves it untouched: " +
+	"the first upgrade onto the version gate runs through the API's own start, with the Recreate strategy")
+
+// Migrate brings the database to this release's schema under the global migration lock. One-time data
+// steps are recorded in the ledger in the transaction that runs them, so a start interrupted anywhere
+// finishes them next time. The version is published only after every mandatory step succeeded. A
+// database a newer release migrated, or started migrating, is refused before anything changes.
+func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
+	version, err := BinaryVersion()
+	if err != nil {
+		return err
+	}
+	return withLockedSession(ctx, db, func(conn *gorm.DB) error {
+		m := &migration{conn: conn, opts: opts}
+		published, inProgress, err := RecordedVersion(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if err := CheckVersion(version, published, inProgress); err != nil {
+			return err
+		}
+		if opts.SkipUnversioned && published == 0 {
+			return ErrSkippedUnversioned
+		}
+		if err := m.at("locked"); err != nil {
+			return err
+		}
+		// The version table and the in-progress version come first, so an older binary is refused
+		// from before the ledger or any other DDL of this migration exists.
+		if err := markInProgress(conn, version); err != nil {
+			return err
+		}
+		if err := m.at("in-progress"); err != nil {
+			return err
+		}
+		if err := ensureLedger(conn, m.at); err != nil {
+			return err
+		}
+		if err := m.at("seeded"); err != nil {
+			return err
+		}
+		if m.seed, err = readSeed(conn); err != nil {
+			return err
+		}
+		if m.applied, err = appliedSteps(conn); err != nil {
+			return err
+		}
+		for _, s := range m.sequence(ctx) {
+			if err := m.run(s); err != nil {
+				return err
+			}
+		}
+		if err := m.at("before-publish"); err != nil {
+			return err
+		}
+		if err := publish(conn, version); err != nil {
+			return err
+		}
+		logger.Infof("Database migrations completed successfully (schema version %d)", version)
+		return nil
+	})
+}
+
+type stepKind int
+
+const (
+	mandatory  stepKind = iota // its error stops the migration
+	bestEffort                 // its error is logged and the migration continues; it runs again next start
+	recorded                   // runs once, in one transaction with its ledger row; its error stops the migration
+)
+
+type step struct {
+	name string
+	kind stepKind
+	run  func(db *gorm.DB) error
+	// when, for a recorded step, reports whether there is anything to do; without it the step always
+	// runs. A recorded step with nothing to do is recorded without running.
+	when func(db *gorm.DB) (bool, error)
+}
+
+type migration struct {
+	conn    *gorm.DB
+	opts    Options
+	seed    seedState
+	applied map[string]bool
+}
+
+func (m *migration) at(point string) error {
+	if m.opts.hook == nil {
+		return nil
+	}
+	return m.opts.hook(point)
+}
+
+func (m *migration) run(s step) error {
+	switch s.kind {
+	case recorded:
+		if m.applied[s.name] {
+			return nil
+		}
+		if m.opts.connHook != nil {
+			if err := m.opts.connHook("before:"+s.name, m.conn); err != nil {
+				return err
+			}
+		}
+		err := m.conn.Transaction(func(tx *gorm.DB) error {
+			if err := checkLockHeld(tx); err != nil {
+				return err
+			}
+			needed := true
+			if s.when != nil {
+				var err error
+				if needed, err = s.when(tx); err != nil {
+					return err
+				}
+			}
+			if needed {
+				if err := s.run(tx); err != nil {
+					return err
+				}
+				if err := m.at("in:" + s.name); err != nil {
+					return err
+				}
+			}
+			return recordStep(tx, s.name)
+		})
+		if err != nil {
+			return fmt.Errorf("running migration step %s: %w", s.name, err)
+		}
+		m.applied[s.name] = true
+		return m.at("after:" + s.name)
+	case bestEffort:
+		if err := s.run(m.conn); err != nil {
+			logger.Warnf("Migration step %s: %v", s.name, err)
+		}
+		return m.at("after:" + s.name)
+	case mandatory:
+		fallthrough
+	default:
+		if err := s.run(m.conn); err != nil {
+			return fmt.Errorf("running migration step %s: %w", s.name, err)
+		}
+		return m.at("after:" + s.name)
+	}
+}
+
+// Recorded step names. They are part of the catalogue golden file: a change to what a step does gets a
+// new name, so it runs once more on every database.
+const (
+	stepVariableSetsGlobal      = "variable_sets_global"
+	stepRunTriggersFiredAt      = "runs_run_triggers_fired_at"
+	stepQueuedAt                = "ansible_jobs_queued_at"
+	stepNotificationMarkers     = "notification_markers"
+	stepTemplateCredentialSets  = "ansible_job_template_credential_sets" //nolint:gosec // G101: a step name, not a credential
+	stepJobCredentialSets       = "ansible_job_credential_sets"          //nolint:gosec // G101: a step name, not a credential
+	stepNameAutoMigrate         = "auto_migrate"
+	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
+	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
+)
+
+// sequence is the migration, in order. Mandatory and recorded steps stop the migration on error;
+// best-effort steps keep the warn-and-continue behavior they always had, because a boot must not fail
+// on legacy data conflicts, and none of them drops data.
+func (m *migration) sequence(ctx context.Context) []step {
+	return []step{
+		{name: "uuid_ossp", kind: mandatory, run: func(db *gorm.DB) error {
+			return db.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error
+		}},
+		{name: "legacy_composite_indexes", kind: bestEffort, run: rebuildLegacyIndexes},
+		{name: stepNameAutoMigrate, kind: mandatory, run: models.AutoMigrate},
+		{name: stepNameCancelLegacySyncs, kind: mandatory, run: func(db *gorm.DB) error {
+			return ansible.CancelLegacySyncs(ctx, db)
+		}},
+		{name: stepNameRewriteSyncWarnings, kind: mandatory, run: func(db *gorm.DB) error {
+			return ansible.RewriteStoredSyncWarnings(ctx, db)
+		}},
+		{name: "playbook_snapshot_assignments", kind: mandatory, run: func(db *gorm.DB) error {
+			return ansible.InitializePlaybookSnapshotAssignments(ctx, db)
+		}},
+		{name: "ansible_jobs_playbook_id_nullable", kind: mandatory, run: relaxPlaybookID},
+		{name: "hosted_pools", kind: mandatory, run: func(db *gorm.DB) error {
+			n, err := models.EnsureHostedPools(db)
+			if n > 0 {
+				logger.Infof("Created the hosted pool of %d organization(s)", n)
+			}
+			return err
+		}},
+		{name: "email_uniqueness", kind: bestEffort, run: ensureEmailUniqueness},
+		{name: stepVariableSetsGlobal, kind: recorded, run: backfillVariableSetsGlobal},
+		{name: stepRunTriggersFiredAt, kind: recorded, run: m.backfillRunTriggers},
+		{name: "ansible_jobs_playbook_name", kind: mandatory, run: backfillJobPlaybookNames},
+		{name: "run_statuses", kind: mandatory, run: func(db *gorm.DB) error {
+			n, err := repository.NewRunRepository(db).MigrateRunStatuses()
+			if n > 0 {
+				logger.Infof("Migrated %d runs to their TFE run status", n)
+			}
+			return err
+		}},
+		{name: stepQueuedAt, kind: recorded, run: func(db *gorm.DB) error {
+			return db.Exec(`UPDATE ansible_jobs SET queued_at = created_at WHERE queued_at IS NULL`).Error
+		}},
+		{name: stepNotificationMarkers, kind: recorded, run: m.backfillNotificationMarkers},
+		{
+			name: stepTemplateCredentialSets, kind: recorded, run: copyTemplateCredentials,
+			when: func(db *gorm.DB) (bool, error) { return columnExists(db, "ansible_job_templates", "credential_id") },
+		},
+		{
+			name: stepJobCredentialSets, kind: recorded, run: copyJobCredentials,
+			when: func(db *gorm.DB) (bool, error) { return columnExists(db, "ansible_jobs", "credential_id") },
+		},
+		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
+		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},
+		{name: "workspace_resource_count", kind: bestEffort, run: initializeResourceCounts},
+		{name: "retired_columns", kind: bestEffort, run: func(db *gorm.DB) error {
+			dropped, err := models.DropRetiredColumns(db)
+			for _, col := range dropped {
+				logger.Infof("Dropped retired column %s", col)
+			}
+			return err
+		}},
+		{name: "fk_delete_rules", kind: bestEffort, run: func(db *gorm.DB) error {
+			applied, err := models.ReconcileFKDeleteRules(db)
+			for _, r := range applied {
+				logger.Infof("FK reconcile: %s.%s -> ON DELETE %s", r.Table, r.Constraint, r.Behavior)
+			}
+			return err
+		}},
+	}
+}
+
+// StepNames lists the sequence's step names in order; the guards and the catalogue golden file use it.
+func StepNames() []string {
+	var names []string
+	for _, s := range (&migration{}).sequence(context.Background()) {
+		names = append(names, s.name)
+	}
+	return names
+}
+
+// RecordedStepNames lists the recorded steps' names in order.
+func RecordedStepNames() []string {
+	var names []string
+	for _, s := range (&migration{}).sequence(context.Background()) {
+		if s.kind == recorded {
+			names = append(names, s.name)
+		}
+	}
+	return names
+}
+
+func ensureEmailUniqueness(db *gorm.DB) error {
+	// users.email is unique case-insensitively, and only for non-empty values (AUD-020, #798). Rows
+	// that conflict are reported rather than fatal: the membership duplicate-email guard covers them.
+	conflicts, err := models.EnsureEmailUniqueness(db)
+	if err != nil {
+		return err
+	}
+	if len(conflicts) > 0 {
+		logger.Warnf("users.email uniqueness stays case-sensitive: %d address(es) are held by more "+
+			"than one user row and need reconciling first: %s", len(conflicts), strings.Join(conflicts, ", "))
+	}
+	return nil
+}

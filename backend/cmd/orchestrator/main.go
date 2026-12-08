@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -16,6 +17,7 @@ import (
 	"github.com/michielvha/logger"
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
@@ -210,9 +212,16 @@ func main() {
 
 	// The API migrates the schema; on an upgrade this process can start first. Nothing below runs
 	// against the previous release's schema, and a stop signal still ends the wait.
+	if _, err := schema.BinaryVersion(); err != nil {
+		logger.Fatalf("Refusing to start: %v", err)
+	}
 	waitCtx, stopWait := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	err = waitForSchema(waitCtx, func() ([]string, error) { return models.MissingSchema(db) }, schemaWaitInterval, logger.Warnf)
+	err = waitForSchema(waitCtx, func() ([]string, error) { return schemaReady(waitCtx, db) }, schemaWaitInterval, logger.Warnf)
 	stopWait()
+	var newer *schema.NewerVersionError
+	if errors.As(err, &newer) {
+		logger.Fatalf("Refusing to start: %v", err)
+	}
 	if err != nil {
 		logger.Info("Orchestrator stopped while waiting for the database schema")
 		return
