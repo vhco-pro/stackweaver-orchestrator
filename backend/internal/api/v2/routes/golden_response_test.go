@@ -56,6 +56,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/routes"
 	v2handlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
@@ -398,16 +399,10 @@ func normalise(v any) any {
 	}
 }
 
-// fixtureName turns a method and route pattern into a stable filename.
+// fixtureName turns a method and route pattern into a stable filename. The rule lives in
+// errorcases so the named error cases and the generator name files the same way.
 func fixtureName(method, routePath string) string {
-	p := strings.TrimPrefix(routePath, "/")
-	p = strings.ReplaceAll(p, "/", "_")
-	p = strings.ReplaceAll(p, ":", "")
-	p = strings.ReplaceAll(p, "*", "wildcard_")
-	if p == "" {
-		p = "root"
-	}
-	return fmt.Sprintf("%s_%s.json", strings.ToLower(method), p)
+	return errorcases.FixtureName(method, routePath)
 }
 
 // --- harness ----------------------------------------------------------------
@@ -1362,17 +1357,29 @@ func TestGoldenFamiliesResolve(t *testing.T) {
 // error body, and terraform login parses it) and the registry protocol (an array of plain
 // strings, per HashiCorp's API docs, parsed by terraform init).
 func TestGoldenErrorEnvelopeComplete(t *testing.T) {
+	violations := envelopeWalk(t, goldenDir, goldenListed(t))
+	if len(violations) > 0 {
+		t.Errorf("%d recorded error response(s) do not carry the full JSON:API envelope:\n  %s",
+			len(violations), strings.Join(violations, "\n  "))
+	}
+}
+
+// envelopeWalk returns the envelope violations of every fixture under dir: the per-route
+// fixtures in dir and dir/errors, and the named error cases in dir/errors/cases, which it
+// reads through the errorcases loader so their numbers keep their exact text.
+func envelopeWalk(t *testing.T, dir string, listed errorcases.Listed) []string {
+	t.Helper()
 	var violations []string
-	for _, dir := range []string{goldenDir, filepath.Join(goldenDir, "errors")} {
-		entries, err := os.ReadDir(dir)
+	for _, d := range []string{dir, filepath.Join(dir, "errors")} {
+		entries, err := os.ReadDir(d)
 		if err != nil {
-			t.Fatalf("read %s: %v", dir, err)
+			t.Fatalf("read %s: %v", d, err)
 		}
 		for _, e := range entries {
 			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || e.Name() == "routes.json" {
 				continue
 			}
-			raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			raw, err := os.ReadFile(filepath.Join(d, e.Name()))
 			if err != nil {
 				t.Fatalf("read %s: %v", e.Name(), err)
 			}
@@ -1383,10 +1390,52 @@ func TestGoldenErrorEnvelopeComplete(t *testing.T) {
 			violations = append(violations, envelopeViolations(fx)...)
 		}
 	}
+	cases, err := errorcases.LoadDir(filepath.Join(dir, errorcases.Dir), listed)
+	if err != nil {
+		t.Fatalf("load the named error cases: %v", err)
+	}
+	for _, c := range cases {
+		violations = append(violations, envelopeViolations(goldenFixture{Method: c.Method, Path: c.Path, Status: c.Status, Body: c.Body})...)
+	}
 	sort.Strings(violations)
-	if len(violations) > 0 {
-		t.Errorf("%d recorded error response(s) do not carry the full JSON:API envelope:\n  %s",
-			len(violations), strings.Join(violations, "\n  "))
+	return violations
+}
+
+// goldenListed reports whether a route is in the committed route manifest.
+func goldenListed(t *testing.T) errorcases.Listed {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(goldenDir, "routes.json"))
+	if err != nil {
+		t.Fatalf("read the route manifest: %v", err)
+	}
+	var man routeManifest
+	if err := json.Unmarshal(raw, &man); err != nil {
+		t.Fatalf("parse the route manifest: %v", err)
+	}
+	routes := make(map[string]bool, len(man.Routes))
+	for _, r := range man.Routes {
+		routes[r.Method+" "+r.Path] = true
+	}
+	return func(method, path string) bool { return routes[method+" "+path] }
+}
+
+// TestGoldenErrorEnvelopeReadsCaseNumbersExactly walks a directory holding one named case
+// whose meta carries a number outside the float64 range. A plain json.Unmarshal of that file
+// would stop the walk with a parse error; the errorcases loader keeps the number as text.
+func TestGoldenErrorEnvelopeReadsCaseNumbersExactly(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, errorcases.Dir), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	const route = "/api/v2/ansible/inventories/:id/hosts"
+	file := `{"method":"POST","path":"` + route + `","case":"constructed-inventory","summary":"s","status":409,` +
+		`"body":{"errors":[{"status":"409","title":"Conflict","meta":{"size":1e400}}]}}`
+	name := errorcases.CaseFileName("POST", route, "constructed-inventory")
+	if err := os.WriteFile(filepath.Join(dir, errorcases.Dir, name), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := envelopeWalk(t, dir, goldenListed(t)); len(v) != 0 {
+		t.Fatalf("violations = %v, want none", v)
 	}
 }
 

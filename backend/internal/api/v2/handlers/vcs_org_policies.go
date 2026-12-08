@@ -4,13 +4,17 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	terraform "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"gorm.io/gorm"
 )
 
 // tfe_organization policy hooks for the VCS webhook paths. The org-level flags consulted here
@@ -38,6 +42,41 @@ func (h *VCSAppInstallationHandlerV2) orgForWorkspace(ws *models.Workspace) *mod
 	}
 	org := fetched.Project.Organization
 	return &org
+}
+
+// orgForWorkspaceIn is orgForWorkspace for a caller inside a transaction: its fallback reads the
+// workspace through workspaces, a repository on that transaction, so the caller asks the pool for
+// no second connection (#1212). found is false for a workspace or organization that does not exist;
+// any other database error is returned, because it has aborted the caller's transaction.
+func orgForWorkspaceIn(ws *models.Workspace, workspaces *repository.WorkspaceRepository) (org models.Organization, found bool, err error) {
+	if ws.Project.Organization.ID != (uuid.UUID{}) {
+		return ws.Project.Organization, true, nil
+	}
+	fetched, err := workspaces.GetByID(ws.ID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.Organization{}, false, nil
+	}
+	if err != nil {
+		return models.Organization{}, false, fmt.Errorf("reading the organization of workspace %s: %w", ws.ID, err)
+	}
+	return fetched.Project.Organization, fetched.Project.Organization.ID != (uuid.UUID{}), nil
+}
+
+// supersedeSpeculative is the capture callback of a pull request delivery, the same for every
+// provider: under the tfe_organization speculative_plan_management_enabled policy (default on), a
+// newer commit to the branch and pull request cancels the still-pending speculative plans. It runs
+// in the capture's transaction, after the workspace lock, and reads the policy through it.
+func (h *VCSAppInstallationHandlerV2) supersedeSpeculative(ws *models.Workspace, branch string, pr int) func(*gorm.DB, *repository.RunRepository, *repository.ConfigurationVersionRepository) {
+	return func(tx *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+		org, found, err := orgForWorkspaceIn(ws, repository.NewWorkspaceRepository(tx))
+		if err != nil {
+			_ = tx.AddError(err)
+			return
+		}
+		if !found || org.SpeculativePlanManagement() {
+			terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, ws.ID, branch, pr)
+		}
+	}
 }
 
 // splitUntriggeredWorkspaces returns the members of candidates that are absent from triggered -

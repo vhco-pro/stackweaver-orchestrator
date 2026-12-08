@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -466,4 +467,114 @@ func TestOpenAPIQueryParametersMatchHandlers(t *testing.T) {
 		t.Errorf("%d problem(s):\n  %s\n\nRewrite the manifest with `go test -tags integration ./internal/api/v2/routes/ -run 'TestGoldenResponses$' -args -update`, "+
 			"then regenerate with `go run ./cmd/openapi-gen`.", len(problems), strings.Join(problems, "\n  "))
 	}
+}
+
+// TestErrorCaseFilesMatchDeclarations is the no-slot half of the named error case checks
+// (#1171, AC-06): every committed case file passes the file contract and has a declaration,
+// every declaration has a file, and each file's summary and status equal its declaration's. The
+// recorder that writes the files runs only from a slot; this needs nothing but the tree.
+func TestErrorCaseFilesMatchDeclarations(t *testing.T) {
+	files, err := errorcases.LoadDir(filepath.Join(goldenDir, errorcases.Dir), goldenListed(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range errorCaseDeclarationProblems(files, errorCases) {
+		t.Error(problem)
+	}
+
+	// The check itself, on inputs the committed tree does not hold.
+	file := func(method, path, name, summary string, status int) errorcases.File {
+		return errorcases.File{Method: method, Path: path, Case: name, Summary: summary, Status: status}
+	}
+	decl := func(route, name, summary string, status int) errorCase {
+		return errorCase{route: route, name: name, summary: summary, status: status, prepare: anyRequest}
+	}
+	cases := []struct {
+		label string
+		files []errorcases.File
+		decls []errorCase
+		want  string
+	}{
+		{
+			"a file with no declaration",
+			[]errorcases.File{file("POST", "/api/v2/x", "orphan", "s", 409)},
+			nil,
+			"post_api_v2_x.orphan.json (POST /api/v2/x) has no declaration",
+		},
+		{
+			"a declaration with no file", nil,
+			[]errorCase{decl("POST /api/v2/x", "missing", "s", 409)},
+			"POST /api/v2/x/missing has no committed fixture post_api_v2_x.missing.json",
+		},
+		{
+			"a differing summary",
+			[]errorcases.File{file("POST", "/api/v2/x", "c", "old", 409)},
+			[]errorCase{decl("POST /api/v2/x", "c", "new", 409)},
+			"post_api_v2_x.c.json: its summary differs from the declaration of POST /api/v2/x/c",
+		},
+		{
+			"a differing status",
+			[]errorcases.File{file("POST", "/api/v2/x", "c", "s", 422)},
+			[]errorCase{decl("POST /api/v2/x", "c", "s", 409)},
+			"post_api_v2_x.c.json: its status 422 differs from the declaration of POST /api/v2/x/c, 409",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			got := errorCaseDeclarationProblems(tc.files, tc.decls)
+			if len(got) != 1 || got[0] != tc.want {
+				t.Errorf("problems = %q, want [%q]", got, tc.want)
+			}
+		})
+	}
+	if got := errorCaseDeclarationProblems([]errorcases.File{file("POST", "/api/v2/x", "c", "s", 409)}, []errorCase{decl("POST /api/v2/x", "c", "s", 409)}); len(got) != 0 {
+		t.Errorf("a matching pair: %q", got)
+	}
+	// Two routes whose fixture names collide do not match each other (R-26 F-01).
+	got := errorCaseDeclarationProblems(
+		[]errorcases.File{file("POST", "/api/v2/x/a_b", "c", "s", 409)},
+		[]errorCase{decl("POST /api/v2/x/a/b", "c", "s", 409)})
+	want := []string{
+		"POST /api/v2/x/a/b/c has no committed fixture post_api_v2_x_a_b.c.json",
+		"post_api_v2_x_a_b.c.json (POST /api/v2/x/a_b) has no declaration",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("colliding routes: problems = %q, want %q", got, want)
+	}
+}
+
+// errorCaseDeclarationProblems matches the committed case files with the declarations: every
+// file has a declaration, every declaration has a file, and each file's summary and status
+// equal its declaration's. Files and declarations are paired by method, path and case name, not
+// by file name: two routes can share a fixture name (fixtureName turns "/" into "_", so
+// /x/a_b and /x/a/b collide), and the recorder's declaration check refuses that pair separately.
+func errorCaseDeclarationProblems(files []errorcases.File, decls []errorCase) []string {
+	var problems []string
+	declared := map[string]errorCase{}
+	for _, ec := range decls {
+		declared[ec.label()] = ec
+	}
+	committed := map[string]bool{}
+	for _, f := range files {
+		name := errorcases.CaseFileName(f.Method, f.Path, f.Case)
+		key := f.Method + " " + f.Path + "/" + f.Case
+		committed[key] = true
+		ec, ok := declared[key]
+		switch {
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%s (%s %s) has no declaration", name, f.Method, f.Path))
+		case f.Summary != ec.summary:
+			problems = append(problems, fmt.Sprintf("%s: its summary differs from the declaration of %s", name, ec.label()))
+		case f.Status != ec.status:
+			problems = append(problems, fmt.Sprintf("%s: its status %d differs from the declaration of %s, %d", name, f.Status, ec.label(), ec.status))
+		}
+	}
+	for key, ec := range declared {
+		if !committed[key] {
+			method, path, _ := strings.Cut(ec.route, " ")
+			problems = append(problems, fmt.Sprintf("%s has no committed fixture %s", ec.label(), errorcases.CaseFileName(method, path, ec.name)))
+		}
+	}
+	sort.Strings(problems)
+	return problems
 }
