@@ -1,0 +1,84 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+//go:build integration
+// +build integration
+
+package routes_test
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/models"
+)
+
+// The constructed-inventory 409 (#1171): a constructed inventory takes its hosts and groups
+// from its build alone, so a hand-made host, group, membership, move or source is refused
+// (checkHandMadeWrite in core/services/ansible/inventory.go).
+
+const constructedInventorySummary = "The inventory is constructed: its hosts and groups come from its build."
+
+// constructedInventory is a constructed inventory in the case's copy, shaped as a build leaves
+// one (derivedOnlyInventory in the handler tests): host is a member of group, group hangs under
+// parent, and loose has no parent and no members.
+type constructedInventory struct {
+	id, host, group, parent, loose string
+}
+
+func newConstructedInventory(t *testing.T, w *writeRun) constructedInventory {
+	t.Helper()
+	var seeded models.AnsibleInventory
+	if err := w.db.First(&seeded, "id = ?", w.id("inventories")).Error; err != nil {
+		t.Fatalf("read the seeded inventory: %v", err)
+	}
+	orgID := seeded.OrganizationID
+	inv := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: orgID, Name: "golden-constructed", Type: models.InventoryTypeConstructed}
+	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inv.ID, Name: "web1", Port: 22, Enabled: true}
+	parent := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inv.ID, Name: "all_web"}
+	group := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inv.ID, Name: "web", ParentID: &parent.ID}
+	loose := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inv.ID, Name: "loose"}
+	for _, row := range []any{inv, host, parent, group, loose} {
+		if err := w.db.Create(row).Error; err != nil {
+			t.Fatalf("create %T in the case's copy: %v", row, err)
+		}
+	}
+	if err := w.db.Exec("INSERT INTO ansible_inventory_host_groups (ansible_inventory_host_id, ansible_inventory_group_id) VALUES (?, ?)", host.ID, group.ID).Error; err != nil {
+		t.Fatalf("create the membership: %v", err)
+	}
+	return constructedInventory{id: inv.ID.String(), host: host.ID.String(), group: group.ID.String(), parent: parent.ID.String(), loose: loose.ID.String()}
+}
+
+func constructedCase(route string, request func(t *testing.T, w *writeRun, c constructedInventory) *http.Request) errorCase {
+	return errorCase{
+		route: route, name: "constructed-inventory", summary: constructedInventorySummary, status: http.StatusConflict,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			return request(t, w, newConstructedInventory(t, w))
+		},
+	}
+}
+
+func init() {
+	registerErrorCases(
+		constructedCase("POST /api/v2/ansible/inventories/:id/hosts", func(t *testing.T, w *writeRun, c constructedInventory) *http.Request {
+			return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/inventories/"+c.id+"/hosts",
+				document("ansible-hosts", map[string]any{"name": "web2", "hostname": "10.0.1.13", "port": 22, "enabled": true}))
+		}),
+		constructedCase("POST /api/v2/ansible/inventories/:id/groups", func(t *testing.T, w *writeRun, c constructedInventory) *http.Request {
+			return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/inventories/"+c.id+"/groups",
+				document("ansible-groups", map[string]any{"name": "webservers-eu"}))
+		}),
+		constructedCase("PATCH /api/v2/ansible/groups/:id", func(t *testing.T, w *writeRun, c constructedInventory) *http.Request {
+			// Moving the loose group under another group.
+			return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/groups/"+c.loose,
+				related(document("ansible-groups", map[string]any{}), "parent", "ansible-groups", c.parent))
+		}),
+		constructedCase("POST /api/v2/ansible/hosts/:id/groups/:group_id", func(t *testing.T, w *writeRun, c constructedInventory) *http.Request {
+			return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/hosts/"+c.host+"/groups/"+c.loose, nil)
+		}),
+		constructedCase("POST /api/v2/ansible/inventories/:id/sources", func(t *testing.T, w *writeRun, c constructedInventory) *http.Request {
+			return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/inventories/"+c.id+"/sources",
+				document("inventory-sources", map[string]any{"name": "custom-source", "source-type": "custom"}))
+		}),
+	)
+}

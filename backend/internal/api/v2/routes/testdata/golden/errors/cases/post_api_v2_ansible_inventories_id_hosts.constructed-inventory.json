@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/inventories/:id/hosts",
+  "case": "constructed-inventory",
+  "summary": "The inventory is constructed: its hosts and groups come from its build.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "constructed inventories are built from their inputs and rules: their hosts and groups cannot be added, attached or moved by hand",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

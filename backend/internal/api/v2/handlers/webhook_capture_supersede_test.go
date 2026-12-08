@@ -29,13 +29,13 @@ func prSpec(commit string) captureSpec {
 // Only the newer speculative run may stay pending (AC-20, R-20 F-01).
 func TestCapturedPRCommitsSupersedeConcurrently(t *testing.T) {
 	f := setupCapture(t)
-	supersede := func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+	supersede := func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 		terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, f.wsApp.ID, "feature", 71)
 	}
 	checked, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
-		_, _, err := f.handler.queueCapturedRun(t.Context(), f.wsApp, prSpec(captureHead), func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
-			supersede(runs, versions)
+		_, _, err := f.handler.queueCapturedRun(t.Context(), f.wsApp, prSpec(captureHead), func(tx *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+			supersede(tx, runs, versions)
 			close(checked)
 			<-release
 		})
@@ -103,7 +103,7 @@ func TestForkPRsSharingABranchNameDoNotSupersede(t *testing.T) {
 // (AC-20, R-20 F-02).
 func TestCapturedPRSupersedesBeyondFirstPage(t *testing.T) {
 	f := setupCapture(t)
-	supersede := func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+	supersede := func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 		terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, f.wsApp.ID, "feature", 71)
 	}
 	old, created, err := f.handler.queueCapturedRun(t.Context(), f.wsApp, prSpec(captureHead), supersede)
@@ -238,7 +238,7 @@ func TestAnAbandonedCaptureGivesUpWaitingForAConnection(t *testing.T) {
 func queuePR(t *testing.T, f *captureFixture, commit string, number int) (*models.Run, bool) {
 	t.Helper()
 	spec := captureSpec{commit: commit, fetchRef: "refs/pull/71/head", sourceBranch: "feature", prNumber: number, speculative: true}
-	run, created, err := f.handler.queueCapturedRun(t.Context(), f.wsApp, spec, func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+	run, created, err := f.handler.queueCapturedRun(t.Context(), f.wsApp, spec, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 		terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, f.wsApp.ID, spec.sourceBranch, spec.prNumber)
 	})
 	if err != nil {

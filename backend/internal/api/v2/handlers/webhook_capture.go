@@ -7,6 +7,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/security/gitargs"
+	"gorm.io/gorm"
 )
 
 // captureSpec is the commit a webhook delivery asks one workspace to run, and where to fetch it.
@@ -24,7 +25,7 @@ type captureSpec struct {
 // orchestrator requests the run's configuration_snapshot work item, and an executor fetches the
 // commit with the workspace's own connection. supersede runs only when a pair is created. created
 // is false when the commit already has one.
-func (h *VCSAppInstallationHandlerV2) queueCapturedRun(ctx context.Context, ws *models.Workspace, s captureSpec, supersede func(*repository.RunRepository, *repository.ConfigurationVersionRepository)) (run *models.Run, created bool, err error) {
+func (h *VCSAppInstallationHandlerV2) queueCapturedRun(ctx context.Context, ws *models.Workspace, s captureSpec, supersede func(*gorm.DB, *repository.RunRepository, *repository.ConfigurationVersionRepository)) (run *models.Run, created bool, err error) {
 	if gitargs.CommitSHARe.FindString(s.commit) == "" {
 		return nil, false, fmt.Errorf("delivered commit %q is not a commit id", s.commit)
 	}

@@ -43,6 +43,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +57,8 @@ import (
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 )
 
 // The write phase reads its settings under names nothing else reads. The queue and storage
@@ -465,6 +468,10 @@ type writeRecorder struct {
 	// The queue is bounded so that a server slow to checkpoint slows the recorder down instead
 	// of letting copies pile up on disk.
 	dropQueue chan string
+	// ordinals hands every database copy of the run its number, and so its name: write cases,
+	// response variants, named error cases and the sign-in check all draw from it, so no two
+	// copies share a name even while an earlier one's drop is still queued.
+	ordinals  atomic.Int64
 	drops     sync.WaitGroup
 	stopDrops sync.Once
 	dropMu    sync.Mutex
@@ -609,18 +616,48 @@ func (r *writeRecorder) removeAddedSince(t *testing.T, before map[string]bool) i
 }
 
 // open gives a case its world: a copy of the seeded database and a router over it. done throws
-// both away, and removes whatever the case created at the identity provider.
-func (r *writeRecorder) open(t *testing.T, n int, label string) (w *writeRun, done func()) {
+// both away, and removes whatever the case created at the identity provider. A setup failure
+// stops the test, after openCopy has queued the drop of the copy it made.
+func (r *writeRecorder) open(t *testing.T, label string) (w *writeRun, done func()) {
 	t.Helper()
+	w, done, err := r.openCopy(t, label)
+	if err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+	return w, done
+}
+
+// openCopy is open's setup, returning a failure instead of stopping the test. The copy's
+// number comes from the run's one allocator. Right after CREATE DATABASE succeeds the copy has
+// a drop that is queued exactly once: at once on a later setup failure, after closing any pool
+// opened on it, or by done on success, after the case has closed its pool, so the drop workers,
+// which force the drop as soon as they receive a name, never touch a copy in use.
+func (r *writeRecorder) openCopy(t *testing.T, label string) (w *writeRun, done func(), err error) {
+	t.Helper()
+	n := int(r.ordinals.Add(1) - 1)
 	name := fmt.Sprintf("%s_w%03d", r.seedName, n)
 	if err := r.admin.Exec(fmt.Sprintf("CREATE DATABASE %q TEMPLATE %q", name, r.seedName)).Error; err != nil {
-		t.Fatalf("copy the seeded database for %s: %v", label, err)
+		return nil, nil, fmt.Errorf("copying the seeded database: %w", err)
 	}
+	var dropOnce sync.Once
+	queueDrop := func() { dropOnce.Do(func() { r.dropQueue <- name }) }
+	var db *gorm.DB
+	fail := func(err error) (*writeRun, func(), error) {
+		if db != nil {
+			if sqlDB, dbErr := db.DB(); dbErr == nil {
+				_ = sqlDB.Close()
+			}
+		}
+		queueDrop()
+		return nil, nil, err
+	}
+
 	target := r.baseURL
 	target.Path = "/" + name
-	db, err := dbtest.Open(t, target.String(), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err = dbtest.Open(t, target.String(), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
-		t.Fatalf("connect %s: %v", name, err)
+		db = nil
+		return fail(fmt.Errorf("connecting %s: %w", name, err))
 	}
 	if sqlDB, err := db.DB(); err == nil {
 		sqlDB.SetMaxOpenConns(maxCaseConns)
@@ -638,7 +675,7 @@ func (r *writeRecorder) open(t *testing.T, n int, label string) (w *writeRun, do
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
-		r.dropQueue <- name
+		queueDrop()
 	}
 
 	// The services are built on the copy, not shared: the ones the seed harness built hold a
@@ -656,15 +693,14 @@ func (r *writeRecorder) open(t *testing.T, n int, label string) (w *writeRun, do
 		// issued to a signed-in user is one this router can verify.
 		id := r.identity
 		if err := authService.InitializeZitadel(id.Issuer, id.APIClientID, id.APIClientSecret, id.Addr); err != nil {
-			done()
-			t.Fatalf("initialise the auth service for %s: %v", label, err)
+			return fail(fmt.Errorf("initialising the auth service: %w", err))
 		}
 		authService.RegisterAudience(id.APIClientID)
 		authService.RegisterAudience(id.BFFClientID)
 		settings = id.harness()
 	}
 	w.router = buildHarnessRouter(t, db, authService, settings)
-	return w, done
+	return w, done, nil
 }
 
 // run gives one case its own copy of the seeded database and its own router, runs it, and
@@ -676,7 +712,7 @@ func (r *writeRecorder) open(t *testing.T, n int, label string) (w *writeRun, do
 // is deliberate too. Handlers start goroutines that outlive their response, and on a shared
 // pool that late work would land in the next case's data; and a pool does not notice that its
 // connections were killed until they have been idle for a second.
-func (r *writeRecorder) run(t *testing.T, n int, wc writeCase) (fx writeFixture, body []byte, ok bool) {
+func (r *writeRecorder) run(t *testing.T, wc writeCase) (fx writeFixture, body []byte, ok bool) {
 	t.Helper()
 	for name, value := range wc.env {
 		previous, had := os.LookupEnv(name)
@@ -695,7 +731,7 @@ func (r *writeRecorder) run(t *testing.T, n int, wc writeCase) (fx writeFixture,
 	// Each case leaves the bucket as it found it, so that no case sees what another stored.
 	held := r.bucketKeys(t)
 	defer r.removeAddedSince(t, held)
-	w, done := r.open(t, n, wc.route)
+	w, done := r.open(t, wc.route)
 	defer done()
 	routerStart := time.Now()
 
@@ -748,64 +784,99 @@ func TestGoldenWrites(t *testing.T) {
 	if os.Getenv(envWritePhase) == "" {
 		t.Skip(writePhaseSkipHelp)
 	}
-	settings := writeSettingsFromEnv()
-	if err := settings.check(); err != nil {
-		t.Fatalf("golden write recorder: %v", err)
-	}
-	settings.applyToEnv(t)
-	// Creating an Azure DevOps connection proves its token against the Azure DevOps organization,
-	// and the recorder has no real Azure DevOps; it records the create as a client with a valid
-	// token sees it.
-	acceptAzureDevOpsTokens(t)
-
-	// A marker in the worktree means a slot was claimed, not that it was provisioned. The
-	// storage client fails to construct when its bucket is missing (the dev key may not create
-	// one), and a router built without storage answers 500 on every upload, so check first.
-	store, err := storage.NewClient(context.Background(), storage.ConfigFromEnv())
-	if err != nil || store == nil {
-		t.Fatalf("golden write recorder: slot bucket %s is not usable (%v); %s", settings.Bucket, err, provisionSlotAdvice)
-	}
-
-	r := newWriteRecorder(t)
-	r.binds = observeBinds(t)
-	r.attachIdentity(t)
-	r.store = store
-	r.bucketAtStart = r.bucketKeys(t)
-
 	// A shuffled order on every run, from a seed that is logged: a case that depended on an
 	// earlier one would show up as a result that changes between runs.
 	seed := time.Now().UnixNano()
 	if v := os.Getenv(envWriteSeed); v != "" {
+		var err error
 		if seed, err = strconv.ParseInt(v, 10, 64); err != nil {
 			t.Fatalf("%s %q is not a number", envWriteSeed, v)
 		}
 	}
-	order := rand.New(rand.NewSource(seed)).Perm(len(writeCases)) //nolint:gosec // ordering, not security
-	t.Logf("golden write recorder: %d cases, order seed %d", len(writeCases), seed)
-
-	// While a family of cases is being written, GOLDEN_WRITE_ONLY narrows the run to the routes
-	// it matches: a regular expression over "METHOD /path", so a plain piece of a route selects
-	// every route containing it and `^POST /api/v2/organizations$` selects exactly one. A
-	// narrowed run never rewrites or judges the routes it left out.
-	only := os.Getenv(envWriteOnly)
-	onlyRe, err := regexp.Compile(only)
+	err := recordWrites(t, &slotWorld{}, recordConfig{
+		writes: writeCases, named: writeNamed, cases: errorCases, listed: goldenListed(t),
+		// While a family of cases is being written, GOLDEN_WRITE_ONLY narrows the run to the
+		// routes it matches: a regular expression over "METHOD /path", so a plain piece of a
+		// route selects every route containing it and `^POST /api/v2/organizations$` selects
+		// exactly one. A narrowed run never rewrites or judges the routes it left out.
+		only: os.Getenv(envWriteOnly), update: *updateGolden, seed: seed,
+	})
 	if err != nil {
-		t.Fatalf("%s %q is not a regular expression: %v", envWriteOnly, only, err)
+		t.Fatalf("golden write recorder: %v", err)
 	}
-	selected := func(route string) bool { return only == "" || onlyRe.MatchString(route) }
+}
 
-	goroutinesBefore, redisBefore := runtime.NumGoroutine(), redisClients(t)
-	started := time.Now()
+// recorderWorld is what the write recorder drives: the slot for TestGoldenWrites, a stub for
+// the tests of the recorder itself.
+type recorderWorld interface {
+	// The setup steps, in order: the slot's settings, the Azure DevOps stub and the bucket
+	// client; the seeded harness database; the identity provider.
+	applySettings(t *testing.T)
+	seedHarness(t *testing.T)
+	attachIdentity(t *testing.T)
+
+	runWrite(t *testing.T, wc writeCase) (writeFixture, []byte, bool)
+	sendCase(t *testing.T, ec errorCase) (status int, body []byte, err error)
+	saveWrite(t *testing.T, fx writeFixture)
+	readCaseFile(name string) ([]byte, error)
+	writeCaseFile(name string, data []byte) error
+
+	// finish waits for the copies to drop and sweeps what the run left behind.
+	finish(t *testing.T, ran int)
+}
+
+// recordConfig is what one recorder run records.
+type recordConfig struct {
+	writes []writeCase
+	named  map[string]namedWrite
+	cases  []errorCase
+	listed errorcases.Listed
+	only   string
+	update bool
+	seed   int64
+}
+
+// recordWrites runs the write recorder. It returns an error, before any setup step, request or
+// fixture, for an invalid case declaration (every one is checked, selected or not) or a
+// malformed GOLDEN_WRITE_ONLY; everything after that is reported on t.
+func recordWrites(t *testing.T, world recorderWorld, cfg recordConfig) error {
+	t.Helper()
+	if problems := errorCaseProblems(cfg.cases, cfg.listed); len(problems) > 0 {
+		return fmt.Errorf("invalid error case declarations:\n  %s", strings.Join(problems, "\n  "))
+	}
+	onlyRe, err := regexp.Compile(cfg.only)
+	if err != nil {
+		return fmt.Errorf("%s %q is not a regular expression: %w", envWriteOnly, cfg.only, err)
+	}
+	selected := func(route string) bool { return cfg.only == "" || onlyRe.MatchString(route) }
+
+	world.applySettings(t)
+	world.seedHarness(t)
+	world.attachIdentity(t)
+
+	// Write cases and named error cases share one shuffled order.
+	total := len(cfg.writes) + len(cfg.cases)
+	order := rand.New(rand.NewSource(cfg.seed)).Perm(total) //nolint:gosec // ordering, not security
+	t.Logf("golden write recorder: %d write cases and %d error cases, order seed %d", len(cfg.writes), len(cfg.cases), cfg.seed)
+
 	ran := 0
-	variantIndex := len(writeCases)
-	for n, i := range order {
-		wc := writeCases[i]
+	for _, i := range order {
+		if i >= len(cfg.writes) {
+			ec := cfg.cases[i-len(cfg.writes)]
+			if !selected(ec.route) {
+				continue
+			}
+			ran++
+			recordCase(t, world, ec, cfg)
+			continue
+		}
+		wc := cfg.writes[i]
 		if !selected(wc.route) {
 			continue
 		}
 		ran++
 		caseStart := time.Now()
-		fx, body, ok := r.run(t, n, wc)
+		fx, body, ok := world.runWrite(t, wc)
 		if !wc.accepts(fx.Status) {
 			t.Errorf("%s answered %d, not a 2xx (or the 303 of a redirecting case); a case has to be a write the server accepts:\n%s", wc.route, fx.Status, body)
 			continue
@@ -814,8 +885,7 @@ func TestGoldenWrites(t *testing.T) {
 			continue // run reported why
 		}
 		for i, variant := range wc.responseVariants {
-			alternate, _, valid := r.run(t, variantIndex, wc.responseVariant(variant))
-			variantIndex++
+			alternate, _, valid := world.runWrite(t, wc.responseVariant(variant))
 			if !wc.accepts(alternate.Status) {
 				t.Errorf("%s response variant %d answered unaccepted status %d", wc.route, i+1, alternate.Status)
 				continue
@@ -826,10 +896,112 @@ func TestGoldenWrites(t *testing.T) {
 			}
 			fx.ResponseVariants = append(fx.ResponseVariants, writeFixtureResponse{Status: alternate.Status, Response: alternate.Response})
 		}
-		saveOrCompare(t, fx)
+		world.saveWrite(t, fx)
 		t.Logf("%-55s %d  %s", wc.route, fx.Status, time.Since(caseStart).Round(time.Millisecond))
 	}
-	cases := time.Since(started)
+	world.finish(t, ran)
+
+	// A named route has a fixture too, holding its reason, so the generator can say why the
+	// operation has no recorded request or success response. Nothing is sent for it.
+	named := 0
+	for _, route := range sortedKeys(cfg.named) {
+		if !selected(route) {
+			continue
+		}
+		named++
+		method, path, _ := strings.Cut(route, " ")
+		n := cfg.named[route]
+		world.saveWrite(t, writeFixture{Method: method, Path: path, Named: &writeFixtureNamed{Reason: string(n.reason), Detail: n.detail}})
+	}
+	if ran == 0 && named == 0 {
+		t.Fatalf("no case matched %s=%q", envWriteOnly, cfg.only)
+	}
+	return nil
+}
+
+// slotWorld is the recorder's world in a worktree slot.
+type slotWorld struct {
+	settings writeSettings
+	store    storage.Client
+	r        *writeRecorder
+
+	started                       time.Time
+	goroutinesBefore, redisBefore int
+}
+
+func (s *slotWorld) applySettings(t *testing.T) {
+	t.Helper()
+	s.settings = writeSettingsFromEnv()
+	if err := s.settings.check(); err != nil {
+		t.Fatalf("golden write recorder: %v", err)
+	}
+	s.settings.applyToEnv(t)
+	// Creating an Azure DevOps connection proves its token against the Azure DevOps organization,
+	// and the recorder has no real Azure DevOps; it records the create as a client with a valid
+	// token sees it.
+	acceptAzureDevOpsTokens(t)
+
+	// A marker in the worktree means a slot was claimed, not that it was provisioned. The
+	// storage client fails to construct when its bucket is missing (the dev key may not create
+	// one), and a router built without storage answers 500 on every upload, so check first.
+	store, err := storage.NewClient(context.Background(), storage.ConfigFromEnv())
+	if err != nil || store == nil {
+		t.Fatalf("golden write recorder: slot bucket %s is not usable (%v); %s", s.settings.Bucket, err, provisionSlotAdvice)
+	}
+	s.store = store
+}
+
+func (s *slotWorld) seedHarness(t *testing.T) {
+	t.Helper()
+	s.r = newWriteRecorder(t)
+	s.r.binds = observeBinds(t)
+}
+
+func (s *slotWorld) attachIdentity(t *testing.T) {
+	t.Helper()
+	s.r.attachIdentity(t)
+	s.r.store = s.store
+	s.r.bucketAtStart = s.r.bucketKeys(t)
+	s.goroutinesBefore, s.redisBefore = runtime.NumGoroutine(), redisClients(t)
+	s.started = time.Now()
+}
+
+func (s *slotWorld) runWrite(t *testing.T, wc writeCase) (writeFixture, []byte, bool) {
+	t.Helper()
+	return s.r.run(t, wc)
+}
+
+// sendCase gives a named error case its own database copy, the way a write case gets one,
+// and sends its request through writeRun.send, so it passes the identity guard.
+func (s *slotWorld) sendCase(t *testing.T, ec errorCase) (int, []byte, error) {
+	t.Helper()
+	held := s.r.bucketKeys(t)
+	defer s.r.removeAddedSince(t, held)
+	w, done := s.r.open(t, "case/"+ec.label())
+	defer done()
+	req, err := caseRequest(t, w, ec)
+	if err != nil {
+		return 0, nil, err
+	}
+	rec := w.send(req)
+	return rec.Code, rec.Body.Bytes(), nil
+}
+
+func (s *slotWorld) saveWrite(t *testing.T, fx writeFixture) {
+	t.Helper()
+	saveOrCompare(t, fx)
+}
+
+func (s *slotWorld) readCaseFile(name string) ([]byte, error) { return readGoldenCaseFile(name) }
+
+func (s *slotWorld) writeCaseFile(name string, data []byte) error {
+	return writeGoldenCaseFile(name, data)
+}
+
+func (s *slotWorld) finish(t *testing.T, ran int) {
+	t.Helper()
+	r := s.r
+	cases := time.Since(s.started)
 	r.waitForDrops(t)
 	// Every case removes what it stored. A handler that writes an object after it has answered
 	// can still do so once its case has moved on, so the whole run is swept once more here, now
@@ -848,29 +1020,13 @@ func TestGoldenWrites(t *testing.T) {
 	if left := r.identityLeftovers(t); len(left) > 0 {
 		t.Errorf("users this run created are still at the identity provider: %v", left)
 	}
-
-	// A named route has a fixture too, holding its reason, so the generator can say why the
-	// operation has no recorded request or success response. Nothing is sent for it.
-	named := 0
-	for _, route := range sortedKeys(writeNamed) {
-		if !selected(route) {
-			continue
-		}
-		named++
-		method, path, _ := strings.Cut(route, " ")
-		n := writeNamed[route]
-		saveOrCompare(t, writeFixture{Method: method, Path: path, Named: &writeFixtureNamed{Reason: string(n.reason), Detail: n.detail}})
-	}
-	if ran == 0 && named == 0 {
-		t.Fatalf("no case matched %s=%q", envWriteOnly, only)
-	}
 	if ran == 0 {
 		return
 	}
 	t.Logf("golden write recorder: %d cases in %s (%s per case), plus %s waiting for the last copies to drop; goroutines %d -> %d, Redis clients %d -> %d",
 		ran, cases.Round(time.Millisecond), (cases / time.Duration(ran)).Round(time.Millisecond),
-		(time.Since(started) - cases).Round(time.Millisecond),
-		goroutinesBefore, runtime.NumGoroutine(), redisBefore, redisClients(t))
+		(time.Since(s.started) - cases).Round(time.Millisecond),
+		s.goroutinesBefore, runtime.NumGoroutine(), s.redisBefore, redisClients(t))
 }
 
 // TestGoldenWriteCoverage is the "nothing is silently skipped" rule for writes: every mutating
