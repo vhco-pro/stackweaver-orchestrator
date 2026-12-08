@@ -49,14 +49,23 @@ func TestRemoteKeySet_ConcurrentRefreshNoRace(t *testing.T) {
 	defer srv.Close()
 
 	ks := &remoteKeySet{httpClient: srv.Client(), jwksURL: srv.URL}
+	// The readers verify a real signed JWS whose key the cache never holds, so every read walks the
+	// guarded loop and fails to verify. A JWS with no signatures cannot be used: go-jose's Verify
+	// reads Signatures[0] and panics once a refresh has filled the cache (#1280).
+	foreign := signedWithForeignKey(t)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
 		wg.Add(2)
 		// Writer: refresh the cache.
 		go func() { defer wg.Done(); _ = ks.fetchKeys(context.Background()) }()
-		// Reader: verify against the cache (empty JWS just exercises the guarded read loop).
-		go func() { defer wg.Done(); _, _ = ks.tryVerify(&jose.JSONWebSignature{}) }()
+		// Reader: verify against the cache under the read lock.
+		go func() {
+			defer wg.Done()
+			if _, ok := ks.tryVerify(foreign); ok {
+				t.Error("a JWS signed with a key the cache never held verified")
+			}
+		}()
 	}
 	wg.Wait()
 
@@ -94,4 +103,31 @@ func TestRemoteKeySet_RefreshOnUnknownKID(t *testing.T) {
 	if ks.shouldRefresh(&jose.JSONWebSignature{}) {
 		t.Fatal("a warm cache with no kid must NOT refresh")
 	}
+}
+
+// signedWithForeignKey is a compact RS256 JWS, parsed as production parses one, signed with a key
+// no JWKS in these tests serves.
+func signedWithForeignKey(t *testing.T) *jose.JSONWebSignature {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("genkey: %v", err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: priv}, (&jose.SignerOptions{}).WithHeader("kid", "foreign"))
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	signed, err := signer.Sign([]byte(`{"sub":"nobody"}`))
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	compact, err := signed.CompactSerialize()
+	if err != nil {
+		t.Fatalf("serialize: %v", err)
+	}
+	jws, err := jose.ParseSigned(compact, []jose.SignatureAlgorithm{jose.RS256})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return jws
 }
