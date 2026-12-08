@@ -966,7 +966,7 @@ func TestGoldenWriteSignIn(t *testing.T) {
 
 	r := newWriteRecorder(t)
 	r.attachIdentity(t)
-	w, done := r.open(t, 0, "the sign-in check")
+	w, done := r.open(t, "the sign-in check")
 
 	user := w.newUser(true)
 	session := w.signIn(user)

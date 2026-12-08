@@ -35,6 +35,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"gorm.io/gorm"
 )
 
 const (
@@ -623,7 +624,7 @@ func TestWebhookCapture_AFailedReplacementCancelsNothing(t *testing.T) {
 	}
 	// The replacement reuses the first run's id, so its insert fails after the supersede step.
 	broken := &models.Run{ID: first[0].run.ID, WorkspaceID: f.wsApp.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
-	created, err := f.handler.runRepo.CreateCapturedContext(t.Context(), cv, broken, func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+	created, err := f.handler.runRepo.CreateCapturedContext(t.Context(), cv, broken, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 		terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, f.wsApp.ID, "feature", 7)
 	})
 	if err == nil || created {

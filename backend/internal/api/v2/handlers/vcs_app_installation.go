@@ -67,6 +67,10 @@ type VCSAppInstallationHandlerV2 struct {
 	// launch_on_webhook fire when their playbook's repo receives a push.
 	templateRepo      *repository.AnsibleJobTemplateRepository
 	webhookJobService *coreansible.JobService
+
+	// prWorkspacesLoaded, when set, sees the workspaces a pull request delivery loaded, before the
+	// delivery filters and captures them. Only tests set it (#1212).
+	prWorkspacesLoaded func(workspaces []models.Workspace)
 }
 
 // SetTemplateLauncher wires webhook-triggered template launches. Optional;
@@ -482,7 +486,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
-		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{commit: commitHash, committer: committer}, func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		switch {
@@ -568,6 +572,9 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		response.Message(c, http.StatusOK, fmt.Sprintf("No workspaces found: %v", err))
 		return
 	}
+	if h.prWorkspacesLoaded != nil {
+		h.prWorkspacesLoaded(workspaces)
+	}
 	// AUD-102 (ADO residual): only trigger workspaces connected through THIS delivery's ADO org.
 	workspaces = h.filterWorkspacesByADOOrg(workspaces, wp.Organization)
 
@@ -619,13 +626,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{
 			commit: commitHash, fetchRef: "refs/heads/" + wp.HeadBranch, committer: wp.Committer,
 			sourceBranch: wp.HeadBranch, prNumber: wp.PRNumber, speculative: true,
-		}, func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
-			// tfe_organization speculative_plan_management_enabled (default on): cancel superseded
-			// speculative plans for this branch/PR before queueing the new one.
-			if wsOrg := h.orgForWorkspace(&ws); wsOrg == nil || wsOrg.SpeculativePlanManagement() {
-				terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, ws.ID, wp.HeadBranch, wp.PRNumber)
-			}
-		})
+		}, h.supersedeSpeculative(&ws, wp.HeadBranch, wp.PRNumber))
 		if err != nil {
 			logger.Errorf("Azure DevOps PR #%d: %v", wp.PRNumber, err)
 			continue
@@ -1341,7 +1342,7 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 		ws := workspace
 		// TFE-compatible: a VCS push runs plan and apply, after cancelling the workspace's other
 		// pending plan-and-apply runs (the same auto-cancel a UI-triggered run applies).
-		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{commit: commitHash, committer: committer}, func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		switch {
@@ -1525,6 +1526,9 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		ignored(fmt.Sprintf("No workspaces found or error: %v", err))
 		return
 	}
+	if h.prWorkspacesLoaded != nil {
+		h.prWorkspacesLoaded(workspaces)
+	}
 	// AUD-102: only workspaces connected through THIS delivery's installation.
 	workspaces = h.filterWorkspacesByInstallation(workspaces, strconv.FormatInt(prEvent.Installation.ID, 10))
 
@@ -1599,13 +1603,7 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{
 			commit: headSHA, fetchRef: fmt.Sprintf("refs/pull/%d/head", prNumber), committer: prEvent.PullRequest.User.Login,
 			sourceBranch: headBranch, prNumber: prNumber, speculative: true,
-		}, func(runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
-			// tfe_organization speculative_plan_management_enabled (default on): a newer commit to
-			// this branch/PR supersedes still-pending speculative plans.
-			if wsOrg := h.orgForWorkspace(&ws); wsOrg == nil || wsOrg.SpeculativePlanManagement() {
-				terraform.AutoCancelSupersededSpeculativeRuns(runs, versions, ws.ID, headBranch, prNumber)
-			}
-		})
+		}, h.supersedeSpeculative(&ws, headBranch, prNumber))
 		if err != nil {
 			logger.Errorf("GitHub PR #%d: %v", prNumber, err)
 			continue
