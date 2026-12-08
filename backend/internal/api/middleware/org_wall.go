@@ -383,7 +383,31 @@ func AuthorizeTokenOrgWrite(c *gin.Context, orgID uuid.UUID) bool {
 //   - no org-level and no project/team scope → deny mutations (allow reads),
 //     rather than defer to a handler that may not check.
 func scopeAllowsMethod(c *gin.Context, targetOrg uuid.UUID) bool {
-	required := apikey.CoarseLevelForMethod(c.Request.Method)
+	return scopeAllowsLevel(c, targetOrg, apikey.CoarseLevelForMethod(c.Request.Method))
+}
+
+// TokenMayWriteOrg reports whether the wall would let the request's api-key identity make a
+// mutating request in orgID, without writing a response. A response's permission flags answer
+// with it alongside the handler's permission check, so a token whose scope caps it at read is not
+// advertised a write the wall refuses. Identities the wall does not cap by scope (sessions, user
+// tokens) are reported true and left to the handler's check.
+func TokenMayWriteOrg(c *gin.Context, orgID uuid.UUID) bool {
+	kindVal, isToken := c.Get("token_kind")
+	if !isToken {
+		return true
+	}
+	if kind, _ := kindVal.(string); kind != models.APIKeyKindOrg {
+		return true
+	}
+	boundVal, _ := c.Get("token_org_id")
+	if boundOrg, ok := boundVal.(uuid.UUID); !ok || boundOrg != orgID {
+		return false
+	}
+	return scopeAllowsLevel(c, orgID, "write")
+}
+
+// scopeAllowsLevel is scopeAllowsMethod for a coarse level ("read" or "write").
+func scopeAllowsLevel(c *gin.Context, targetOrg uuid.UUID, required string) bool {
 	mutating := required != "read"
 
 	apiKeyVal, ok := c.Get("api_key")

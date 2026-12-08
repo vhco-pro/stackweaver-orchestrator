@@ -272,6 +272,11 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 	if err != nil {
 		return p
 	}
+	// Every run action is a write, which the org wall refuses a token whose scope caps it at read.
+	if !middleware.TokenMayWriteOrg(c, workspace.Project.OrganizationID) {
+		byWorkspace[run.WorkspaceID] = p
+		return p
+	}
 	if mayApply, err := h.mayApplyRuns(c, user.ID, workspace); err == nil {
 		p.CanApply = mayApply
 	}
