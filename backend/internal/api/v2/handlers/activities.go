@@ -3,12 +3,14 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -108,6 +110,69 @@ func (h *ActivityHandlerV2) requireOrgMembership(c *gin.Context, userID, orgID u
 	return true
 }
 
+// boundOrg returns the organization an organization-bound API key is bound to, and whether the
+// caller holds such a key. A session or a user-bound token holds none. A key of that kind without a
+// bound organization is reported bound to uuid.Nil, which no organization matches, so it reads
+// nothing.
+func boundOrg(c *gin.Context) (uuid.UUID, bool) {
+	kind, _ := c.Get("token_kind")
+	if k, _ := kind.(string); k != models.APIKeyKindOrg {
+		return uuid.Nil, false
+	}
+	bound, _ := c.Get("token_org_id")
+	id, _ := bound.(uuid.UUID)
+	return id, true
+}
+
+// userTokenReach returns, for a user-bound API key, the organizations of the user that the org wall
+// lets the key reach, and true: an organization that disables user tokens is left out unless the
+// user owns it, as on that organization's own routes. A session or an organization-bound key is
+// not restricted here and gets false.
+func (h *ActivityHandlerV2) userTokenReach(c *gin.Context, userID uuid.UUID) ([]uuid.UUID, bool, error) {
+	kind, _ := c.Get("token_kind")
+	if k, _ := kind.(string); k != models.APIKeyKindUser {
+		return nil, false, nil
+	}
+	orgs, err := h.orgRepo.WithContext(c.Request.Context()).ListByUser(userID)
+	if err != nil {
+		return nil, true, fmt.Errorf("listing the user's organizations: %w", err)
+	}
+	ids := make([]uuid.UUID, 0, len(orgs))
+	for _, o := range orgs {
+		if middleware.TokenMayReachOrg(c, h.orgResolver, o.ID) {
+			ids = append(ids, o.ID)
+		}
+	}
+	return ids, true, nil
+}
+
+// scopeToBoundOrg holds an organization-bound key's own-activity read to its organization, judged as
+// an organization filter is, so the key never reads its creator's activity in another organization.
+// It returns that organization and its visibility, or writes the refusal and returns false.
+func (h *ActivityHandlerV2) scopeToBoundOrg(c *gin.Context, userID uuid.UUID, orgID *uuid.UUID) (*uuid.UUID, *repository.AuditVisibility, bool) {
+	bound, isBound := boundOrg(c)
+	if !isBound {
+		return orgID, nil, true
+	}
+	if orgID == nil {
+		orgID = &bound
+	}
+	if !h.requireOrgMembership(c, userID, *orgID) {
+		return nil, nil, false
+	}
+	org, err := h.orgRepo.GetByID(*orgID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return nil, nil, false
+	}
+	visible, err := h.visibleActivity(c, userID, org)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return nil, nil, false
+	}
+	return orgID, visible, true
+}
+
 // ListActivities handles GET /api/v2/activities
 func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 	user, err := h.authService.GetUserFromContext(c)
@@ -188,15 +253,27 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 	// user_id filter from reading another user's activity.
 	if orgID == nil && workspaceID == nil {
 		userID = &user.ID
+		var ok bool
+		if orgID, visible, ok = h.scopeToBoundOrg(c, user.ID, nil); !ok {
+			return
+		}
+	}
+
+	reach, restricted, err := h.userTokenReach(c, user.ID)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
 	}
 
 	filters := repository.AuditLogFilters{
-		UserID:         userID,
-		OrganizationID: orgID,
-		WorkspaceID:    workspaceID,
-		Visible:        visible,
-		Action:         c.Query("action"),
-		ResourceType:   c.Query("resource_type"),
+		RestrictOrganizations: restricted,
+		OrganizationIDs:       reach,
+		UserID:                userID,
+		OrganizationID:        orgID,
+		WorkspaceID:           workspaceID,
+		Visible:               visible,
+		Action:                c.Query("action"),
+		ResourceType:          c.Query("resource_type"),
 	}
 
 	activities, total, err := h.activityService.GetActivities(filters, pageSize, jsonapi.Offset(page, pageSize))
@@ -266,7 +343,29 @@ func (h *ActivityHandlerV2) GetRecentActivities(c *gin.Context) {
 		}
 	}
 
-	activities, total, err := h.activityService.GetRecentActivities(&user.ID, orgID, limit)
+	// Recent activity is the caller's own rows. An organization-bound key reads only those in its
+	// organization, as visible to it, and a user-bound key only those in organizations it may reach.
+	var activities []models.AuditLog
+	var total int64
+	reach, restricted, err := h.userTokenReach(c, user.ID)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	if _, isBound := boundOrg(c); isBound {
+		scoped, visible, ok := h.scopeToBoundOrg(c, user.ID, orgID)
+		if !ok {
+			return
+		}
+		activities, total, err = h.activityService.GetActivities(repository.AuditLogFilters{UserID: &user.ID, OrganizationID: scoped, Visible: visible}, limit, 0)
+	} else if restricted {
+		if orgID != nil && !h.requireOrgMembership(c, user.ID, *orgID) {
+			return
+		}
+		activities, total, err = h.activityService.GetActivities(repository.AuditLogFilters{UserID: &user.ID, OrganizationID: orgID, RestrictOrganizations: true, OrganizationIDs: reach}, limit, 0)
+	} else {
+		activities, total, err = h.activityService.GetRecentActivities(&user.ID, orgID, limit)
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
