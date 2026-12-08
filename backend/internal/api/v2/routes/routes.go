@@ -1408,11 +1408,13 @@ func SetupV2Routes(
 	// Ansible Routes Setup
 	// ==========================================
 
-	// Initialize Redis queue for Ansible jobs
-	var ansibleRedisQueue *queue.RedisQueue
-	ansibleRedisQueue, err = queue.NewRedisQueueFromEnv()
-	if err != nil {
-		logger.Warnf("Failed to initialize Redis queue for Ansible: %v (Ansible job queueing will be disabled)", err)
+	// Initialize Redis queue for Ansible jobs. When Redis is unavailable the services get no queue
+	// at all: a nil *queue.RedisQueue in the interface would read as present and panic on use.
+	var ansibleRedisQueue queue.Queue
+	if rq, qErr := queue.NewRedisQueueFromEnv(); qErr != nil {
+		logger.Warnf("Failed to initialize Redis queue for Ansible: %v (launcher wakeups will be skipped)", qErr)
+	} else {
+		ansibleRedisQueue = rq
 	}
 
 	// Get encryption key for Ansible credentials. Fails loud on a missing/insecure
