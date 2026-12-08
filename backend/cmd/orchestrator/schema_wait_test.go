@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 )
 
 // On an upgrade the orchestrator can start before the API has migrated the database. It waits,
@@ -60,5 +62,26 @@ func TestWaitForSchema_StopsWhenTheContextEnds(t *testing.T) {
 	err := waitForSchema(ctx, func() ([]string, error) { return []string{"work_items"}, nil }, 5*time.Millisecond, func(string, ...any) {})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+// TestWaitForSchemaEndsOnANewerVersion (#1119, AC-13): a newer published or in-progress version ends
+// the wait with the refusal instead of waiting forever; an older one keeps waiting.
+func TestWaitForSchemaEndsOnANewerVersion(t *testing.T) {
+	calls := 0
+	check := func() ([]string, error) {
+		calls++
+		if calls < 3 {
+			return []string{"schema version 1 (recorded 0)"}, nil
+		}
+		return nil, schema.CheckVersion(1, 1, 2)
+	}
+	err := waitForSchema(context.Background(), check, time.Millisecond, func(string, ...any) {})
+	var newer *schema.NewerVersionError
+	if !errors.As(err, &newer) || newer.Database != 2 || newer.Binary != 1 {
+		t.Fatalf("waitForSchema = %v, want the refusal for version 2 over 1", err)
+	}
+	if calls != 3 {
+		t.Fatalf("checked %d times, want 3", calls)
 	}
 }

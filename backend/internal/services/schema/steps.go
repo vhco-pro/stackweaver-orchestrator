@@ -1,0 +1,275 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+package schema
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/core/repository"
+	statesvc "github.com/michielvha/stackweaver/core/services/state"
+	"gorm.io/gorm"
+)
+
+// rebuildLegacyIndexes drops the legacy single-column unique indexes that made names globally unique
+// by accident, so AutoMigrate recreates them as the intended composite (scope, name) indexes. Once an
+// index covers its scope column it is left alone.
+func rebuildLegacyIndexes(db *gorm.DB) error {
+	var errs []error
+	for _, ix := range []struct{ name, scope string }{
+		{"idx_inventory_host", "inventory_id"},
+		{"idx_inventory_group", "inventory_id"},
+		{"idx_project_playbook", "project_id"},
+		{"idx_project_template", "project_id"},
+		{"idx_project_workspace", "project_id"},     // AUD-019
+		{"idx_runner_org_name", "organization_id"},  // AUD-019
+		{"idx_org_credential", "organization_id"},   // AUD-019
+		{"idx_org_inventory", "organization_id"},    // AUD-019
+		{"idx_org_notification", "organization_id"}, // AUD-137
+	} {
+		var indexdef string
+		if err := db.Raw(`SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?`, ix.name).
+			Scan(&indexdef).Error; err != nil {
+			errs = append(errs, fmt.Errorf("inspecting index %s: %w", ix.name, err))
+			continue
+		}
+		if indexdef == "" || strings.Contains(indexdef, ix.scope) {
+			continue
+		}
+		if err := db.Exec("DROP INDEX IF EXISTS " + ix.name).Error; err != nil {
+			errs = append(errs, fmt.Errorf("dropping legacy index %s: %w", ix.name, err))
+			continue
+		}
+		logger.Infof("Dropped legacy single-column index %s; AutoMigrate rebuilds it as composite (%s, name)", ix.name, ix.scope)
+	}
+	return errors.Join(errs...)
+}
+
+// relaxPlaybookID drops NOT NULL on ansible_jobs.playbook_id, which ad hoc jobs leave empty and which
+// AutoMigrate never relaxes, only while the column still has it.
+func relaxPlaybookID(db *gorm.DB) error {
+	var nullable string
+	if err := db.Raw(`SELECT is_nullable FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'ansible_jobs' AND column_name = 'playbook_id'`).
+		Scan(&nullable).Error; err != nil {
+		return fmt.Errorf("inspecting ansible_jobs.playbook_id: %w", err)
+	}
+	if nullable != "NO" {
+		return nil
+	}
+	return db.Exec(`ALTER TABLE ansible_jobs ALTER COLUMN playbook_id DROP NOT NULL`).Error
+}
+
+// backfillVariableSetsGlobal reconstructs the TFE global flag that legacy rows encoded in scope
+// (AUD-150): an org-owned set applied to every workspace only with scope 'organization' and no
+// attachments. Then scope is normalized to ownership.
+func backfillVariableSetsGlobal(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE variable_sets SET global = true
+		WHERE project_id IS NULL AND scope = 'organization'
+		  AND NOT EXISTS (SELECT 1 FROM variable_set_projects vsp WHERE vsp.variable_set_id = variable_sets.id)
+		  AND NOT EXISTS (SELECT 1 FROM variable_set_workspaces vsw WHERE vsw.variable_set_id = variable_sets.id)`).Error; err != nil {
+		return fmt.Errorf("backfilling variable_sets.global: %w", err)
+	}
+	if err := db.Exec(`UPDATE variable_sets SET scope = CASE WHEN project_id IS NULL THEN 'organization' ELSE 'project' END`).Error; err != nil {
+		return fmt.Errorf("normalizing variable_sets.scope to ownership: %w", err)
+	}
+	return nil
+}
+
+// backfillRunTriggers marks applied runs as already fired, so the run-trigger worker only queues
+// downstream runs for applies after the cutover. In its bounded form (the marker column predates the
+// ledger) it leaves applies within the hour before the stored cutoff for the worker to deliver.
+func (m *migration) backfillRunTriggers(db *gorm.DB) error {
+	q := `UPDATE runs SET run_triggers_fired_at = COALESCE(completed_at, updated_at)
+		WHERE status = 'applied' AND run_triggers_fired_at IS NULL`
+	var args []any
+	if m.seed.RunTriggersBounded {
+		q += ` AND COALESCE(completed_at, updated_at) < ?`
+		args = append(args, m.seed.CutoverCutoff)
+	}
+	return db.Exec(q, args...).Error
+}
+
+// terminalStatuses are the statuses the notification worker treats as finished, per table
+// (core/repository/ansible_notification.go): the cutover marks exactly what the worker would deliver.
+var terminalStatuses = map[string]string{
+	"ansible_jobs":          "'successful', 'failed', 'error', 'canceled'",
+	"ansible_workflow_jobs": "'successful', 'failed', 'canceled'",
+}
+
+// backfillNotificationMarkers marks jobs and workflow jobs notified for transitions that already
+// happened, so the notification worker fires only on later ones. A job counts as finished when the
+// worker would treat it so, by its status, even when it never started or stored no finish time. In
+// its bounded form a finish within the hour before the stored cutoff stays pending; a finished job's
+// start is always marked, because the worker delivers starts only for running jobs.
+func (m *migration) backfillNotificationMarkers(db *gorm.DB) error {
+	for _, table := range []string{"ansible_jobs", "ansible_workflow_jobs"} {
+		terminal := "status IN (" + terminalStatuses[table] + ")"
+		started := `UPDATE ` + table + ` SET notified_started_at = COALESCE(started_at, created_at)
+			WHERE notified_started_at IS NULL AND (` + terminal + ` OR started_at IS NOT NULL)`
+		finished := `UPDATE ` + table + ` SET notified_finished_at = COALESCE(finished_at, updated_at)
+			WHERE notified_finished_at IS NULL AND (` + terminal + ` OR finished_at IS NOT NULL)`
+		var args []any
+		if m.seed.NotificationsBounded {
+			started += ` AND (` + terminal + ` OR finished_at IS NOT NULL OR COALESCE(started_at, created_at) < ?)`
+			finished += ` AND COALESCE(finished_at, updated_at) < ?`
+			args = append(args, m.seed.CutoverCutoff)
+		}
+		if err := db.Exec(started, args...).Error; err != nil {
+			return fmt.Errorf("marking %s start notifications: %w", table, err)
+		}
+		if err := db.Exec(finished, args...).Error; err != nil {
+			return fmt.Errorf("marking %s finish notifications: %w", table, err)
+		}
+	}
+	return nil
+}
+
+// backfillJobPlaybookNames gives a job that has no playbook_name the name of the playbook it still
+// links to, so the job keeps naming it once the playbook is deleted. It runs on every start and
+// never changes a name a job already has.
+func backfillJobPlaybookNames(db *gorm.DB) error {
+	res := db.Exec(`UPDATE ansible_jobs SET playbook_name = p.name FROM ansible_playbooks p
+		WHERE ansible_jobs.playbook_id = p.id AND COALESCE(ansible_jobs.playbook_name, '') = ''`)
+	if res.Error != nil {
+		return fmt.Errorf("backfilling ansible_jobs.playbook_name: %w", res.Error)
+	}
+	if res.RowsAffected > 0 {
+		logger.Infof("Backfilled ansible_jobs.playbook_name for %d jobs", res.RowsAffected)
+	}
+	return nil
+}
+
+// copyTemplateCredentials fills a template's credential set from its legacy credential_id, only where
+// the set has no credential of that type: a curated set is the user's own choice. The legacy column
+// stays in place.
+func copyTemplateCredentials(db *gorm.DB) error {
+	return db.Exec(`
+		INSERT INTO ansible_job_template_credentials (ansible_job_template_id, ansible_credential_id)
+		SELECT t.id, t.credential_id
+		FROM ansible_job_templates t
+		JOIN ansible_credentials c ON c.id = t.credential_id
+		WHERE t.credential_id IS NOT NULL
+		  AND NOT EXISTS (
+		    SELECT 1 FROM ansible_job_template_credentials tc
+		    JOIN ansible_credentials attached ON attached.id = tc.ansible_credential_id
+		    WHERE tc.ansible_job_template_id = t.id AND attached.type = c.type
+		  )
+		ON CONFLICT DO NOTHING`).Error
+}
+
+// copyJobCredentials restores a historical job's own legacy credential into its credential set, which
+// governs a relaunch. A job that already has a set is never touched, and nothing is inferred from the
+// template, whose credentials may have changed since. The legacy column stays in place.
+func copyJobCredentials(db *gorm.DB) error {
+	return db.Exec(`
+		INSERT INTO ansible_job_credentials (ansible_job_id, ansible_credential_id)
+		SELECT j.id, j.credential_id FROM ansible_jobs j
+		JOIN ansible_credentials c ON c.id = j.credential_id
+		WHERE j.credential_id IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM ansible_job_credentials jc WHERE jc.ansible_job_id = j.id)
+		ON CONFLICT DO NOTHING`).Error
+}
+
+// consolidateTemplateSchedules turns the embedded per-template cron fields, which nothing executed,
+// into real schedules and switches the embedded flag off. After the first run no template has the flag.
+func consolidateTemplateSchedules(db *gorm.DB) error {
+	if err := db.Exec(`
+		INSERT INTO ansible_schedules (id, organization_id, name, description, type, status, job_template_id, cron_expression, timezone, config, created_at, updated_at)
+		SELECT uuid_generate_v4(), p.organization_id, 'Migrated: ' || t.name,
+		       'Migrated from the job template''s embedded schedule fields',
+		       'job_template', 'enabled', t.id, t.schedule_cron, 'UTC', '{}', NOW(), NOW()
+		FROM ansible_job_templates t
+		JOIN projects p ON p.id = t.project_id
+		WHERE t.schedule_enabled = true AND t.schedule_cron <> ''
+		  AND NOT EXISTS (SELECT 1 FROM ansible_schedules s WHERE s.job_template_id = t.id)`).Error; err != nil {
+		return fmt.Errorf("migrating embedded template schedules: %w", err)
+	}
+	if err := db.Exec(`UPDATE ansible_job_templates SET schedule_enabled = false WHERE schedule_enabled = true`).Error; err != nil {
+		return fmt.Errorf("clearing embedded template schedule flags: %w", err)
+	}
+	return nil
+}
+
+// materializeStateHistory materializes the outputs and resources of legacy state versions from the
+// unmapped state_data column. Each version is written in one transaction, so it is fully materialized
+// or untouched. The column is never dropped: the materialized rows are a projection, not a copy of
+// the state. A version that fails is logged and left for the next start.
+func (m *migration) materializeStateHistory(db *gorm.DB) error {
+	present, err := columnExists(db, "state_versions", "state_data")
+	if err != nil || !present {
+		return err
+	}
+	type pendingRow struct {
+		ID        string
+		StateData []byte
+	}
+	var rows []pendingRow
+	if err := db.Raw(`SELECT id, state_data FROM state_versions
+		WHERE state_data IS NOT NULL AND state_data::text NOT IN ('null', '{}')
+		  AND NOT EXISTS (SELECT 1 FROM state_version_resources r WHERE r.state_version_id = state_versions.id)
+		  AND NOT EXISTS (SELECT 1 FROM state_version_outputs o WHERE o.state_version_id = state_versions.id)`).
+		Scan(&rows).Error; err != nil {
+		return fmt.Errorf("selecting legacy state versions to materialize: %w", err)
+	}
+	materialized := 0
+	for _, row := range rows {
+		var sd map[string]any
+		if err := json.Unmarshal(row.StateData, &sd); err != nil {
+			logger.Warnf("Legacy state version %s: parsing state_data: %v", row.ID, err)
+			continue
+		}
+		err := db.Transaction(func(tx *gorm.DB) error {
+			mat := statesvc.NewMaterializer(
+				repository.NewStateVersionOutputRepository(tx),
+				repository.NewStateVersionResourceRepository(tx),
+				m.opts.StateCrypto,
+			)
+			if err := mat.Materialize(row.ID, sd); err != nil {
+				return err
+			}
+			return m.at("in:state_version:" + row.ID)
+		})
+		if err != nil {
+			logger.Warnf("Legacy state version %s: materializing: %v", row.ID, err)
+			continue
+		}
+		materialized++
+	}
+	if materialized > 0 {
+		logger.Infof("Materialized outputs and resources for %d legacy state version(s)", materialized)
+	}
+	return nil
+}
+
+// initializeResourceCounts sets each workspace's denormalized resource_count from its latest state
+// version's managed resources, only while some workspace has resources but a zero count.
+func initializeResourceCounts(db *gorm.DB) error {
+	var needed bool
+	if err := db.Raw(`SELECT EXISTS (
+		SELECT 1 FROM workspaces w
+		WHERE w.resource_count = 0
+		  AND EXISTS (SELECT 1 FROM state_versions sv
+		              JOIN state_version_resources r ON r.state_version_id = sv.id
+		              WHERE sv.workspace_id = w.id AND r.mode = 'managed')
+	)`).Scan(&needed).Error; err != nil {
+		return fmt.Errorf("checking workspace resource counts: %w", err)
+	}
+	if !needed {
+		return nil
+	}
+	if err := db.Exec(`
+		UPDATE workspaces w SET resource_count = COALESCE((
+			SELECT count(*) FROM state_version_resources r
+			JOIN state_versions sv ON r.state_version_id = sv.id
+			WHERE sv.workspace_id = w.id AND r.mode = 'managed'
+			  AND sv.version = (SELECT max(version) FROM state_versions sv2 WHERE sv2.workspace_id = w.id)
+		), 0)`).Error; err != nil {
+		return fmt.Errorf("initializing workspace resource counts: %w", err)
+	}
+	logger.Info("Initialized workspace resource_count from materialized resources")
+	return nil
+}

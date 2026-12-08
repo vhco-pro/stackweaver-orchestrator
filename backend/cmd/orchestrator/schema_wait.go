@@ -4,8 +4,14 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
+
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
+	"github.com/michielvha/stackweaver/core/models"
+	"gorm.io/gorm"
 )
 
 // schemaWaitInterval is how often the orchestrator checks the schema while it waits.
@@ -21,7 +27,10 @@ const schemaWaitInterval = 5 * time.Second
 func waitForSchema(ctx context.Context, check func() ([]string, error), interval time.Duration, logf func(string, ...any)) error {
 	for {
 		missing, err := check()
+		var newer *schema.NewerVersionError
 		switch {
+		case errors.As(err, &newer):
+			return err
 		case err != nil:
 			logf("Waiting for the database schema: %v", err)
 		case len(missing) == 0:
@@ -39,4 +48,27 @@ func waitForSchema(ctx context.Context, check func() ([]string, error), interval
 		case <-time.After(interval):
 		}
 	}
+}
+
+// schemaReady is the orchestrator's wait condition (#1119): the database has published this release's
+// schema version and has every table and column this release reads. A version below its own, absent
+// or empty means the API has not finished migrating: the missing list names it. A published or
+// in-progress version above its own means a newer release migrated, or started migrating, the
+// database: a *schema.NewerVersionError, which ends the wait.
+func schemaReady(ctx context.Context, db *gorm.DB) ([]string, error) {
+	binary, err := schema.BinaryVersion()
+	if err != nil {
+		return nil, err
+	}
+	published, inProgress, err := schema.RecordedVersion(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if err := schema.CheckVersion(binary, published, inProgress); err != nil {
+		return nil, err
+	}
+	if published < binary {
+		return []string{fmt.Sprintf("schema version %d (recorded %d)", binary, published)}, nil
+	}
+	return models.MissingSchema(db.WithContext(ctx))
 }
