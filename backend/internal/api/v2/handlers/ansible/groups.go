@@ -167,13 +167,14 @@ func (h *GroupHandler) Create(c *gin.Context) {
 	}
 
 	group, err := h.inventoryService.CreateGroup(
+		c.Request.Context(),
 		inventoryID,
 		req.Data.Attributes.Name,
 		req.Data.Attributes.Description,
 		req.Data.Attributes.Variables,
 		parentID,
 	)
-	if writeConstructedRefusal(c, err) {
+	if writeInventoryRefusal(c, err) {
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
@@ -239,6 +240,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 	}
 
 	group, err := h.inventoryService.UpdateGroup(
+		c.Request.Context(),
 		id,
 		req.Data.Attributes.Name,
 		req.Data.Attributes.Description,
@@ -246,7 +248,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		parentID,
 		false, // Don't clear parent unless explicitly requested
 	)
-	if writeConstructedRefusal(c, err) {
+	if writeInventoryRefusal(c, err) {
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {

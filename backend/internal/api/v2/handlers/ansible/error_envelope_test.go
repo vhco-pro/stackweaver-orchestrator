@@ -23,6 +23,7 @@
 package ansible
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -152,11 +153,11 @@ func setupErrorEnvelope(t *testing.T) *errorEnvelopeFixture {
 	if err != nil {
 		t.Fatalf("creating the inventory: %v", err)
 	}
-	source, err := sourceService.CreateInventorySourceWithOptions(inventory.ID, "errenv-src-"+sfx, "", models.InventorySourceTypeCustom, nil, models.InventorySourceConfig{}, ansiblesvc.UpdateInventorySourceOptions{})
+	source, err := sourceService.CreateInventorySourceWithOptions(context.Background(), inventory.ID, "errenv-src-"+sfx, "", models.InventorySourceTypeCustom, nil, models.InventorySourceConfig{}, ansiblesvc.UpdateInventorySourceOptions{})
 	if err != nil {
 		t.Fatalf("creating the enabled source: %v", err)
 	}
-	disabledSource, err := sourceService.CreateInventorySourceWithOptions(inventory.ID, "errenv-src-off-"+sfx, "", models.InventorySourceTypeCustom, nil, models.InventorySourceConfig{}, ansiblesvc.UpdateInventorySourceOptions{})
+	disabledSource, err := sourceService.CreateInventorySourceWithOptions(context.Background(), inventory.ID, "errenv-src-off-"+sfx, "", models.InventorySourceTypeCustom, nil, models.InventorySourceConfig{}, ansiblesvc.UpdateInventorySourceOptions{})
 	if err != nil {
 		t.Fatalf("creating the disabled source: %v", err)
 	}

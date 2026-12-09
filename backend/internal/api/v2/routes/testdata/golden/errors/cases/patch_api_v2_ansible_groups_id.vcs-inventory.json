@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/groups/:id",
+  "case": "vcs-inventory",
+  "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "VCS inventories take their hosts and groups from their repository file: change them in the file and sync instead of editing them by hand",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

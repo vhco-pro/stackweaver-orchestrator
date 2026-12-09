@@ -12823,6 +12823,28 @@
           }
         }
       },
+      "patch-api-v2-ansible-hosts-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-hosts-id-request": {
         "type": "object",
         "properties": {
@@ -35944,6 +35966,18 @@
                         }
                       ]
                     }
+                  },
+                  "vcs-inventory": {
+                    "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "VCS inventories take their hosts and groups from their repository file: change them in the file and sync instead of editing them by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
                   }
                 },
                 "schema": {
@@ -36079,6 +36113,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "vcs-inventory": {
+                    "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "VCS inventories take their hosts and groups from their repository file: change them in the file and sync instead of editing them by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-hosts-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "PATCH /api/v2/ansible/hosts/:id",
@@ -36174,6 +36232,18 @@
                       "errors": [
                         {
                           "detail": "constructed inventories are built from their inputs and rules: their hosts and groups cannot be added, attached or moved by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "vcs-inventory": {
+                    "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "VCS inventories take their hosts and groups from their repository file: change them in the file and sync instead of editing them by hand",
                           "status": "409",
                           "title": "Conflict"
                         }
@@ -36592,6 +36662,18 @@
                         }
                       ]
                     }
+                  },
+                  "vcs-inventory": {
+                    "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "VCS inventories take their hosts and groups from their repository file: change them in the file and sync instead of editing them by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
                   }
                 },
                 "schema": {
@@ -36725,6 +36807,18 @@
                       "errors": [
                         {
                           "detail": "constructed inventories are built from their inputs and rules: their hosts and groups cannot be added, attached or moved by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "vcs-inventory": {
+                    "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "VCS inventories take their hosts and groups from their repository file: change them in the file and sync instead of editing them by hand",
                           "status": "409",
                           "title": "Conflict"
                         }

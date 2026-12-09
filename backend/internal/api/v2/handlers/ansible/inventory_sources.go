@@ -248,6 +248,7 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 	}
 
 	source, err := h.sourceService.CreateInventorySourceWithOptions(
+		c.Request.Context(),
 		inventoryID,
 		attrs.Name,
 		attrs.Description,
@@ -260,7 +261,7 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 	// configuration) in the same call that writes the row. Input errors keep their sentence and
 	// answer 400; anything else is logged and answered with an operator-authored message. A
 	// constructed inventory takes no source, because its build would remove what a sync adds.
-	if writeConstructedRefusal(c, err) {
+	if writeInventoryRefusal(c, err) {
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {

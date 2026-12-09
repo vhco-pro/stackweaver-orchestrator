@@ -158,6 +158,7 @@ func (h *HostHandler) Create(c *gin.Context) {
 	}
 
 	host, err := h.inventoryService.CreateHost(
+		c.Request.Context(),
 		inventoryID,
 		req.Data.Attributes.Name,
 		req.Data.Attributes.Description,
@@ -166,7 +167,7 @@ func (h *HostHandler) Create(c *gin.Context) {
 		req.Data.Attributes.Variables,
 		enabled,
 	)
-	if writeConstructedRefusal(c, err) {
+	if writeInventoryRefusal(c, err) {
 		return
 	}
 	if err != nil {
@@ -216,6 +217,7 @@ func (h *HostHandler) Update(c *gin.Context) {
 	}
 
 	host, err := h.inventoryService.UpdateHost(
+		c.Request.Context(),
 		id,
 		req.Data.Attributes.Name,
 		req.Data.Attributes.Description,
@@ -224,6 +226,9 @@ func (h *HostHandler) Update(c *gin.Context) {
 		req.Data.Attributes.Variables,
 		req.Data.Attributes.Enabled,
 	)
+	if writeInventoryRefusal(c, err) {
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
@@ -275,7 +280,7 @@ func (h *HostHandler) AddToGroup(c *gin.Context) {
 		return
 	}
 
-	if err := h.inventoryService.AddHostToGroup(hostID, groupID); err != nil {
+	if err := h.inventoryService.AddHostToGroup(c.Request.Context(), hostID, groupID); err != nil {
 		writeHostGroupError(c, err)
 		return
 	}
@@ -331,13 +336,14 @@ func (h *HostHandler) authorizeHostGroup(c *gin.Context, hostID, groupID uuid.UU
 	return true
 }
 
-// writeConstructedRefusal answers a write the inventory service refused because its inventory is
-// constructed (ansible.ErrConstructedInventory) with 409 and the service's sentence, and reports
-// whether it did. The request is well formed; it conflicts with what the inventory is, whose
-// hosts and groups come from its build alone. Every host, group and source route that can add or
-// move a row asks this before its other error mapping.
-func writeConstructedRefusal(c *gin.Context, err error) bool {
-	if !errors.Is(err, ansible.ErrConstructedInventory) {
+// writeInventoryRefusal answers a write the inventory service refused because of what its
+// inventory is, with 409 and the service's sentence, and reports whether it did. A constructed
+// inventory takes its hosts and groups from its build alone (ansible.ErrConstructedInventory); a
+// VCS inventory takes them from its repository file (ansible.ErrVCSInventory). The request is well
+// formed; it conflicts with the inventory. Every host, group and source route that can add, attach,
+// move, rename or change a row asks this before its other error mapping.
+func writeInventoryRefusal(c *gin.Context, err error) bool {
+	if !errors.Is(err, ansible.ErrConstructedInventory) && !errors.Is(err, ansible.ErrVCSInventory) {
 		return false
 	}
 	jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, err.Error())
@@ -348,7 +354,7 @@ func writeConstructedRefusal(c *gin.Context, err error) bool {
 // repository's cross-inventory guard backs up authorizeHostGroup, so it answers
 // with the same 404.
 func writeHostGroupError(c *gin.Context, err error) {
-	if writeConstructedRefusal(c, err) {
+	if writeInventoryRefusal(c, err) {
 		return
 	}
 	if errors.Is(err, repository.ErrHostGroupInventoryMismatch) {
