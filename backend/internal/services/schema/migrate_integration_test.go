@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -252,6 +253,9 @@ func TestSeedOnPreviousRelease(t *testing.T) {
 			mustExec(t, db, `UPDATE ansible_jobs SET updated_at = ? WHERE id = ?`, now.Add(-3*time.Hour), neverStarted)
 			noFinish := w.job(t, db, "error", now.Add(-4*time.Hour), time.Time{})
 			mustExec(t, db, `UPDATE ansible_jobs SET updated_at = ? WHERE id = ?`, now.Add(-3*time.Hour), noFinish)
+			// The finish-notification worker takes only jobs launched from a template.
+			tpl := w.template(t, db)
+			mustExec(t, db, `UPDATE ansible_jobs SET template_id = ? WHERE id IN (?, ?, ?, ?)`, tpl, oldJob, newJob, neverStarted, noFinish)
 
 			if killed {
 				killAt(t, db, "after:"+stepNameAutoMigrate)
@@ -310,6 +314,22 @@ func TestSeedOnPreviousRelease(t *testing.T) {
 			check("ansible_workflow_jobs", newWF, true, false)
 			check("ansible_jobs", neverStarted, true, true)
 			check("ansible_jobs", noFinish, true, true)
+			// The worker's own queues hold exactly the transitions within the hour.
+			notifications := repository.NewAnsibleNotificationRepository(db)
+			jobs, err := notifications.ListJobsNeedingFinishNotification(100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(jobs) != 1 || jobs[0].ID != newJob {
+				t.Errorf("finish-notification queue = %d jobs, want only the ten-minute job %s", len(jobs), newJob)
+			}
+			wfs, err := notifications.ListWorkflowJobsNeedingFinishNotification(100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(wfs) != 1 || wfs[0].ID != newWF {
+				t.Errorf("workflow finish-notification queue = %d jobs, want only the ten-minute workflow job %s", len(wfs), newWF)
+			}
 
 			// A run applied after the migration is in the queue.
 			later := w.run(t, db, "applied", "plan_and_apply", time.Now())
@@ -454,11 +474,20 @@ func TestStateHistoryNeverDropped(t *testing.T) {
 	if raw := scalarSlice(t, db, `SELECT id || ' ' || state_data::text FROM state_versions ORDER BY id`); strings.Join(raw, "\n") != strings.Join(rawBefore, "\n") {
 		t.Error("the legacy state_data values changed")
 	}
-	if scalar[int](t, db, `SELECT count(*) FROM state_version_resources WHERE state_version_id = 'sv-valid'`) != 1 {
-		t.Error("the valid version is not materialized")
+	rows := func(id string) string {
+		return fmt.Sprintf("%v %v",
+			scalarSlice(t, db, `SELECT name FROM state_version_outputs WHERE state_version_id = ? ORDER BY name`, id),
+			scalarSlice(t, db, `SELECT type || '.' || name FROM state_version_resources WHERE state_version_id = ? ORDER BY 1`, id))
 	}
-	if scalar[int](t, db, `SELECT count(*) FROM state_version_resources WHERE state_version_id IN ('sv-bad', 'sv-partial')`) != 0 {
-		t.Error("the unparseable or partial version was changed")
+	for id, want := range map[string]string{
+		"sv-valid":   "[o] [null_resource.r]", // fully materialized
+		"sv-bad":     "[] []",                 // unparseable: untouched
+		"sv-partial": "[o] []",                // an older release's partial version: untouched
+		"sv-empty":   "[] []",                 // a valid empty state has nothing to project
+	} {
+		if got := rows(id); got != want {
+			t.Errorf("%s materialized rows = %s, want %s", id, got, want)
+		}
 	}
 	materialized := func() string {
 		return strings.Join(scalarSlice(t, db, `SELECT 'o ' || id::text FROM state_version_outputs UNION ALL SELECT 'r ' || id::text FROM state_version_resources ORDER BY 1`), ",")
@@ -518,9 +547,25 @@ func TestCredentialStepsRollBackAndKeepColumns(t *testing.T) {
 					t.Errorf("the failed job step left %d job rows, recorded %v", jobRows, l[failing])
 				}
 			}
+			checkLegacy := func(stage string) {
+				t.Helper()
+				if got := scalarSlice(t, db, `SELECT credential_id::text FROM ansible_job_templates WHERE id = ?`, tpl); len(got) != 1 || got[0] != legacy.String() {
+					t.Errorf("%s: the template's legacy credential_id = %v, want %s", stage, got, legacy)
+				}
+				if got := scalarSlice(t, db, `SELECT DISTINCT credential_id::text FROM ansible_jobs WHERE id IN (?, ?)`, bare, kept); len(got) != 1 || got[0] != legacy.String() {
+					t.Errorf("%s: the jobs' legacy credential_id = %v, want %s", stage, got, legacy)
+				}
+			}
+			checkLegacy("after the failure")
 			var c counter
 			if err := Migrate(t.Context(), db, Options{hook: c.hook}); err != nil {
 				t.Fatal(err)
+			}
+			checkLegacy("after the retry")
+			wantTemplate := []string{legacy.String(), changed.String()}
+			slices.Sort(wantTemplate)
+			if got := scalarSlice(t, db, `SELECT ansible_credential_id::text FROM ansible_job_template_credentials WHERE ansible_job_template_id = ? ORDER BY 1`, tpl); !slices.Equal(got, wantTemplate) {
+				t.Errorf("the template's credential set after the retry = %v, want %v", got, wantTemplate)
 			}
 			if failing == stepJobCredentialSets && c.get(stepTemplateCredentialSets) != 0 {
 				t.Error("the committed template step ran again")
