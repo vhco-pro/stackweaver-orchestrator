@@ -35,7 +35,7 @@
     "code_challenge_methods_supported": [
       "S256"
     ],
-    "device_authorization_endpoint": "https://localhost:8080/oauth/v2/device_authorization",
+    "device_authorization_endpoint": "<idp-origin>/oauth/v2/device_authorization",
     "end_session_endpoint": "http://localhost:8080/auth/oidc/end-session",
     "grant_types_supported": [
       "authorization_code",
@@ -54,7 +54,7 @@
       "RS384",
       "RS512"
     ],
-    "introspection_endpoint": "https://localhost:8080/oauth/v2/introspect",
+    "introspection_endpoint": "<idp-origin>/oauth/v2/introspect",
     "introspection_endpoint_auth_methods_supported": [
       "client_secret_basic",
       "private_key_jwt"
@@ -79,7 +79,7 @@
       "id_token token",
       "id_token"
     ],
-    "revocation_endpoint": "https://localhost:8080/oauth/v2/revoke",
+    "revocation_endpoint": "<idp-origin>/oauth/v2/revoke",
     "revocation_endpoint_auth_methods_supported": [
       "client_secret_basic",
       "client_secret_post",
