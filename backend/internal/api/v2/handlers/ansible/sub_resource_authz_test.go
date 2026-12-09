@@ -23,6 +23,7 @@
 package ansible
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -119,11 +120,11 @@ func setupAnsibleSubResourceAuthz(t *testing.T) *ansibleAuthzFixture {
 	if err != nil {
 		t.Fatalf("create inventory: %v", err)
 	}
-	host, err := inventoryService.CreateHost(inventory.ID, "host-"+sfx, "", "10.0.0.1", 22, models.InventoryVariables{"ansible_password": "s3cret"}, true)
+	host, err := inventoryService.CreateHost(context.Background(), inventory.ID, "host-"+sfx, "", "10.0.0.1", 22, models.InventoryVariables{"ansible_password": "s3cret"}, true)
 	if err != nil {
 		t.Fatalf("create host: %v", err)
 	}
-	group, err := inventoryService.CreateGroup(inventory.ID, "group-"+sfx, "", models.InventoryVariables{}, nil)
+	group, err := inventoryService.CreateGroup(context.Background(), inventory.ID, "group-"+sfx, "", models.InventoryVariables{}, nil)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
@@ -134,11 +135,11 @@ func setupAnsibleSubResourceAuthz(t *testing.T) *ansibleAuthzFixture {
 	if err != nil {
 		t.Fatalf("create inventory B: %v", err)
 	}
-	hostB, err := inventoryService.CreateHost(inventoryB.ID, "hostb-"+sfx, "", "10.6.6.6", 22, models.InventoryVariables{}, true)
+	hostB, err := inventoryService.CreateHost(context.Background(), inventoryB.ID, "hostb-"+sfx, "", "10.6.6.6", 22, models.InventoryVariables{}, true)
 	if err != nil {
 		t.Fatalf("create host B: %v", err)
 	}
-	source, err := sourceService.CreateInventorySourceWithOptions(inventory.ID, "src-"+sfx, "", models.InventorySourceTypeCustom, nil, models.InventorySourceConfig{}, ansiblesvc.UpdateInventorySourceOptions{})
+	source, err := sourceService.CreateInventorySourceWithOptions(context.Background(), inventory.ID, "src-"+sfx, "", models.InventorySourceTypeCustom, nil, models.InventorySourceConfig{}, ansiblesvc.UpdateInventorySourceOptions{})
 	if err != nil {
 		t.Fatalf("create source: %v", err)
 	}
