@@ -152,6 +152,44 @@ var timeSensitiveRoutes = map[string]string{
 	"GET /api/v2/workspaces/:id/runs":                    "run status depends on elapsed time",
 }
 
+// upstreamOriginFields names, per route, the response members whose URL the API passes through
+// from the identity provider unchanged, so their scheme and host describe how the environment's
+// Zitadel is deployed rather than what Stackweaver answers.
+//
+// The discovery handler (AuthProxy.OIDCDiscovery) rewrites the endpoints the API fronts onto its
+// own base and leaves device authorization, introspection and revocation as Zitadel advertises
+// them, by design (custom-login-ui-plan.md, F17). Zitadel builds those from its external domain
+// and TLS mode, so the same code recorded https://localhost:8080 against a dev stack with
+// external TLS and http://localhost:8080 against one without, and the fixture failed on every
+// branch once the dev stack changed mode. The origin is replaced with a placeholder; the path,
+// and every member the API rewrites, stay pinned.
+var upstreamOriginFields = map[string][]string{
+	"GET /auth/oidc/discovery": {"device_authorization_endpoint", "introspection_endpoint", "revocation_endpoint"},
+}
+
+// blankUpstreamOrigins replaces the scheme and host of the named top-level members with
+// "<idp-origin>". A member that is absent, not a string or not an absolute URL is left as it is,
+// so a change in its presence or type still fails the comparison.
+func blankUpstreamOrigins(v any, fields []string) any {
+	doc, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	for _, field := range fields {
+		raw, ok := doc[field].(string)
+		if !ok {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			continue
+		}
+		u.Scheme, u.Host = "", ""
+		doc[field] = "<idp-origin>" + u.String()
+	}
+	return doc
+}
+
 // goldenQueries pins the query string of routes whose time bounds are request parameters, so the
 // window is a function of the seed rather than of the wall clock. The analytics handlers derive
 // since (30 days back) and the previous comparison period from until, so pinning until alone
@@ -1154,6 +1192,9 @@ func (h *goldenHarness) capture(t *testing.T, method, routePath string) goldenFi
 	normalised := normalise(body)
 	if _, timeSensitive := timeSensitiveRoutes[method+" "+routePath]; timeSensitive {
 		normalised = blankTimeVarying(normalised)
+	}
+	if fields, ok := upstreamOriginFields[method+" "+routePath]; ok {
+		normalised = blankUpstreamOrigins(normalised, fields)
 	}
 	return goldenFixture{
 		Method: method,
