@@ -1,5 +1,5 @@
-version: 1
-inputs: 1d2f4b9e4b13a3ac8c041d052b04fa716398ca0d3a3213e675452431ecf6fa26
+version: 2
+inputs: f10038016f9973f174261eb6e40d824c929220dfa224ebfc3a3599f8c476a7f7
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -1191,6 +1191,7 @@ column workspaces.drift_detection_enabled boolean nullable=YES default false
 column workspaces.drift_detection_schedule character varying(100) nullable=YES
 column workspaces.drift_detection_timezone character varying(50) nullable=YES default 'UTC'::character varying
 column workspaces.execution_mode character varying(50) nullable=YES default 'remote'::character varying
+column workspaces.execution_overwritten boolean nullable=YES
 column workspaces.file_triggers_enabled boolean nullable=NO
 column workspaces.force_delete boolean nullable=YES default false
 column workspaces.global_remote_state boolean nullable=YES default false
@@ -2976,6 +2977,7 @@ column workspaces.drift_detection_enabled boolean nullable=YES default false
 column workspaces.drift_detection_schedule character varying(100) nullable=YES
 column workspaces.drift_detection_timezone character varying(50) nullable=YES default 'UTC'::character varying
 column workspaces.execution_mode character varying(50) nullable=YES default 'remote'::character varying
+column workspaces.execution_overwritten boolean nullable=YES
 column workspaces.file_triggers_enabled boolean nullable=NO
 column workspaces.force_delete boolean nullable=YES default false
 column workspaces.global_remote_state boolean nullable=YES default false

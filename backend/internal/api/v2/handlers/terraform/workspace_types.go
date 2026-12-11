@@ -56,6 +56,13 @@ type WorkspaceSettingOverwrites struct {
 	AgentPool     bool `json:"agent-pool"`
 }
 
+// WorkspaceSettingOverwritesRequest is the setting-overwrites object of a create or update
+// request, as go-tfe's WorkspaceSettingOverwritesOptions sends it: each key is optional.
+type WorkspaceSettingOverwritesRequest struct {
+	ExecutionMode *bool `json:"execution-mode,omitempty"`
+	AgentPool     *bool `json:"agent-pool,omitempty"`
+}
+
 // WorkspaceAttributes is the TFE workspaces attribute block plus the StackWeaver extensions
 // the frontend reads (TFE clients ignore unknown members).
 //
@@ -103,10 +110,14 @@ type WorkspaceAttributes struct {
 	RunImageID        *string                    `json:"run-image-id"`
 	IdentityBindingID *string                    `json:"identity-binding-id"`
 	SettingOverwrites WorkspaceSettingOverwrites `json:"setting-overwrites"`
-	VCSConnectionID   string                     `json:"vcs-connection-id,omitempty"`
-	VCSAccountName    string                     `json:"vcs-account-name,omitempty"`
-	AgentPoolName     string                     `json:"agent-pool-name,omitempty"`
-	LockedAt          string                     `json:"locked-at,omitempty"`
+	// ExecutionOverwritten is the same flag as a StackWeaver extension. The frontend reads its
+	// presence to know the API honours setting-overwrites, which an earlier API only derived from
+	// the execution mode.
+	ExecutionOverwritten *bool  `json:"execution-overwritten,omitempty"`
+	VCSConnectionID      string `json:"vcs-connection-id,omitempty"`
+	VCSAccountName       string `json:"vcs-account-name,omitempty"`
+	AgentPoolName        string `json:"agent-pool-name,omitempty"`
+	LockedAt             string `json:"locked-at,omitempty"`
 }
 
 // WorkspaceRelationships: pointers throughout because the list handler decorates a formatted

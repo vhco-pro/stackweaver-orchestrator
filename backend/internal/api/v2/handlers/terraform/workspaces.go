@@ -171,13 +171,61 @@ func (h *WorkspaceHandlerV2) applyLevelRefs(c *gin.Context, workspace *models.Wo
 type workspaceTarget struct {
 	binding, pool *uuid.UUID
 	mode          string
+	overwritten   bool
 }
 
 func targetOf(ws *models.Workspace) workspaceTarget {
-	return workspaceTarget{binding: ws.IdentityBindingID, pool: ws.AgentPoolID, mode: ws.ExecutionMode}
+	return workspaceTarget{binding: ws.IdentityBindingID, pool: ws.AgentPoolID, mode: ws.ExecutionMode, overwritten: ws.ExecutionSettingsOverwritten()}
 }
 
 func sameUUID(a, b *uuid.UUID) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+// executionOverwrite decides the workspace's setting-overwrites flag from one create or update
+// request. A setting-overwrites object with either key decides it: either key true overwrites, and
+// both false (or one false and the other absent) inherits. go-tfe sends the two keys together, apart
+// from tfe_workspace's update of agent_pool_id alone. Without such an object an explicit
+// execution-mode or agent-pool-id overwrites, as TFE treats an explicit value. decided is false when
+// the request says nothing about execution, so an update leaves the flag as it was.
+//
+// One stored flag answers both TFE keys, so a lone false key (no known client sends one) makes the
+// whole execution setting inherit.
+func executionOverwrite(o *WorkspaceSettingOverwritesRequest, mode string, poolID *string) (value, decided bool) {
+	if o != nil && (o.ExecutionMode != nil || o.AgentPool != nil) {
+		return (o.ExecutionMode != nil && *o.ExecutionMode) || (o.AgentPool != nil && *o.AgentPool), true
+	}
+	if mode != "" || poolID != nil {
+		return true, true
+	}
+	return false, false
+}
+
+// recordExecutionChanges makes the activity entry's execution mode and agent pool match what is
+// stored, which an inherit write resets after the requested values were recorded.
+func recordExecutionChanges(changes map[string]interface{}, before workspaceTarget, workspace *models.Workspace) {
+	delete(changes, "execution_mode")
+	delete(changes, "agent_pool_id")
+	if before.mode != workspace.ExecutionMode {
+		changes["execution_mode"] = workspace.ExecutionMode
+	}
+	if !sameUUID(before.pool, workspace.AgentPoolID) {
+		if workspace.AgentPoolID == nil {
+			changes["agent_pool_id"] = nil
+		} else {
+			changes["agent_pool_id"] = workspace.AgentPoolID.String()
+		}
+	}
+}
+
+// applyExecutionOverwrite stores the flag. A workspace that does not overwrite drops its own mode
+// and pool, as a project that stops overwriting does, so the stored row and the response agree with
+// what its runs resolve.
+func applyExecutionOverwrite(workspace *models.Workspace, overwritten bool) {
+	workspace.ExecutionOverwritten = &overwritten
+	if !overwritten {
+		workspace.ExecutionMode = "remote"
+		workspace.AgentPoolID = nil
+	}
+}
 
 // checkIdentityBindingOffered refuses a save that leaves the workspace an identity binding its
 // pool does not offer (#933, D8, AC44), with the 422 a run of it would get: a binding of another
@@ -186,7 +234,7 @@ func sameUUID(a, b *uuid.UUID) bool { return (a == nil) == (b == nil) && (a == n
 // unrelated edit is never refused. It writes the response and returns false on a refusal.
 func (h *WorkspaceHandlerV2) checkIdentityBindingOffered(c *gin.Context, workspace *models.Workspace, before *workspaceTarget) bool {
 	after := targetOf(workspace)
-	if before != nil && sameUUID(before.binding, after.binding) && sameUUID(before.pool, after.pool) && before.mode == after.mode {
+	if before != nil && sameUUID(before.binding, after.binding) && sameUUID(before.pool, after.pool) && before.mode == after.mode && before.overwritten == after.overwritten {
 		return true
 	}
 	resolved := *workspace
@@ -321,36 +369,37 @@ type CreateWorkspaceRequestV2 struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name                       string          `json:"name"`
-			Description                string          `json:"description"`
-			ProjectID                  *uuid.UUID      `json:"project-id,omitempty"`
-			VCSConnectionID            *uuid.UUID      `json:"vcs-connection-id,omitempty"`
-			VCSRepository              string          `json:"vcs-repository,omitempty"`
-			VCSBranch                  string          `json:"vcs-branch,omitempty"`
-			VCSRepo                    *VCSRepoRequest `json:"vcs-repo,omitempty"`
-			WorkingDirectory           string          `json:"working-directory,omitempty"`
-			TerraformVersion           string          `json:"terraform-version,omitempty"`
-			AutoQueueRuns              *bool           `json:"auto-queue-runs,omitempty"`
-			AutoApply                  *bool           `json:"auto-apply,omitempty"`
-			AutoApplyRunTrigger        *bool           `json:"auto-apply-run-trigger,omitempty"`
-			AllowDestroyPlan           *bool           `json:"allow-destroy-plan,omitempty"`
-			ExecutionMode              string          `json:"execution-mode,omitempty"`
-			AgentPoolID                *string         `json:"agent-pool-id,omitempty"`
-			QueueAllRuns               *bool           `json:"queue-all-runs,omitempty"`
-			SpeculativeEnabled         *bool           `json:"speculative-enabled,omitempty"`
-			FileTriggersEnabled        *bool           `json:"file-triggers-enabled,omitempty"`
-			TriggerPrefixes            *[]string       `json:"trigger-prefixes,omitempty"`
-			TriggerPatterns            *[]string       `json:"trigger-patterns,omitempty"`
-			GlobalRemoteState          *bool           `json:"global-remote-state,omitempty"`
-			StructuredRunOutputEnabled *bool           `json:"structured-run-output-enabled,omitempty"`
-			AssessmentsEnabled         *bool           `json:"assessments-enabled,omitempty"`
-			SourceName                 string          `json:"source-name,omitempty"`
-			SourceURL                  string          `json:"source-url,omitempty"`
-			TagNames                   []string        `json:"tag-names,omitempty"`
-			RunTimeout                 *int            `json:"run-timeout,omitempty"`
-			RunImageID                 *string         `json:"run-image-id,omitempty"`
-			IdentityBindingID          *string         `json:"identity-binding-id,omitempty"`
-			ForceDelete                *bool           `json:"force-delete,omitempty"`
+			Name                       string                             `json:"name"`
+			Description                string                             `json:"description"`
+			ProjectID                  *uuid.UUID                         `json:"project-id,omitempty"`
+			VCSConnectionID            *uuid.UUID                         `json:"vcs-connection-id,omitempty"`
+			VCSRepository              string                             `json:"vcs-repository,omitempty"`
+			VCSBranch                  string                             `json:"vcs-branch,omitempty"`
+			VCSRepo                    *VCSRepoRequest                    `json:"vcs-repo,omitempty"`
+			WorkingDirectory           string                             `json:"working-directory,omitempty"`
+			TerraformVersion           string                             `json:"terraform-version,omitempty"`
+			AutoQueueRuns              *bool                              `json:"auto-queue-runs,omitempty"`
+			AutoApply                  *bool                              `json:"auto-apply,omitempty"`
+			AutoApplyRunTrigger        *bool                              `json:"auto-apply-run-trigger,omitempty"`
+			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
+			ExecutionMode              string                             `json:"execution-mode,omitempty"`
+			AgentPoolID                *string                            `json:"agent-pool-id,omitempty"`
+			SettingOverwrites          *WorkspaceSettingOverwritesRequest `json:"setting-overwrites,omitempty"`
+			QueueAllRuns               *bool                              `json:"queue-all-runs,omitempty"`
+			SpeculativeEnabled         *bool                              `json:"speculative-enabled,omitempty"`
+			FileTriggersEnabled        *bool                              `json:"file-triggers-enabled,omitempty"`
+			TriggerPrefixes            *[]string                          `json:"trigger-prefixes,omitempty"`
+			TriggerPatterns            *[]string                          `json:"trigger-patterns,omitempty"`
+			GlobalRemoteState          *bool                              `json:"global-remote-state,omitempty"`
+			StructuredRunOutputEnabled *bool                              `json:"structured-run-output-enabled,omitempty"`
+			AssessmentsEnabled         *bool                              `json:"assessments-enabled,omitempty"`
+			SourceName                 string                             `json:"source-name,omitempty"`
+			SourceURL                  string                             `json:"source-url,omitempty"`
+			TagNames                   []string                           `json:"tag-names,omitempty"`
+			RunTimeout                 *int                               `json:"run-timeout,omitempty"`
+			RunImageID                 *string                            `json:"run-image-id,omitempty"`
+			IdentityBindingID          *string                            `json:"identity-binding-id,omitempty"`
+			ForceDelete                *bool                              `json:"force-delete,omitempty"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project *struct {
@@ -455,27 +504,28 @@ type UpdateWorkspaceRequestV2 struct {
 			VCSRepo         *VCSRepoRequest `json:"vcs-repo,omitempty"`
 			// TerraformVersion: null clears the stored version back to inheriting; absent or "" keeps it
 			// (#1069, Q4). go-tfe never sends null, so the provider cannot clear a pin by accident.
-			TerraformVersion           jsonapi.Nullable[string] `json:"terraform-version,omitempty"`
-			WorkingDirectory           *string                  `json:"working-directory,omitempty"`
-			AutoQueueRuns              *bool                    `json:"auto-queue-runs,omitempty"`
-			AutoApply                  *bool                    `json:"auto-apply,omitempty"`
-			AutoApplyRunTrigger        *bool                    `json:"auto-apply-run-trigger,omitempty"`
-			AllowDestroyPlan           *bool                    `json:"allow-destroy-plan,omitempty"`
-			ExecutionMode              string                   `json:"execution-mode,omitempty"`
-			AgentPoolID                *string                  `json:"agent-pool-id,omitempty"`
-			QueueAllRuns               *bool                    `json:"queue-all-runs,omitempty"`
-			SpeculativeEnabled         *bool                    `json:"speculative-enabled,omitempty"`
-			FileTriggersEnabled        *bool                    `json:"file-triggers-enabled,omitempty"`
-			TriggerPrefixes            *[]string                `json:"trigger-prefixes,omitempty"`
-			TriggerPatterns            *[]string                `json:"trigger-patterns,omitempty"`
-			GlobalRemoteState          *bool                    `json:"global-remote-state,omitempty"`
-			StructuredRunOutputEnabled *bool                    `json:"structured-run-output-enabled,omitempty"`
-			AssessmentsEnabled         *bool                    `json:"assessments-enabled,omitempty"`
-			TagNames                   []string                 `json:"tag-names,omitempty"`
-			RunTimeout                 *int                     `json:"run-timeout,omitempty"`
-			RunImageID                 *string                  `json:"run-image-id,omitempty"`
-			IdentityBindingID          *string                  `json:"identity-binding-id,omitempty"`
-			ForceDelete                *bool                    `json:"force-delete,omitempty"`
+			TerraformVersion           jsonapi.Nullable[string]           `json:"terraform-version,omitempty"`
+			WorkingDirectory           *string                            `json:"working-directory,omitempty"`
+			AutoQueueRuns              *bool                              `json:"auto-queue-runs,omitempty"`
+			AutoApply                  *bool                              `json:"auto-apply,omitempty"`
+			AutoApplyRunTrigger        *bool                              `json:"auto-apply-run-trigger,omitempty"`
+			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
+			ExecutionMode              string                             `json:"execution-mode,omitempty"`
+			AgentPoolID                *string                            `json:"agent-pool-id,omitempty"`
+			SettingOverwrites          *WorkspaceSettingOverwritesRequest `json:"setting-overwrites,omitempty"`
+			QueueAllRuns               *bool                              `json:"queue-all-runs,omitempty"`
+			SpeculativeEnabled         *bool                              `json:"speculative-enabled,omitempty"`
+			FileTriggersEnabled        *bool                              `json:"file-triggers-enabled,omitempty"`
+			TriggerPrefixes            *[]string                          `json:"trigger-prefixes,omitempty"`
+			TriggerPatterns            *[]string                          `json:"trigger-patterns,omitempty"`
+			GlobalRemoteState          *bool                              `json:"global-remote-state,omitempty"`
+			StructuredRunOutputEnabled *bool                              `json:"structured-run-output-enabled,omitempty"`
+			AssessmentsEnabled         *bool                              `json:"assessments-enabled,omitempty"`
+			TagNames                   []string                           `json:"tag-names,omitempty"`
+			RunTimeout                 *int                               `json:"run-timeout,omitempty"`
+			RunImageID                 *string                            `json:"run-image-id,omitempty"`
+			IdentityBindingID          *string                            `json:"identity-binding-id,omitempty"`
+			ForceDelete                *bool                              `json:"force-delete,omitempty"`
 		} `json:"attributes"`
 		Relationships *struct {
 			TagBindings *wsTagBindingsRel `json:"tag-bindings,omitempty"`
@@ -1001,14 +1051,11 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 		attrs.LockedReason = &reason
 	}
 
-	// TFE API: setting-overwrites reports which settings the workspace defines itself versus
-	// inheriting; explicit non-remote execution counts as overwritten.
-	if workspace.ExecutionMode != "" && workspace.ExecutionMode != "remote" {
-		attrs.SettingOverwrites = WorkspaceSettingOverwrites{
-			ExecutionMode: true,
-			AgentPool:     workspace.AgentPoolID != nil,
-		}
-	}
+	// TFE API: setting-overwrites reports whether the workspace's own execution mode and agent pool
+	// apply or it inherits them. One stored flag answers both keys (Workspace.ExecutionOverwritten).
+	overwritten := workspace.ExecutionSettingsOverwritten()
+	attrs.SettingOverwrites = WorkspaceSettingOverwrites{ExecutionMode: overwritten, AgentPool: overwritten}
+	attrs.ExecutionOverwritten = &overwritten
 
 	// StackWeaver extensions the frontend reads; TFE clients ignore unknown attributes.
 	if workspace.VCSConnectionID != nil {
@@ -1421,6 +1468,11 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		}
 	}
 
+	// TFE setting-overwrites: a workspace created without execution settings inherits them from its
+	// project and organization.
+	overwritten, _ := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID)
+	applyExecutionOverwrite(workspace, overwritten)
+
 	if !h.checkIdentityBindingOffered(c, workspace, nil) {
 		return
 	}
@@ -1794,6 +1846,15 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		if attrs.VCSRepo.TagsRegex != "" {
 			workspace.VCSTagsRegex = attrs.VCSRepo.TagsRegex
 		}
+	}
+
+	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
+	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID); decided {
+		if overwritten != workspace.ExecutionSettingsOverwritten() {
+			changes["execution_overwritten"] = overwritten
+		}
+		applyExecutionOverwrite(workspace, overwritten)
+		recordExecutionChanges(changes, before, workspace)
 	}
 
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
@@ -2369,9 +2430,13 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		newVCSConnection = conn
 	}
 
-	// Update execution mode
+	// Update execution mode. A switch to remote clears the pool, as Update does, so the response
+	// and run authorization never see a stale pool.
 	if attrs.ExecutionMode != "" {
 		workspace.ExecutionMode = attrs.ExecutionMode
+		if attrs.ExecutionMode == "remote" {
+			workspace.AgentPoolID = nil
+		}
 	}
 
 	// Update agent pool ID
@@ -2523,6 +2588,11 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		if attrs.VCSRepo.TagsRegex != "" {
 			workspace.VCSTagsRegex = attrs.VCSRepo.TagsRegex
 		}
+	}
+
+	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
+	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID); decided {
+		applyExecutionOverwrite(workspace, overwritten)
 	}
 
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
