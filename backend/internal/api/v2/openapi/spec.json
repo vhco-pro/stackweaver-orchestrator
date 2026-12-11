@@ -14658,6 +14658,20 @@
                     "type": "integer",
                     "nullable": true
                   },
+                  "setting-overwrites": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "agent-pool": {
+                        "type": "boolean",
+                        "nullable": true
+                      },
+                      "execution-mode": {
+                        "type": "boolean",
+                        "nullable": true
+                      }
+                    }
+                  },
                   "speculative-enabled": {
                     "type": "boolean",
                     "nullable": true
@@ -14817,6 +14831,9 @@
                   },
                   "execution-mode": {
                     "type": "string"
+                  },
+                  "execution-overwritten": {
+                    "type": "boolean"
                   },
                   "file-triggers-enabled": {
                     "type": "boolean"
@@ -16512,6 +16529,20 @@
                     "type": "integer",
                     "nullable": true
                   },
+                  "setting-overwrites": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "agent-pool": {
+                        "type": "boolean",
+                        "nullable": true
+                      },
+                      "execution-mode": {
+                        "type": "boolean",
+                        "nullable": true
+                      }
+                    }
+                  },
                   "speculative-enabled": {
                     "type": "boolean",
                     "nullable": true
@@ -16672,6 +16703,9 @@
                   },
                   "execution-mode": {
                     "type": "string"
+                  },
+                  "execution-overwritten": {
+                    "type": "boolean"
                   },
                   "file-triggers-enabled": {
                     "type": "boolean"
@@ -23086,6 +23120,20 @@
                     "type": "integer",
                     "nullable": true
                   },
+                  "setting-overwrites": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "agent-pool": {
+                        "type": "boolean",
+                        "nullable": true
+                      },
+                      "execution-mode": {
+                        "type": "boolean",
+                        "nullable": true
+                      }
+                    }
+                  },
                   "source-name": {
                     "type": "string"
                   },
@@ -23262,6 +23310,9 @@
                   },
                   "execution-mode": {
                     "type": "string"
+                  },
+                  "execution-overwritten": {
+                    "type": "boolean"
                   },
                   "file-triggers-enabled": {
                     "type": "boolean"
@@ -33567,6 +33618,9 @@
                     "execution-mode": {
                       "type": "string"
                     },
+                    "execution-overwritten": {
+                      "type": "boolean"
+                    },
                     "file-triggers-enabled": {
                       "type": "boolean"
                     },
@@ -33918,6 +33972,9 @@
                   },
                   "execution-mode": {
                     "type": "string"
+                  },
+                  "execution-overwritten": {
+                    "type": "boolean"
                   },
                   "file-triggers-enabled": {
                     "type": "boolean"

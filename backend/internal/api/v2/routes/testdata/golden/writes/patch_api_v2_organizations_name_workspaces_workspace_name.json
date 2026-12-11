@@ -95,6 +95,20 @@
                   "type": "integer",
                   "nullable": true
                 },
+                "setting-overwrites": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "agent-pool": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "execution-mode": {
+                      "type": "boolean",
+                      "nullable": true
+                    }
+                  }
+                },
                 "speculative-enabled": {
                   "type": "boolean",
                   "nullable": true
@@ -227,6 +241,7 @@
         "description": "Updated by the golden write harness",
         "environment": "default",
         "execution-mode": "remote",
+        "execution-overwritten": true,
         "file-triggers-enabled": true,
         "force-delete": false,
         "global-remote-state": false,
@@ -253,8 +268,8 @@
         "run-image-id": null,
         "run-timeout": 5400,
         "setting-overwrites": {
-          "agent-pool": false,
-          "execution-mode": false
+          "agent-pool": true,
+          "execution-mode": true
         },
         "source": "tfe-api",
         "speculative-enabled": true,

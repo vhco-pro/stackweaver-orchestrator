@@ -12,7 +12,7 @@ import (
 // baseVersion is the schema version this release writes. Raise it whenever the catalogue golden file
 // changes (TestCatalogueGolden, scripts/check-schema-version.js): a schema change, a retired column or a
 // new recorded step.
-const baseVersion = 1
+const baseVersion = 2
 
 // versionOverride replaces baseVersion in test builds only, through
 // -ldflags "-X github.com/michielvha/stackweaver/backend/internal/services/schema.versionOverride=N",

@@ -107,6 +107,20 @@
                   "type": "integer",
                   "nullable": true
                 },
+                "setting-overwrites": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "agent-pool": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "execution-mode": {
+                      "type": "boolean",
+                      "nullable": true
+                    }
+                  }
+                },
                 "speculative-enabled": {
                   "type": "boolean",
                   "nullable": true
@@ -239,6 +253,7 @@
         "description": "Updated by the golden write harness",
         "environment": "default",
         "execution-mode": "agent",
+        "execution-overwritten": true,
         "file-triggers-enabled": true,
         "force-delete": false,
         "global-remote-state": true,
