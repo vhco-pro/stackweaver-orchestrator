@@ -32,8 +32,14 @@ import (
 	"gorm.io/gorm"
 )
 
+// SetupRoutes builds the API's router. redisQueue is the client the API's Redis startup wait
+// verified, which serves the terraform login exchange; nil registers no exchange route. redisConfig
+// is the configuration the API prepared at startup, from which the other Redis consumers build their
+// clients.
 func SetupRoutes(
 	db *gorm.DB,
+	redisQueue *queue.RedisQueue,
+	redisConfig queue.Prepared,
 	authService *auth.Service,
 	totpService *totp.Service,
 	profileService *profile.Service,
@@ -64,7 +70,7 @@ func SetupRoutes(
 	// token. MintCode is Bearer-authed (the SPA session); Token is public (the
 	// CLI has no session yet - PKCE + the one-time code are the authentication).
 	// ==========================================
-	setupOAuthLoginRoutes(r, authService, apiKeyService)
+	setupOAuthLoginRoutes(r, redisQueue, authService, apiKeyService)
 
 	// ==========================================
 	// Auth Proxy Routes (unauthenticated - login flow, /auth/* at root per DR-5)
@@ -76,7 +82,10 @@ func SetupRoutes(
 	}
 
 	// Setup v2 API routes
-	ansibleServices := v2routes.SetupV2Routes(r, db, authService, githubAppManager, append([]v2routes.Option{v2routes.WithProfileService(profileService)}, v2opts...)...)
+	ansibleServices := v2routes.SetupV2Routes(r, db, authService, githubAppManager, append([]v2routes.Option{
+		v2routes.WithProfileService(profileService),
+		v2routes.WithRedisConfig(redisConfig),
+	}, v2opts...)...)
 
 	// Settings endpoints (v2). This is the signed-in person's own account: every handler below
 	// acts on whoever AuthMiddleware resolved, and a token resolves to its owner with none of
@@ -125,15 +134,14 @@ func SetupRoutes(
 	return r, ansibleServices
 }
 
-// setupOAuthLoginRoutes wires the Terraform CLI login.v1 endpoints. It opens a
-// dedicated Redis connection for the short-lived one-time authorization-code
-// store. If Redis is unavailable the feature is disabled (discovery still
-// advertises login.v1, but no exchange endpoint is registered) rather than
-// blocking startup - mirroring how log streaming degrades.
-func setupOAuthLoginRoutes(r *gin.Engine, authService *auth.Service, apiKeyService *apikey.Service) {
-	redisQueue, err := queue.NewRedisQueueFromEnv()
-	if err != nil {
-		logger.Warnf("Failed to initialize Redis for terraform login (login.v1): %v (CLI login will be disabled)", err)
+// setupOAuthLoginRoutes wires the Terraform CLI login.v1 endpoints on redisQueue, the client the
+// API's Redis startup wait verified, which holds the short-lived one-time authorization codes. With
+// no client the feature is disabled (discovery still advertises login.v1, but no exchange endpoint
+// is registered) rather than blocking startup - mirroring how log streaming degrades. A client that
+// later loses its connection reconnects; the routes stay.
+func setupOAuthLoginRoutes(r *gin.Engine, redisQueue *queue.RedisQueue, authService *auth.Service, apiKeyService *apikey.Service) {
+	if redisQueue == nil {
+		logger.Warn("Redis was not reachable at startup: terraform login (login.v1) is disabled until the API restarts")
 		return
 	}
 
