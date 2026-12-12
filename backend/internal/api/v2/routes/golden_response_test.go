@@ -47,10 +47,12 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
@@ -64,6 +66,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/totp"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
@@ -529,6 +532,45 @@ func buildHarnessRouter(t *testing.T, db *gorm.DB, authService *auth.Service, id
 // otherwise runs without. Tests that need one point it at a fake GitHub.
 func buildHarnessRouterWithGitHub(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, githubApp *vcs.GitHubAppManager) *gin.Engine {
 	t.Helper()
+	return buildHarnessRouterWithExchange(t, db, authService, id, githubApp, fixtureExchangeClient(t))
+}
+
+// fixtureExchangeClient is the terraform login exchange client of a router whose recorder owns no
+// Redis: an in-memory Redis this test starts and stops. SetupRoutes registers POST
+// /api/v2/oauth/token only with a client, so without one the error recorder could not record the
+// route's refusal and the OpenAPI checks would miss the route. No test seeds it: the routes these
+// routers record refuse before they read a code.
+func fixtureExchangeClient(t *testing.T) *queue.RedisQueue {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	port, err := strconv.Atoi(mr.Port())
+	if err != nil {
+		t.Fatalf("parse the fixture Redis port: %v", err)
+	}
+	q, err := queue.NewRedisQueue(mr.Host(), port, "", 0)
+	if err != nil {
+		t.Fatalf("connect to the fixture Redis: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	return q
+}
+
+// harnessRedisConfig is the Redis configuration the harness's routers prepare for their other Redis
+// consumers, read from the environment as the API reads it at startup.
+func harnessRedisConfig(t *testing.T) queue.Prepared {
+	t.Helper()
+	p, err := queue.Prepare(queue.ConfigFromEnv())
+	if err != nil {
+		t.Fatalf("prepare the Redis configuration: %v", err)
+	}
+	return p
+}
+
+// buildHarnessRouterWithExchange is buildHarnessRouterWithGitHub with the terraform login exchange
+// client the caller owns: the write recorder passes one on the slot's Redis, which its successful
+// exchange seeds.
+func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, githubApp *vcs.GitHubAppManager, exchange *queue.RedisQueue) *gin.Engine {
+	t.Helper()
 
 	// The recording pass drives every route back to back from one address, which is exactly the
 	// shape the per-IP limiters exist to stop: AUTH_RATE_LIMIT defaults to 10rps/burst 20 and the
@@ -604,7 +646,7 @@ func buildHarnessRouterWithGitHub(t *testing.T, db *gorm.DB, authService *auth.S
 	// aborts the binary and discards every fixture recorded so far, instead of producing the 500
 	// a real client sees.
 	router, _ := routes.SetupRoutes(
-		db, authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy,
+		db, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy,
 	)
 	return router
 }

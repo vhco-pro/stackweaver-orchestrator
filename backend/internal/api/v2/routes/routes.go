@@ -54,6 +54,55 @@ type Option func(*setupConfig)
 type setupConfig struct {
 	profileService *profile.Service
 	platformAdmin  *platformadmin.Service
+	redisConfig    *queue.Prepared
+	startupCtx     context.Context
+}
+
+// WithRedisConfig gives the routes' Redis consumers the configuration the API prepared at
+// startup, so every client presents the certificate material read then. Without it the routes
+// prepare their own from the environment, which is what the route-level tests use.
+func WithRedisConfig(p queue.Prepared) Option {
+	return func(c *setupConfig) { c.redisConfig = &p }
+}
+
+// WithStartupContext makes ctx, the API's signal context, the parent of every Redis consumer's
+// connection attempt during route setup, so a stop signal ends a pending attempt at once and no
+// later consumer dials. A client already returned keeps its own contexts. Without it the attempts
+// run on context.Background(), which is what the route-level tests use.
+func WithStartupContext(ctx context.Context) Option {
+	return func(c *setupConfig) { c.startupCtx = ctx }
+}
+
+// redisClientDeadline bounds each Redis consumer's single connection attempt during route setup,
+// so a stalled Redis delays startup by at most this much per consumer; tests shorten it.
+var redisClientDeadline = 10 * time.Second
+
+// redisConnector returns the function each Redis consumer calls for its own client: one attempt
+// on the prepared configuration, bounded by redisClientDeadline and ended by the startup context. A configuration that cannot be
+// prepared makes every consumer degrade with that error.
+func (c *setupConfig) redisConnector() func() (*queue.RedisQueue, error) {
+	var (
+		prepared queue.Prepared
+		err      error
+	)
+	if c.redisConfig != nil {
+		prepared = *c.redisConfig
+	} else {
+		prepared, err = queue.Prepare(queue.ConfigFromEnv())
+	}
+	return func() (*queue.RedisQueue, error) {
+		if err != nil {
+			return nil, err
+		}
+		parent := c.startupCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, redisClientDeadline)
+		defer cancel()
+		q, _, waitErr := queue.WaitFor(ctx, prepared, 0)
+		return q, waitErr
+	}
 }
 
 // WithPlatformAdmin gives the install-wide routes the platform administrator the API started
@@ -83,6 +132,7 @@ func SetupV2Routes(
 	for _, o := range opts {
 		o(&cfg)
 	}
+	connectRedis := cfg.redisConnector()
 	// OIDC Discovery Endpoints (unauthenticated - Azure AD calls these to verify tokens)
 	// These must be on the root router, not under /api/v2/, and without auth middleware
 	oidcSigningKey, err := oidc.NewSigningKey()
@@ -622,7 +672,7 @@ func SetupV2Routes(
 	// Initialize Redis log buffer service for log streaming
 	// Initialize Redis connection for log streaming (reuse same config as Ansible queue)
 	var logBufferService *logbuffer.RedisLogBuffer
-	redisLogQueue, logQueueErr := queue.NewRedisQueueFromEnv()
+	redisLogQueue, logQueueErr := connectRedis()
 	if logQueueErr != nil {
 		logger.Warnf("Failed to initialize Redis queue for log streaming: %v (log streaming will fall back to MinIO)", logQueueErr)
 	} else {
@@ -1080,7 +1130,7 @@ func SetupV2Routes(
 			// Assign on success only: a nil *RedisQueue stored in a queue.Queue is
 			// a typed-nil that passes != nil checks and panics on Enqueue.
 			var ansibleQueueForWebhook queue.Queue
-			if q, qErr := queue.NewRedisQueueFromEnv(); qErr != nil {
+			if q, qErr := connectRedis(); qErr != nil {
 				logger.Warnf("Failed to initialize Redis queue for inventory sync: %v", qErr)
 			} else {
 				ansibleQueueForWebhook = q
@@ -1131,7 +1181,7 @@ func SetupV2Routes(
 
 			// Initialize Ansible Redis queue for inventory sync (reuse same config)
 			var ansibleQueueForInstall queue.Queue
-			if q, qErr := queue.NewRedisQueueFromEnv(); qErr != nil {
+			if q, qErr := connectRedis(); qErr != nil {
 				logger.Warnf("Failed to initialize Redis queue for inventory sync: %v", qErr)
 			} else {
 				ansibleQueueForInstall = q
@@ -1180,7 +1230,7 @@ func SetupV2Routes(
 			// Assign on success only: a nil *RedisQueue stored in a queue.Queue is
 			// a typed-nil that passes != nil checks and panics on Enqueue.
 			var ansibleQueueForADO queue.Queue
-			if q, adoQueueErr := queue.NewRedisQueueFromEnv(); adoQueueErr != nil {
+			if q, adoQueueErr := connectRedis(); adoQueueErr != nil {
 				logger.Warnf("Failed to initialize Redis queue for ADO webhook: %v", adoQueueErr)
 			} else {
 				ansibleQueueForADO = q
@@ -1411,7 +1461,7 @@ func SetupV2Routes(
 	// Initialize Redis queue for Ansible jobs. When Redis is unavailable the services get no queue
 	// at all: a nil *queue.RedisQueue in the interface would read as present and panic on use.
 	var ansibleRedisQueue queue.Queue
-	if rq, qErr := queue.NewRedisQueueFromEnv(); qErr != nil {
+	if rq, qErr := connectRedis(); qErr != nil {
 		logger.Warnf("Failed to initialize Redis queue for Ansible: %v (launcher wakeups will be skipped)", qErr)
 	} else {
 		ansibleRedisQueue = rq

@@ -699,7 +699,19 @@ func (r *writeRecorder) openCopy(t *testing.T, label string) (w *writeRun, done 
 		authService.RegisterAudience(id.BFFClientID)
 		settings = id.harness()
 	}
-	w.router = buildHarnessRouter(t, db, authService, settings)
+	// The terraform login exchange runs on the slot's Redis, the one the successful exchange case
+	// seeds its authorization code in.
+	exchange, err := queue.NewRedisQueueFromEnv()
+	if err != nil {
+		done()
+		return nil, nil, fmt.Errorf("connecting the exchange client to the slot's Redis: %w", err)
+	}
+	closeCase := done
+	done = func() {
+		_ = exchange.Close()
+		closeCase()
+	}
+	w.router = buildHarnessRouterWithExchange(t, db, authService, settings, nil, exchange)
 	return w, done, nil
 }
 

@@ -51,18 +51,36 @@ func getEnvInt(key string, fallback int) int {
 	return fallback
 }
 
+// databaseConfigFromEnv reads the orchestrator's PostgreSQL settings.
+func databaseConfigFromEnv() repository.Config {
+	return repository.Config{
+		Host:            getEnv("DATABASE_HOST", "localhost"),
+		Port:            getEnvInt("DATABASE_PORT", 5432),
+		User:            getEnv("DATABASE_USER", "stackweaver"),
+		Password:        getEnv("DATABASE_PASSWORD", "stackweaver_password"),
+		DBName:          getEnv("DATABASE_NAME", "stackweaver"),
+		SSLMode:         getEnv("DATABASE_SSLMODE", "disable"),
+		SSLRootCert:     os.Getenv("DATABASE_SSLROOTCERT"),
+		SSLCert:         os.Getenv("DATABASE_SSLCERT"),
+		SSLKey:          os.Getenv("DATABASE_SSLKEY"),
+		MaxOpenConns:    10,
+		MaxIdleConns:    5,
+		ConnMaxLifetime: 5 * time.Minute,
+	}
+}
+
 func main() {
 	// Initialize logger first (reads LOG_LEVEL from environment)
 	logLevel := os.Getenv("LOG_LEVEL")
 	logger.Init(logLevel)
 
-	// Initialize queue
-	redisQueue, err := queue.NewRedisQueue(
-		getEnv("REDIS_HOST", "localhost"),
-		getEnvInt("REDIS_PORT", 6379),
-		os.Getenv("REDIS_PASSWORD"),
-		getEnvInt("REDIS_DB", 0),
-	)
+	// Initialize queue. A malformed or refused Redis setting, or an unusable certificate file,
+	// stops the orchestrator here, naming the variable, before it contacts the database.
+	redisConfig, err := queue.LoadConfigFromEnv()
+	if err != nil {
+		logger.Fatalf("Reading the Redis configuration: %v", err)
+	}
+	redisQueue, err := queue.NewRedisQueueFromConfig(context.Background(), redisConfig)
 	if err != nil {
 		logger.Fatalf("Failed to connect to Redis: %v", err)
 	}
@@ -73,17 +91,7 @@ func main() {
 	}()
 
 	// Initialize database
-	db, err := repository.NewDatabase(repository.Config{
-		Host:            getEnv("DATABASE_HOST", "localhost"),
-		Port:            getEnvInt("DATABASE_PORT", 5432),
-		User:            getEnv("DATABASE_USER", "stackweaver"),
-		Password:        getEnv("DATABASE_PASSWORD", "stackweaver_password"),
-		DBName:          getEnv("DATABASE_NAME", "stackweaver"),
-		SSLMode:         getEnv("DATABASE_SSLMODE", "disable"),
-		MaxOpenConns:    10,
-		MaxIdleConns:    5,
-		ConnMaxLifetime: 5 * time.Minute,
-	})
+	db, err := repository.NewDatabase(databaseConfigFromEnv())
 	if err != nil {
 		// Close Redis queue before exiting
 		if closeErr := redisQueue.Close(); closeErr != nil {
