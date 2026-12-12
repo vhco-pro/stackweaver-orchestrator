@@ -4208,6 +4208,39 @@
           }
         }
       },
+      "audit-verifications-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "chain": {
+                    "type": "string"
+                  },
+                  "checked-through": {
+                    "type": "integer"
+                  },
+                  "seq": {
+                    "type": "integer"
+                  },
+                  "verdict": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "authentication-tokens-response": {
         "type": "object",
         "properties": {
@@ -17436,6 +17469,28 @@
           }
         }
       },
+      "post-api-v2-admin-audit-events-actions-verify-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-admin-terraform-versions-error-422": {
         "type": "object",
         "properties": {
@@ -21810,6 +21865,50 @@
           }
         }
       },
+      "post-api-v2-organizations-name-audit-events-actions-verify-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-audit-events-actions-verify-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-authentication-token-error-404": {
         "type": "object",
         "properties": {
@@ -23850,6 +23949,28 @@
         }
       },
       "post-api-v2-runner-cache-promotions-id-drop-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-cache-promotions-id-drop-error-503": {
         "type": "object",
         "properties": {
           "errors": {
@@ -34712,6 +34833,62 @@
         ]
       }
     },
+    "/api/v2/admin/audit-events/actions/verify": {
+      "post": {
+        "description": "Takes no request body.",
+        "operationId": "post-api-v2-admin-audit-events-actions-verify",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "chain",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/audit-verifications-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "verification-timeout": {
+                    "summary": "The verification did not finish within its time budget.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the verification did not finish within its time budget",
+                          "status": "503",
+                          "title": "Service Unavailable"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-admin-audit-events-actions-verify-error-503"
+                }
+              }
+            },
+            "description": "Server Error"
+          }
+        },
+        "summary": "POST /api/v2/admin/audit-events/actions/verify",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/v2/admin/organizations": {
       "get": {
         "operationId": "get-api-v2-admin-organizations",
@@ -42809,6 +42986,72 @@
         ]
       }
     },
+    "/api/v2/organizations/{name}/audit-events/actions/verify": {
+      "post": {
+        "description": "Takes no request body.",
+        "operationId": "post-api-v2-organizations-name-audit-events-actions-verify",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/audit-verifications-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-audit-events-actions-verify-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "verification-timeout": {
+                    "summary": "The verification did not finish within its time budget.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the verification did not finish within its time budget",
+                          "status": "503",
+                          "title": "Service Unavailable"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-audit-events-actions-verify-error-503"
+                }
+              }
+            },
+            "description": "Server Error"
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/audit-events/actions/verify",
+        "tags": [
+          "audit-events"
+        ]
+      }
+    },
     "/api/v2/organizations/{name}/authentication-token": {
       "delete": {
         "description": "Takes no request body.",
@@ -48192,6 +48435,30 @@
               }
             },
             "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "audit-write-failed": {
+                    "summary": "The refusal could not be recorded, so the promotion was left unchanged.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the refusal could not be recorded",
+                          "status": "503",
+                          "title": "Service Unavailable"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-cache-promotions-id-drop-error-503"
+                }
+              }
+            },
+            "description": "Server Error"
           }
         },
         "summary": "POST /api/v2/runner/cache/promotions/:id/drop",

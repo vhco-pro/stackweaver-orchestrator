@@ -15,10 +15,14 @@
 package routes_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
 	"testing"
+
+	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
@@ -233,12 +237,14 @@ func orgActivityWorkspaces(t *testing.T, f *visibilityFixture, token string) []s
 func TestMemberVisibility(t *testing.T) {
 	f := setupVisibility(t)
 	// The organization's activity feed records a change to each fixture workspace.
+	rec := svcaudit.New(f.h.db)
 	for _, ws := range []models.Workspace{f.wsInP, f.wsInQ} {
-		row := models.AuditLog{
-			ID: uuid.New(), OrganizationID: &f.org.ID, ProjectID: &ws.ProjectID, Action: "update", ResourceType: "workspace",
-			Details: models.AuditDetails{"workspace_id": ws.ID, "resource_id": ws.ID, "resource_name": ws.Name},
+		ev := coreaudit.Event{
+			OrganizationID: &f.org.ID, ProjectID: &ws.ProjectID, Action: "update", ResourceType: "workspace",
+			Category: coreaudit.CategoryResource, Phase: coreaudit.PhaseEvent,
+			Details: map[string]any{"workspace_id": ws.ID, "resource_id": ws.ID, "resource_name": ws.Name},
 		}
-		if err := f.h.db.Create(&row).Error; err != nil {
+		if err := rec.Record(context.Background(), ev); err != nil {
 			t.Fatalf("seed activity: %v", err)
 		}
 	}

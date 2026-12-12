@@ -32,7 +32,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+	"github.com/michielvha/stackweaver/core/audit/audittest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -95,9 +95,13 @@ type platformContractFixture struct {
 
 func setupPlatformContract(t *testing.T) *platformContractFixture {
 	t.Helper()
-	db := setupTestDB(t)
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatalf("migrate: %v", err)
+	// The contract includes the activity feed, which reads the audit tables, so the fixture runs in a
+	// copy of the package's migrated audit template (audittest.Run in TestMain).
+	af := audittest.New(t)
+	auditDB := af.CloneTemplate()
+	db, err := af.Open(auditDB, audittest.App)
+	if err != nil {
+		t.Fatalf("connect test db: %v", err)
 	}
 	org := setupTestOrg(t, db)
 	owner := createRegistryTestUser(t, db)
@@ -107,18 +111,16 @@ func setupPlatformContract(t *testing.T) *platformContractFixture {
 	makeUserOrgOwner(t, db, org, owner)
 	conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub, AccountName: "contract-" + uuid.NewString()[:8], AccountType: "organization"}
 	orgID := org.ID
-	audits := make([]*models.AuditLog, 0, 3)
-	for range 3 {
-		audits = append(audits, &models.AuditLog{ID: uuid.New(), OrganizationID: &orgID, Action: "create", ResourceType: "workspace"})
+	if err := db.Create(conn).Error; err != nil {
+		t.Fatalf("seed %T: %v", conn, err)
 	}
-	for _, row := range []any{conn, audits[0], audits[1], audits[2]} {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatalf("seed %T: %v", row, err)
+	for range 3 {
+		if err := audittest.InsertEvent(af, auditDB, "public", audittest.App, audittest.EventRow{OrganizationID: &orgID, Action: "create", ResourceType: "workspace"}); err != nil {
+			t.Fatalf("seed event: %v", err)
 		}
 	}
 	t.Cleanup(func() {
 		// Registered after setupTestOrg, so it runs first.
-		db.Where("organization_id = ?", org.ID).Delete(&models.AuditLog{})
 		db.Where("user_id = ?", owner.ID).Delete(&models.APIKey{})
 		db.Exec("DELETE FROM module_versions WHERE module_id IN (SELECT id FROM modules WHERE organization_id = ?)", org.ID)
 		db.Where("organization_id = ?", org.ID).Delete(&models.Module{})

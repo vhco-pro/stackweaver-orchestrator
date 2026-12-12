@@ -19,8 +19,8 @@ import (
 	v2handlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
 	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
-	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -120,11 +120,9 @@ func SetupRoutes(
 
 		// API Keys Settings
 		if apiKeyService != nil {
-			auditLogRepo := repository.NewAuditLogRepository(db)
-			activityService := activity.NewService(auditLogRepo)
 			orgRepo := repository.NewOrganizationRepository(db)
 			rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db))
-			apiKeyHandler := handlers.NewAPIKeyHandler(apiKeyService, authService, activityService, rbacService)
+			apiKeyHandler := handlers.NewAPIKeyHandler(apiKeyService, authService, svcaudit.New(db), rbacService)
 			settings.GET("/api-keys", apiKeyHandler.ListAPIKeys)
 			settings.POST("/api-keys", apiKeyHandler.CreateAPIKey)
 			settings.DELETE("/api-keys/:id", apiKeyHandler.DeleteAPIKey)

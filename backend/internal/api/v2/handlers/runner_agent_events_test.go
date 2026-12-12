@@ -64,7 +64,13 @@ func runnerTokenFor(r *models.Runner) *models.APIKey {
 
 func setupAgentPrepFixture(t *testing.T) *agentPrepFixture {
 	t.Helper()
-	db := setupAuthzTestDB(t) // shared helper in authz_matrix_test.go; migrates the full model set
+	return setupAgentPrepFixtureWith(t, setupAuthzTestDB(t)) // shared helper in authz_matrix_test.go; migrates the full model set
+}
+
+// setupAgentPrepFixtureWith seeds the fixture into db, for a test that needs a database of its own (one
+// whose audit tables are migrated, say).
+func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	sfx := uuid.NewString()[:8]
 

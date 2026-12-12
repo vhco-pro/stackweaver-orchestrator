@@ -25,9 +25,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/services/activity"
+	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -38,7 +39,7 @@ type platformAdminFixture struct {
 	db       *gorm.DB
 	users    *repository.UserRepository
 	authSvc  *auth.Service
-	audit    *activity.Service
+	audit    coreaudit.Recorder
 	admins   *platformadmin.Service
 	admin    *models.User // granted platform administrator, member of no organization
 	declared *models.User // declared platform administrator
@@ -56,7 +57,7 @@ func setupPlatformAdminFixture(t *testing.T) *platformAdminFixture {
 	f := &platformAdminFixture{db: db, sfx: uuid.NewString()[:8]}
 	f.users = repository.NewUserRepository(db)
 	f.authSvc = auth.NewService(f.users)
-	f.audit = activity.NewService(repository.NewAuditLogRepository(db))
+	f.audit = svcaudit.New(db)
 
 	f.orgA = f.org(t, "platadm-a-"+f.sfx)
 	f.orgB = f.org(t, "platadm-b-"+f.sfx)
@@ -105,7 +106,6 @@ func (f *platformAdminFixture) user(t *testing.T, role string) *models.User {
 	// Users are created after the organizations, so this runs first: the user's team and
 	// organization memberships have to go here, or fk_organization_members_user refuses the user.
 	t.Cleanup(func() {
-		f.db.Where("resource_type = ? AND resource_id = ?", "user", u.ID).Delete(&models.AuditLog{})
 		f.db.Where("user_id = ?", u.ID).Delete(&models.APIKey{})
 		f.db.Where("user_id = ?", u.ID).Delete(&models.TeamMember{})
 		f.db.Where("user_id = ?", u.ID).Delete(&models.OrganizationMember{})

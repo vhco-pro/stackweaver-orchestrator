@@ -306,9 +306,9 @@ func goldenDB(t *testing.T) (*gorm.DB, string) {
 	if err != nil {
 		t.Fatalf("connect %s: %v", name, err)
 	}
-	// uuid-ossp is created by the API on startup; a throwaway database has to do it itself.
-	db.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`)
-	if err := models.AutoMigrate(db); err != nil {
+	// MigrateAll creates uuid-ossp, as the API does on startup, and adds the audit tables and their
+	// protection after AutoMigrate, so every golden case runs against the protected audit schema.
+	if err := models.MigrateAll(db); err != nil {
 		t.Fatalf("migrate %s: %v", name, err)
 	}
 

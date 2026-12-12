@@ -9,13 +9,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/api/helpers"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -32,7 +33,12 @@ type ProjectHandlerV2 struct {
 	activityService *activity.Service
 	rbacService     *rbac.Service
 	levelRefs       *levelrefs.Checker
+	// recorder writes the project's create, update and delete events; nil records nothing.
+	recorder coreaudit.Recorder
 }
+
+// SetRecorder sets the audit recorder the project writers use.
+func (h *ProjectHandlerV2) SetRecorder(r coreaudit.Recorder) { h.recorder = r }
 
 // SetLevelRefs sets the checker of the run images and identity binding a project selects.
 func (h *ProjectHandlerV2) SetLevelRefs(c *levelrefs.Checker) { h.levelRefs = c }
@@ -595,12 +601,12 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		}
 	}
 
-	// Log activity (non-blocking)
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		_ = h.activityService.LogCreate(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
+	// Record the create with the ID its insert allocated.
+	if h.recorder != nil {
+		ev := audit.ResourceEvent("create", "project", project.ID.String(), project.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "create project", err)
+		}
 	}
 
 	jsonapi.WriteDocument(c, http.StatusCreated, formatProjectResponse(project, org.Name))
@@ -690,19 +696,19 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// Log activity (non-blocking)
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		changes := map[string]interface{}{}
-		if attrs.Name != nil && *attrs.Name != "" {
-			changes["name"] = *attrs.Name
+	// Record the committed update.
+	changes := map[string]interface{}{}
+	if attrs.Name != nil && *attrs.Name != "" {
+		changes["name"] = *attrs.Name
+	}
+	if attrs.Description != nil {
+		changes["description"] = *attrs.Description
+	}
+	if h.recorder != nil {
+		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, changes, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "update project", err)
 		}
-		if attrs.Description != nil {
-			changes["description"] = *attrs.Description
-		}
-		_ = h.activityService.LogUpdate(c.Request.Context(), "project", project.ID.String(), project.Name, changes, activityCtx)
 	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponse(project, org.Name))
@@ -749,25 +755,25 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.Delete(project.ID); err != nil {
+	// The event is recorded only when this request's delete removed the project.
+	removed, err := h.projectRepo.Remove(project.ID)
+	if err != nil {
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
-			return
-		}
-		if errors.Is(err, repository.ErrProjectNotFound) {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
 		return
 	}
-
-	// Log the deletion once it happened (non-blocking)
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		_ = h.activityService.LogDelete(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
+	if !removed {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+		return
+	}
+	if h.recorder != nil {
+		ev := audit.ResourceEvent("delete", "project", project.ID.String(), project.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "delete project", err)
+		}
 	}
 
 	c.Status(http.StatusNoContent)
@@ -860,11 +866,12 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		}
 	}
 
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		_ = h.activityService.LogUpdate(c.Request.Context(), "project", project.ID.String(), project.Name, map[string]interface{}{}, activityCtx)
+	// Record the committed row update, even when the tag replacement above failed.
+	if h.recorder != nil {
+		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, map[string]interface{}{}, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "update project", err)
+		}
 	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponse(project, org.Name))
@@ -912,25 +919,25 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.Delete(project.ID); err != nil {
+	// The event is recorded only when this request's delete removed the project.
+	removed, err := h.projectRepo.Remove(project.ID)
+	if err != nil {
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
-			return
-		}
-		if errors.Is(err, repository.ErrProjectNotFound) {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
 		return
 	}
-
-	// Log the deletion once it happened (non-blocking)
-	if h.activityService != nil && org != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &project.ID
-		_ = h.activityService.LogDelete(c.Request.Context(), "project", project.ID.String(), project.Name, activityCtx)
+	if !removed {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+		return
+	}
+	if h.recorder != nil {
+		ev := audit.ResourceEvent("delete", "project", project.ID.String(), project.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "delete project", err)
+		}
 	}
 
 	c.Status(http.StatusNoContent)

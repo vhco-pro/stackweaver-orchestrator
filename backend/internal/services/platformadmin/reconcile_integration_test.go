@@ -16,15 +16,16 @@
 package platformadmin
 
 import (
-	"os"
 	"strings"
 	"testing"
 
+	"github.com/michielvha/stackweaver/core/audit/audittest"
+
+	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
+
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -33,31 +34,28 @@ import (
 type declaredRig struct {
 	db    *gorm.DB
 	users *repository.UserRepository
-	audit *activity.Service
+	audit coreaudit.Recorder
 }
 
 func newDeclaredRig(t *testing.T) *declaredRig {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, nil)
+	// The reconciliation records audit events, which need the protected audit schema, so the rig
+	// runs in a copy of the package's migrated audit template (audittest.Run in TestMain).
+	af := audittest.New(t)
+	name := af.CloneTemplate()
+	db, err := af.Open(name, audittest.App)
 	if err != nil {
 		t.Fatalf("connect test db: %v", err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	return &declaredRig{
 		db:    db,
 		users: repository.NewUserRepository(db),
-		audit: activity.NewService(repository.NewAuditLogRepository(db)),
+		audit: svcaudit.New(db),
 	}
 }
 
-// user creates a user row with the given email and flags and deletes it, and its audit rows, when
-// the test ends.
+// user creates a user row with the given email and flags; the rig's database is dropped when the test
+// ends.
 func (r *declaredRig) user(t *testing.T, email string, admin, declared bool) *models.User {
 	t.Helper()
 	u := &models.User{ID: uuid.New(), ZitadelSubject: "platadm-" + uuid.NewString(), Email: email}
@@ -69,10 +67,6 @@ func (r *declaredRig) user(t *testing.T, email string, admin, declared bool) *mo
 			t.Fatalf("flag user: %v", err)
 		}
 	}
-	t.Cleanup(func() {
-		r.db.Where("resource_type = ? AND resource_id = ?", "user", u.ID).Delete(&models.AuditLog{})
-		r.db.Where("id = ?", u.ID).Delete(&models.User{})
-	})
 	return u
 }
 
@@ -114,18 +108,22 @@ func assertFlags(t *testing.T, u *models.User, admin, declared bool) {
 	}
 }
 
-// assertSystemAction checks the one audit row an automatic transition writes: no organization, no
-// acting user, the system as actor, the target and the action.
+// assertSystemAction checks the one audit row an automatic transition writes, as the D2 mapping for
+// reconciliation gives it: no organization, the system as actor, the affected user as user_id, the
+// target and the action.
 func assertSystemAction(t *testing.T, rows []models.AuditLog, action string, target uuid.UUID) {
 	t.Helper()
 	if len(rows) != 1 {
 		t.Fatalf("got %d audit rows for the user, want 1 %s", len(rows), action)
 	}
 	row := rows[0]
-	if row.Action != action || row.OrganizationID != nil || row.UserID != nil {
-		t.Errorf("audit row = action %q org %v user %v, want %q with no organization and no acting user", row.Action, row.OrganizationID, row.UserID, action)
+	if row.Action != action || row.OrganizationID != nil || row.UserID == nil || *row.UserID != target {
+		t.Errorf("audit row = action %q org %v user %v, want %q with no organization and the affected user %s", row.Action, row.OrganizationID, row.UserID, action, target)
 	}
-	if row.ResourceID == nil || *row.ResourceID != target {
+	if row.ActorType == nil || *row.ActorType != "system" {
+		t.Errorf("audit row actor_type = %v, want system", row.ActorType)
+	}
+	if row.ResourceID == nil || *row.ResourceID != target.String() {
 		t.Errorf("audit row target = %v, want %s", row.ResourceID, target)
 	}
 	if row.Details["actor"] != "system" {

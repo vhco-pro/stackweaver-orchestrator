@@ -21,6 +21,11 @@ type Options struct {
 	// SkipUnversioned leaves a database without a recorded version untouched: the first upgrade onto
 	// the version gate runs through the API's own start. The chart's migration Job sets it.
 	SkipUnversioned bool
+	// RefuseAuditLegacyRename refuses the one-time rename of the audit table from before the audit trail
+	// (models.AuditIntegrityOptions): a run that would make it fails before it records any version or
+	// runs any step. The migrate command sets it, because it may run while the previous release's API
+	// still serves.
+	RefuseAuditLegacyRename bool
 	// StateCrypto encrypts sensitive outputs while legacy state history is materialized; nil keeps
 	// them in plaintext, as without an encryption key.
 	StateCrypto *crypto.CryptoService
@@ -46,7 +51,7 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 		return err
 	}
 	return withLockedSession(ctx, db, func(conn *gorm.DB) error {
-		m := &migration{conn: conn, opts: opts}
+		m := &migration{conn: conn, pool: db, opts: opts}
 		published, inProgress, err := RecordedVersion(ctx, conn)
 		if err != nil {
 			return err
@@ -56,6 +61,14 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 		}
 		if opts.SkipUnversioned && published == 0 {
 			return ErrSkippedUnversioned
+		}
+		// A run that may meet the previous release's API makes the audit checks that would refuse it
+		// (a missing schema, a trail in another schema, the one-time rename) before it records
+		// anything, so the previous release can still start.
+		if opts.RefuseAuditLegacyRename {
+			if err := models.AuditPreflight(ctx, conn); err != nil {
+				return fmt.Errorf("audit integrity step: %w", err)
+			}
 		}
 		if err := m.at("locked"); err != nil {
 			return err
@@ -114,7 +127,10 @@ type step struct {
 }
 
 type migration struct {
-	conn    *gorm.DB
+	conn *gorm.DB
+	// pool is the database pool Migrate was given; the audit integrity step takes a connection of its
+	// own from it, beside the session that holds the migration lock.
+	pool    *gorm.DB
 	opts    Options
 	seed    seedState
 	applied map[string]bool
@@ -191,6 +207,7 @@ const (
 	stepNameAutoMigrate         = "auto_migrate"
 	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
+	stepNameAuditIntegrity      = "audit_integrity"
 )
 
 // sequence is the migration, in order. Mandatory and recorded steps stop the migration on error;
@@ -259,6 +276,14 @@ func (m *migration) sequence(ctx context.Context) []step {
 				logger.Infof("FK reconcile: %s.%s -> ON DELETE %s", r.Table, r.Constraint, r.Behavior)
 			}
 			return err
+		}},
+		// The audit integrity step (audit feature 1a, D4 Startup), last: on the first start it renames
+		// an existing audit_logs to audit_logs_legacy and creates the protected trail; on every later
+		// start it checks every audit object and repairs nothing. It runs on a connection of its own,
+		// under its own lock and deadline, and its failure stops the migration before the version is
+		// published.
+		{name: stepNameAuditIntegrity, kind: mandatory, run: func(*gorm.DB) error {
+			return models.MigrateAuditIntegrityWith(ctx, m.pool, models.AuditIntegrityOptions{RefuseLegacyRename: m.opts.RefuseAuditLegacyRename})
 		}},
 	}
 }

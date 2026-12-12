@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/api/v2/admin/audit-events/actions/verify",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "chain": "platform",
+        "checked-through": 0,
+        "seq": 0,
+        "verdict": "intact"
+      },
+      "id": "platform",
+      "type": "audit-verifications"
+    }
+  }
+}

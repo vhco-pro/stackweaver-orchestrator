@@ -14,6 +14,27 @@ import (
 	"gorm.io/gorm"
 )
 
+// configureAuditSchema passes DATABASE_SCHEMA, `public` when unset, to models.SetAuditSchema before the
+// process's first query, so every audit read uses the schema the API and the dev seeder use.
+func configureAuditSchema(getenv func(string) string) error {
+	name := getenv("DATABASE_SCHEMA")
+	if name == "" {
+		name = "public"
+	}
+	if err := models.SetAuditSchema(name); err != nil {
+		return fmt.Errorf("configuring the audit schema from DATABASE_SCHEMA: %w", err)
+	}
+	return nil
+}
+
+// schemaCheck is the catalog half of the check the orchestrator waits on (schemaReady makes it once
+// the schema version is published): every table, column and audit object this release reads. It
+// passes ctx to MissingSchema through the handle, so a stop signal also cancels a check that waits on
+// a lock.
+func schemaCheck(ctx context.Context, db *gorm.DB) func() ([]string, error) {
+	return func() ([]string, error) { return models.MissingSchema(db.WithContext(ctx)) }
+}
+
 // schemaWaitInterval is how often the orchestrator checks the schema while it waits.
 const schemaWaitInterval = 5 * time.Second
 
@@ -70,5 +91,5 @@ func schemaReady(ctx context.Context, db *gorm.DB) ([]string, error) {
 	if published < binary {
 		return []string{fmt.Sprintf("schema version %d (recorded %d)", binary, published)}, nil
 	}
-	return models.MissingSchema(db.WithContext(ctx))
+	return schemaCheck(ctx, db)()
 }

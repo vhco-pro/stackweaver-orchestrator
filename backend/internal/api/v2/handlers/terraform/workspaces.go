@@ -14,13 +14,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
-	"github.com/michielvha/stackweaver/backend/internal/api/helpers"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -41,6 +42,8 @@ type WorkspaceHandlerV2 struct {
 	rbacService       *rbac.Service
 	vcsRegistry       *vcs.ProviderRegistry
 	db                *gorm.DB
+	// recorder writes the workspace's create, update and delete events; nil records nothing.
+	recorder coreaudit.Recorder
 }
 
 func NewWorkspaceHandlerV2(
@@ -57,7 +60,7 @@ func NewWorkspaceHandlerV2(
 	vcsRegistry *vcs.ProviderRegistry,
 	db *gorm.DB,
 ) *WorkspaceHandlerV2 {
-	return &WorkspaceHandlerV2{
+	h := &WorkspaceHandlerV2{
 		workspaceRepo:     workspaceRepo,
 		projectRepo:       projectRepo,
 		orgRepo:           orgRepo,
@@ -71,6 +74,10 @@ func NewWorkspaceHandlerV2(
 		vcsRegistry:       vcsRegistry,
 		db:                db,
 	}
+	if db != nil {
+		h.recorder = audit.New(db)
+	}
+	return h
 }
 
 // validatePoolAccess checks whether a workspace is allowed to use the given agent pool
@@ -1481,6 +1488,16 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	// Record the create once its insert committed, with the allocated ID and the inserted name, so a
+	// response reload that fails below still answers 500 with the event stored.
+	if h.recorder != nil {
+		wsID := workspace.ID
+		ev := audit.ResourceEvent("create", "workspace", wsID, workspace.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "create workspace", err)
+		}
+	}
+
 	// TFE tag bindings: apply the workspace's `tags` (sent as a tag-bindings relation, values in
 	// `included`) if the request manages them.
 	if req.wsTagsPresent() {
@@ -1497,15 +1514,6 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve created workspace")
 		return
-	}
-
-	// Log activity (non-blocking)
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &createdWorkspace.ProjectID
-		activityCtx.WorkspaceID = &createdWorkspace.ID
-		_ = h.activityService.LogCreate(c.Request.Context(), "workspace", createdWorkspace.ID, createdWorkspace.Name, activityCtx)
 	}
 
 	jsonapi.WriteDocument(c, http.StatusCreated, h.workspaceResponse(c, createdWorkspace))
@@ -1868,17 +1876,16 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	// Register repository-scoped webhooks if VCS repo was set or changed.
 	h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
 
-	// Log activity (non-blocking)
-	if h.activityService != nil && len(changes) > 0 {
-		activityCtx := helpers.GetActivityContext(c)
-		project, _ := h.projectRepo.GetByID(workspace.ProjectID)
-		if project != nil {
-			activityCtx.OrganizationID = &project.OrganizationID
+	// Record the committed update on the organization resolved before it, as today only when
+	// something changed.
+	if len(changes) > 0 {
+		if h.recorder != nil {
+			wsID := workspace.ID
+			ev := audit.ResourceEvent("update", "workspace", wsID, workspace.Name, changes, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
+			if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+				audit.ReportWriteFailure(c.Request.Context(), "update workspace", err)
+			}
 		}
-		activityCtx.ProjectID = &workspace.ProjectID
-		workspaceIDStr := workspace.ID
-		activityCtx.WorkspaceID = &workspaceIDStr
-		_ = h.activityService.LogUpdate(c.Request.Context(), "workspace", workspace.ID, workspace.Name, changes, activityCtx)
 	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
@@ -1954,20 +1961,21 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 		}
 	}
 
-	// Log activity before deletion (non-blocking)
-	if h.activityService != nil && org != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.OrganizationID = &org.ID
-		activityCtx.ProjectID = &workspace.ProjectID
-		workspaceIDStr := workspace.ID
-		activityCtx.WorkspaceID = &workspaceIDStr
-		_ = h.activityService.LogDelete(c.Request.Context(), "workspace", workspace.ID, workspace.Name, activityCtx)
-	}
-
-	if err := h.workspaceRepo.Delete(workspace.ID); err != nil {
+	removed, err := h.workspaceRepo.Remove(workspace.ID)
+	if err != nil {
 		logger.Errorf("Failed to delete workspace %s: %v", workspace.ID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
 		return
+	}
+	// The event is recorded only when this request's delete removed the workspace.
+	if removed && org != nil {
+		if h.recorder != nil {
+			wsID := workspace.ID
+			ev := audit.ResourceEvent("delete", "workspace", wsID, workspace.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
+			if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+				audit.ReportWriteFailure(c.Request.Context(), "delete workspace", err)
+			}
+		}
 	}
 
 	c.Status(http.StatusNoContent)

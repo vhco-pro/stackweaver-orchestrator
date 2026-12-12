@@ -8,28 +8,30 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/api/helpers"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
-	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
 type APIKeyHandler struct {
-	apiKeyService   *apikey.Service
-	authService     *auth.Service
-	activityService *activity.Service
-	rbacService     *rbac.Service
+	apiKeyService *apikey.Service
+	authService   *auth.Service
+	// recorder writes the key's create and delete events; nil records nothing.
+	recorder    coreaudit.Recorder
+	rbacService *rbac.Service
 }
 
-func NewAPIKeyHandler(apiKeyService *apikey.Service, authService *auth.Service, activityService *activity.Service, rbacService *rbac.Service) *APIKeyHandler {
+// NewAPIKeyHandler returns the legacy API key handler; recorder writes its audit events.
+func NewAPIKeyHandler(apiKeyService *apikey.Service, authService *auth.Service, recorder coreaudit.Recorder, rbacService *rbac.Service) *APIKeyHandler {
 	return &APIKeyHandler{
-		apiKeyService:   apiKeyService,
-		authService:     authService,
-		activityService: activityService,
-		rbacService:     rbacService,
+		apiKeyService: apiKeyService,
+		authService:   authService,
+		recorder:      recorder,
+		rbacService:   rbacService,
 	}
 }
 
@@ -137,16 +139,12 @@ func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
 		return
 	}
 
-	// Log activity (non-blocking)
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		if apiKey.OrganizationID != nil {
-			activityCtx.OrganizationID = apiKey.OrganizationID
+	// Record the create with the key the insert allocated.
+	if h.recorder != nil {
+		ev := audit.APIKeyEvent("create", apiKey.ID, apiKey.Name, audit.Scope{OrganizationID: apiKey.OrganizationID, ProjectID: apiKey.ProjectID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "create api key", err)
 		}
-		if apiKey.ProjectID != nil {
-			activityCtx.ProjectID = apiKey.ProjectID
-		}
-		_ = h.activityService.LogAPIKeyCreate(c.Request.Context(), apiKey.ID, apiKey.Name, activityCtx)
 	}
 
 	// Format response
@@ -203,22 +201,17 @@ func (h *APIKeyHandler) DeleteAPIKey(c *gin.Context) {
 		return
 	}
 
-	// Delete the API key
-	if err := h.apiKeyService.DeleteAPIKey(id, user.ID); err != nil {
+	// Delete the API key; the event is recorded only when this request's delete removed it.
+	removed, err := h.apiKeyService.RemoveAPIKey(id, user.ID)
+	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to delete API key"+": "+err.Error())
 		return
 	}
-
-	// Log activity (non-blocking)
-	if h.activityService != nil && apiKey != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		if apiKey.OrganizationID != nil {
-			activityCtx.OrganizationID = apiKey.OrganizationID
+	if removed && h.recorder != nil {
+		ev := audit.APIKeyEvent("delete", apiKey.ID, apiKey.Name, audit.Scope{OrganizationID: apiKey.OrganizationID, ProjectID: apiKey.ProjectID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "delete api key", err)
 		}
-		if apiKey.ProjectID != nil {
-			activityCtx.ProjectID = apiKey.ProjectID
-		}
-		_ = h.activityService.LogAPIKeyDelete(c.Request.Context(), apiKey.ID, apiKey.Name, activityCtx)
 	}
 
 	c.Status(http.StatusNoContent)
