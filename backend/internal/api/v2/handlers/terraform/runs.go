@@ -210,25 +210,30 @@ func decodeCreateRunRequest(c *gin.Context) (*CreateRunRequestV2, bool) {
 	return &req, true
 }
 
-// resolveRunOperation maps the go-tfe intent attributes to a run operation and the per-run
-// auto-apply intent.
-//
-//   - operation       - the resolved run operation (plan-only cannot be applied).
-//   - perRunAutoApply - `auto-apply: true`: apply without a manual confirmation.
+// resolveRunOperation maps the go-tfe intent attributes to a run operation.
 //
 // Precedence: is-destroy wins, then a speculative plan-only; everything else is a plan-and-apply
-// run that waits at `planned` for confirmation. That default is Terraform Enterprise's: a run
-// created with only a workspace is applyable, and speculative runs opt in with plan-only.
-func resolveRunOperation(attrs *RunCreateAttributes) (operation models.RunOperation, perRunAutoApply bool) {
-	perRunAutoApply = attrs.AutoApply != nil && *attrs.AutoApply
+// run. That default is Terraform Enterprise's: a run created with only a workspace is applyable,
+// and speculative runs opt in with plan-only.
+func resolveRunOperation(attrs *RunCreateAttributes) models.RunOperation {
 	switch {
 	case attrs.IsDestroy != nil && *attrs.IsDestroy:
-		return models.RunOperationDestroy, perRunAutoApply
+		return models.RunOperationDestroy
 	case attrs.PlanOnly != nil && *attrs.PlanOnly:
-		return models.RunOperationPlanOnly, perRunAutoApply
+		return models.RunOperationPlanOnly
 	default:
-		return models.RunOperationPlanAndApply, perRunAutoApply
+		return models.RunOperationPlanAndApply
 	}
+}
+
+// runAutoApply is whether the run applies after its plan without a manual confirmation: the
+// `auto-apply` the request sends, true or false, and otherwise the workspace's auto-apply setting.
+// The TFE runs API documents the attribute as "Defaults to the Auto Apply workspace setting".
+func runAutoApply(attrs *RunCreateAttributes, workspaceAutoApply bool) bool {
+	if attrs.AutoApply != nil {
+		return *attrs.AutoApply
+	}
+	return workspaceAutoApply
 }
 
 // mayApplyRuns reports whether the user may confirm runs in the workspace: the granular runs
@@ -588,13 +593,13 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		configVersionID = &req.Data.Relationships.ConfigurationVersion.Data.ID
 	}
 
-	// Resolve the run's intent from go-tfe's attributes alone (see resolveRunOperation).
-	operation, perRunAutoApply := resolveRunOperation(&req.Data.Attributes)
+	// Resolve the run's operation from go-tfe's attributes alone (see resolveRunOperation).
+	operation := resolveRunOperation(&req.Data.Attributes)
 	// AutoApplyAfterPlan is the stored "this run has an apply phase" marker, not an instruction to
 	// apply: the agent finalize path (runner_agent.go) only considers auto-apply for a run that
 	// carries it. Every plan-and-apply and destroy run created here is applyable, so every one of
 	// them carries it, whatever the caller sent; whether the run then applies without
-	// confirmation is decided by AutoApply and the workspace's VCS auto-apply setting.
+	// confirmation is decided by AutoApply (see runAutoApply below).
 	applyable := operation != models.RunOperationPlanOnly
 
 	// Verify workspace exists and get it
@@ -765,7 +770,11 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		}
 	}
 
-	logger.Infof("Run creation: operation=%s applyable=%v auto_apply=%v", operation, applyable, perRunAutoApply)
+	// TFE's exception, a run queued by a user who may not apply runs in the workspace does not
+	// auto-apply, holds without a check of its own: creating a run takes the same runs and
+	// workspace write permissions as applying one (see mayApplyRuns), checked above.
+	autoApply := runAutoApply(&req.Data.Attributes, workspace.AutoApply)
+	logger.Infof("Run creation: operation=%s applyable=%v auto_apply=%v", operation, applyable, autoApply)
 
 	// TFE execution-settings inheritance, resolved at run time down the chain
 	// workspace -> project (tfe_project_settings) -> organization (tfe_organization_default_settings)
@@ -784,8 +793,8 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	}
 
 	// TFE-compatible: every run plans first. A plan-and-apply or destroy run then waits at `planned`
-	// for a confirmation, unless the caller sent `auto-apply: true` (AutoApply) or the run came
-	// from a VCS push in a workspace with auto-apply on. A plan-only run has no apply phase.
+	// for a confirmation, unless its AutoApply is set: the caller's `auto-apply`, or the workspace's
+	// setting when the caller sent none. A plan-only run has no apply phase.
 	run := &models.Run{
 		WorkspaceID:            workspaceID,
 		ConfigurationVersionID: configVersionID,
@@ -794,7 +803,7 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		Operation:              operation,
 		Message:                req.Data.Attributes.Message,
 		AutoApplyAfterPlan:     applyable,            // the "has an apply phase" marker; see above
-		AutoApply:              perRunAutoApply,      // go-tfe `auto-apply`: apply without manual confirmation
+		AutoApply:              autoApply,            // go-tfe `auto-apply`, defaulting to the workspace's
 		AgentPoolID:            effectiveAgentPoolID, // workspace pool, or the inherited project default
 	}
 
