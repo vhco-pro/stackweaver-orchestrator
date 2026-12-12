@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/core/audit/audittest"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -124,7 +126,14 @@ type analyticsOutcome struct {
 // that is empty (the "nothing has finished yet" case).
 func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 	t.Helper()
-	db := setupAuthzTestDB(t)
+	// The activity breakdowns read the audit tables, so the fixture runs in a copy of the package's
+	// migrated audit template (audittest.Run in TestMain), dropped when the test ends.
+	af := audittest.New(t)
+	auditDB := af.CloneTemplate()
+	db, err := af.Open(auditDB, audittest.App)
+	if err != nil {
+		t.Fatalf("connect test db: %v", err)
+	}
 	sfx := uuid.NewString()[:8]
 
 	// All seeded rows sit at midday, 2 days back: inside the default 30-day window whenever the suite
@@ -223,10 +232,10 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 	}
 
 	orgAID := orgA.ID
-	audits := []*models.AuditLog{
-		{ID: uuid.New(), OrganizationID: &orgAID, Action: "run.create", ResourceType: "run", CreatedAt: base},
-		{ID: uuid.New(), OrganizationID: &orgAID, Action: "run.create", ResourceType: "run", CreatedAt: base},
-		{ID: uuid.New(), OrganizationID: &orgAID, Action: "workspace.update", ResourceType: "workspace", CreatedAt: base},
+	audits := []audittest.EventRow{
+		{OrganizationID: &orgAID, Action: "run.create", ResourceType: "run", CreatedAt: base},
+		{OrganizationID: &orgAID, Action: "run.create", ResourceType: "run", CreatedAt: base},
+		{OrganizationID: &orgAID, Action: "workspace.update", ResourceType: "workspace", CreatedAt: base},
 	}
 
 	seed := []interface{}{
@@ -254,7 +263,7 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 		}
 	}
 	for _, a := range audits {
-		if err := db.Create(a).Error; err != nil {
+		if err := audittest.InsertEvent(af, auditDB, "public", audittest.App, a); err != nil {
 			t.Fatalf("seed audit: %v", err)
 		}
 	}
@@ -268,11 +277,6 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 		for _, j := range jobs {
 			jobIDs = append(jobIDs, j.ID)
 		}
-		auditIDs := make([]uuid.UUID, 0, len(audits))
-		for _, a := range audits {
-			auditIDs = append(auditIDs, a.ID)
-		}
-		db.Where("id IN ?", auditIDs).Delete(&models.AuditLog{})
 		db.Where("id IN ?", jobIDs).Delete(&models.AnsibleJob{})
 		db.Where("id IN ?", runIDs).Delete(&models.Run{})
 		db.Where("id = ?", templateA.ID).Delete(&models.AnsibleJobTemplate{})

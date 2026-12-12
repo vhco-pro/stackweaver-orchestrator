@@ -81,7 +81,6 @@ func (f *agentPrepFixture) cleanupPromotions(t *testing.T) {
 	t.Cleanup(func() {
 		f.db.Where("organization_id = ?", f.orgA).Delete(&models.CachePromotion{})
 		f.db.Where("organization_id = ?", f.orgA).Delete(&models.CacheEntry{})
-		f.db.Where("organization_id = ? AND action LIKE ?", f.orgA, "cache.%").Delete(&models.AuditLog{})
 	})
 }
 
@@ -168,7 +167,7 @@ func TestCachePromotion_APoisonedDropIsRecordedOnTheJobAndThePool(t *testing.T) 
 	}
 	var audits []models.AuditLog
 	f.db.Where("organization_id = ? AND action = ?", f.orgA, "cache.poisoning_refused").Find(&audits)
-	if len(audits) != 1 || audits[0].ResourceType != "agent_pool" || audits[0].ResourceID == nil || *audits[0].ResourceID != f.poolA {
+	if len(audits) != 1 || audits[0].ResourceType != "agent_pool" || audits[0].ResourceID == nil || *audits[0].ResourceID != f.poolA.String() {
 		t.Errorf("audit records = %+v, want one on the job's pool", audits)
 	}
 	if again := f.heartbeatPromotions(t, r, "a1", f.runnerA1); len(again.CachePromotions) != 0 {

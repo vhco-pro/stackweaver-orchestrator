@@ -726,17 +726,24 @@ func (s *Service) GetAPIKey(id uuid.UUID, userID uuid.UUID) (*models.APIKey, err
 
 // DeleteAPIKey deletes an API key
 func (s *Service) DeleteAPIKey(id uuid.UUID, userID uuid.UUID) error {
+	_, err := s.RemoveAPIKey(id, userID)
+	return err
+}
+
+// RemoveAPIKey deletes the owner's key as DeleteAPIKey does and reports whether the DELETE removed
+// it: false for a key another request removed after the ownership read.
+func (s *Service) RemoveAPIKey(id uuid.UUID, userID uuid.UUID) (removed bool, err error) {
 	// Verify ownership
 	apiKey, err := s.apiKeyRepo.GetByID(id)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if apiKey.UserID == nil || *apiKey.UserID != userID {
-		return fmt.Errorf("API key not found")
+		return false, fmt.Errorf("API key not found")
 	}
 
-	return s.apiKeyRepo.Delete(id)
+	return s.apiKeyRepo.Remove(id)
 }
 
 // VerifyAPIKey verifies an API key and returns the associated API key record

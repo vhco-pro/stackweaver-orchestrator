@@ -89,9 +89,11 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/admin/users/:id/actions/revoke_admin": agnostic(),
 	"/api/v2/admin/organizations":                  agnostic(),
 	"/api/v2/admin/organizations/:name":            agnostic(),
-	"/api/v2/platform/settings":                    agnostic(),
-	"/api/v2/activities":                           agnostic(),
-	"/api/v2/activities/recent":                    agnostic(),
+	// The platform audit verify route calls platformadmin.Service.Require like the routes above.
+	"/api/v2/admin/audit-events/actions/verify": agnostic(),
+	"/api/v2/platform/settings":                 agnostic(),
+	"/api/v2/activities":                        agnostic(),
+	"/api/v2/activities/recent":                 agnostic(),
 	// The dashboard is cross-organization by construction: it answers for every membership the
 	// caller has, so there is no single target org to resolve.
 	"/api/v2/dashboard/stats":      agnostic(),
@@ -113,19 +115,22 @@ var wallRegistry = map[string]routeEntry{
 
 	// --- organizations ---
 	// List + create carry no single target org (create has no parent).
-	"/api/v2/organizations":                                orgListCreate(),
-	"/api/v2/organizations/:name":                          orgByName(),
-	"/api/v2/organizations/:name/analytics":                orgByName(),
-	"/api/v2/organizations/:name/hosted-capacity":          orgByName(),
-	"/api/v2/organizations/:name/work-items":               orgByName(),
-	"/api/v2/organizations/:name/analytics/executions":     orgByName(),
-	"/api/v2/organizations/:name/entitlement-set":          orgByName(),
-	"/api/v2/organizations/:name/organization-memberships": orgByName(),
-	"/api/v2/organizations/:name/effective-permissions":    orgByName(),
-	"/api/v2/organizations/:name/authentication-token":     orgByName(),
-	"/api/v2/organizations/:name/explorer/bulk-actions":    orgByName(),
-	"/api/v2/organizations/:name/change-requests":          orgByName(),
-	"/api/v2/organization-memberships/:id":                 resource("id", rOrgMembership),
+	"/api/v2/organizations":                            orgListCreate(),
+	"/api/v2/organizations/:name":                      orgByName(),
+	"/api/v2/organizations/:name/analytics":            orgByName(),
+	"/api/v2/organizations/:name/hosted-capacity":      orgByName(),
+	"/api/v2/organizations/:name/work-items":           orgByName(),
+	"/api/v2/organizations/:name/analytics/executions": orgByName(),
+	"/api/v2/organizations/:name/entitlement-set":      orgByName(),
+	// The wall answers an unknown organization 404 for every token; the handler then refuses every
+	// token and admits only the organization's owners in a browser session.
+	"/api/v2/organizations/:name/audit-events/actions/verify": orgByName(),
+	"/api/v2/organizations/:name/organization-memberships":    orgByName(),
+	"/api/v2/organizations/:name/effective-permissions":       orgByName(),
+	"/api/v2/organizations/:name/authentication-token":        orgByName(),
+	"/api/v2/organizations/:name/explorer/bulk-actions":       orgByName(),
+	"/api/v2/organizations/:name/change-requests":             orgByName(),
+	"/api/v2/organization-memberships/:id":                    resource("id", rOrgMembership),
 
 	// --- teams ---
 	"/api/v2/organizations/:name/teams":                        orgByName(),

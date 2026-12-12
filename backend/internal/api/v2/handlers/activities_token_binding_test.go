@@ -1,12 +1,14 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
+//go:build integration
+
 package handlers
 
 import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"slices"
 	"sort"
 	"testing"
 
@@ -16,11 +18,9 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+	"github.com/michielvha/stackweaver/core/audit/audittest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 // The activity routes are org-wall agnostic, because the organization arrives in the query or not
@@ -29,24 +29,28 @@ import (
 // another organization in recent activity's filter. A user-bound token is held to each
 // organization's user_tokens_enabled policy, as on that organization's own routes.
 type tokenBindingFixture struct {
-	router                 *gin.Engine
-	user                   *models.User
-	orgA, orgB, orgC       *models.Organization
-	rowA, rowB, rowC, rowN uuid.UUID
+	router           *gin.Engine
+	user             *models.User
+	orgA, orgB, orgC *models.Organization
 }
+
+// The fixture's events are told apart by resource type: one per organization and one about none.
+const (
+	rowA = "binding-row-a"
+	rowB = "binding-row-b"
+	rowC = "binding-row-c"
+	rowN = "binding-row-none"
+)
 
 func setupTokenBindingFixture(t *testing.T) *tokenBindingFixture {
 	t.Helper()
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	if dbURL == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dbURL, &gorm.Config{})
+	// The activity feeds read the audit tables, so the fixture runs in a copy of the package's
+	// migrated audit template (audittest.Run in TestMain), dropped when the test ends.
+	af := audittest.New(t)
+	name := af.CloneTemplate()
+	db, err := af.Open(name, audittest.App)
 	if err != nil {
 		t.Fatalf("connect test db: %v", err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	sfx := uuid.NewString()[:8]
 	f := &tokenBindingFixture{
@@ -55,7 +59,6 @@ func setupTokenBindingFixture(t *testing.T) *tokenBindingFixture {
 		orgB: &models.Organization{ID: uuid.New(), Name: "actbind-b-" + sfx},
 		// Organization C disables user tokens; the user is a member, not an owner.
 		orgC: &models.Organization{ID: uuid.New(), Name: "actbind-c-" + sfx, UserTokensEnabled: new(false)},
-		rowA: uuid.New(), rowB: uuid.New(), rowC: uuid.New(), rowN: uuid.New(),
 	}
 	uid := f.user.ID
 	seed := []any{
@@ -63,22 +66,23 @@ func setupTokenBindingFixture(t *testing.T) *tokenBindingFixture {
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: f.orgA.ID, UserID: uid},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: f.orgB.ID, UserID: uid},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: f.orgC.ID, UserID: uid},
-		&models.AuditLog{ID: f.rowA, UserID: &uid, OrganizationID: &f.orgA.ID, Action: "update", ResourceType: "organization"},
-		&models.AuditLog{ID: f.rowB, UserID: &uid, OrganizationID: &f.orgB.ID, Action: "update", ResourceType: "organization"},
-		&models.AuditLog{ID: f.rowC, UserID: &uid, OrganizationID: &f.orgC.ID, Action: "update", ResourceType: "organization"},
-		&models.AuditLog{ID: f.rowN, UserID: &uid, Action: "update", ResourceType: "user"},
 	}
 	for _, obj := range seed {
 		if err := db.Create(obj).Error; err != nil {
 			t.Fatalf("seed %T: %v", obj, err)
 		}
 	}
-	t.Cleanup(func() {
-		db.Where("id IN ?", []uuid.UUID{f.rowA, f.rowB, f.rowC, f.rowN}).Delete(&models.AuditLog{})
-		db.Where("organization_id IN ?", []uuid.UUID{f.orgA.ID, f.orgB.ID, f.orgC.ID}).Delete(&models.OrganizationMember{})
-		db.Where("id IN ?", []uuid.UUID{f.orgA.ID, f.orgB.ID, f.orgC.ID}).Delete(&models.Organization{})
-		db.Where("id = ?", uid).Delete(&models.User{})
-	})
+	events := []audittest.EventRow{
+		{UserID: &uid, OrganizationID: &f.orgA.ID, Action: "update", ResourceType: rowA},
+		{UserID: &uid, OrganizationID: &f.orgB.ID, Action: "update", ResourceType: rowB},
+		{UserID: &uid, OrganizationID: &f.orgC.ID, Action: "update", ResourceType: rowC},
+		{UserID: &uid, Action: "update", ResourceType: rowN},
+	}
+	for _, ev := range events {
+		if err := audittest.InsertEvent(af, name, "public", audittest.App, ev); err != nil {
+			t.Fatalf("seed event %s: %v", ev.ResourceType, err)
+		}
+	}
 
 	orgRepo := repository.NewOrganizationRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
@@ -118,8 +122,8 @@ func setupTokenBindingFixture(t *testing.T) *tokenBindingFixture {
 	return f
 }
 
-// feed returns the status and the fixture's row ids the response lists, sorted.
-func (f *tokenBindingFixture) feed(t *testing.T, path string, boundTo *models.Organization) (int, []uuid.UUID) {
+// feed returns the status and the fixture's rows the response lists, sorted.
+func (f *tokenBindingFixture) feed(t *testing.T, path string, boundTo *models.Organization) (int, []string) {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	if boundTo != nil {
@@ -129,14 +133,14 @@ func (f *tokenBindingFixture) feed(t *testing.T, path string, boundTo *models.Or
 }
 
 // userTokenFeed is feed for the user's user-bound key.
-func (f *tokenBindingFixture) userTokenFeed(t *testing.T, path string) (int, []uuid.UUID) {
+func (f *tokenBindingFixture) userTokenFeed(t *testing.T, path string) (int, []string) {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 	req.Header.Set("X-Test-Token-User", "1")
 	return f.serve(t, req)
 }
 
-func (f *tokenBindingFixture) serve(t *testing.T, req *http.Request) (int, []uuid.UUID) {
+func (f *tokenBindingFixture) serve(t *testing.T, req *http.Request) (int, []string) {
 	t.Helper()
 	path := req.URL.String()
 	rec := httptest.NewRecorder()
@@ -146,38 +150,28 @@ func (f *tokenBindingFixture) serve(t *testing.T, req *http.Request) (int, []uui
 	}
 	var doc struct {
 		Data []struct {
-			ID string `json:"id"`
+			Attributes struct {
+				ResourceType string `json:"resource_type"`
+			} `json:"attributes"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 		t.Fatalf("%s: decode: %v", path, err)
 	}
-	ours := map[uuid.UUID]bool{f.rowA: true, f.rowB: true, f.rowC: true, f.rowN: true}
-	var ids []uuid.UUID
+	ours := map[string]bool{rowA: true, rowB: true, rowC: true, rowN: true}
+	var rows []string
 	for _, d := range doc.Data {
-		if id, err := uuid.Parse(d.ID); err == nil && ours[id] {
-			ids = append(ids, id)
+		if ours[d.Attributes.ResourceType] {
+			rows = append(rows, d.Attributes.ResourceType)
 		}
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
-	return rec.Code, ids
+	sort.Strings(rows)
+	return rec.Code, rows
 }
 
-func sorted(ids ...uuid.UUID) []uuid.UUID {
-	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
-	return ids
-}
-
-func equalIDs(a, b []uuid.UUID) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+func sorted(rows ...string) []string {
+	sort.Strings(rows)
+	return rows
 }
 
 func TestActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T) {
@@ -186,7 +180,7 @@ func TestActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T) {
 	// Positive control: the same person in a browser session sees all of their own activity.
 	for _, path := range []string{"/activities", "/activities/recent"} {
 		code, ids := f.feed(t, path, nil)
-		if want := sorted(f.rowA, f.rowB, f.rowC, f.rowN); code != http.StatusOK || !equalIDs(ids, want) {
+		if want := sorted(rowA, rowB, rowC, rowN); code != http.StatusOK || !slices.Equal(ids, want) {
 			t.Errorf("session %s = %d %v, want 200 %v", path, code, ids, want)
 		}
 	}
@@ -194,7 +188,7 @@ func TestActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T) {
 	// A token bound to organization A sees only the person's activity in A.
 	for _, path := range []string{"/activities", "/activities/recent", "/activities/recent?organization_id=" + f.orgA.ID.String()} {
 		code, ids := f.feed(t, path, f.orgA)
-		if want := sorted(f.rowA); code != http.StatusOK || !equalIDs(ids, want) {
+		if want := sorted(rowA); code != http.StatusOK || !slices.Equal(ids, want) {
 			t.Errorf("token bound to A, %s = %d %v, want 200 %v", path, code, ids, want)
 		}
 	}
@@ -214,7 +208,7 @@ func TestActivities_UserTokenHonoursOrganizationTokenPolicy(t *testing.T) {
 	// user tokens.
 	for _, path := range []string{"/activities", "/activities/recent"} {
 		code, ids := f.userTokenFeed(t, path)
-		if want := sorted(f.rowA, f.rowB, f.rowN); code != http.StatusOK || !equalIDs(ids, want) {
+		if want := sorted(rowA, rowB, rowN); code != http.StatusOK || !slices.Equal(ids, want) {
 			t.Errorf("user token, %s = %d %v, want 200 %v", path, code, ids, want)
 		}
 	}

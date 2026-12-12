@@ -126,8 +126,6 @@ func setupPlatformTokenFixture(t *testing.T) *platformTokenFixture {
 		db.Where("id = ?", f.pool.ID).Delete(&models.AgentPool{})
 		db.Where("organization_id IN ?", []uuid.UUID{f.orgA.ID, f.orgB.ID}).Delete(&models.OrganizationMember{})
 		db.Where("id IN ?", []uuid.UUID{f.orgA.ID, f.orgB.ID}).Delete(&models.Organization{})
-		db.Where("resource_type = ? AND resource_id IN ?", "user", users).Delete(&models.AuditLog{})
-		db.Where("user_id IN ?", users).Delete(&models.AuditLog{})
 		db.Where("user_id IN ?", users).Delete(&models.APIKey{})
 		db.Where("id IN ?", users).Delete(&models.User{})
 	})

@@ -101,7 +101,6 @@ func setupSettingsGuard(t *testing.T) *settingsGuardFixture {
 	t.Cleanup(func() {
 		// Row-scoped only: TEST_DATABASE_URL can point at a database with no backup. Every
 		// statement is keyed on an id this test generated.
-		db.Where("user_id = ?", f.owner.ID).Delete(&models.AuditLog{})
 		db.Where("user_id = ?", f.owner.ID).Delete(&models.APIKey{})
 		db.Where("user_id = ?", f.owner.ID).Delete(&models.OrganizationMember{})
 		db.Where("id IN ?", []uuid.UUID{f.orgA.ID, f.orgB.ID}).Delete(&models.Organization{})

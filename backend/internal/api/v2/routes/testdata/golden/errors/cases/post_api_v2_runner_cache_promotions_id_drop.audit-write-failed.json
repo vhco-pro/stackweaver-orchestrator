@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/cache/promotions/:id/drop",
+  "case": "audit-write-failed",
+  "summary": "The refusal could not be recorded, so the promotion was left unchanged.",
+  "status": 503,
+  "body": {
+    "errors": [
+      {
+        "detail": "the refusal could not be recorded",
+        "status": "503",
+        "title": "Service Unavailable"
+      }
+    ]
+  }
+}

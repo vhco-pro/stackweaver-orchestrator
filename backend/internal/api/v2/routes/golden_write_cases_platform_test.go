@@ -684,3 +684,27 @@ func goldenBindingPool(t *testing.T, w *writeRun) string {
 	}
 	return b.AgentPoolID.String()
 }
+
+// Audit chain verification (audit feature 1a, D4). Verification reads the chain and writes nothing,
+// but both routes are POST actions, so the write recorder records them.
+func init() {
+	registerWriteCases(
+		writeCase{
+			// The platform chain, verified with the recorder's platform:admin user token.
+			route: "POST /api/v2/admin/audit-events/actions/verify",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, "/api/v2/admin/audit-events/actions/verify", nil)
+			},
+		},
+		writeCase{
+			// An organization's chain is verified only by one of its owners in a browser session: a
+			// throwaway user signs in, joins the seeded organization and its owners team, and sends
+			// the session cookie.
+			route: "POST /api/v2/organizations/:name/audit-events/actions/verify",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				sess := ownerSession(t, w)
+				return identityJSON(t, sess, http.MethodPost, "/api/v2/organizations/"+w.org()+"/audit-events/actions/verify", nil)
+			},
+		},
+	)
+}

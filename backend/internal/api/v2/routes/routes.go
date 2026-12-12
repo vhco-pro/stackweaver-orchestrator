@@ -21,6 +21,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/cachejanitor"
 	"github.com/michielvha/stackweaver/backend/internal/services/logtoken"
@@ -54,8 +55,22 @@ type Option func(*setupConfig)
 type setupConfig struct {
 	profileService *profile.Service
 	platformAdmin  *platformadmin.Service
-	redisConfig    *queue.Prepared
-	startupCtx     context.Context
+	// verifyMaxOpenConns and verifyWriteTimeout size the audit verify routes' budget, as the API
+	// loaded them, an explicit zero or negative value included; verifyLimitsSet is false only for a
+	// caller that omitted WithAuditVerifyLimits, which gets the API's defaults.
+	verifyMaxOpenConns int
+	verifyWriteTimeout time.Duration
+	verifyLimitsSet    bool
+	redisConfig        *queue.Prepared
+	startupCtx         context.Context
+}
+
+// WithAuditVerifyLimits gives the audit verify routes the API's pool size and server write timeout,
+// which bound how many verifications run at once and how long each may take.
+func WithAuditVerifyLimits(maxOpenConns int, writeTimeout time.Duration) Option {
+	return func(c *setupConfig) {
+		c.verifyMaxOpenConns, c.verifyWriteTimeout, c.verifyLimitsSet = maxOpenConns, writeTimeout, true
+	}
 }
 
 // WithRedisConfig gives the routes' Redis consumers the configuration the API prepared at
@@ -225,7 +240,7 @@ func SetupV2Routes(
 		if paErr != nil {
 			logger.Fatalf("Invalid platform administration settings: %v", paErr)
 		}
-		platformAdmin = platformadmin.NewService(repository.NewUserRepository(db), authService, activityService, paConfig)
+		platformAdmin = platformadmin.NewService(repository.NewUserRepository(db), authService, svcaudit.New(db), paConfig)
 	}
 
 	// Team repository (needed for RBAC service)
@@ -241,6 +256,7 @@ func SetupV2Routes(
 	tagBindingRepo := repository.NewTagBindingRepository(db)
 	projectHandler := handlers.NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, agentPoolRepo, tagBindingRepo, authService, activityService, rbacService)
 	projectHandler.SetLevelRefs(levelrefs.New(db))
+	projectHandler.SetRecorder(svcaudit.New(db))
 	tagBindingHandler := handlers.NewTagBindingHandlerV2(tagBindingRepo, projectRepo, workspaceRepo, orgRepo, authService, rbacService)
 	teamHandler := handlers.NewTeamHandlerV2(teamRepo, orgRepo, authService, rbacService)
 	teamWorkspaceAccessHandler := handlers.NewTeamWorkspaceAccessHandlerV2(teamRepo, workspaceRepo, projectRepo, orgRepo, authService, rbacService, orgResolver)
@@ -436,6 +452,15 @@ func SetupV2Routes(
 	adminOrgsHandler := handlers.NewAdminOrganizationsHandlerV2(orgRepo, platformAdmin)
 	v2.GET("/admin/organizations", adminOrgsHandler.List)
 	v2.GET("/admin/organizations/:name", adminOrgsHandler.Show)
+	// Audit chain verification (audit feature 1a, D4): an organization's owners in a browser
+	// session, and platform administrators for the platform chain or any organization's.
+	verifyConns, verifyWrite := cfg.verifyMaxOpenConns, cfg.verifyWriteTimeout
+	if !cfg.verifyLimitsSet {
+		verifyConns, verifyWrite = 25, 30*time.Second
+	}
+	auditVerifyHandler := handlers.NewAuditVerifyHandler(db, orgRepo, rbacService, platformAdmin, verifyConns, verifyWrite)
+	v2.POST("/admin/audit-events/actions/verify", auditVerifyHandler.VerifyPlatform)
+	v2.POST("/organizations/:name/audit-events/actions/verify", auditVerifyHandler.VerifyOrganization)
 	platformSettingsHandler := handlers.NewPlatformSettingsHandlerV2(platformAdmin, authService)
 	v2.GET("/platform/settings", platformSettingsHandler.Show)
 

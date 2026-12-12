@@ -13,7 +13,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -154,7 +156,10 @@ func (h *AdminUsersHandlerV2) action(c *gin.Context, do func(context.Context, *m
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "User not found, or client is not an administrator.")
 		return
 	}
-	target, err := do(c.Request.Context(), actor, targetID)
+	// The service records the change with the request's actor (audit feature 1a, D2, platform-admin
+	// handlers), which it reads from the context.
+	ctx := coreaudit.ContextWithMeta(c.Request.Context(), audit.RequestMeta(c))
+	target, err := do(ctx, actor, targetID)
 	switch {
 	case errors.Is(err, platformadmin.ErrUserNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "User not found, or client is not an administrator.")

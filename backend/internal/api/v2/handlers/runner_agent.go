@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -75,6 +76,8 @@ type RunnerAgentHandler struct {
 	vaultOIDCRepo    *repository.VaultOIDCConfigurationRepository
 	oidcTokenService *oidc.TokenService
 	db               *gorm.DB
+	// recorder writes the cache refusal; nil means a recorder over db.
+	recorder coreaudit.Recorder
 	// State materialization (outputs/resources) - optional, injected after creation
 	stateMaterializer *state.Materializer
 	// State object access (encryption at rest) - optional, injected after creation.

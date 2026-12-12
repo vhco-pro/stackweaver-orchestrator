@@ -9,6 +9,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -83,6 +85,8 @@ func TestProjectDelete_WithInventories_RecordsOnlyADelete(t *testing.T) {
 	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)
 	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), repository.NewTagBindingRepository(f.db),
 		auth.NewService(repository.NewUserRepository(f.db)), activity.NewService(repository.NewAuditLogRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	rec := &countingRecorder{}
+	h.SetRecorder(rec)
 	router := storedAsSentRouter()
 	router.DELETE("/api/v2/organizations/:name/projects/:project_name", h.Delete)
 	router.DELETE("/api/v2/projects/:id", h.DeleteByID)
@@ -98,17 +102,10 @@ func TestProjectDelete_WithInventories_RecordsOnlyADelete(t *testing.T) {
 			}
 			inv := models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project.ID, Name: "projdel-" + uuid.NewString()[:8], Type: models.InventoryTypeStatic}
 			t.Cleanup(func() {
-				f.db.Where("project_id = ?", project.ID).Delete(&models.AuditLog{})
 				f.db.Where("id = ?", inv.ID).Delete(&models.AnsibleInventory{})
 				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
 			})
-			recorded := func() int64 {
-				var n int64
-				if err := f.db.Model(&models.AuditLog{}).Where("project_id = ? AND action = ?", project.ID, "delete").Count(&n).Error; err != nil {
-					t.Fatal(err)
-				}
-				return n
-			}
+			recorded := func() int { return rec.deletes(project.ID) }
 			var once sync.Once
 			cb := "test:create-before-project-lock-" + uuid.NewString()[:8]
 			if err := f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
@@ -156,6 +153,8 @@ func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)
 	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), repository.NewTagBindingRepository(f.db),
 		auth.NewService(repository.NewUserRepository(f.db)), activity.NewService(repository.NewAuditLogRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	rec := &countingRecorder{}
+	h.SetRecorder(rec)
 	router := storedAsSentRouter()
 	router.DELETE("/api/v2/organizations/:name/projects/:project_name", h.Delete)
 	router.DELETE("/api/v2/projects/:id", h.DeleteByID)
@@ -170,7 +169,6 @@ func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				f.db.Where("project_id = ?", project.ID).Delete(&models.AuditLog{})
 				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
 			})
 			var raced atomic.Bool
@@ -198,13 +196,42 @@ func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 			if code != http.StatusNotFound {
 				t.Errorf("the delete that found the project gone = %d (%s), want 404", code, body)
 			}
-			var n int64
-			if err := f.db.Model(&models.AuditLog{}).Where("project_id = ? AND action = ?", project.ID, "delete").Count(&n).Error; err != nil {
-				t.Fatal(err)
-			}
-			if n != 1 {
+			if n := rec.deletes(project.ID); n != 1 {
 				t.Errorf("%d deletions recorded, want 1", n)
 			}
 		})
 	}
+}
+
+// countingRecorder records the handler's audit events in memory, so these tests count the deletions
+// a delete records without audit tables in the shared test database.
+type countingRecorder struct {
+	mu     sync.Mutex
+	events []coreaudit.Event
+}
+
+func (r *countingRecorder) Record(ctx context.Context, ev coreaudit.Event) error {
+	return r.RecordAll(ctx, []coreaudit.Event{ev})
+}
+
+func (r *countingRecorder) RecordAll(_ context.Context, evs []coreaudit.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, evs...)
+	return nil
+}
+
+func (r *countingRecorder) WithTx(*gorm.DB) coreaudit.Recorder { return r }
+
+// deletes counts the delete events recorded for the project.
+func (r *countingRecorder) deletes(projectID uuid.UUID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, ev := range r.events {
+		if ev.Action == "delete" && ev.ProjectID != nil && *ev.ProjectID == projectID {
+			n++
+		}
+	}
+	return n
 }

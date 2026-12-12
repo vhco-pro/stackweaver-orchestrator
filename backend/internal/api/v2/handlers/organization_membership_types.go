@@ -683,6 +683,9 @@ type ActivityAttributes struct {
 	OrganizationID string              `json:"organization_id,omitempty"`
 	ProjectID      string              `json:"project_id,omitempty"`
 	WorkspaceID    string              `json:"workspace_id,omitempty"`
+	// PreChain is true for an event from before the audit hash chain (the legacy table), false for
+	// one in it.
+	PreChain bool `json:"pre-chain"`
 }
 
 // AnsibleConfigAttributes is the ansible-configs attribute block.

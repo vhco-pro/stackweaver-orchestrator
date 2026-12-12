@@ -146,6 +146,25 @@ func (h *ActivityHandlerV2) userTokenReach(c *gin.Context, userID uuid.UUID) ([]
 	return ids, true, nil
 }
 
+// legacyScope is D3's rule for the legacy rows of a read of orgID: that organization's legacy rows when
+// the caller can read every workspace and every project of it, none otherwise. It is decided here,
+// never inferred from whether a visibility filter was set.
+func (h *ActivityHandlerV2) legacyScope(c *gin.Context, userID, orgID uuid.UUID) (repository.LegacyScope, error) {
+	ctx := c.Request.Context()
+	allWorkspaces, err := h.rbacService.CheckOrgReadWorkspaces(ctx, userID, orgID)
+	if err != nil {
+		return repository.LegacyScope{}, fmt.Errorf("checking the organization's workspace read: %w", err)
+	}
+	allProjects, err := h.rbacService.CheckOrgReadProjects(ctx, userID, orgID)
+	if err != nil {
+		return repository.LegacyScope{}, fmt.Errorf("checking the organization's project read: %w", err)
+	}
+	if allWorkspaces && allProjects {
+		return repository.LegacyScope{OrganizationID: &orgID}, nil
+	}
+	return repository.LegacyScope{None: true}, nil
+}
+
 // scopeToBoundOrg holds an organization-bound key's own-activity read to its organization, judged as
 // an organization filter is, so the key never reads its creator's activity in another organization.
 // It returns that organization and its visibility, or writes the refusal and returns false.
@@ -211,6 +230,12 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 	// tenant's audit trail. A caller may only read activity they are authorized
 	// for: an org/workspace they belong to, or (absent any org/workspace scope)
 	// their own rows.
+	//
+	// The legacy rows, the history from before the hash chain, are narrower (audit feature 1a, D3): a
+	// read of an organization, through a filter or an organization key, lists them only for a caller
+	// with whole-organization read and only those that store that organization.
+	var legacyOrg *uuid.UUID // the organization the read resolves, when it resolves one
+	legacyConflict := false  // the workspace and the organization filter name different organizations
 	if workspaceID != nil {
 		workspace, err := h.workspaceRepo.GetByID(*workspaceID)
 		if err != nil {
@@ -230,6 +255,8 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
 			return
 		}
+		wsOrg := project.OrganizationID
+		legacyOrg = &wsOrg
 	}
 	// An organization's activity names its workspaces and projects, so its feed holds only the
 	// rows about ones the caller can read.
@@ -247,6 +274,10 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 			return
 		}
+		if legacyOrg != nil && *legacyOrg != *orgID {
+			legacyConflict = true
+		}
+		legacyOrg = orgID
 	}
 	// With no authorized org/workspace scope, a caller may only see their own
 	// rows - this both preserves the "my activities" default and prevents a bare
@@ -257,6 +288,9 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 		if orgID, visible, ok = h.scopeToBoundOrg(c, user.ID, nil); !ok {
 			return
 		}
+		if _, isBound := boundOrg(c); isBound {
+			legacyOrg = orgID
+		}
 	}
 
 	reach, restricted, err := h.userTokenReach(c, user.ID)
@@ -264,8 +298,19 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 		apierror.Internal(c, "Failed to check permissions", err)
 		return
 	}
+	var legacy repository.LegacyScope
+	switch {
+	case legacyConflict:
+		legacy = repository.LegacyScope{None: true}
+	case legacyOrg != nil:
+		if legacy, err = h.legacyScope(c, user.ID, *legacyOrg); err != nil {
+			apierror.Internal(c, "Failed to check permissions", err)
+			return
+		}
+	}
 
 	filters := repository.AuditLogFilters{
+		Legacy:                legacy,
 		RestrictOrganizations: restricted,
 		OrganizationIDs:       reach,
 		UserID:                userID,
@@ -276,7 +321,7 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 		ResourceType:          c.Query("resource_type"),
 	}
 
-	activities, total, err := h.activityService.GetActivities(filters, pageSize, jsonapi.Offset(page, pageSize))
+	activities, total, err := h.activityService.GetActivities(c.Request.Context(), filters, pageSize, jsonapi.Offset(page, pageSize))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
@@ -290,11 +335,12 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 			ResourceType: act.ResourceType,
 			Details:      act.Details,
 			CreatedAt:    jsonapi.FormatTime(act.CreatedAt),
+			PreChain:     act.PreChain,
 		}
 
 		// Convert UUID pointers to strings (or omit if nil)
 		if act.ResourceID != nil {
-			attrs.ResourceID = act.ResourceID.String()
+			attrs.ResourceID = renderResourceID(*act.ResourceID)
 		}
 		if act.UserID != nil {
 			attrs.UserID = act.UserID.String()
@@ -345,7 +391,7 @@ func (h *ActivityHandlerV2) GetRecentActivities(c *gin.Context) {
 
 	// Recent activity is the caller's own rows. An organization-bound key reads only those in its
 	// organization, as visible to it, and a user-bound key only those in organizations it may reach.
-	var activities []models.AuditLog
+	var activities []repository.ActivityRow
 	var total int64
 	reach, restricted, err := h.userTokenReach(c, user.ID)
 	if err != nil {
@@ -357,14 +403,19 @@ func (h *ActivityHandlerV2) GetRecentActivities(c *gin.Context) {
 		if !ok {
 			return
 		}
-		activities, total, err = h.activityService.GetActivities(repository.AuditLogFilters{UserID: &user.ID, OrganizationID: scoped, Visible: visible}, limit, 0)
+		legacy, scopeErr := h.legacyScope(c, user.ID, *scoped)
+		if scopeErr != nil {
+			apierror.Internal(c, "Failed to check permissions", scopeErr)
+			return
+		}
+		activities, total, err = h.activityService.GetActivities(c.Request.Context(), repository.AuditLogFilters{UserID: &user.ID, OrganizationID: scoped, Visible: visible, Legacy: legacy}, limit, 0)
 	} else if restricted {
 		if orgID != nil && !h.requireOrgMembership(c, user.ID, *orgID) {
 			return
 		}
-		activities, total, err = h.activityService.GetActivities(repository.AuditLogFilters{UserID: &user.ID, OrganizationID: orgID, RestrictOrganizations: true, OrganizationIDs: reach}, limit, 0)
+		activities, total, err = h.activityService.GetActivities(c.Request.Context(), repository.AuditLogFilters{UserID: &user.ID, OrganizationID: orgID, RestrictOrganizations: true, OrganizationIDs: reach}, limit, 0)
 	} else {
-		activities, total, err = h.activityService.GetRecentActivities(&user.ID, orgID, limit)
+		activities, total, err = h.activityService.GetRecentActivities(c.Request.Context(), &user.ID, orgID, limit)
 	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
@@ -378,11 +429,12 @@ func (h *ActivityHandlerV2) GetRecentActivities(c *gin.Context) {
 			ResourceType: act.ResourceType,
 			Details:      act.Details,
 			CreatedAt:    jsonapi.FormatTime(act.CreatedAt),
+			PreChain:     act.PreChain,
 		}
 
 		// Convert UUID pointers to strings (or omit if nil)
 		if act.ResourceID != nil {
-			attrs.ResourceID = act.ResourceID.String()
+			attrs.ResourceID = renderResourceID(*act.ResourceID)
 		}
 		if act.UserID != nil {
 			attrs.UserID = act.UserID.String()
@@ -409,4 +461,17 @@ func (h *ActivityHandlerV2) GetRecentActivities(c *gin.Context) {
 	// /api/v2/activities keeps the offset-style one by owner decision in #756 - the two are
 	// deliberately different and the census test records both.
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, activitiesData, jsonapi.NewPaginationMeta(1, limit, total))
+}
+
+// renderResourceID renders a stored resource identifier as the activity feed always has (D1): a value
+// uuid.Parse accepts in lowercase canonical form, an empty one as the zero UUID, and any other value
+// verbatim. A null identifier is left out of the response by its caller.
+func renderResourceID(stored string) string {
+	if stored == "" {
+		return uuid.Nil.String()
+	}
+	if id, err := uuid.Parse(stored); err == nil {
+		return id.String()
+	}
+	return stored
 }

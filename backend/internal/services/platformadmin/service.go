@@ -12,9 +12,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
-	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
 )
@@ -45,9 +46,6 @@ type Users interface {
 }
 
 // ActivityLog records the platform administrator transitions.
-type ActivityLog interface {
-	LogActivity(ctx context.Context, action, resourceType string, resourceID *uuid.UUID, details map[string]any, activityCtx activity.ActivityContext) error
-}
 
 // Config is the deployment's platform administration settings.
 type Config struct {
@@ -61,7 +59,7 @@ type Config struct {
 type Service struct {
 	users    Users
 	callers  *auth.Service
-	activity ActivityLog
+	recorder coreaudit.Recorder
 	cfg      Config
 }
 
@@ -69,8 +67,8 @@ type Service struct {
 // it may be nil for a caller that never authorizes a request (startup reconciliation), and
 // Require then refuses every request. It is the concrete auth service rather than an interface
 // so the route inventory can follow what Require reads from the request.
-func NewService(users Users, callers *auth.Service, activityLog ActivityLog, cfg Config) *Service {
-	return &Service{users: users, callers: callers, activity: activityLog, cfg: cfg}
+func NewService(users Users, callers *auth.Service, recorder coreaudit.Recorder, cfg Config) *Service {
+	return &Service{users: users, callers: callers, recorder: recorder, cfg: cfg}
 }
 
 // Status reports whether u is a platform administrator and whether the deployment declared them.
@@ -270,19 +268,39 @@ func (s *Service) target(id uuid.UUID) (*models.User, error) {
 	return u, nil
 }
 
-// audit writes one activity row with no organization. A failure is logged and does not undo the
-// change, as elsewhere in the API.
+// audit records one platform event (D2): category system, no organization, the target user's ID in the
+// legacy resource_id column and today's detail keys. A request records with the Meta its handler put
+// on ctx; startup and sign-in reconciliation record as the system with the affected user. A failed
+// write is reported and does not undo the change.
 func (s *Service) audit(ctx context.Context, action string, targetID uuid.UUID, targetEmail string, actor *models.User, source string) {
-	if s.activity == nil {
+	if s.recorder == nil {
 		return
 	}
 	details := map[string]any{"actor": "system", "target_user_id": targetID.String(), "target_email": targetEmail, "source": source}
-	var ac activity.ActivityContext
 	if actor != nil {
 		details["actor"] = actor.ID.String()
-		ac.UserID = &actor.ID
 	}
-	if err := s.activity.LogActivity(ctx, action, "user", &targetID, details, ac); err != nil {
-		logger.Errorf("platform admin: recording %s for user %s: %v", action, targetID, err)
+	resourceID := targetID.String()
+	ev := coreaudit.Event{
+		Action: action, ResourceType: "user", Category: coreaudit.CategorySystem,
+		ResourceID: &resourceID, ResourceRef: &resourceID, Details: details,
+	}
+	if meta, ok := coreaudit.MetaFrom(ctx); ok {
+		ev.Meta = meta
+	} else {
+		// Reconciliation at startup or at sign-in: the system acts on the affected user.
+		system := "system"
+		display := "startup"
+		initiator := map[string]any{"kind": "startup"}
+		if source == "sign-in" {
+			display = "sign_in"
+			initiator = map[string]any{"kind": "sign_in", "id": targetID.String()}
+		}
+		affected := targetID
+		ev.Meta = coreaudit.Meta{ActorType: &system, ActorDisplay: &display, UserID: &affected}
+		ev.Initiator = initiator
+	}
+	if err := s.recorder.Record(ctx, ev); err != nil {
+		audit.ReportWriteFailure(ctx, action, err)
 	}
 }

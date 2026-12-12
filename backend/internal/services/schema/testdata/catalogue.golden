@@ -1,5 +1,5 @@
-version: 2
-inputs: 9beb17685fe9be7ca7d741db46e2e0416a910f7291657dc6834b123586cd661e
+version: 3
+inputs: 4fc1cdb082e46eda099e70e071ce36e14797974e52998774d8242b940493cab0
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -432,18 +432,41 @@ column api_keys.scopes jsonb nullable=YES default '[]'::jsonb
 column api_keys.team_id uuid nullable=YES
 column api_keys.updated_at timestamp with time zone nullable=YES
 column api_keys.user_id uuid nullable=YES
+column audit_chain_heads.chain_scope character varying(50) nullable=NO
+column audit_chain_heads.hash bytea nullable=NO
+column audit_chain_heads.seq bigint nullable=NO
+column audit_chain_heads.updated_at timestamp with time zone nullable=NO default now()
 column audit_logs.action character varying(100) nullable=NO
+column audit_logs.actor_display character varying(320) nullable=YES
+column audit_logs.actor_type character varying(20) nullable=YES
+column audit_logs.auth_method character varying(20) nullable=YES
+column audit_logs.category character varying(20) nullable=NO
+column audit_logs.chain_scope character varying(50) nullable=NO
+column audit_logs.chain_version smallint nullable=NO
 column audit_logs.created_at timestamp with time zone nullable=YES
 column audit_logs.details jsonb nullable=YES
+column audit_logs.hash bytea nullable=NO
 column audit_logs.id uuid nullable=NO default uuid_generate_v4()
+column audit_logs.initiator jsonb nullable=YES
+column audit_logs.invocation_id uuid nullable=YES
 column audit_logs.ip_address character varying(45) nullable=YES
 column audit_logs.organization_id uuid nullable=YES
+column audit_logs.phase character varying(10) nullable=NO
+column audit_logs.prev_hash bytea nullable=NO
 column audit_logs.project_id uuid nullable=YES
+column audit_logs.reason character varying(60) nullable=YES
 column audit_logs.resource_id text nullable=YES
+column audit_logs.resource_ref character varying(100) nullable=YES
 column audit_logs.resource_type character varying(50) nullable=NO
+column audit_logs.route character varying(200) nullable=YES
+column audit_logs.seq bigint nullable=NO
+column audit_logs.status_code integer nullable=YES
+column audit_logs.token_id uuid nullable=YES
+column audit_logs.token_kind character varying(20) nullable=YES
 column audit_logs.user_agent text nullable=YES
 column audit_logs.user_id uuid nullable=YES
 column audit_logs.workspace_id uuid nullable=YES
+column audit_schema_version.version smallint nullable=NO
 column awso_id_c_configurations.created_at timestamp with time zone nullable=YES
 column awso_id_c_configurations.id character varying(24) nullable=NO
 column awso_id_c_configurations.organization_id uuid nullable=NO
@@ -1335,11 +1358,16 @@ index CREATE INDEX idx_api_keys_organization_id ON public.api_keys USING btree (
 index CREATE INDEX idx_api_keys_project_id ON public.api_keys USING btree (project_id)
 index CREATE INDEX idx_api_keys_team_id ON public.api_keys USING btree (team_id)
 index CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
+index CREATE UNIQUE INDEX audit_chain_heads_pkey ON public.audit_chain_heads USING btree (chain_scope)
+index CREATE UNIQUE INDEX audit_logs_chain_seq_key ON public.audit_logs USING btree (chain_scope, seq)
+index CREATE UNIQUE INDEX audit_logs_invocation_phase_key ON public.audit_logs USING btree (invocation_id, phase) WHERE ((phase)::text = ANY ((ARRAY['attempt'::character varying, 'outcome'::character varying])::text[]))
+index CREATE INDEX audit_logs_org_created_idx ON public.audit_logs USING btree (organization_id, created_at)
 index CREATE UNIQUE INDEX audit_logs_pkey ON public.audit_logs USING btree (id)
 index CREATE INDEX idx_audit_logs_created_at ON public.audit_logs USING btree (created_at)
 index CREATE INDEX idx_audit_logs_organization_id ON public.audit_logs USING btree (organization_id)
 index CREATE INDEX idx_audit_logs_user_id ON public.audit_logs USING btree (user_id)
 index CREATE INDEX idx_audit_logs_workspace_id ON public.audit_logs USING btree (workspace_id)
+index CREATE UNIQUE INDEX audit_schema_version_pkey ON public.audit_schema_version USING btree (version)
 index CREATE UNIQUE INDEX awso_id_c_configurations_pkey ON public.awso_id_c_configurations USING btree (id)
 index CREATE INDEX idx_awso_id_c_configurations_organization_id ON public.awso_id_c_configurations USING btree (organization_id)
 index CREATE UNIQUE INDEX azure_o_id_c_configurations_pkey ON public.azure_o_id_c_configurations USING btree (id)
@@ -1639,7 +1667,16 @@ constraint ansible_workflows fk_ansible_workflows_organization FOREIGN KEY (orga
 constraint ansible_workflows fk_projects_workflows FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
 constraint api_keys fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id)
+constraint audit_chain_heads audit_chain_heads_hash_length_check CHECK ((octet_length(hash) = 32))
+constraint audit_chain_heads audit_chain_heads_pkey PRIMARY KEY (chain_scope)
+constraint audit_chain_heads audit_chain_heads_seq_check CHECK ((seq >= 1))
+constraint audit_logs audit_logs_category_check CHECK (((category)::text = ANY ((ARRAY['resource'::character varying, 'auth'::character varying, 'system'::character varying])::text[])))
+constraint audit_logs audit_logs_created_at_check CHECK (isfinite(created_at))
+constraint audit_logs audit_logs_hash_length_check CHECK (((octet_length(prev_hash) = 32) AND (octet_length(hash) = 32)))
+constraint audit_logs audit_logs_phase_check CHECK (((phase)::text = ANY ((ARRAY['attempt'::character varying, 'outcome'::character varying, 'event'::character varying])::text[])))
 constraint audit_logs audit_logs_pkey PRIMARY KEY (id)
+constraint audit_logs audit_logs_seq_check CHECK ((seq >= 1))
+constraint audit_schema_version audit_schema_version_pkey PRIMARY KEY (version)
 constraint awso_id_c_configurations awso_id_c_configurations_pkey PRIMARY KEY (id)
 constraint awso_id_c_configurations fk_awso_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint azure_o_id_c_configurations azure_o_id_c_configurations_pkey PRIMARY KEY (id)
@@ -2218,18 +2255,53 @@ column api_keys.scopes jsonb nullable=YES default '[]'::jsonb
 column api_keys.team_id uuid nullable=YES
 column api_keys.updated_at timestamp with time zone nullable=YES
 column api_keys.user_id uuid nullable=YES
+column audit_chain_heads.chain_scope character varying(50) nullable=NO
+column audit_chain_heads.hash bytea nullable=NO
+column audit_chain_heads.seq bigint nullable=NO
+column audit_chain_heads.updated_at timestamp with time zone nullable=NO default now()
 column audit_logs.action character varying(100) nullable=NO
+column audit_logs.actor_display character varying(320) nullable=YES
+column audit_logs.actor_type character varying(20) nullable=YES
+column audit_logs.auth_method character varying(20) nullable=YES
+column audit_logs.category character varying(20) nullable=NO
+column audit_logs.chain_scope character varying(50) nullable=NO
+column audit_logs.chain_version smallint nullable=NO
 column audit_logs.created_at timestamp with time zone nullable=YES
 column audit_logs.details jsonb nullable=YES
+column audit_logs.hash bytea nullable=NO
 column audit_logs.id uuid nullable=NO default uuid_generate_v4()
+column audit_logs.initiator jsonb nullable=YES
+column audit_logs.invocation_id uuid nullable=YES
 column audit_logs.ip_address character varying(45) nullable=YES
 column audit_logs.organization_id uuid nullable=YES
+column audit_logs.phase character varying(10) nullable=NO
+column audit_logs.prev_hash bytea nullable=NO
 column audit_logs.project_id uuid nullable=YES
+column audit_logs.reason character varying(60) nullable=YES
 column audit_logs.resource_id text nullable=YES
+column audit_logs.resource_ref character varying(100) nullable=YES
 column audit_logs.resource_type character varying(50) nullable=NO
+column audit_logs.route character varying(200) nullable=YES
+column audit_logs.seq bigint nullable=NO
+column audit_logs.status_code integer nullable=YES
+column audit_logs.token_id uuid nullable=YES
+column audit_logs.token_kind character varying(20) nullable=YES
 column audit_logs.user_agent text nullable=YES
 column audit_logs.user_id uuid nullable=YES
 column audit_logs.workspace_id uuid nullable=YES
+column audit_logs_legacy.action character varying(100) nullable=NO
+column audit_logs_legacy.created_at timestamp with time zone nullable=YES
+column audit_logs_legacy.details jsonb nullable=YES
+column audit_logs_legacy.id uuid nullable=NO default uuid_generate_v4()
+column audit_logs_legacy.ip_address character varying(45) nullable=YES
+column audit_logs_legacy.organization_id uuid nullable=YES
+column audit_logs_legacy.project_id uuid nullable=YES
+column audit_logs_legacy.resource_id text nullable=YES
+column audit_logs_legacy.resource_type character varying(50) nullable=NO
+column audit_logs_legacy.user_agent text nullable=YES
+column audit_logs_legacy.user_id uuid nullable=YES
+column audit_logs_legacy.workspace_id uuid nullable=YES
+column audit_schema_version.version smallint nullable=NO
 column awso_id_c_configurations.created_at timestamp with time zone nullable=YES
 column awso_id_c_configurations.id character varying(24) nullable=NO
 column awso_id_c_configurations.organization_id uuid nullable=NO
@@ -3121,11 +3193,21 @@ index CREATE INDEX idx_api_keys_organization_id ON public.api_keys USING btree (
 index CREATE INDEX idx_api_keys_project_id ON public.api_keys USING btree (project_id)
 index CREATE INDEX idx_api_keys_team_id ON public.api_keys USING btree (team_id)
 index CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
+index CREATE UNIQUE INDEX audit_chain_heads_pkey ON public.audit_chain_heads USING btree (chain_scope)
+index CREATE UNIQUE INDEX audit_logs_chain_seq_key ON public.audit_logs USING btree (chain_scope, seq)
+index CREATE UNIQUE INDEX audit_logs_invocation_phase_key ON public.audit_logs USING btree (invocation_id, phase) WHERE ((phase)::text = ANY ((ARRAY['attempt'::character varying, 'outcome'::character varying])::text[]))
+index CREATE INDEX audit_logs_org_created_idx ON public.audit_logs USING btree (organization_id, created_at)
 index CREATE UNIQUE INDEX audit_logs_pkey ON public.audit_logs USING btree (id)
 index CREATE INDEX idx_audit_logs_created_at ON public.audit_logs USING btree (created_at)
 index CREATE INDEX idx_audit_logs_organization_id ON public.audit_logs USING btree (organization_id)
 index CREATE INDEX idx_audit_logs_user_id ON public.audit_logs USING btree (user_id)
 index CREATE INDEX idx_audit_logs_workspace_id ON public.audit_logs USING btree (workspace_id)
+index CREATE UNIQUE INDEX audit_logs_legacy_pkey ON public.audit_logs_legacy USING btree (id)
+index CREATE INDEX idx_audit_logs_legacy_created_at ON public.audit_logs_legacy USING btree (created_at)
+index CREATE INDEX idx_audit_logs_legacy_organization_id ON public.audit_logs_legacy USING btree (organization_id)
+index CREATE INDEX idx_audit_logs_legacy_user_id ON public.audit_logs_legacy USING btree (user_id)
+index CREATE INDEX idx_audit_logs_legacy_workspace_id ON public.audit_logs_legacy USING btree (workspace_id)
+index CREATE UNIQUE INDEX audit_schema_version_pkey ON public.audit_schema_version USING btree (version)
 index CREATE UNIQUE INDEX awso_id_c_configurations_pkey ON public.awso_id_c_configurations USING btree (id)
 index CREATE INDEX idx_awso_id_c_configurations_organization_id ON public.awso_id_c_configurations USING btree (organization_id)
 index CREATE UNIQUE INDEX azure_o_id_c_configurations_pkey ON public.azure_o_id_c_configurations USING btree (id)
@@ -3425,7 +3507,17 @@ constraint ansible_workflows fk_ansible_workflows_organization FOREIGN KEY (orga
 constraint ansible_workflows fk_projects_workflows FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
 constraint api_keys fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id)
+constraint audit_chain_heads audit_chain_heads_hash_length_check CHECK ((octet_length(hash) = 32))
+constraint audit_chain_heads audit_chain_heads_pkey PRIMARY KEY (chain_scope)
+constraint audit_chain_heads audit_chain_heads_seq_check CHECK ((seq >= 1))
+constraint audit_logs audit_logs_category_check CHECK (((category)::text = ANY ((ARRAY['resource'::character varying, 'auth'::character varying, 'system'::character varying])::text[])))
+constraint audit_logs audit_logs_created_at_check CHECK (isfinite(created_at))
+constraint audit_logs audit_logs_hash_length_check CHECK (((octet_length(prev_hash) = 32) AND (octet_length(hash) = 32)))
+constraint audit_logs audit_logs_phase_check CHECK (((phase)::text = ANY ((ARRAY['attempt'::character varying, 'outcome'::character varying, 'event'::character varying])::text[])))
 constraint audit_logs audit_logs_pkey PRIMARY KEY (id)
+constraint audit_logs audit_logs_seq_check CHECK ((seq >= 1))
+constraint audit_logs_legacy audit_logs_legacy_pkey PRIMARY KEY (id)
+constraint audit_schema_version audit_schema_version_pkey PRIMARY KEY (version)
 constraint awso_id_c_configurations awso_id_c_configurations_pkey PRIMARY KEY (id)
 constraint awso_id_c_configurations fk_awso_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint azure_o_id_c_configurations azure_o_id_c_configurations_pkey PRIMARY KEY (id)

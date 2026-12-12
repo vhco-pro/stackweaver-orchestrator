@@ -12,14 +12,15 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
-	"github.com/michielvha/stackweaver/backend/internal/api/helpers"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -35,6 +36,8 @@ type OrganizationHandlerV2 struct {
 	activityService *activity.Service
 	rbacService     *rbac.Service
 	db              *gorm.DB
+	// recorder writes the organization's create, update and delete events; nil records nothing.
+	recorder coreaudit.Recorder
 	// admins carries the installation's organization-creation setting; nil means everyone.
 	admins *platformadmin.Service
 }
@@ -45,7 +48,7 @@ func (h *OrganizationHandlerV2) SetPlatformAdmin(admins *platformadmin.Service) 
 }
 
 func NewOrganizationHandlerV2(orgRepo *repository.OrganizationRepository, teamRepo *repository.TeamRepository, projectRepo *repository.ProjectRepository, agentPoolRepo *repository.AgentPoolRepository, authService *auth.Service, activityService *activity.Service, rbacService *rbac.Service, db *gorm.DB) *OrganizationHandlerV2 {
-	return &OrganizationHandlerV2{
+	h := &OrganizationHandlerV2{
 		orgRepo:         orgRepo,
 		teamRepo:        teamRepo,
 		projectRepo:     projectRepo,
@@ -55,6 +58,10 @@ func NewOrganizationHandlerV2(orgRepo *repository.OrganizationRepository, teamRe
 		rbacService:     rbacService,
 		db:              db,
 	}
+	if db != nil {
+		h.recorder = audit.New(db)
+	}
+	return h
 }
 
 // OrganizationAttributes contains TFE-compatible organization attributes
@@ -748,12 +755,12 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	// No default OpenTofu version is stored: an organization that sets none follows the
 	// installation default (#1069, D2).
 
-	// Log activity
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.UserID = &user.ID
-		activityCtx.OrganizationID = &org.ID
-		_ = h.activityService.LogCreate(c.Request.Context(), "organization", org.ID.String(), org.Name, activityCtx)
+	// Record the create once the whole bootstrap has succeeded, with the ID the insert allocated.
+	if h.recorder != nil {
+		ev := audit.ResourceEvent("create", "organization", org.ID.String(), org.Name, nil, audit.Scope{OrganizationID: &org.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "create organization", err)
+		}
 	}
 
 	// Return TFE-compatible JSON:API response
@@ -897,13 +904,8 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// Log activity
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		if user != nil {
-			activityCtx.UserID = &user.ID
-		}
-		activityCtx.OrganizationID = &org.ID
+	// Record the committed update.
+	if h.recorder != nil {
 		changes := map[string]interface{}{}
 		if org.Name != previousName {
 			changes["name"] = newName
@@ -911,7 +913,10 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		if newDescription != "" {
 			changes["description"] = newDescription
 		}
-		_ = h.activityService.LogUpdate(c.Request.Context(), "organization", org.ID.String(), org.Name, changes, activityCtx)
+		ev := audit.ResourceEvent("update", "organization", org.ID.String(), org.Name, changes, audit.Scope{OrganizationID: &org.ID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "update organization", err)
+		}
 	}
 
 	// Return TFE-compatible JSON:API response
@@ -948,17 +953,19 @@ func (h *OrganizationHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// Log activity before deletion
-	if h.activityService != nil {
-		activityCtx := helpers.GetActivityContext(c)
-		activityCtx.UserID = &user.ID
-		activityCtx.OrganizationID = &org.ID
-		_ = h.activityService.LogDelete(c.Request.Context(), "organization", org.ID.String(), org.Name, activityCtx)
-	}
-
-	if err := h.orgRepo.Delete(org.ID); err != nil {
+	// The name and identity are captured before the delete; the event is recorded only when this
+	// request's delete removed the organization, so one that lost a race records nothing.
+	orgID, orgName := org.ID, org.Name
+	removed, err := h.orgRepo.Remove(orgID)
+	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete organization")
 		return
+	}
+	if removed && h.recorder != nil {
+		ev := audit.ResourceEvent("delete", "organization", orgID.String(), orgName, nil, audit.Scope{OrganizationID: &orgID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "delete organization", err)
+		}
 	}
 
 	c.Status(http.StatusNoContent)

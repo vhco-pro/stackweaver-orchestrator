@@ -20,7 +20,6 @@ package handlers
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -28,11 +27,9 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+	"github.com/michielvha/stackweaver/core/audit/audittest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 type activitiesAuthzFixture struct {
@@ -44,16 +41,13 @@ type activitiesAuthzFixture struct {
 
 func setupActivitiesAuthzFixture(t *testing.T) *activitiesAuthzFixture {
 	t.Helper()
-	dbURL := os.Getenv("TEST_DATABASE_URL")
-	if dbURL == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dbURL, &gorm.Config{})
+	// The activity feeds read the audit tables, so the fixture runs in a copy of the package's
+	// migrated audit template (audittest.Run in TestMain), dropped when the test ends.
+	af := audittest.New(t)
+	name := af.CloneTemplate()
+	db, err := af.Open(name, audittest.App)
 	if err != nil {
 		t.Fatalf("connect test db: %v", err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatalf("migrate: %v", err)
 	}
 	sfx := uuid.NewString()[:8]
 
@@ -62,10 +56,9 @@ func setupActivitiesAuthzFixture(t *testing.T) *activitiesAuthzFixture {
 	member := &models.User{ID: uuid.New(), ZitadelSubject: "act-mem-" + sfx, Email: "act-mem-" + sfx + "@test.local"}
 	outsider := &models.User{ID: uuid.New(), ZitadelSubject: "act-out-" + sfx, Email: "act-out-" + sfx + "@test.local"}
 	orgAID := orgA.ID
-	auditRow := &models.AuditLog{ID: uuid.New(), OrganizationID: &orgAID, Action: "create", ResourceType: "workspace"}
 
 	seed := []interface{}{
-		orgA, orgB, member, outsider, auditRow,
+		orgA, orgB, member, outsider,
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: member.ID},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgB.ID, UserID: outsider.ID},
 	}
@@ -74,12 +67,9 @@ func setupActivitiesAuthzFixture(t *testing.T) *activitiesAuthzFixture {
 			t.Fatalf("seed %T: %v", obj, err)
 		}
 	}
-	t.Cleanup(func() {
-		db.Where("id = ?", auditRow.ID).Delete(&models.AuditLog{})
-		db.Where("organization_id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.OrganizationMember{})
-		db.Where("id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.Organization{})
-		db.Where("id IN ?", []uuid.UUID{member.ID, outsider.ID}).Delete(&models.User{})
-	})
+	if err := audittest.InsertEvent(af, name, "public", audittest.App, audittest.EventRow{OrganizationID: &orgAID, Action: "create", ResourceType: "workspace"}); err != nil {
+		t.Fatalf("seed event: %v", err)
+	}
 
 	orgRepo := repository.NewOrganizationRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))

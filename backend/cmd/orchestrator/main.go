@@ -74,6 +74,11 @@ func main() {
 	logLevel := os.Getenv("LOG_LEVEL")
 	logger.Init(logLevel)
 
+	// The audit schema is process-wide and fixed by its first read, so it is set before any query.
+	if err := configureAuditSchema(os.Getenv); err != nil {
+		logger.Fatalf("%v", err)
+	}
+
 	// Initialize queue. A malformed or refused Redis setting, or an unusable certificate file,
 	// stops the orchestrator here, naming the variable, before it contacts the database.
 	redisConfig, err := queue.LoadConfigFromEnv()
