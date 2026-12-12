@@ -210,3 +210,38 @@ func TestWorkspaceSettingOverwrites_UpdateByIDRemoteClearsPool(t *testing.T) {
 	}
 	assertRemoteAtWorkspace(t, "after switch to remote", f.effective(t, id))
 }
+
+// TestWorkspaceSettingOverwrites_InheritOnlyResetsStoredAssignment: a request that sends only
+// setting-overwrites false must store the reset mode and pool on both update routes, not only the
+// flag. An update that sends neither execution-mode nor agent-pool-id otherwise keeps the stored
+// assignment columns (#1261, D2), which left an inheriting row still naming its old pool.
+func TestWorkspaceSettingOverwrites_InheritOnlyResetsStoredAssignment(t *testing.T) {
+	f := setupWorkspaceBooleans(t)
+	pool := projectWithAgentPool(t, f)
+
+	id, name, _ := f.create(t, map[string]any{"execution-mode": "remote"})
+	for _, path := range []string{"/api/v2/workspaces/" + id, "/api/v2/organizations/" + f.orgName + "/workspaces/" + name} {
+		if err := f.db.Model(&models.Workspace{}).Where("id = ?", id).Updates(map[string]any{
+			"execution_mode": "agent", "agent_pool_id": pool, "execution_overwritten": true,
+		}).Error; err != nil {
+			t.Fatalf("put workspace on the pool: %v", err)
+		}
+
+		code, _, got := f.do(t, http.MethodPatch, path, map[string]any{
+			"setting-overwrites": map[string]any{"execution-mode": false, "agent-pool": false},
+		})
+		if code != http.StatusOK {
+			t.Fatalf("PATCH %s = %d (%v)", path, code, got)
+		}
+		assertOverwrites(t, "PATCH "+path+" response", got, false)
+
+		var stored models.Workspace
+		if err := f.db.First(&stored, "id = ?", id).Error; err != nil {
+			t.Fatalf("load workspace: %v", err)
+		}
+		if stored.ExecutionMode != "remote" || stored.AgentPoolID != nil || stored.ExecutionSettingsOverwritten() {
+			t.Errorf("PATCH %s stored = {%q, %v, overwritten %v}, want {remote, nil, false}", path, stored.ExecutionMode, stored.AgentPoolID, stored.ExecutionSettingsOverwritten())
+		}
+		assertProjectPool(t, "after inherit via "+path, f.effective(t, id), pool)
+	}
+}

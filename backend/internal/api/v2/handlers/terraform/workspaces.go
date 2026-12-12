@@ -80,29 +80,130 @@ func NewWorkspaceHandlerV2(
 	return h
 }
 
-// validatePoolAccess checks whether a workspace is allowed to use the given agent pool
-// based on the pool's scoping rules (organization_scoped, allowed workspaces/projects, excluded workspaces).
-//
-// The pool must first of all belong to the workspace's own organization, which is that of its
-// project. The scoping rules do not say so: an organization-scoped pool allows every workspace
-// that is not excluded, whatever organization the workspace is in. A pool of another
-// organization is answered exactly like one that does not exist ("Agent pool not found"), so
-// the answer does not confirm that the identifier is real. A check that cannot establish the
-// organization refuses.
-func (h *WorkspaceHandlerV2) validatePoolAccess(poolID uuid.UUID, workspaceID string, projectID *uuid.UUID) (bool, string) {
+// errPoolRefused carries a workspace pool refusal out of the write transaction; detail is the
+// answer the caller sends with 422 "Invalid Agent Pool".
+type errPoolRefused struct{ detail string }
+
+func (e *errPoolRefused) Error() string { return e.detail }
+
+// checkPoolLocked checks, in tx, that a workspace of projectID may use poolID. The pool must belong to
+// the project's organization and be a customer pool: a pool of another organization, the hosted pool
+// and a missing pool all answer "Agent pool not found", so the answer does not confirm that the
+// identifier is real. The pool row stays locked FOR SHARE until tx commits, so the write it
+// authorizes is ordered before or after a concurrent revocation (#1261, D2).
+func checkPoolLocked(tx *gorm.DB, poolID uuid.UUID, workspaceID string, projectID uuid.UUID) error {
 	const notFound = "Agent pool not found"
-	if projectID == nil {
-		return false, notFound
+	var orgIDs []uuid.UUID
+	if err := tx.Model(&models.Project{}).Where("id = ?", projectID).Pluck("organization_id", &orgIDs).Error; err != nil {
+		return fmt.Errorf("reading the workspace's organization: %w", err)
 	}
-	inOrganization, err := repository.NewOrganizationScope(h.db).AgentPoolInProjectOrganization(poolID, *projectID)
-	if err != nil || !inOrganization {
-		return false, notFound
+	if len(orgIDs) == 0 {
+		return &errPoolRefused{detail: notFound}
 	}
-	pool, err := h.poolRepo.GetCustomerByID(poolID, true)
+	pool, err := repository.NewAgentPoolRepository(tx).PolicyFor(orgIDs[0], poolID, true)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &errPoolRefused{detail: notFound}
+	}
 	if err != nil {
-		return false, notFound
+		return fmt.Errorf("reading agent pool %s: %w", poolID, err)
 	}
-	return CheckPoolAccess(pool, workspaceID, projectID)
+	if allowed, reason := CheckPoolAccess(pool, workspaceID, &projectID); !allowed {
+		return &errPoolRefused{detail: reason}
+	}
+	return nil
+}
+
+// applyPoolAssignment applies a workspace update's execution mode and agent pool by one rule on both
+// update routes (#1261, D2): a mode of remote clears the pool; clearing the pool of an agent workspace
+// switches it to remote. It reports whether the request sent either field, so the assignment columns
+// are written, and the pool that becomes active and must be checked, a stored one included.
+//
+// A request that sends a pool ID while the resulting mode is not agent is refused with a non-empty
+// detail and changes nothing, so a pool that was never checked cannot be stored on a remote
+// workspace and activated later (#1261, R-4 F-02).
+func applyPoolAssignment(workspace *models.Workspace, mode string, poolID *string, changes map[string]any) (write bool, check *uuid.UUID, detail string) {
+	if poolID != nil && *poolID != "" {
+		resulting := workspace.ExecutionMode
+		if mode != "" {
+			resulting = mode
+		}
+		if resulting != "agent" {
+			return false, nil, "agent-pool-id needs execution-mode agent"
+		}
+	}
+	if mode != "" {
+		write = true
+		if workspace.ExecutionMode != mode {
+			changes["execution_mode"] = mode
+		}
+		workspace.ExecutionMode = mode
+		if mode == "remote" && workspace.AgentPoolID != nil {
+			changes["agent_pool_id"] = nil
+			workspace.AgentPoolID = nil
+		}
+	}
+	if poolID != nil {
+		write = true
+		if *poolID == "" {
+			if workspace.AgentPoolID != nil {
+				changes["agent_pool_id"] = nil
+			}
+			workspace.AgentPoolID = nil
+			if workspace.ExecutionMode == "agent" {
+				changes["execution_mode"] = "remote"
+				workspace.ExecutionMode = "remote"
+			}
+		} else {
+			// A malformed ID names no pool, so the locked check answers it as a pool that does not
+			// exist instead of the update dropping it (R-6 F-02).
+			id, err := uuid.Parse(*poolID)
+			if err != nil {
+				id = uuid.Nil
+			}
+			if workspace.AgentPoolID == nil || *workspace.AgentPoolID != id {
+				changes["agent_pool_id"] = id.String()
+			}
+			workspace.AgentPoolID = &id
+		}
+	}
+	if write && workspace.ExecutionMode == "agent" && workspace.AgentPoolID != nil {
+		check = workspace.AgentPoolID
+	}
+	return write, check, ""
+}
+
+// saveWorkspace writes an edited workspace in one transaction on the request context, after checking
+// the pool that becomes active under the pool lock. writeAssignment false leaves agent_pool_id and
+// execution_mode as stored. It answers a refusal or failure itself and reports whether it saved.
+func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Workspace, writeAssignment bool, check *uuid.UUID, create bool) bool {
+	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		if check != nil {
+			if err := checkPoolLocked(tx, *check, workspace.ID, workspace.ProjectID); err != nil {
+				return err
+			}
+		}
+		repo := repository.NewWorkspaceRepository(tx)
+		switch {
+		case create:
+			return repo.Create(workspace)
+		case writeAssignment:
+			return repo.Update(workspace)
+		default:
+			return repo.UpdateKeepingAssignment(workspace)
+		}
+	})
+	var refused *errPoolRefused
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &refused):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", refused.detail)
+	case create:
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create workspace")
+	default:
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update workspace")
+	}
+	return false
 }
 
 // CheckPoolAccess evaluates pool scoping rules against a workspace.
@@ -221,6 +322,17 @@ func recordExecutionChanges(changes map[string]interface{}, before workspaceTarg
 			changes["agent_pool_id"] = workspace.AgentPoolID.String()
 		}
 	}
+}
+
+// settleExecutionOverwrite applies a request's decided setting-overwrites after its mode and pool. An
+// inherit resets the stored mode and pool, so a decided request writes the assignment columns, and
+// the pool to check under the pool lock is the one left active, a stored one included (#1261, D2).
+func settleExecutionOverwrite(workspace *models.Workspace, overwritten bool) (write bool, check *uuid.UUID) {
+	applyExecutionOverwrite(workspace, overwritten)
+	if workspace.ExecutionMode == "agent" && workspace.AgentPoolID != nil {
+		check = workspace.AgentPoolID
+	}
+	return true, check
 }
 
 // applyExecutionOverwrite stores the flag. A workspace that does not overwrite drops its own mode
@@ -1463,28 +1575,32 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Set agent pool ID if execution mode is "agent" and pool ID is provided
+	// Set agent pool ID if execution mode is "agent" and pool ID is provided; it is checked under the
+	// pool lock in the transaction that creates the workspace (#1261, D2).
+	var checkPool *uuid.UUID
 	if executionMode == "agent" && attrs.AgentPoolID != nil && *attrs.AgentPoolID != "" {
+		// A malformed ID names no pool, so the locked check answers it as a pool that does not exist
+		// instead of the create dropping it (R-6 F-02).
 		poolID, err := uuid.Parse(*attrs.AgentPoolID)
-		if err == nil {
-			if allowed, reason := h.validatePoolAccess(poolID, workspace.ID, &workspace.ProjectID); !allowed {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", reason)
-				return
-			}
-			workspace.AgentPoolID = &poolID
+		if err != nil {
+			poolID = uuid.Nil
 		}
+		workspace.AgentPoolID = &poolID
+		checkPool = &poolID
 	}
 
 	// TFE setting-overwrites: a workspace created without execution settings inherits them from its
 	// project and organization.
 	overwritten, _ := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID)
 	applyExecutionOverwrite(workspace, overwritten)
+	if workspace.AgentPoolID == nil {
+		checkPool = nil
+	}
 
 	if !h.checkIdentityBindingOffered(c, workspace, nil) {
 		return
 	}
-	if err := h.workspaceRepo.Create(workspace); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create workspace")
+	if !h.saveWorkspace(c, workspace, true, checkPool, true) {
 		return
 	}
 
@@ -1705,45 +1821,11 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		workspace.AutoApply = *attrs.AutoApply
 	}
 
-	// Update execution mode
-	if attrs.ExecutionMode != "" {
-		if workspace.ExecutionMode != attrs.ExecutionMode {
-			changes["execution_mode"] = attrs.ExecutionMode
-		}
-		workspace.ExecutionMode = attrs.ExecutionMode
-		// When switching to remote, clear agent_pool_id so workspace is not tied to an agent pool
-		if attrs.ExecutionMode == "remote" && workspace.AgentPoolID != nil {
-			changes["agent_pool_id"] = nil
-			workspace.AgentPoolID = nil
-		}
-	}
-
-	// Update agent pool ID (TFE-compatible: set when execution_mode=agent, clear otherwise)
-	if attrs.AgentPoolID != nil {
-		if *attrs.AgentPoolID == "" {
-			// Clear agent pool; when switching away from agent, set execution_mode=remote
-			// so the workspace is fully remote (not just "agent with no pool").
-			if workspace.AgentPoolID != nil {
-				changes["agent_pool_id"] = nil
-			}
-			workspace.AgentPoolID = nil
-			if workspace.ExecutionMode == "agent" {
-				changes["execution_mode"] = "remote"
-				workspace.ExecutionMode = "remote"
-			}
-		} else {
-			poolID, err := uuid.Parse(*attrs.AgentPoolID)
-			if err == nil {
-				if allowed, reason := h.validatePoolAccess(poolID, workspace.ID, &workspace.ProjectID); !allowed {
-					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", reason)
-					return
-				}
-				if workspace.AgentPoolID == nil || *workspace.AgentPoolID != poolID {
-					changes["agent_pool_id"] = poolID.String()
-				}
-				workspace.AgentPoolID = &poolID
-			}
-		}
+	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
+	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID, changes)
+	if poolDetail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
+		return
 	}
 
 	// Update run timeout if provided (custom extension, not in TFE spec). Zero resets it to inherit.
@@ -1861,15 +1943,14 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		if overwritten != workspace.ExecutionSettingsOverwritten() {
 			changes["execution_overwritten"] = overwritten
 		}
-		applyExecutionOverwrite(workspace, overwritten)
+		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
 		recordExecutionChanges(changes, before, workspace)
 	}
 
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
 		return
 	}
-	if err := h.workspaceRepo.Update(workspace); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update workspace")
+	if !h.saveWorkspace(c, workspace, writeAssignment, checkPool, false) {
 		return
 	}
 
@@ -2438,29 +2519,11 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		newVCSConnection = conn
 	}
 
-	// Update execution mode. A switch to remote clears the pool, as Update does, so the response
-	// and run authorization never see a stale pool.
-	if attrs.ExecutionMode != "" {
-		workspace.ExecutionMode = attrs.ExecutionMode
-		if attrs.ExecutionMode == "remote" {
-			workspace.AgentPoolID = nil
-		}
-	}
-
-	// Update agent pool ID
-	if attrs.AgentPoolID != nil {
-		if *attrs.AgentPoolID == "" {
-			workspace.AgentPoolID = nil
-		} else {
-			poolID, parseErr := uuid.Parse(*attrs.AgentPoolID)
-			if parseErr == nil {
-				if allowed, reason := h.validatePoolAccess(poolID, workspace.ID, &workspace.ProjectID); !allowed {
-					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", reason)
-					return
-				}
-				workspace.AgentPoolID = &poolID
-			}
-		}
+	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
+	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID, map[string]any{})
+	if poolDetail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
+		return
 	}
 
 	// Update auto-queue-runs. This handler is the path the stock provider uses for
@@ -2600,14 +2663,13 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
 	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID); decided {
-		applyExecutionOverwrite(workspace, overwritten)
+		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
 	}
 
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
 		return
 	}
-	if err := h.workspaceRepo.Update(workspace); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update workspace")
+	if !h.saveWorkspace(c, workspace, writeAssignment, checkPool, false) {
 		return
 	}
 

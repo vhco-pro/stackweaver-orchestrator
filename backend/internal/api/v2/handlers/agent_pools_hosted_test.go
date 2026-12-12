@@ -56,7 +56,7 @@ func TestHostedPool_InvisibleToOrganizationRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	customer := &models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "own-pool", OrganizationScoped: true}
-	if err := poolRepo.Create(customer); err != nil {
+	if err := poolRepo.CreateWithSets(customer, repository.PoolSets{}); err != nil {
 		t.Fatal(err)
 	}
 

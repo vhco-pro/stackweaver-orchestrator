@@ -3,9 +3,11 @@
 package handlers
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -65,11 +67,7 @@ type CreateAgentPoolRequestV2 struct {
 			Name               string `json:"name" binding:"required"`
 			OrganizationScoped *bool  `json:"organization-scoped,omitempty"`
 		} `json:"attributes" binding:"required"`
-		Relationships *struct {
-			AllowedWorkspaces  *jsonAPIRelationship `json:"allowed-workspaces,omitempty"`
-			AllowedProjects    *jsonAPIRelationship `json:"allowed-projects,omitempty"`
-			ExcludedWorkspaces *jsonAPIRelationship `json:"excluded-workspaces,omitempty"`
-		} `json:"relationships,omitempty"`
+		Relationships *poolRelationships `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
 }
 
@@ -90,17 +88,132 @@ type UpdateAgentPoolRequestV2 struct {
 			MaxConcurrentJobs *int    `json:"max-concurrent-jobs,omitempty"`
 			PlacementGroup    *string `json:"placement-group,omitempty"`
 		} `json:"attributes,omitempty"`
-		Relationships *struct {
-			AllowedWorkspaces  *jsonAPIRelationship `json:"allowed-workspaces,omitempty"`
-			AllowedProjects    *jsonAPIRelationship `json:"allowed-projects,omitempty"`
-			ExcludedWorkspaces *jsonAPIRelationship `json:"excluded-workspaces,omitempty"`
-		} `json:"relationships,omitempty"`
+		Relationships *poolRelationships `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
 }
 
-// jsonAPIRelationship wraps relationship data in JSON:API format.
-type jsonAPIRelationship struct {
+// poolRelationships are a pool's policy sets as a request sends them.
+type poolRelationships struct {
+	AllowedWorkspaces  *jsonAPIRelationship `json:"allowed-workspaces,omitempty"`
+	AllowedProjects    *jsonAPIRelationship `json:"allowed-projects,omitempty"`
+	ExcludedWorkspaces *jsonAPIRelationship `json:"excluded-workspaces,omitempty"`
+}
+
+// poolRelationshipsShape is the JSON poolRelationships accepts, for the API document: it decodes
+// itself, which the document generator cannot read, so NullableElem names this shape instead
+// (#1261). Its members carry the same names as poolRelationships'.
+type poolRelationshipsShape struct {
+	AllowedWorkspaces  *poolRelationshipShape `json:"allowed-workspaces,omitempty"`
+	AllowedProjects    *poolRelationshipShape `json:"allowed-projects,omitempty"`
+	ExcludedWorkspaces *poolRelationshipShape `json:"excluded-workspaces,omitempty"`
+}
+
+// poolRelationshipShape is one relationship of poolRelationshipsShape: a data array of references.
+type poolRelationshipShape struct {
 	Data []jsonAPIRef `json:"data"`
+}
+
+// NullableElem names the shape the API document describes for poolRelationships.
+func (poolRelationships) NullableElem() reflect.Type {
+	return reflect.TypeFor[poolRelationshipsShape]()
+}
+
+// UnmarshalJSON records every relationship key that is present, a null one included, so a
+// relationship sent as null is refused like one without a data array instead of reading as
+// omitted (#1261, R-4 F-01).
+func (p *poolRelationships) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	for key, dst := range map[string]**jsonAPIRelationship{
+		"allowed-workspaces":  &p.AllowedWorkspaces,
+		"allowed-projects":    &p.AllowedProjects,
+		"excluded-workspaces": &p.ExcludedWorkspaces,
+	} {
+		value, ok := raw[key]
+		if !ok {
+			continue
+		}
+		rel := &jsonAPIRelationship{}
+		if err := json.Unmarshal(value, rel); err != nil {
+			rel.Data = nil // not an object: refused by refs like a missing data array
+		}
+		*dst = rel
+	}
+	return nil
+}
+
+// jsonAPIRelationship keeps a relationship's data raw, so a missing or null data member is told
+// apart from an explicitly empty array (#1261, D1).
+type jsonAPIRelationship struct {
+	Data json.RawMessage `json:"data"`
+}
+
+// refs decodes the relationship's data array; a missing data member, null or any other shape is
+// refused, so a malformed relationship never becomes an empty set that clears exclusions.
+func (r *jsonAPIRelationship) refs(name string) ([]jsonAPIRef, string) {
+	var refs []jsonAPIRef
+	trimmed := strings.TrimSpace(string(r.Data))
+	if !strings.HasPrefix(trimmed, "[") || json.Unmarshal(r.Data, &refs) != nil {
+		return nil, "relationship " + name + " must carry a data array"
+	}
+	return refs, ""
+}
+
+// sets turns the sent relationships into repository.PoolSets: a relationship not sent stays nil,
+// leaving its set as it is. A non-empty detail is the 422 answer.
+func (p *poolRelationships) sets() (repository.PoolSets, string) {
+	var out repository.PoolSets
+	if p == nil {
+		return out, ""
+	}
+	workspaces := func(rel *jsonAPIRelationship, name string) (*[]string, string) {
+		if rel == nil {
+			return nil, ""
+		}
+		refs, detail := rel.refs(name)
+		if detail != "" {
+			return nil, detail
+		}
+		ids := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			if ref.Type != "workspaces" {
+				return nil, "relationship " + name + " takes entries of type workspaces"
+			}
+			if ref.ID == "" {
+				return nil, "workspace  was not found"
+			}
+			ids = append(ids, ref.ID)
+		}
+		return &ids, ""
+	}
+	var detail string
+	if out.AllowedWorkspaces, detail = workspaces(p.AllowedWorkspaces, "allowed-workspaces"); detail != "" {
+		return out, detail
+	}
+	if out.ExcludedWorkspaces, detail = workspaces(p.ExcludedWorkspaces, "excluded-workspaces"); detail != "" {
+		return out, detail
+	}
+	if p.AllowedProjects != nil {
+		refs, detail := p.AllowedProjects.refs("allowed-projects")
+		if detail != "" {
+			return out, detail
+		}
+		ids := make([]uuid.UUID, 0, len(refs))
+		for _, ref := range refs {
+			if ref.Type != "projects" {
+				return out, "relationship allowed-projects takes entries of type projects"
+			}
+			id, err := uuid.Parse(ref.ID)
+			if err != nil {
+				return out, "project " + ref.ID + " was not found"
+			}
+			ids = append(ids, id)
+		}
+		out.AllowedProjects = &ids
+	}
+	return out, ""
 }
 
 type jsonAPIRef struct {
@@ -259,6 +372,12 @@ func (h *AgentPoolHandlerV2) Create(c *gin.Context) {
 		orgScoped = *req.Data.Attributes.OrganizationScoped
 	}
 
+	sets, detail := req.Data.Relationships.sets()
+	if detail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		return
+	}
+
 	existing, _ := h.poolRepo.GetByOrganizationAndName(org.ID, name)
 	if existing != nil {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Agent pool with this name already exists")
@@ -270,31 +389,16 @@ func (h *AgentPoolHandlerV2) Create(c *gin.Context) {
 		Name:               name,
 		OrganizationScoped: orgScoped,
 	}
-	if err := h.poolRepo.Create(pool); err != nil {
-		// The name lookup above skips the organization's hidden hosted pool, whose name the unique
-		// index still holds.
-		if repository.IsUniqueViolation(err) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Agent pool with this name already exists")
-			return
+	// The pool and its sets are one transaction: any failure leaves no pool (#1261, D1).
+	err = h.poolRepo.Transaction(c.Request.Context(), func(tx *repository.AgentPoolRepository) error {
+		if err := tx.ValidateReferences(org.ID, sets); err != nil {
+			return err
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create agent pool")
+		return tx.CreateWithSets(pool, sets)
+	})
+	if err != nil {
+		h.writePoolWriteError(c, err, "Failed to create agent pool")
 		return
-	}
-
-	// Apply relations if provided
-	if req.Data.Relationships != nil {
-		if req.Data.Relationships.AllowedWorkspaces != nil {
-			ids := extractWorkspaceIDs(req.Data.Relationships.AllowedWorkspaces.Data)
-			_ = h.poolRepo.ReplaceAllowedWorkspaces(pool.ID, ids)
-		}
-		if req.Data.Relationships.AllowedProjects != nil {
-			ids := extractProjectIDs(req.Data.Relationships.AllowedProjects.Data)
-			_ = h.poolRepo.ReplaceAllowedProjects(pool.ID, ids)
-		}
-		if req.Data.Relationships.ExcludedWorkspaces != nil {
-			ids := extractWorkspaceIDs(req.Data.Relationships.ExcludedWorkspaces.Data)
-			_ = h.poolRepo.ReplaceExcludedWorkspaces(pool.ID, ids)
-		}
 	}
 
 	// Reload with relations
@@ -395,52 +499,39 @@ func (h *AgentPoolHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// Relation-only updates (TFE UpdateAllowedWorkspaces / UpdateAllowedProjects / UpdateExcludedWorkspaces)
-	if req.Data.Relationships != nil {
-		if req.Data.Relationships.AllowedWorkspaces != nil {
-			ids := extractWorkspaceIDs(req.Data.Relationships.AllowedWorkspaces.Data)
-			if err := h.poolRepo.ReplaceAllowedWorkspaces(id, ids); err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update allowed workspaces")
-				return
-			}
-		}
-		if req.Data.Relationships.AllowedProjects != nil {
-			ids := extractProjectIDs(req.Data.Relationships.AllowedProjects.Data)
-			if err := h.poolRepo.ReplaceAllowedProjects(id, ids); err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update allowed projects")
-				return
-			}
-		}
-		if req.Data.Relationships.ExcludedWorkspaces != nil {
-			ids := extractWorkspaceIDs(req.Data.Relationships.ExcludedWorkspaces.Data)
-			if err := h.poolRepo.ReplaceExcludedWorkspaces(id, ids); err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update excluded workspaces")
-				return
-			}
-		}
+	sets, detail := req.Data.Relationships.sets()
+	if detail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		return
 	}
-
-	// Attribute updates
-	if req.Data.Attributes != nil {
-		if req.Data.Attributes.Name != nil && *req.Data.Attributes.Name != "" {
-			pool.Name = *req.Data.Attributes.Name
+	// One transaction under the pool row lock: reload, apply only what the request sends, write
+	// everything; any failure rolls the whole edit back (#1261, D1).
+	err = h.poolRepo.Transaction(c.Request.Context(), func(tx *repository.AgentPoolRepository) error {
+		// The references are locked FOR KEY SHARE before the pool row, the order D1 states; a pool's
+		// organization never changes, so the copy loaded above names it.
+		if err := tx.ValidateReferences(pool.OrganizationID, sets); err != nil {
+			return err
 		}
-		if req.Data.Attributes.OrganizationScoped != nil {
-			pool.OrganizationScoped = *req.Data.Attributes.OrganizationScoped
+		locked, err := tx.LockForUpdate(id)
+		if err != nil {
+			return err
 		}
-		if detail := applyPoolSettings(pool, req.Data.Attributes.KeepFailedJobsFor, req.Data.Attributes.CPULimit, req.Data.Attributes.MemoryLimit,
-			req.Data.Attributes.LimitsRequired, req.Data.Attributes.LocalReadthrough); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
-			return
-		}
-		if err := h.poolRepo.Update(pool); err != nil {
-			if repository.IsUniqueViolation(err) {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Agent pool with this name already exists")
-				return
+		if a := req.Data.Attributes; a != nil {
+			if a.Name != nil && *a.Name != "" {
+				locked.Name = *a.Name
 			}
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update agent pool")
-			return
+			if a.OrganizationScoped != nil {
+				locked.OrganizationScoped = *a.OrganizationScoped
+			}
+			if detail := applyPoolSettings(locked, a.KeepFailedJobsFor, a.CPULimit, a.MemoryLimit, a.LimitsRequired, a.LocalReadthrough); detail != "" {
+				return &poolSettingsError{detail: detail}
+			}
 		}
+		return tx.SaveLocked(locked, sets)
+	})
+	if err != nil {
+		h.writePoolWriteError(c, err, "Failed to update agent pool")
+		return
 	}
 
 	updated, _ := h.poolRepo.GetCustomerByID(id, true)
@@ -482,7 +573,7 @@ func (h *AgentPoolHandlerV2) Delete(c *gin.Context) {
 	// The lookup above runs outside the delete, so a delete that overlaps another delete of the
 	// same pool can pass it and then remove no row (#856). The pool is gone either way, so
 	// answer as the lookup would have.
-	if err := h.poolRepo.Delete(id); err != nil {
+	if err := h.poolRepo.Transaction(c.Request.Context(), func(tx *repository.AgentPoolRepository) error { return tx.DeleteLocked(id) }); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Agent pool not found")
 			return
@@ -541,28 +632,6 @@ func (h *AgentPoolHandlerV2) ListAgents(c *gin.Context) {
 		})
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(1, 20, int64(len(data))))
-}
-
-func extractWorkspaceIDs(refs []jsonAPIRef) []string {
-	ids := make([]string, 0, len(refs))
-	for _, r := range refs {
-		if r.ID != "" {
-			ids = append(ids, r.ID)
-		}
-	}
-	return ids
-}
-
-func extractProjectIDs(refs []jsonAPIRef) []uuid.UUID {
-	ids := make([]uuid.UUID, 0, len(refs))
-	for _, r := range refs {
-		if r.ID != "" {
-			if u, err := uuid.Parse(r.ID); err == nil {
-				ids = append(ids, u)
-			}
-		}
-	}
-	return ids
 }
 
 // SetAPIKeyService wires the API key service used by QueueDepth to enforce agent-token
@@ -935,22 +1004,38 @@ func (h *AgentPoolHandlerV2) updateHosted(c *gin.Context, pool *models.AgentPool
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "the only writable settings of hosted capacity are max-concurrent-jobs and placement-group")
 		return
 	}
-	if a.MaxConcurrentJobs != nil {
-		if *a.MaxConcurrentJobs < 0 {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "max-concurrent-jobs must be zero (unlimited) or more")
-			return
-		}
-		pool.MaxConcurrentJobs = a.MaxConcurrentJobs
+	if a.MaxConcurrentJobs != nil && *a.MaxConcurrentJobs < 0 {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "max-concurrent-jobs must be zero (unlimited) or more")
+		return
 	}
+	var group string
 	if a.PlacementGroup != nil {
-		g := strings.TrimSpace(*a.PlacementGroup)
-		if g == "" || len(g) > 100 {
+		group = strings.TrimSpace(*a.PlacementGroup)
+		if group == "" || len(group) > 100 {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "placement-group must be a name of 1 to 100 characters")
 			return
 		}
-		pool.PlacementGroup = g
 	}
-	if err := h.poolRepo.Update(pool); err != nil {
+	// Lock, reload and apply only the sent field, so two edits of different fields both survive
+	// (#1261, D1).
+	err := h.poolRepo.Transaction(c.Request.Context(), func(tx *repository.AgentPoolRepository) error {
+		locked, err := tx.LockForUpdate(pool.ID)
+		if err != nil {
+			return err
+		}
+		if a.MaxConcurrentJobs != nil {
+			locked.MaxConcurrentJobs = a.MaxConcurrentJobs
+		}
+		if a.PlacementGroup != nil {
+			locked.PlacementGroup = group
+		}
+		if err := tx.SaveLocked(locked, repository.PoolSets{}); err != nil {
+			return err
+		}
+		pool = locked
+		return nil
+	})
+	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update agent pool")
 		return
 	}
@@ -960,4 +1045,31 @@ func (h *AgentPoolHandlerV2) updateHosted(c *gin.Context, pool *models.AgentPool
 		orgName = org.Name
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, formatAgentPoolResponse(pool, orgName, 0))
+}
+
+// poolSettingsError carries a pool settings validation detail out of the edit's transaction.
+type poolSettingsError struct{ detail string }
+
+func (e *poolSettingsError) Error() string { return e.detail }
+
+// writePoolWriteError answers a failed pool create or edit: a refused reference or setting is 422,
+// a duplicate name 409, a pool gone meanwhile 404, anything else 500.
+func (h *AgentPoolHandlerV2) writePoolWriteError(c *gin.Context, err error, fallback string) {
+	var settingsErr *poolSettingsError
+	var refErr *repository.PoolReferenceError
+	switch {
+	case errors.As(err, &settingsErr):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", settingsErr.detail)
+	case errors.As(err, &refErr):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", refErr.Error())
+	case repository.IsUniqueViolation(err):
+		// The name lookup before a create skips the organization's hidden hosted pool, whose name the
+		// unique index still holds.
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Agent pool with this name already exists")
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Agent pool not found")
+	default:
+		logger.Errorf("writing agent pool: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fallback)
+	}
 }
