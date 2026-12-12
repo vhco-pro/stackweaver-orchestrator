@@ -49,7 +49,7 @@ func TestResolveRunOperation(t *testing.T) {
 		name       string
 		attributes string
 		wantOp     models.RunOperation
-		wantPerRun bool // perRunAutoApply: apply without a manual confirmation
+		wantPerRun bool // auto-apply in a workspace without auto-apply: apply without a manual confirmation
 	}{
 		{
 			// go-tfe marshals RunCreateOptions{Workspace} with no intent attribute at all.
@@ -117,12 +117,13 @@ func TestResolveRunOperation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			op, perRun := resolveRunOperation(decodeRunAttributes(t, tt.attributes))
+			attrs := decodeRunAttributes(t, tt.attributes)
+			op, perRun := resolveRunOperation(attrs), runAutoApply(attrs, false)
 			if op != tt.wantOp {
 				t.Errorf("operation = %q, want %q", op, tt.wantOp)
 			}
 			if perRun != tt.wantPerRun {
-				t.Errorf("perRunAutoApply = %v, want %v", perRun, tt.wantPerRun)
+				t.Errorf("auto-apply = %v, want %v", perRun, tt.wantPerRun)
 			}
 		})
 	}
@@ -164,12 +165,13 @@ func TestResolveRunOperation_AutoApplyAfterPlanIsIgnored(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			op, perRun := resolveRunOperation(decodeRunAttributes(t, tt.attributes))
+			attrs := decodeRunAttributes(t, tt.attributes)
+			op, perRun := resolveRunOperation(attrs), runAutoApply(attrs, false)
 			if op != tt.wantOp {
 				t.Errorf("operation = %q, want %q", op, tt.wantOp)
 			}
 			if perRun != tt.wantPerRun {
-				t.Errorf("perRunAutoApply = %v, want %v", perRun, tt.wantPerRun)
+				t.Errorf("auto-apply = %v, want %v", perRun, tt.wantPerRun)
 			}
 		})
 	}
