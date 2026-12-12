@@ -36,6 +36,6 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Tag with GitVersion
-        uses: michielvha/gitversion-tag-action@cd85014dcd2207fd07202df68aa3cef6ff4c721e # v7.0.7
+        uses: michielvha/gitversion-tag-action@c404e130cd8075e7e78a5192e2355356bc25357c # v7.0.9
         with:
           configFilePath: 'gitversion.yml'
