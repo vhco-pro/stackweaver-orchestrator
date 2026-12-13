@@ -115,6 +115,7 @@
       "blob",
       "claim-recovery-v1",
       "job-token",
+      "mutation-recovery-v1",
       "playbook-snapshot"
     ],
     "poll_interval_seconds": 10,
@@ -130,6 +131,7 @@
           "blob",
           "claim-recovery-v1",
           "job-token",
+          "mutation-recovery-v1",
           "playbook-snapshot"
         ],
         "poll_interval_seconds": 10,
@@ -145,6 +147,7 @@
           "blob",
           "claim-recovery-v1",
           "job-token",
+          "mutation-recovery-v1",
           "playbook-snapshot"
         ],
         "pending_jobs": [],
@@ -176,6 +179,7 @@
           "blob",
           "claim-recovery-v1",
           "job-token",
+          "mutation-recovery-v1",
           "playbook-snapshot"
         ],
         "pending_jobs": [],

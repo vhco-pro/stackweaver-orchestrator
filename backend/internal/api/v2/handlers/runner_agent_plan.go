@@ -3,18 +3,25 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
@@ -22,8 +29,8 @@ import (
 // MaxPlanFileBytes bounds one uploaded saved plan.
 const MaxPlanFileBytes = 256 << 20
 
-// planFileKey is where a run's saved plan waits between its plan phase and its apply phase. The
-// queue runner writes the same key, so a run started on either path is applied from one place.
+// planFileKey is the legacy key for saved plans written before the API finalized an object
+// binding. New uploads use a key that no other plan attempt can write.
 func planFileKey(runID string) string {
 	return models.RunPlanFileKey(runID)
 }
@@ -100,16 +107,115 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the plan file is empty")
 		return
 	}
-	sealed, err := h.atRest().EncryptAtRest(plan)
-	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+	invocation := c.GetHeader(runnercontract.PlanInvocationHeader)
+	engine := c.GetHeader(runnercontract.PlanEngineHeader)
+	if (invocation != "" || engine != "") && (!cacheSHA256.MatchString(invocation) || !cacheSHA256.MatchString(engine)) {
+		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "The saved plan engine and invocation bindings must be SHA-256 digests")
 		return
 	}
-	if err := h.storageClient.Put(c.Request.Context(), planFileKey(run.ID), sealed); err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+	ctx := c.Request.Context()
+	sum := sha256.Sum256(plan)
+	attempt := max(run.Attempt, 1)
+	repo := repository.NewRunRepository(h.db)
+	input, foundInput, err := repo.RunnerPlanInput(ctx, run.ID, attempt)
+	if err != nil {
+		writeRunnerPlanError(c, err)
 		return
+	}
+	if !foundInput {
+		writeRunnerPlanError(c, repository.ErrClaimConflict)
+		return
+	}
+	artifact, found, err := repo.RunnerPlanArtifact(ctx, run.ID, attempt)
+	if err != nil {
+		writeRunnerPlanError(c, err)
+		return
+	}
+	if found && artifact.Attempt == attempt {
+		if artifact.SizeBytes != int64(len(plan)) || !bytes.Equal(artifact.Digest, sum[:]) ||
+			artifact.InvocationSHA256 != invocation || artifact.EngineSHA256 != engine {
+			writeRunnerPlanError(c, repository.ErrClaimConflict)
+			return
+		}
+		if _, err := h.readRunnerPlan(ctx, artifact.ObjectKey(), &artifact); err != nil {
+			writeRunnerPlanError(c, err)
+			return
+		}
+	} else {
+		artifact = models.RunnerPlanArtifact{
+			ID: uuid.New(), RunID: run.ID, Attempt: attempt, InputID: input.ID, Digest: sum[:], SizeBytes: int64(len(plan)),
+			InvocationSHA256: invocation, EngineSHA256: engine,
+		}
+		if err := h.writeRunnerPlan(ctx, &artifact, plan); err != nil {
+			writeRunnerPlanError(c, err)
+			return
+		}
+	}
+	raw, _ := c.Get("api_key")
+	key, _ := raw.(*models.APIKey)
+	var credentialID uuid.UUID
+	if key != nil && key.Kind == models.APIKeyKindJob {
+		credentialID = key.ID
+	}
+	selected, err := repo.FinalizeRunnerPlanArtifact(ctx, run, credentialID, &artifact)
+	if err != nil {
+		writeRunnerPlanError(c, err)
+		return
+	}
+	if selected.ID != artifact.ID {
+		if err := h.storageClient.Delete(ctx, artifact.ObjectKey()); err != nil {
+			logger.Warnf("disposing the unused saved plan for run %s: %v", run.ID, err)
+		}
 	}
 	response.Status(c, http.StatusOK, "stored")
+}
+
+func (h *RunnerAgentHandler) writeRunnerPlan(ctx context.Context, artifact *models.RunnerPlanArtifact, plan []byte) error {
+	sealed, err := h.atRest().EncryptAtRest(plan)
+	if err != nil {
+		return err
+	}
+	if err := h.storageClient.Put(ctx, artifact.ObjectKey(), sealed); err != nil {
+		return err
+	}
+	opened, err := h.readRunnerPlan(ctx, artifact.ObjectKey(), artifact)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(opened, plan) {
+		return errors.New("saved plan readback does not match the upload")
+	}
+	return nil
+}
+
+func (h *RunnerAgentHandler) readRunnerPlan(ctx context.Context, key string, artifact *models.RunnerPlanArtifact) ([]byte, error) {
+	data, err := h.storageClient.Get(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if artifact == nil {
+		return h.atRest().DecryptAtRest(data, isUnsealedPlan)
+	}
+	plan, err := h.atRest().DecryptAtRest(data, nil)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(plan)
+	if int64(len(plan)) != artifact.SizeBytes || !bytes.Equal(digest[:], artifact.Digest) {
+		return nil, errors.New("saved plan content differs from its finalized binding")
+	}
+	return plan, nil
+}
+
+func writeRunnerPlanError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, repository.ErrClaimConflict):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "the plan claim changed or has already finalized different bytes")
+	case errors.Is(err, repository.ErrClaimForbidden):
+		writeRunnerForbidden(c, "the plan reporter is no longer authorized")
+	default:
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+	}
 }
 
 // DownloadPlan returns a run's saved plan to its apply job.
@@ -124,7 +230,33 @@ func (h *RunnerAgentHandler) DownloadPlan(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
-	data, err := h.storageClient.Get(c.Request.Context(), planFileKey(run.ID))
+	ctx := c.Request.Context()
+	attempt := max(run.Attempt, 1)
+	artifact, found, err := repository.NewRunRepository(h.db).RunnerPlanArtifact(ctx, run.ID, attempt)
+	if err != nil {
+		writeRunnerPlanError(c, err)
+		return
+	}
+	protected := runtask.ProtectedPlanDeliveryEnabled()
+	if protected {
+		if !found || run.ClaimedPhase != "apply" || run.Status != models.RunStatusApplying || !h.revalidateBlobClaim(c, run) {
+			if !c.Writer.Written() {
+				writeRunnerForbidden(c, "the original live apply reporter and saved plan binding are required")
+			}
+			return
+		}
+		if value := c.GetHeader("If-Match"); value != "\""+hex.EncodeToString(artifact.Digest)+"\"" {
+			jsonapi.WriteErrorNoDetail(c, http.StatusPreconditionFailed, "The saved plan validator does not match")
+			return
+		}
+	}
+	key := planFileKey(run.ID)
+	var binding *models.RunnerPlanArtifact
+	if found {
+		key = artifact.ObjectKey()
+		binding = &artifact
+	}
+	plan, err := h.readRunnerPlan(ctx, key, binding)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "No saved plan for this run")
@@ -133,11 +265,20 @@ func (h *RunnerAgentHandler) DownloadPlan(c *gin.Context) {
 		}
 		return
 	}
-	plan, err := h.atRest().DecryptAtRest(data, isUnsealedPlan)
-	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		return
+	if protected {
+		if !h.revalidateBlobClaim(c, run) {
+			return
+		}
+		current, present, err := repository.NewRunRepository(h.db).RunnerPlanArtifact(ctx, run.ID, attempt)
+		if err != nil || !present || current.ObjectKey() != artifact.ObjectKey() || current.SizeBytes != artifact.SizeBytes || !bytes.Equal(current.Digest, artifact.Digest) {
+			jsonapi.WriteErrorNoDetail(c, http.StatusPreconditionFailed, "The saved plan binding has changed")
+			return
+		}
 	}
+	if found {
+		c.Header("ETag", "\""+hex.EncodeToString(artifact.Digest)+"\"")
+	}
+	c.Header("Cache-Control", "private, no-store")
 	c.Data(http.StatusOK, "application/octet-stream", plan)
 }
 
@@ -149,6 +290,16 @@ func (h *RunnerAgentHandler) planDescriptor(ctx context.Context, run *models.Run
 	if run.Status != models.RunStatusApplying || h.storageClient == nil {
 		return nil, nil
 	}
+	artifact, found, err := repository.NewRunRepository(h.db).RunnerPlanArtifact(ctx, run.ID, max(run.Attempt, 1))
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return &runnercontract.PlanDescriptor{
+			Path: planFilePath(run.ID), SizeBytes: artifact.SizeBytes, SHA256: hex.EncodeToString(artifact.Digest),
+			StateInput: describeRunnerPlanInput(&artifact.Input), InvocationSHA256: artifact.InvocationSHA256, EngineSHA256: artifact.EngineSHA256,
+		}, nil
+	}
 	objects, err := h.storageClient.List(ctx, planFileKey(run.ID))
 	if err != nil {
 		return nil, err
@@ -159,4 +310,14 @@ func (h *RunnerAgentHandler) planDescriptor(ctx context.Context, run *models.Run
 		}
 	}
 	return nil, nil
+}
+
+func describeRunnerPlanInput(input *models.RunnerPlanInput) *runnercontract.PlanStateDescriptor {
+	descriptor := &runnercontract.PlanStateDescriptor{Generation: input.Generation}
+	if input.StateVersionID != nil {
+		descriptor.VersionID = *input.StateVersionID
+		descriptor.SizeBytes = input.StateSizeBytes
+		descriptor.SHA256 = hex.EncodeToString(input.StateDigest)
+	}
+	return descriptor
 }

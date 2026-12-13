@@ -11,6 +11,20 @@
     "schema": {
       "type": "object",
       "properties": {
+        "mutation_progress": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "evidence": {
+              "type": "string",
+              "format": "byte"
+            },
+            "signature": {
+              "type": "string",
+              "format": "byte"
+            }
+          }
+        },
         "output": {
           "type": "string"
         },
@@ -103,6 +117,10 @@
               "type": "string"
             }
           }
+        },
+        "private_diagnostics": {
+          "type": "string",
+          "format": "byte"
         },
         "runner_id": {
           "type": "string"

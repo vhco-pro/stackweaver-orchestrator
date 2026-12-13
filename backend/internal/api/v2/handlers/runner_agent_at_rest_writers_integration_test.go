@@ -96,6 +96,7 @@ func setupAtRestWriters(t *testing.T) *atRestWritersFixture {
 		authed.POST("/jobs/:id/snapshot", middleware.JobData(), h.UploadSnapshot)
 		authed.POST("/jobs/:id/plan", middleware.JobData(), h.UploadPlan)
 		authed.GET("/jobs/:id/plan", middleware.JobData(), h.DownloadPlan)
+		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
 		authed.POST("/jobs/:id/state", middleware.JobData(), h.UploadState)
 		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
 	})
@@ -152,11 +153,16 @@ func TestAtRestWriters_SavedPlan(t *testing.T) {
 	if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", run.ID, "job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)
 	}
+	collectPlanInputs(t, f.r, "job", run.ID)
 	plan := []byte("PK\x03\x04 saved plan " + atRestSecret)
 	if rec := f.post(t, "job", "/api/v2/runner/jobs/"+run.ID+"/plan", "application/octet-stream", plan, nil); rec.Code != http.StatusOK {
 		t.Fatalf("POST plan: %d %s", rec.Code, rec.Body.String())
 	}
-	f.assertSealedObject(t, planFileKey(run.ID), plan)
+	artifact, found, err := repository.NewRunRepository(f.db).RunnerPlanArtifact(t.Context(), run.ID, 1)
+	if err != nil || !found {
+		t.Fatalf("the saved plan had no finalized object binding: found=%v err=%v", found, err)
+	}
+	f.assertSealedObject(t, artifact.ObjectKey(), plan)
 	if got := runnerDo(t, f.r, "job", http.MethodGet, "/api/v2/runner/jobs/"+run.ID+"/plan", nil); got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), plan) {
 		t.Errorf("GET plan: %d, want the plaintext plan back", got.Code)
 	}

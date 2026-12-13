@@ -70,21 +70,22 @@ type WorkspaceSettingOverwritesRequest struct {
 // pointers (JSON null when unset); SourceName, SourceURL, RunTimeout, VCSConnectionID,
 // VCSAccountName, AgentPoolName and LockedAt appear only when set.
 type WorkspaceAttributes struct {
-	Name               string            `json:"name"`
-	TerraformVersion   string            `json:"terraform-version"`
-	WorkingDirectory   string            `json:"working-directory"`
-	AutoApply          bool              `json:"auto-apply"`
-	AutoQueueRuns      bool              `json:"auto-queue-runs"`
-	QueueAllRuns       bool              `json:"queue-all-runs"`
-	SpeculativeEnabled bool              `json:"speculative-enabled"`
-	AllowDestroyPlan   bool              `json:"allow-destroy-plan"`
-	ExecutionMode      string            `json:"execution-mode"`
-	AgentPoolID        *string           `json:"agent-pool-id"`
-	Locked             bool              `json:"locked"`
-	CreatedAt          string            `json:"created-at"`
-	UpdatedAt          string            `json:"updated-at"`
-	Description        string            `json:"description"`
-	VCSRepo            *WorkspaceVCSRepo `json:"vcs-repo"`
+	Name                    string            `json:"name"`
+	TerraformVersion        string            `json:"terraform-version"`
+	WorkingDirectory        string            `json:"working-directory"`
+	AutoApply               bool              `json:"auto-apply"`
+	AutoQueueRuns           bool              `json:"auto-queue-runs"`
+	QueueAllRuns            bool              `json:"queue-all-runs"`
+	SpeculativeEnabled      bool              `json:"speculative-enabled"`
+	AllowDestroyPlan        bool              `json:"allow-destroy-plan"`
+	ExecutionMode           string            `json:"execution-mode"`
+	StatePublicationProfile string            `json:"state-publication-profile,omitempty"`
+	AgentPoolID             *string           `json:"agent-pool-id"`
+	Locked                  bool              `json:"locked"`
+	CreatedAt               string            `json:"created-at"`
+	UpdatedAt               string            `json:"updated-at"`
+	Description             string            `json:"description"`
+	VCSRepo                 *WorkspaceVCSRepo `json:"vcs-repo"`
 
 	Actions                    WorkspaceActions `json:"actions"`
 	AutoApplyRunTrigger        bool             `json:"auto-apply-run-trigger"`

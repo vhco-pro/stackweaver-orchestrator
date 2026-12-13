@@ -1,0 +1,227 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+package handlers
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/settings"
+	"gorm.io/gorm"
+)
+
+// MutationAdmissionAuthority resolves installed trust and validates publication readiness for
+// an authenticated attempt. An unqualified installation has no authority configured.
+type MutationAdmissionAuthority interface {
+	Key(ctx context.Context, organizationID, poolID uuid.UUID, driver, authorityID string) ed25519.PublicKey
+	Ready(ctx context.Context, proof runnercontract.MutationPreparation) bool
+}
+
+func (h *RunnerAgentHandler) SetMutationAdmissionAuthority(authority MutationAdmissionAuthority) {
+	h.mutationAuthority = authority
+}
+
+// mutationClaim describes the original limits to the supervisor during its
+// credential-free preparation.
+func (h *RunnerAgentHandler) mutationClaim(c *gin.Context, run *models.Run) (runnercontract.MutationClaim, bool) {
+	principal, isJob := callingJob(c)
+	raw, _ := c.Get("api_key")
+	reporter, _ := raw.(*models.APIKey)
+	poolID := run.AgentPoolID
+	if poolID == nil {
+		poolID = run.Workspace.AgentPoolID
+	}
+	if !isJob || reporter == nil || reporter.ExpiresAt == nil || poolID == nil ||
+		run.DispatchedAt == nil || run.Placement.Driver == "" || run.Placement.PlacementID == "" {
+		return runnercontract.MutationClaim{}, false
+	}
+	profile, err := h.publicationCapacity.Qualified(run.Workspace.StatePublicationProfile)
+	if err != nil {
+		return runnercontract.MutationClaim{}, false
+	}
+	timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.DeploymentRunTimeout(os.Getenv)).Value
+	execution := run.DispatchedAt.Add(time.Duration(timeout) * time.Second).UTC().Truncate(time.Microsecond)
+	report := execution.Add(apikey.JobTokenGrace)
+	if reporter.ExpiresAt.Before(report) {
+		report = reporter.ExpiresAt.UTC().Truncate(time.Microsecond)
+	}
+	if report.Before(execution) || !execution.After(time.Now()) {
+		return runnercontract.MutationClaim{}, false
+	}
+	return runnercontract.MutationClaim{
+		OrganizationID: run.Workspace.Project.OrganizationID.String(), PoolID: poolID.String(), LauncherID: principal.RunnerID.String(),
+		ReporterID: reporter.ID.String(), WorkspaceID: run.WorkspaceID, RunID: run.ID, Attempt: run.Attempt, RunType: run.ClaimedRunType,
+		Driver: run.Placement.Driver, PlacementID: run.Placement.PlacementID, PublicationProfile: profile, ExecutionDeadline: execution, ReportDeadline: report,
+	}, true
+}
+
+// AdmitMutation protects the first possible provider mutation of a claimed apply or destroy.
+func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	h = h.artifactReadContext(c.Request.Context())
+	principal, isJob := callingJob(c)
+	if !isJob || principal.Kind != models.JobTypeTofuRun || principal.JobID != c.Param("id") {
+		writeRunnerForbidden(c, "the original OpenTofu job reporter is required")
+		return
+	}
+	run, ok := h.loadRunForJob(c)
+	if !ok {
+		return
+	}
+	if run.Status != models.RunStatusApplying || run.ClaimedPhase != "apply" {
+		writeMutationAdmissionConflict(c)
+		return
+	}
+	rawKey, _ := c.Get("api_key")
+	reporter, _ := rawKey.(*models.APIKey)
+	if reporter == nil || reporter.OrganizationID == nil {
+		writeRunnerForbidden(c, "the original OpenTofu job reporter is required")
+		return
+	}
+
+	var request runnercontract.MutationAdmissionRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid preparation request")
+		return
+	}
+	if len(request.AuthorityID) == 0 || len(request.AuthorityID) > 128 || h.mutationAuthority == nil {
+		writeMutationAdmissionConflict(c)
+		return
+	}
+	orgID, poolID, err := h.runOrgAndPool(run)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	if poolID == nil || orgID != *reporter.OrganizationID {
+		writeRunnerForbidden(c, "the job reporter must belong to this workspace and pool")
+		return
+	}
+
+	ctx := c.Request.Context()
+	key := h.mutationAuthority.Key(ctx, orgID, *poolID, run.Placement.Driver, request.AuthorityID)
+	proof, verified := request.Verify(key)
+	if !verified || proof.OrganizationID != orgID.String() || proof.PoolID != poolID.String() ||
+		proof.LauncherID != principal.RunnerID.String() || proof.ReporterID != reporter.ID.String() ||
+		proof.WorkspaceID != run.WorkspaceID || proof.RunID != run.ID || proof.Attempt != principal.Attempt ||
+		proof.RunType != run.ClaimedRunType || proof.Driver != run.Placement.Driver || proof.PlacementID != run.Placement.PlacementID {
+		writeMutationAdmissionConflict(c)
+		return
+	}
+	profile := runnercontract.PublicationProfile{Name: proof.PublicationProfile, Qualification: proof.PublicationQualification}
+	checkProfile := func() error { return h.publicationCapacity.Require(profile, proof.State.SizeBytes) }
+	if err := checkProfile(); err != nil {
+		writeMutationAdmissionConflict(c)
+		return
+	}
+	attempt, valid := preparedMutationAttempt(proof, orgID, *poolID, principal.RunnerID, reporter.ID)
+	if !valid || !h.mutationAuthority.Ready(ctx, proof) {
+		writeMutationAdmissionConflict(c)
+		return
+	}
+	preparationDigest := sha256.Sum256(request.Preparation)
+	attempt.PreparationSHA256 = hex.EncodeToString(preparationDigest[:])
+	attempt.AuthorityID = request.AuthorityID
+	keyDigest := sha256.Sum256(key)
+	attempt.AdmissionKeyDigest = keyDigest[:]
+	environment, err := h.mutationEnvironment(ctx, run)
+	if err != nil {
+		refuseWithoutIdentity(c, run.ID, err)
+		return
+	}
+	granted, err := repository.NewRunRepository(h.db).AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
+		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,
+		DeploymentTimeout: settings.DeploymentRunTimeout(os.Getenv), ReportGrace: apikey.JobTokenGrace,
+		InputStateSizeBytes: proof.State.SizeBytes, CheckPublicationProfile: checkProfile,
+	})
+	switch {
+	case errors.Is(err, repository.ErrClaimForbidden):
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the original job reporter is no longer authorized")
+	case errors.Is(err, repository.ErrClaimConflict), errors.Is(err, repository.ErrInvalidClaim), errors.Is(err, gorm.ErrRecordNotFound):
+		writeMutationAdmissionConflict(c)
+	case err != nil:
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+	default:
+		jsonapi.WriteMeta(c, http.StatusOK, runnercontract.MutationAdmissionReceipt{
+			HoldID: granted.ID.String(), PreparationSHA256: granted.PreparationSHA256,
+			ExecutionDeadline: granted.ExecutionDeadline, ReportDeadline: granted.ReportDeadline,
+			EnvironmentVars: environment,
+		})
+	}
+}
+
+func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *models.Run) (map[string]string, error) {
+	var env map[string]string
+	if h.variableService != nil {
+		values, err := h.variableService.GetEnvironmentVariablesForRun(ctx, run.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		env = values
+	}
+	if h.oidcTokenService != nil {
+		if err := h.db.WithContext(ctx).Preload("Project.Organization").Take(&run.Workspace, "id = ?", run.WorkspaceID).Error; err != nil {
+			return nil, err
+		}
+	}
+	return h.tofuWorkloadIdentityEnv(run, env)
+}
+
+func writeMutationAdmissionConflict(c *gin.Context) {
+	jsonapi.WriteCodedError(c, http.StatusConflict, "mutation_admission_refused", "Conflict", "the original mutation is not authorized to start")
+}
+
+func preparedMutationAttempt(proof runnercontract.MutationPreparation, orgID, poolID, runnerID, reporterID uuid.UUID) (models.RunnerMutationAttempt, bool) {
+	plan, planErr := hex.DecodeString(proof.PlanSHA256)
+	engine, engineErr := hex.DecodeString(proof.EngineSHA256)
+	invocation, invocationErr := hex.DecodeString(proof.InvocationSHA256)
+	runtime, placementValid := runnercontract.ParseMutationRuntimeIdentity(proof.Driver, proof.RuntimeIdentity)
+	if (proof.Driver == "container" || proof.Driver == "docker") && runtime.ContainerID != proof.PlacementID {
+		return models.RunnerMutationAttempt{}, false
+	}
+	if !placementValid || len(proof.PlacementID) == 0 || len(proof.PlacementID) > 255 || planErr != nil || len(plan) != sha256.Size || engineErr != nil || len(engine) != sha256.Size ||
+		invocationErr != nil || len(invocation) != sha256.Size ||
+		proof.PublicationProfile == "" || len(proof.PublicationProfile) > 64 ||
+		proof.PublicationQualification == "" || len(proof.PublicationQualification) > 128 ||
+		proof.RecoveryReservationID == "" || len(proof.RecoveryReservationID) > 128 {
+		return models.RunnerMutationAttempt{}, false
+	}
+	var holdID uuid.UUID
+	if proof.HoldID != "" {
+		var err error
+		holdID, err = uuid.Parse(proof.HoldID)
+		if err != nil || holdID == uuid.Nil {
+			return models.RunnerMutationAttempt{}, false
+		}
+	}
+	attempt := models.RunnerMutationAttempt{
+		ID:             holdID,
+		OrganizationID: orgID, AgentPoolID: poolID, LauncherID: runnerID, ReportingCredentialID: reporterID,
+		WorkspaceID: proof.WorkspaceID, RunID: proof.RunID, Attempt: proof.Attempt, PlacementKind: proof.Driver,
+		PlacementID: proof.PlacementID, PlacementIdentity: proof.RuntimeIdentity, InputStateGeneration: proof.State.Generation, PlanDigest: plan,
+		PublicationProfile: proof.PublicationProfile, PublicationQualification: proof.PublicationQualification,
+		RecoveryReservationID: proof.RecoveryReservationID, EngineSHA256: proof.EngineSHA256,
+		ExecutionDeadline: proof.ExecutionDeadline, ReportDeadline: proof.ReportDeadline,
+	}
+	if proof.State.VersionID == "" {
+		attempt.InputStateAbsent = true
+		return attempt, proof.State.SHA256 == "" && proof.State.SizeBytes == 0
+	}
+	state, err := hex.DecodeString(proof.State.SHA256)
+	attempt.InputStateVersionID = &proof.State.VersionID
+	attempt.InputStateDigest = state
+	return attempt, err == nil && len(state) == sha256.Size && proof.State.SizeBytes > 0
+}

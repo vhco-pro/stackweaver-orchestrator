@@ -73,6 +73,10 @@ func formatTaskStage(ts *models.TaskStage, canOverride bool) jsonapi.Resource[Ta
 // key is `task_stage` with an UNDERSCORE: that is what go-tfe v1 decodes (v1.go TaskResult struct),
 // even though TFE's v2 OpenAPI spec spells it with a hyphen; we emit both to satisfy either reader.
 func formatTaskResult(tr *models.TaskResult) jsonapi.Resource[TaskResultAttributes] {
+	return formatTaskResultView(tr, !ProtectedPlanDeliveryEnabled())
+}
+
+func formatTaskResultView(tr *models.TaskResult, private bool) jsonapi.Resource[TaskResultAttributes] {
 	taskID := ""
 	if tr.TaskID != nil {
 		taskID = *tr.TaskID
@@ -82,7 +86,7 @@ func formatTaskResult(tr *models.TaskResult) jsonapi.Resource[TaskResultAttribut
 		wstaskID = *tr.WorkspaceTaskID
 	}
 	stageRel := jsonapi.ToOne(tr.TaskStageID, "task-stages")
-	return jsonapi.Resource[TaskResultAttributes]{
+	result := jsonapi.Resource[TaskResultAttributes]{
 		ID:   tr.ID,
 		Type: "task-results",
 		Attributes: TaskResultAttributes{
@@ -103,11 +107,31 @@ func formatTaskResult(tr *models.TaskResult) jsonapi.Resource[TaskResultAttribut
 			TaskStage:           stageRel,
 		},
 	}
+	if !private {
+		result.Attributes.Message = safeTaskResultMessage(tr.Status)
+		result.Attributes.URL, result.Attributes.TaskURL = "", ""
+	}
+	return result
+}
+
+func safeTaskResultMessage(status string) string {
+	switch status {
+	case models.TaskResultStatusPassed:
+		return "Task passed"
+	case models.TaskResultStatusFailed:
+		return "Task failed"
+	case models.TaskResultStatusCanceled:
+		return "Task canceled"
+	case models.TaskResultStatusUnreachable, models.TaskResultStatusErrored:
+		return "Task unavailable"
+	default:
+		return ""
+	}
 }
 
 // formatTaskResultOutcome renders an outcome (type "task-result-outcomes").
-func formatTaskResultOutcome(o *models.TaskResultOutcome) jsonapi.Resource[TaskResultOutcomeAttributes] {
-	return jsonapi.Resource[TaskResultOutcomeAttributes]{
+func formatTaskResultOutcome(o *models.TaskResultOutcome, private bool) jsonapi.Resource[TaskResultOutcomeAttributes] {
+	outcome := jsonapi.Resource[TaskResultOutcomeAttributes]{
 		ID:   o.ID,
 		Type: "task-result-outcomes",
 		Attributes: TaskResultOutcomeAttributes{
@@ -121,6 +145,12 @@ func formatTaskResultOutcome(o *models.TaskResultOutcome) jsonapi.Resource[TaskR
 		},
 		Relationships: TaskResultOutcomeRelationships{TaskResult: jsonapi.ToOne(o.TaskResultID, "task-results")},
 	}
+	if !private {
+		outcome.Attributes.OutcomeID = o.ID
+		outcome.Attributes.Description = "Private outcome"
+		outcome.Attributes.Body, outcome.Attributes.URL, outcome.Attributes.Tags = "", "", nil
+	}
+	return outcome
 }
 
 // callerCanOverride quietly checks the caller's apply permission on the run (no error responses),
@@ -237,10 +267,15 @@ func (h *RunHandlerV2) GetTaskResult(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Task result not found")
 		return
 	}
-	if _, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read"); !ok {
+	run, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read")
+	if !ok {
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatTaskResult(tr))
+	private, ok := h.taskOutcomeView(c, run)
+	if !ok {
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, formatTaskResultView(tr, private))
 }
 
 // ListTaskResultOutcomes handles GET /task-results/:id/outcomes.
@@ -250,7 +285,12 @@ func (h *RunHandlerV2) ListTaskResultOutcomes(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Task result not found")
 		return
 	}
-	if _, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read"); !ok {
+	run, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read")
+	if !ok {
+		return
+	}
+	private, ok := h.taskOutcomeView(c, run)
+	if !ok {
 		return
 	}
 	outcomes, err := h.taskResultRepo.ListOutcomes(tr.ID)
@@ -261,7 +301,7 @@ func (h *RunHandlerV2) ListTaskResultOutcomes(c *gin.Context) {
 	page, pageSize, _ := paginate(c)
 	data := make([]jsonapi.Resource[TaskResultOutcomeAttributes], 0, len(outcomes))
 	for i := range outcomes {
-		data = append(data, formatTaskResultOutcome(&outcomes[i]))
+		data = append(data, formatTaskResultOutcome(&outcomes[i], private))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, pageSize, int64(len(outcomes))))
 }
@@ -278,8 +318,24 @@ func (h *RunHandlerV2) GetTaskResultOutcome(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Outcome not found")
 		return
 	}
-	if _, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read"); !ok {
+	run, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read")
+	if !ok {
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatTaskResultOutcome(o))
+	private, ok := h.taskOutcomeView(c, run)
+	if !ok {
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, formatTaskResultOutcome(o, private))
+}
+
+func (h *RunHandlerV2) taskOutcomeView(c *gin.Context, run *models.Run) (private, ok bool) {
+	c.Header("Cache-Control", "private, no-store")
+	if !ProtectedPlanDeliveryEnabled() {
+		return true, true
+	}
+	if c.Query("private") == "true" {
+		return true, h.authorizeFullPlanRead(c, run)
+	}
+	return false, true
 }

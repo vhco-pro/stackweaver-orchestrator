@@ -322,7 +322,9 @@ func TestRegistrySequence_OldClaimCannotReplaceNextApplyCredential(t *testing.T)
 	rec = <-original
 	joined = true
 	code, _ := runnercontract.DecodeError(rec.Body.Bytes())
-	if rec.Code != http.StatusForbidden || code != runnercontract.ErrorCodeJobTokenRevoked {
+	// The old plan can finish while its artifact read is blocked. Both
+	// refusals tell the old executor to stop.
+	if rec.Code != http.StatusForbidden || (code != runnercontract.ErrorCodeJobTokenRevoked && code != runnercontract.ErrorCodeJobTerminal) {
 		t.Errorf("old claim with larger sequence = HTTP %d code %s", rec.Code, code)
 	}
 	if after := f.completionSnapshot(t, "runs", id); before != after {

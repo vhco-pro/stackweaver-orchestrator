@@ -1,0 +1,54 @@
+{
+  "method": "PUT",
+  "path": "/api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "full-plan-access": true
+        },
+        "type": "workspace-task-plan-access"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "full-plan-access": {
+                  "type": "boolean",
+                  "nullable": true
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "terraform.taskPlanRequest[struct { FullPlanAccess *bool \"json:\\\"full-plan-access\\\"\" }]"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "full-plan-access": true,
+        "inherit-organization-task": true
+      },
+      "id": "task-private-plan-review",
+      "type": "workspace-task-plan-access"
+    }
+  }
+}

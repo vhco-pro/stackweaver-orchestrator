@@ -82,6 +82,8 @@ const (
 
 	// Terraform granular permissions (from team access)
 	PermissionStateVersions    Permission = "state_versions"
+	PermissionFullStateRead    Permission = "full_state_read"
+	PermissionFullStateWrite   Permission = "full_state_write"
 	PermissionVariables        Permission = "variables"
 	PermissionRuns             Permission = "runs"
 	PermissionSentinelMocks    Permission = "sentinel_mocks"
@@ -345,6 +347,8 @@ func (s *Service) getPermissionsFromOrganizationAccess(orgAccess *models.TeamOrg
 		perms[PermissionRunWrite] = true
 		perms[PermissionVariables] = true
 		perms[PermissionStateVersions] = true
+		perms[PermissionFullStateRead] = true
+		perms[PermissionFullStateWrite] = true
 		perms[PermissionRuns] = true
 		perms[PermissionSentinelMocks] = true
 		perms[PermissionWorkspaceLocking] = true
@@ -378,6 +382,7 @@ func (s *Service) getPermissionsFromOrganizationAccess(orgAccess *models.TeamOrg
 		perms[PermissionWorkspaceRead] = true
 		perms[PermissionRunRead] = true
 		perms[PermissionStateVersions] = true
+		perms[PermissionFullStateRead] = true
 		perms[PermissionVariables] = true
 		perms[PermissionSentinelMocks] = true
 	}
@@ -509,6 +514,8 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 			perms[PermissionRunWrite] = true
 			perms[PermissionVariables] = true
 			perms[PermissionStateVersions] = true
+			perms[PermissionFullStateRead] = true
+			perms[PermissionFullStateWrite] = true
 			perms[PermissionRuns] = true
 			perms[PermissionSentinelMocks] = true
 			perms[PermissionWorkspaceLocking] = true
@@ -537,6 +544,8 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 			perms[PermissionRunWrite] = true
 			perms[PermissionVariables] = true
 			perms[PermissionStateVersions] = true
+			perms[PermissionFullStateRead] = true
+			perms[PermissionFullStateWrite] = true
 			perms[PermissionRuns] = true
 			perms[PermissionWorkspaceLocking] = true
 			perms[PermissionRunTasks] = true
@@ -560,7 +569,8 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 			perms[PermissionWorkspaceRead] = true
 			perms[PermissionRunRead] = true
 			perms[PermissionStateVersions] = true // Granular permission (level checked separately)
-			perms[PermissionVariables] = true     // Granular permission (level checked separately)
+			perms[PermissionFullStateRead] = true
+			perms[PermissionVariables] = true // Granular permission (level checked separately)
 			perms[PermissionSentinelMocks] = true
 			// Ansible permissions: read gets read-only access to Ansible resources in the project
 			perms[PermissionAnsiblePlaybookRead] = true
@@ -606,8 +616,14 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 		}
 		if projectAccess.WorkspaceStateVersions != nil {
 			level := *projectAccess.WorkspaceStateVersions
+			if level == "write" {
+				perms[PermissionFullStateWrite] = true
+			}
 			if level == "read" || level == "read-outputs" || level == "write" {
 				perms[PermissionStateVersions] = true
+			}
+			if level == "read" || level == "write" {
+				perms[PermissionFullStateRead] = true
 			}
 		}
 		if projectAccess.WorkspaceSentinelMocks != nil {
@@ -652,6 +668,8 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 			perms[PermissionRunWrite] = true
 			perms[PermissionVariables] = true
 			perms[PermissionStateVersions] = true
+			perms[PermissionFullStateRead] = true
+			perms[PermissionFullStateWrite] = true
 			perms[PermissionRuns] = true
 			perms[PermissionSentinelMocks] = true
 			perms[PermissionWorkspaceLocking] = true
@@ -664,6 +682,8 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 			perms[PermissionRunWrite] = true
 			perms[PermissionVariables] = true
 			perms[PermissionStateVersions] = true
+			perms[PermissionFullStateRead] = true
+			perms[PermissionFullStateWrite] = true
 			perms[PermissionRuns] = true
 			perms[PermissionWorkspaceLocking] = true
 			perms[PermissionRunTasks] = true
@@ -672,6 +692,7 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 			perms[PermissionWorkspaceRead] = true
 			perms[PermissionRunRead] = true
 			perms[PermissionStateVersions] = true
+			perms[PermissionFullStateRead] = true
 			perms[PermissionVariables] = true
 			perms[PermissionRuns] = true // plan level allows planning
 		case "read":
@@ -679,7 +700,8 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 			perms[PermissionWorkspaceRead] = true
 			perms[PermissionRunRead] = true
 			perms[PermissionStateVersions] = true // Granular permission (level checked separately)
-			perms[PermissionVariables] = true     // Granular permission (level checked separately)
+			perms[PermissionFullStateRead] = true
+			perms[PermissionVariables] = true // Granular permission (level checked separately)
 			perms[PermissionSentinelMocks] = true
 		}
 	}
@@ -706,8 +728,18 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 	}
 	if workspaceAccess.StateVersions != nil {
 		level := *workspaceAccess.StateVersions
+		if level == "write" {
+			perms[PermissionFullStateWrite] = true
+		} else {
+			delete(perms, PermissionFullStateWrite)
+		}
 		if level == "read" || level == "read-outputs" || level == "write" {
 			perms[PermissionStateVersions] = true
+		}
+		if level == "read" || level == "write" {
+			perms[PermissionFullStateRead] = true
+		} else {
+			delete(perms, PermissionFullStateRead)
 		}
 	}
 	if workspaceAccess.SentinelMocks != nil {

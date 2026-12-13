@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/logtoken"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -278,6 +279,12 @@ func (s *Service) authenticateAPIKey(c *gin.Context, tokenString string) error {
 // organization and the subject it is judged as.
 func (s *Service) establishAPIKey(c *gin.Context, apiKey *models.APIKey) error {
 	rejected := &AuthError{Status: http.StatusUnauthorized, Title: "Unauthorized", Detail: "invalid or revoked API token"}
+	if apiKey.Kind == models.APIKeyKindStateRecovery {
+		if _, ok := apikey.ParseStateRecoveryPrincipal(apiKey); !ok || !isStateRecoveryTokenRoute(c) {
+			return rejected
+		}
+		c.Header("Cache-Control", "private, no-store")
+	}
 	// A key the platform minted for itself (the hosted registration secret, a hosted runner token,
 	// a job token) has no owner: it authenticates as itself and establishes no user.
 	var user *models.User

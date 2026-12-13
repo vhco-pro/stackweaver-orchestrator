@@ -24,24 +24,27 @@ import (
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
 
 type WorkspaceHandlerV2 struct {
-	workspaceRepo     *repository.WorkspaceRepository
-	projectRepo       *repository.ProjectRepository
-	orgRepo           *repository.OrganizationRepository
-	vcsConnectionRepo *repository.VCSConnectionRepository
-	teamRepo          *repository.TeamRepository
-	poolRepo          *repository.AgentPoolRepository
-	runRepo           *repository.RunRepository
-	authService       *auth.Service
-	activityService   *activity.Service
-	rbacService       *rbac.Service
-	vcsRegistry       *vcs.ProviderRegistry
-	db                *gorm.DB
+	workspaceRepo        *repository.WorkspaceRepository
+	projectRepo          *repository.ProjectRepository
+	orgRepo              *repository.OrganizationRepository
+	vcsConnectionRepo    *repository.VCSConnectionRepository
+	teamRepo             *repository.TeamRepository
+	poolRepo             *repository.AgentPoolRepository
+	runRepo              *repository.RunRepository
+	authService          *auth.Service
+	activityService      *activity.Service
+	isolationAuthority   RunnerIsolationAuthority
+	stateRecoveryService *state.Service
+	rbacService          *rbac.Service
+	vcsRegistry          *vcs.ProviderRegistry
+	db                   *gorm.DB
 	// recorder writes the workspace's create, update and delete events; nil records nothing.
 	recorder coreaudit.Recorder
 }
@@ -196,6 +199,8 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Wor
 	switch {
 	case err == nil:
 		return true
+	case apierror.StateMutationConflict(c, err):
+		return false
 	case errors.As(err, &refused):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", refused.detail)
 	case create:
@@ -629,6 +634,7 @@ type UpdateWorkspaceRequestV2 struct {
 			AutoApply                  *bool                              `json:"auto-apply,omitempty"`
 			AutoApplyRunTrigger        *bool                              `json:"auto-apply-run-trigger,omitempty"`
 			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
+			StatePublicationProfile    *string                            `json:"state-publication-profile,omitempty"`
 			ExecutionMode              string                             `json:"execution-mode,omitempty"`
 			AgentPoolID                *string                            `json:"agent-pool-id,omitempty"`
 			SettingOverwrites          *WorkspaceSettingOverwritesRequest `json:"setting-overwrites,omitempty"`
@@ -1174,6 +1180,9 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 	// apply or it inherits them. One stored flag answers both keys (Workspace.ExecutionOverwritten).
 	overwritten := workspace.ExecutionSettingsOverwritten()
 	attrs.SettingOverwrites = WorkspaceSettingOverwrites{ExecutionMode: overwritten, AgentPool: overwritten}
+	if workspace.StatePublicationProfile == "large" {
+		attrs.StatePublicationProfile = workspace.StatePublicationProfile
+	}
 	attrs.ExecutionOverwritten = &overwritten
 
 	// StackWeaver extensions the frontend reads; TFE clients ignore unknown attributes.
@@ -1282,6 +1291,10 @@ func (h *WorkspaceHandlerV2) GetByOrganizationAndName(c *gin.Context) {
 	workspace, err := h.workspaceRepo.GetByOrganizationAndName(orgName, workspaceName)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		return
+	}
+
+	if h.serveRecoveryWorkspace(c, workspace, "show") {
 		return
 	}
 
@@ -1694,6 +1707,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 
 	// Update from JSON:API format (TFE-compatible)
 	attrs := req.Data.Attributes
+	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
+		return
+	}
 
 	// Track changes for activity logging
 	changes := map[string]interface{}{}
@@ -2042,8 +2058,11 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 		}
 	}
 
-	removed, err := h.workspaceRepo.Remove(workspace.ID)
+	removed, err := h.workspaceRepo.WithContext(c.Request.Context()).Remove(workspace.ID)
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		logger.Errorf("Failed to delete workspace %s: %v", workspace.ID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
 		return
@@ -2155,7 +2174,10 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// Force delete by ID (TFE behavior: DELETE /workspaces/:id is force delete)
-	if err := h.workspaceRepo.Delete(workspace.ID); err != nil {
+	if err := h.workspaceRepo.WithContext(c.Request.Context()).Delete(workspace.ID); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
 		return
 	}
@@ -2220,7 +2242,10 @@ func (h *WorkspaceHandlerV2) SafeDeleteByID(c *gin.Context) {
 		return
 	}
 
-	if err := h.workspaceRepo.Delete(workspace.ID); err != nil {
+	if err := h.workspaceRepo.WithContext(c.Request.Context()).Delete(workspace.ID); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
 		return
 	}
@@ -2253,8 +2278,7 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 		return
 	}
 
-	if workspace.Locked {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is already locked")
+	if h.serveRecoveryWorkspace(c, workspace, "lock") {
 		return
 	}
 
@@ -2279,8 +2303,11 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 	lockedBy := &user.ID
 
 	now := time.Now()
-	locked, err := h.workspaceRepo.Lock(workspace.ID, user.ID, lockReq.Reason, now)
+	locked, err := h.workspaceRepo.WithContext(c.Request.Context()).Lock(workspace.ID, user.ID, lockReq.Reason, now)
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to lock workspace")
 		return
 	}
@@ -2319,6 +2346,10 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 		return
 	}
 
+	if h.serveRecoveryWorkspace(c, workspace, "unlock") {
+		return
+	}
+
 	// Get current user for permission check
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -2337,20 +2368,15 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 		return
 	}
 
-	if !workspace.Locked {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is not locked")
-		return
-	}
-
 	// Only the holder unlocks. go-tfe recognises "is locked by User" in this answer
 	// (ErrWorkspaceLockedByUser), and the web app offers force-unlock on "different user".
-	if workspace.LockedBy == nil || *workspace.LockedBy != user.ID {
+	if workspace.Locked && (workspace.LockedBy == nil || *workspace.LockedBy != user.ID) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict",
 			"Workspace is locked by a different user. The workspace is locked by User and only that user can unlock it; removing the lock is force-unlock, which needs admin access on the workspace.")
 		return
 	}
 
-	unlocked, err := h.workspaceRepo.Unlock(workspace.ID, &user.ID)
+	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, &user.ID)
 	if err == nil && !unlocked {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is not locked by you; it was unlocked or locked again meanwhile")
 		return
@@ -2361,6 +2387,9 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 	workspace.LockedReason = ""
 
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to unlock workspace")
 		return
 	}
@@ -2405,12 +2434,7 @@ func (h *WorkspaceHandlerV2) ForceUnlock(c *gin.Context) {
 		return
 	}
 
-	if !workspace.Locked {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is already unlocked")
-		return
-	}
-
-	unlocked, err := h.workspaceRepo.Unlock(workspace.ID, nil)
+	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, nil)
 	if err == nil && !unlocked {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is already unlocked")
 		return
@@ -2421,6 +2445,9 @@ func (h *WorkspaceHandlerV2) ForceUnlock(c *gin.Context) {
 	workspace.LockedReason = ""
 
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to force unlock workspace")
 		return
 	}
@@ -2443,6 +2470,10 @@ func (h *WorkspaceHandlerV2) GetByID(c *gin.Context) {
 	workspace, err := h.workspaceRepo.GetByID(id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		return
+	}
+
+	if h.serveRecoveryWorkspace(c, workspace, "show") {
 		return
 	}
 
@@ -2481,6 +2512,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	attrs := req.Data.Attributes
+	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
+		return
+	}
 
 	// Get the org for VCS connection resolution
 	project, _ := h.projectRepo.GetByID(workspace.ProjectID)

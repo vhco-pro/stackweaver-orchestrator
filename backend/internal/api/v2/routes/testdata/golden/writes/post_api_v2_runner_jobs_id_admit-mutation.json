@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/jobs/:id/admit-mutation",
+  "named": {
+    "reason": "needs an artefact only a runner produces",
+    "detail": "The original reporter supplies signed preparation evidence from a qualified runner. The evidence binds its reserved recovery storage, runtime placement, saved plan and state input."
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/tasks/:id/plan-data",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "plan-data": "full"
+        },
+        "type": "task-plan-data"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "plan-data": {
+                  "type": "string"
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "terraform.taskPlanRequest[github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.taskPlanDataAttributes]"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "plan-data": "full"
+      },
+      "id": "task-private-plan-review",
+      "type": "task-plan-data"
+    }
+  }
+}

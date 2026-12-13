@@ -22,8 +22,10 @@ import (
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/storage"
+	"gorm.io/gorm"
 )
 
 type StateVersionHandlerV2 struct {
@@ -126,6 +128,10 @@ const stateVersionsType = "state-versions"
 // (#858, D7): TFE's attributes, which go-tfe decodes into a StateVersion, plus the committer
 // Stackweaver records beside them, and the workspace, run and outputs relationships.
 func (h *StateVersionHandlerV2) stateVersionResource(c *gin.Context, v *models.StateVersion) jsonapi.Resource[StateVersionAttributes] {
+	return h.stateVersionResourceWithOutputs(c, v, h.stateOutputRepo)
+}
+
+func (h *StateVersionHandlerV2) stateVersionResourceWithOutputs(c *gin.Context, v *models.StateVersion, outputs *repository.StateVersionOutputRepository) jsonapi.Resource[StateVersionAttributes] {
 	status := v.Status
 	if status == "" {
 		status = "finalized"
@@ -138,7 +144,7 @@ func (h *StateVersionHandlerV2) stateVersionResource(c *gin.Context, v *models.S
 		r := jsonapi.ToOne(*v.RunID, "runs")
 		rels.Run = &r
 	}
-	for _, o := range materializedOutputs(h.stateOutputRepo, v, true, h.outputCrypto()) {
+	for _, o := range materializedOutputs(outputs, v, true, h.outputCrypto()) {
 		rels.Outputs.Data = append(rels.Outputs.Data, jsonapi.ResourceID{ID: o.ID, Type: o.Type})
 	}
 	return jsonapi.Resource[StateVersionAttributes]{
@@ -241,6 +247,7 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 // GET /api/v2/workspaces/:id/current-state-version
 // Terraform remote backend uses this plus hosted-state-download-url to pull state; missing URL caused tfe_* drift.
 func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	workspaceID := c.Param("id")
 	if workspaceID == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workspace ID")
@@ -253,25 +260,38 @@ func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
 		return
 	}
 
+	if h.serveRecoveryState(c, workspace, "") {
+		return
+	}
+
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
 
-	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspaceID, workspace.ProjectID, "read")
+	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspaceID, rbac.PermissionFullStateRead, workspace.ProjectID)
 	if err != nil || !ok {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view state version")
 		return
 	}
 
-	version, err := h.stateVersionRepo.GetLatest(workspaceID)
-	if err != nil || version == nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
-		return
-	}
-
-	jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResource(c, version))
+	h.serveOrdinaryState(c, workspaceID, func(tx *gorm.DB) {
+		version, err := repository.NewStateVersionRepository(tx).GetLatest(workspaceID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
+			return
+		}
+		if err != nil {
+			apierror.Internal(c, "Failed to verify current state version", err)
+			return
+		}
+		var outputs *repository.StateVersionOutputRepository
+		if h.stateOutputRepo != nil {
+			outputs = repository.NewStateVersionOutputRepository(tx)
+		}
+		jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithOutputs(c, version, outputs))
+	})
 }
 
 // Get returns a single state version by ID (TFE-compatible)
@@ -319,6 +339,7 @@ func (h *StateVersionHandlerV2) Get(c *gin.Context) {
 // Download streams the raw state JSON for a state version (TFE hosted-state-download-url target).
 // GET /api/v2/state-versions/:id/download
 func (h *StateVersionHandlerV2) Download(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	id := c.Param("id")
 	if id == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid state version ID")
@@ -337,34 +358,80 @@ func (h *StateVersionHandlerV2) Download(c *gin.Context) {
 		return
 	}
 
+	if h.serveRecoveryState(c, workspace, id) {
+		return
+	}
+
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
 
-	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, version.WorkspaceID, workspace.ProjectID, "read")
+	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, version.WorkspaceID, rbac.PermissionFullStateRead, workspace.ProjectID)
 	if err != nil || !ok {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to download state")
 		return
 	}
 
-	var stateJSON []byte
-	if h.stateService == nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "State storage unavailable")
-		return
-	}
-	// Route through the state service so encrypted-at-rest state is decrypted to plain
-	// JSON for Terraform (legacy plain JSON is tolerated transparently).
-	stateJSON, err = h.stateService.GetStateObject(c.Request.Context(), version.WorkspaceID, version.Version)
-	if err != nil {
-		logger.Warnf("State version %s download: %v", id, err)
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load state")
-		return
-	}
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	h.serveOrdinaryState(c, version.WorkspaceID, func(tx *gorm.DB) {
+		if h.stateService == nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "State storage unavailable")
+			return
+		}
+		var raw []byte
+		var err error
+		ctx := c.Request.Context()
+		capacity := h.stateService.PublicationCapacity()
+		if capacity == nil {
+			raw, err = h.stateService.ReadAdmittedVersionObject(ctx, tx, version.ID)
+		} else {
+			profile, profileErr := capacity.Qualified(workspace.StatePublicationProfile)
+			if apierror.StatePublication(c, profileErr) {
+				return
+			}
+			limit, done, leaseErr := capacity.AcquireStateRead(profile, version.Size, false)
+			if apierror.StatePublication(c, leaseErr) {
+				return
+			}
+			release = done
+			raw, err = h.stateService.ReadBoundedAdmittedVersionObject(ctx, tx, version.ID, limit)
+		}
+		if apierror.StatePublication(c, err) {
+			return
+		}
+		if err != nil {
+			logger.Warnf("State version %s download: %v", id, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load state")
+			return
+		}
+		if ctx.Err() == nil {
+			c.Data(http.StatusOK, "application/json", raw)
+		}
+	})
+}
 
-	c.Header("Content-Type", "application/json")
-	c.Data(http.StatusOK, "application/json", stateJSON)
+func (h *StateVersionHandlerV2) serveOrdinaryState(c *gin.Context, workspaceID string, serve func(*gorm.DB)) {
+	ctx := c.Request.Context()
+	err := h.stateVersionRepo.WithOrdinaryStateRead(ctx, workspaceID, func(tx *gorm.DB) error {
+		serve(tx)
+		if c.Writer.Written() {
+			c.Writer.Flush()
+		}
+		return nil
+	})
+	if err != nil && !c.Writer.Written() && ctx.Err() == nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
+		apierror.Internal(c, "Failed to verify state availability", err)
+	}
 }
 
 // GetOutputs returns outputs for a state version (TFE-compatible)
@@ -582,21 +649,33 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Check permission: state versions write
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
+	_, _, recovering := stateRecoveryIdentity(c)
+	var user *models.User
+	var recoveryProfile runnercontract.PublicationProfile
+	if recovering {
+		profile, release, ok := h.preflightRecoveryStateUpload(c, workspace)
+		if !ok {
+			return
+		}
+		recoveryProfile = profile
+		defer release()
+	} else {
+		// Check permission: state versions write
+		user, err = h.authService.GetUserFromContext(c)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+			return
+		}
 
-	hasPermission, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspaceID, workspace.ProjectID, "write")
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to create state versions")
-		return
+		hasPermission, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspaceID, workspace.ProjectID, "write")
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return
+		}
+		if !hasPermission {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to create state versions")
+			return
+		}
 	}
 
 	var req CreateStateVersionRequestV2
@@ -609,7 +688,8 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	if attrs.State == nil || *attrs.State == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state is required: the state travels base64-encoded in the state attribute (the hosted-state-upload-url flow is not supported)")
+		// go-tfe uses this detail to retry the supported inline upload.
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "param is missing or the value is empty: state")
 		return
 	}
 	raw, err := base64.StdEncoding.DecodeString(*attrs.State)
@@ -628,28 +708,6 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// TFE's rule (#858, D7): a state version is created only while the workspace is locked by the
-	// caller, or its state is locked by the run the document names. That is why the CLI's remote
-	// backend locks before it pushes. A lock held by anyone else, or no lock, refuses the push.
-	var stateLock *models.StateLock
-	if h.stateService != nil {
-		if l, lockErr := h.stateService.GetStateLock(c.Request.Context(), workspaceID); lockErr == nil && l != nil && !l.IsExpired() {
-			stateLock = l
-		}
-	}
-	lockedByRun := runID != "" && stateLock != nil && stateLock.LockedBy != nil && *stateLock.LockedBy == runID
-	lockedByCaller := workspace.Locked && workspace.LockedBy != nil && *workspace.LockedBy == user.ID
-	switch {
-	case stateLock != nil && !lockedByRun:
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The state is locked by run %s; a state version is created only by the run that holds the lock", derefString(stateLock.LockedBy)))
-		return
-	case !lockedByCaller && !lockedByRun:
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Creating a state version requires the workspace to be locked by you, or its state to be locked by the run the document names. Lock the workspace first.")
-		return
-	}
-
-	// AUD-018: atomically reserve the next version through the shared path (retry on the
-	// unique-violation, reject a serial regression with 409), row-first then object storage.
 	serial := int(*attrs.Serial)
 	processed := true
 	stateVersion := &models.StateVersion{
@@ -666,27 +724,59 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	if runID != "" {
 		stateVersion.RunID = &runID
 	}
-	nextVersion, err := h.stateVersionRepo.CreateNextVersion(stateVersion)
-	if err != nil {
-		if errors.Is(err, repository.ErrStateSerialRegression) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "incoming state serial is older than the current state version")
-			return
-		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create state version")
+	if recovering {
+		h.publishRecoveryState(c, stateVersion, raw, stateData, recoveryProfile)
 		return
 	}
-
-	// Store the state exactly as pushed (encrypted at rest by the state service), keyed on the
-	// reserved version, so the md5 the client sent stays true of what is served back. On failure
-	// roll back the reserved row so no dangling version remains.
-	if h.stateService != nil {
-		if err := h.stateService.PutStateObject(c.Request.Context(), workspaceID, nextVersion, raw); err != nil {
-			_ = h.stateVersionRepo.Delete(stateVersion.ID)
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to store state in object storage: %v", err))
-			return
+	ctx := c.Request.Context()
+	var lockConflict string
+	var storeErr error
+	err = h.stateVersionRepo.WithOrdinaryStateWrite(ctx, workspaceID, func(tx *gorm.DB) error {
+		fresh, err := repository.NewWorkspaceRepository(tx).GetByID(workspaceID)
+		if err != nil {
+			return err
 		}
-		// Materialize outputs/resources from the pushed state (State Storage Rework). The raw
-		// state is already persisted authoritatively, so a failure is recorded, not returned.
+		lock, err := repository.NewStateLockRepository(tx).GetByWorkspace(workspaceID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		lockedByRun := runID != "" && lock != nil && lock.LockedBy != nil && *lock.LockedBy == runID
+		lockedByCaller := fresh.Locked && fresh.LockedBy != nil && *fresh.LockedBy == user.ID
+		switch {
+		case lock != nil && !lockedByRun:
+			lockConflict = fmt.Sprintf("The state is locked by run %s; a state version is created only by the run that holds the lock", derefString(lock.LockedBy))
+			return nil
+		case !lockedByCaller && !lockedByRun:
+			lockConflict = "Creating a state version requires the workspace to be locked by you, or its state to be locked by the run the document names. Lock the workspace first."
+			return nil
+		}
+		versions := repository.NewStateVersionRepository(tx)
+		next, err := versions.CreateNextVersion(stateVersion)
+		if err != nil {
+			return err
+		}
+		if h.stateService != nil {
+			storeErr = h.stateService.PutStateObject(ctx, workspaceID, next, raw)
+			if storeErr != nil {
+				return versions.Delete(stateVersion.ID)
+			}
+		}
+		return nil
+	})
+	switch {
+	case apierror.StateMutationConflict(c, err):
+		return
+	case errors.Is(err, repository.ErrStateSerialRegression):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "incoming state serial is older than the current state version")
+		return
+	case err != nil || storeErr != nil:
+		apierror.Internal(c, "Failed to create state version", errors.Join(err, storeErr))
+		return
+	case lockConflict != "":
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", lockConflict)
+		return
+	}
+	if h.stateService != nil {
 		if err := h.stateService.Materialize(stateVersion.ID, stateData); err != nil {
 			logger.Warnf("Failed to materialize outputs/resources for state version %s: %v", stateVersion.ID, err)
 			processed = false
@@ -756,6 +846,9 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 	}
 
 	if err := h.stateService.RemoveResourceFromState(c.Request.Context(), workspaceID, req.Address); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		// Check if it's a "not found" error
 		if strings.Contains(err.Error(), "not found") {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", err.Error())
@@ -829,6 +922,9 @@ func (h *StateVersionHandlerV2) Delete(c *gin.Context) {
 	}
 
 	if err := h.stateService.DeleteStateVersion(c.Request.Context(), id); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		// Check if it's a "locked" error
 		if strings.Contains(err.Error(), "locked") {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())

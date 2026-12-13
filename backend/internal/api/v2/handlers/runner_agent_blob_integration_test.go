@@ -16,6 +16,7 @@ package handlers
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -33,9 +34,15 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/state"
+	"github.com/michielvha/stackweaver/core/storage"
 )
 
-func (f *agentPrepFixture) blobRouter(t *testing.T, store *snapshotStore) (*gin.Engine, *apikey.Service) {
+func (f *agentPrepFixture) blobRouter(t *testing.T, store storage.Client) (*gin.Engine, *apikey.Service) {
+	t.Helper()
+	return f.blobRouterWithMutationAuthority(t, store, nil)
+}
+
+func (f *agentPrepFixture) blobRouterWithMutationAuthority(t *testing.T, store storage.Client, authority MutationAdmissionAuthority) (*gin.Engine, *apikey.Service) {
 	t.Helper()
 	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
@@ -51,14 +58,19 @@ func (f *agentPrepFixture) blobRouter(t *testing.T, store *snapshotStore) (*gin.
 		storageClient:       store,
 		cryptoService:       cs,
 		stateService:        stateSvc,
+		mutationAuthority:   authority,
 		inlineArtifactLimit: 64,
 		registryHost:        "registry.example.test",
+	}
+	if authority != nil {
+		h.SetPublicationCapacity(runnerTestPublicationCapacity(t))
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
 		authed.GET("/jobs/:id/blob/*name", middleware.JobData(), h.GetJobBlob)
 		authed.POST("/jobs/:id/state", middleware.JobData(), h.UploadState)
+		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
 	}), svc
 }
 
@@ -153,6 +165,62 @@ func TestBlob_LargeTarballThroughTheBlobRouteOnce(t *testing.T) {
 	}
 	if other := runnerDo(t, r, "job", http.MethodGet, "/api/v2/runner/jobs/"+run.ID+"/blob/../../etc", nil); other.Code != http.StatusNotFound {
 		t.Errorf("an unknown blob name: %d, want 404", other.Code)
+	}
+}
+
+func TestBlob_RestoresFinalizedStateInlineAndDeferred(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	store := newSnapshotStore()
+	router, keys := f.blobRouter(t, store)
+	for _, mode := range []struct {
+		name     string
+		padding  int
+		deferred bool
+	}{
+		{name: "inline", padding: 1},
+		{name: "deferred", padding: 100, deferred: true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			run := f.seedClaimedPlan(t)
+			raw := []byte(`{"version":4,"serial":1,"lineage":"` + strings.Repeat("a", mode.padding) + `"}`)
+			digest := sha256.Sum256(raw)
+			publication := uuid.New()
+			version := &models.StateVersion{
+				WorkspaceID: run.WorkspaceID, Version: 1, PublicationID: &publication,
+				ObjectDigest: digest[:], Size: int64(len(raw)),
+			}
+			if err := f.db.Create(version).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.db.Delete(version) })
+			if err := store.Put(t.Context(), version.ObjectKey(), raw); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Put(t.Context(), models.StateObjectKey(run.WorkspaceID, 1), []byte(`{"version":4,"serial":1,"lineage":"other"}`)); err != nil {
+				t.Fatal(err)
+			}
+			if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, mode.name); code != http.StatusOK {
+				t.Fatalf("minting job token: status %d", code)
+			}
+			artifacts, _ := artifactsAs(t, router, mode.name, run.ID, runnercontract.CapabilityBlob)
+			if artifacts.StateInput == nil || artifacts.StateInput.VersionID != version.ID || artifacts.StateInput.SHA256 != hex.EncodeToString(digest[:]) {
+				t.Fatal("runner received the wrong state binding")
+			}
+			if mode.deferred {
+				if artifacts.StateBlob == nil || artifacts.StateJSON != "" {
+					t.Fatal("the state above the inline limit was not deferred")
+				}
+				rec := runnerDo(t, router, mode.name, http.MethodGet, artifacts.StateBlob.Path, nil)
+				if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), raw) {
+					t.Fatalf("deferred state used an unexpected object: status %d", rec.Code)
+				}
+				return
+			}
+			inline, err := base64.StdEncoding.DecodeString(artifacts.StateJSON)
+			if err != nil || artifacts.StateBlob != nil || !bytes.Equal(inline, raw) {
+				t.Fatal("inline state used an unexpected object")
+			}
+		})
 	}
 }
 

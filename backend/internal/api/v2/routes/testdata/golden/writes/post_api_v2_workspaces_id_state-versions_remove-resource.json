@@ -50,7 +50,7 @@
         "hosted-state-download-url": "http://example.com/api/v2/state-versions/\u003cid\u003e/download",
         "lineage": "\u003cuuid\u003e",
         "resources-processed": true,
-        "serial": null,
+        "serial": 2,
         "size": 0,
         "state-version": 2,
         "status": "finalized",

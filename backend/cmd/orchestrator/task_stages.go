@@ -56,6 +56,7 @@ type taskStageDeps struct {
 	orgRepo         *repository.OrganizationRepository
 	userRepo        *repository.UserRepository
 	taskSvc         *runtask.Service
+	taskRepo        *repository.RunTaskRepository
 	engine          *runtask.Engine
 	appURL          string // public UI base (run_app_url / workspace_app_url)
 	apiURL          string // public API base (callback / plan json / config download URLs)
@@ -203,23 +204,32 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 
 	for i := range stage.TaskResults {
 		result := &stage.TaskResults[i]
-		token := terraformHandlers.MintTaskResultToken(result.ID, run.ID)
+		token, approved := d.tokenForStage(ctx, stage, run, result)
 		if token == "" {
-			logger.Warnf("task stages: cannot mint access token for %s (no ENCRYPTION_KEY?); marking unreachable", result.ID)
+			logger.Warnf("task stages: authorization unavailable for result %s", result.ID)
 			_, _ = d.resultRepo.SetStatus(result.ID, []string{models.TaskResultStatusPending}, models.TaskResultStatusUnreachable,
-				"platform could not mint an access token", "")
+				"Task authorization unavailable", "")
 			continue
 		}
 		payload := base
+		if terraformHandlers.ProtectedPlanDeliveryEnabled() && stage.Stage != models.TaskStagePrePlan && result.PlanData == models.TaskPlanStructure {
+			payload.ConfigurationVersionDownloadURL = nil
+		}
 		payload.AccessToken = token
 		payload.TaskResultID = result.ID
 		payload.TaskResultEnforcementLevel = result.EnforcementLevel
 		payload.TaskResultCallbackURL = fmt.Sprintf("%s/api/v2/task-results/%s/callback", d.apiURL, result.ID)
 
-		if err := d.taskSvc.Deliver(ctx, result.TaskURL, result.HMACKeyEncrypted, payload); err != nil {
-			logger.Warnf("task stages: deliver %s to %s failed: %v", result.ID, result.TaskURL, err)
+		var deliveryErr error
+		if approved == "" {
+			deliveryErr = d.taskSvc.Deliver(ctx, result.TaskURL, result.HMACKeyEncrypted, payload)
+		} else {
+			deliveryErr = d.taskSvc.DeliverPrivatePlan(ctx, result.TaskURL, approved, result.HMACKeyEncrypted, payload)
+		}
+		if deliveryErr != nil {
+			logger.Warnf("task stages: delivery failed for result %s", result.ID)
 			_, _ = d.resultRepo.SetStatus(result.ID, []string{models.TaskResultStatusPending}, models.TaskResultStatusUnreachable,
-				fmt.Sprintf("delivery failed: %v", err), "")
+				"Task delivery failed", "")
 			continue
 		}
 		logger.Infof("task webhook delivered: result %s (%s, %s) for run %s", result.ID, result.TaskName, stage.Stage, run.ID)
@@ -231,4 +241,31 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 			logger.Warnf("task stages: finalize after delivery for %s: %v", stage.ID, err)
 		}
 	}
+}
+
+func (d *taskStageDeps) tokenForStage(ctx context.Context, stage *models.TaskStage, run *models.Run, result *models.TaskResult) (token, approved string) {
+	if !terraformHandlers.ProtectedPlanDeliveryEnabled() {
+		return terraformHandlers.MintTaskResultToken(result.ID, run.ID), ""
+	}
+	claims := terraformHandlers.TaskPlanTokenClaims{ResultID: result.ID, StageID: stage.ID, RunID: run.ID, WorkspaceID: run.WorkspaceID}
+	if stage.Stage == models.TaskStagePrePlan {
+		claims.Purpose = "callback"
+		return terraformHandlers.MintTaskPlanToken(claims), ""
+	}
+	digest, err := runtask.PlanContentDigest(run)
+	if err != nil {
+		return "", ""
+	}
+	claims.PlanSHA256 = digest
+	claims.Purpose = result.PlanData
+	if claims.Purpose == models.TaskPlanStructure {
+		return terraformHandlers.MintTaskPlanToken(claims), ""
+	}
+	if claims.Purpose == models.TaskPlanFull {
+		if grant, err := runtask.PrivatePlanGrant(ctx, d.taskRepo, run, result); err == nil {
+			claims.GrantRevision, claims.DestinationRevision = grant.Revision, grant.DestinationRevision
+			return terraformHandlers.MintTaskPlanToken(claims), grant.Destination
+		}
+	}
+	return "", ""
 }

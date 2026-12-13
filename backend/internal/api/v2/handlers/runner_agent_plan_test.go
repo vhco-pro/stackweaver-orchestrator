@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
 // Integration tests for the saved-plan round trip (#933, D2, AC6, AC73): the plan job uploads
-// plan.out, the API stores it sealed at runs/<id>/plan.out, and the apply job's artifacts point at
+// plan.out, the API finalizes a sealed object for the claim, and the apply job's artifacts point at
 // the download route, which returns the plaintext to that job's token only.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Run with:
@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/state"
 )
 
 func (f *agentPrepFixture) planRouter(t *testing.T, store *snapshotStore) (*gin.Engine, *apikey.Service, *crypto.CryptoService) {
@@ -36,6 +38,7 @@ func (f *agentPrepFixture) planRouter(t *testing.T, store *snapshotStore) (*gin.
 		t.Fatal(err)
 	}
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
+	states := state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), store, nil, cs)
 	h := &RunnerAgentHandler{
 		db:             f.db,
 		runnerRepo:     repository.NewRunnerRepository(f.db),
@@ -43,6 +46,7 @@ func (f *agentPrepFixture) planRouter(t *testing.T, store *snapshotStore) (*gin.
 		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
 		storageClient:  store,
 		cryptoService:  cs,
+		stateService:   states,
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
@@ -62,6 +66,35 @@ func rawPost(t *testing.T, r *gin.Engine, key, path string, body []byte) *httpte
 	return rec
 }
 
+func collectPlanInputs(t *testing.T, r *gin.Engine, key, runID string) runnercontract.TofuArtifacts {
+	t.Helper()
+	rec := runnerDo(t, r, key, http.MethodGet, "/api/v2/runner/jobs/"+runID+"/artifacts", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("fetching planning inputs: status %d, response %s", rec.Code, rec.Body.String())
+	}
+	var artifacts runnercontract.TofuArtifacts
+	if err := json.Unmarshal(rec.Body.Bytes(), &artifacts); err != nil {
+		t.Fatal(err)
+	}
+	if artifacts.StateInput == nil {
+		t.Fatal("planning inputs lack an exact state binding")
+	}
+	return artifacts
+}
+
+func (f *agentPrepFixture) startSavedPlanApply(t *testing.T, r *gin.Engine, svc *apikey.Service, runID string) {
+	t.Helper()
+	if err := f.db.Model(&models.Run{}).Where("id = ?", runID).Updates(map[string]any{
+		"status": models.RunStatusApplying, "attempt": 2, "operation": models.RunOperationPlanAndApply,
+		"dispatched_at": time.Now(), "claimed_phase": "apply", "claimed_run_type": "apply", "phase_attempt": 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := f.mintJobToken(t, r, svc, "a1", runID, "apply-job"); code != http.StatusOK {
+		t.Fatalf("minting apply job token: %d", code)
+	}
+}
+
 func TestSavedPlan_RoundTrip(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
@@ -72,13 +105,26 @@ func TestSavedPlan_RoundTrip(t *testing.T) {
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)
 	}
-	if rec := rawPost(t, r, "plan-job", "/api/v2/runner/jobs/"+run.ID+"/plan", plan); rec.Code != http.StatusOK {
-		t.Fatalf("upload: %d (%s)", rec.Code, rec.Body.String())
+	originalInput := collectPlanInputs(t, r, "plan-job", run.ID).StateInput
+	invocation, engine := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/plan", bytes.NewReader(plan))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Test-Key", "plan-job")
+	req.Header.Set(runnercontract.PlanInvocationHeader, invocation)
+	req.Header.Set(runnercontract.PlanEngineHeader, engine)
+	upload := httptest.NewRecorder()
+	r.ServeHTTP(upload, req)
+	if upload.Code != http.StatusOK {
+		t.Fatalf("upload: %d (%s)", upload.Code, upload.Body.String())
 	}
 
-	raw, err := store.Get(t.Context(), "runs/"+run.ID+"/plan.out")
+	artifact, found, err := repository.NewRunRepository(f.db).RunnerPlanArtifact(t.Context(), run.ID, 1)
+	if err != nil || !found {
+		t.Fatalf("the saved plan had no finalized object binding: found=%v err=%v", found, err)
+	}
+	raw, err := store.Get(t.Context(), artifact.ObjectKey())
 	if err != nil {
-		t.Fatalf("no object at runs/<id>/plan.out: %v", err)
+		t.Fatalf("no object at the finalized plan binding: %v", err)
 	}
 	if bytes.Contains(raw, []byte("hunter2")) || bytes.Equal(raw, plan) {
 		t.Fatal("the stored plan is readable as plaintext")
@@ -88,15 +134,7 @@ func TestSavedPlan_RoundTrip(t *testing.T) {
 	}
 
 	// The apply phase: a new claim, a new attempt, a new token.
-	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
-		"status": models.RunStatusApplying, "attempt": 2, "operation": models.RunOperationPlanAndApply,
-		"dispatched_at": time.Now(), "claimed_phase": "apply", "claimed_run_type": "apply", "phase_attempt": 1,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "apply-job"); code != http.StatusOK {
-		t.Fatalf("mint for the apply: %d", code)
-	}
+	f.startSavedPlanApply(t, r, svc, run.ID)
 	rec := runnerDo(t, r, "apply-job", http.MethodGet, "/api/v2/runner/jobs/"+run.ID+"/artifacts", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("apply artifacts: %d (%s)", rec.Code, rec.Body.String())
@@ -105,7 +143,9 @@ func TestSavedPlan_RoundTrip(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &arts); err != nil {
 		t.Fatal(err)
 	}
-	if arts.Plan == nil || arts.Plan.Path != "/api/v2/runner/jobs/"+run.ID+"/plan" {
+	if arts.Plan == nil || arts.Plan.Path != "/api/v2/runner/jobs/"+run.ID+"/plan" || arts.Plan.SHA256 == "" ||
+		arts.Plan.SizeBytes != int64(len(plan)) || arts.Plan.StateInput == nil || *arts.Plan.StateInput != *originalInput ||
+		arts.Plan.InvocationSHA256 != invocation || arts.Plan.EngineSHA256 != engine {
 		t.Fatalf("apply artifacts plan descriptor = %+v", arts.Plan)
 	}
 
@@ -134,5 +174,89 @@ func TestSavedPlan_UploadOnlyWhilePlanning(t *testing.T) {
 	}
 	if rec := rawPost(t, r, "job", "/api/v2/runner/jobs/"+run.ID+"/plan", []byte("x")); rec.Code != http.StatusConflict {
 		t.Errorf("uploading a plan during the apply: %d, want 409", rec.Code)
+	}
+}
+
+func TestSavedPlan_RejectsDifferentReplayForSameAttempt(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	store := newSnapshotStore()
+	r, svc, cs := f.planRouter(t, store)
+	run := f.seedRun(t, f.runnerA1)
+	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {
+		t.Fatalf("minting job token: %d", code)
+	}
+	collectPlanInputs(t, r, "plan-job", run.ID)
+	path := "/api/v2/runner/jobs/" + run.ID + "/plan"
+	original := []byte("PK\x03\x04 original synthetic plan")
+	for i := 0; i < 2; i++ {
+		if rec := rawPost(t, r, "plan-job", path, original); rec.Code != http.StatusOK {
+			t.Fatalf("uploading or retrying the original plan: status %d, response %s", rec.Code, rec.Body.String())
+		}
+	}
+	if rec := rawPost(t, r, "plan-job", path, []byte("PK\x03\x04 different synthetic plan")); rec.Code != http.StatusConflict {
+		t.Fatalf("replacing the plan for the same attempt: status %d, want 409", rec.Code)
+	}
+	objects, err := store.List(t.Context(), models.RunStoragePrefix(run.ID))
+	if err != nil || len(objects) != 1 {
+		t.Fatalf("listing original attempt's objects: count=%d, error=%v", len(objects), err)
+	}
+	sealed, err := store.Get(t.Context(), objects[0].Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := cs.DecryptAtRest(sealed, nil)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("the stored plan changed after a conflicting retry: length=%d, error=%v", len(got), err)
+	}
+}
+
+func TestSavedPlan_RejectsChangedPlanningState(t *testing.T) {
+	for _, present := range []bool{true, false} {
+		name := "state created and deleted after planning an empty workspace"
+		if present {
+			name = "same serial and version with different bytes"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := setupAgentPrepFixture(t)
+			store := newSnapshotStore()
+			r, svc, _ := f.planRouter(t, store)
+			run := f.seedRun(t, f.runnerA1)
+			current := models.StateVersion{WorkspaceID: run.WorkspaceID, Version: 1}
+			t.Cleanup(func() { f.db.Where("workspace_id = ?", run.WorkspaceID).Delete(&models.StateVersion{}) })
+			key := models.StateObjectKey(run.WorkspaceID, 1)
+			if present {
+				if err := f.db.Create(&current).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Put(t.Context(), key, []byte(`{"version":4,"serial":1,"lineage":"same","outputs":{},"resources":[]}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {
+				t.Fatalf("minting plan job token: %d", code)
+			}
+			collectPlanInputs(t, r, "plan-job", run.ID)
+			path := "/api/v2/runner/jobs/" + run.ID
+			if rec := rawPost(t, r, "plan-job", path+"/plan", []byte("PK\x03\x04 synthetic saved plan")); rec.Code != http.StatusOK {
+				t.Fatalf("finalizing saved plan: %d %s", rec.Code, rec.Body.String())
+			}
+			if present {
+				replacement := []byte(`{"version":4,"serial":1,"lineage":"same","outputs":{"x":{"value":"changed"}},"resources":[]}`)
+				if err := store.Put(t.Context(), key, replacement); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := f.db.Create(&current).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := f.db.Delete(&current).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.startSavedPlanApply(t, r, svc, run.ID)
+			if rec := runnerDo(t, r, "apply-job", http.MethodGet, path+"/artifacts", nil); rec.Code != http.StatusConflict {
+				t.Fatalf("fetching apply artifacts with different state: %d, want 409", rec.Code)
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
@@ -67,8 +69,10 @@ type RunnerAgentHandler struct {
 	vcsRegistry       *vcs.ProviderRegistry
 	cryptoService     *crypto.CryptoService
 	// Terraform run support
-	variableService *variable.Service
-	storageClient   storage.Client
+	variableService     *variable.Service
+	storageClient       storage.Client
+	mutationAuthority   MutationAdmissionAuthority
+	publicationCapacity *state.PublicationCapacity
 	// OIDC workload identity support for self-hosted runners
 	azureOIDCRepo    *repository.AzureOIDCConfigurationRepository
 	awsOIDCRepo      *repository.AWSOIDCConfigurationRepository
@@ -798,6 +802,10 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if len(req.PrivateDiagnostics) != 0 || req.MutationProgress != nil {
+		h.storeGuardedRunOutput(c, jobIDStr, req)
+		return
+	}
 	// A placement alone is a launcher reporting what it learnt after the claim: the image digest a
 	// kubelet pulled (the Kubernetes driver).
 	if req.Output == "" && req.PhaseState == nil && req.Placement == nil {
@@ -1168,7 +1176,9 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		}
 		if tofu {
 			var run models.Run
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, "id = ?", id).Error; err != nil {
+			// ClaimAttempt locks the workspace before the run and rechecks the run type under
+			// those locks. This read only builds the expected claim identity.
+			if err := tx.Select("operation").Take(&run, "id = ?", id).Error; err != nil {
 				return err
 			}
 			expected.RunType = runnercontract.ExecutableRunType(run.Operation, req.Phase)
@@ -2245,6 +2255,20 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		Plan:             plan,
 		Mirror:           h.mirror,
 	}
+	guardedApply := run.Status == models.RunStatusApplying && h.mutationAuthority != nil
+	if guardedApply {
+		c.Header("Cache-Control", "private, no-store")
+		if c.GetHeader(runnercontract.MutationPreparationHeader) != "1" {
+			writeMutationAdmissionConflict(c)
+			return
+		}
+		claim, ok := h.mutationClaim(c, &run)
+		if !ok || plan == nil || plan.StateInput == nil || plan.InvocationSHA256 == "" || plan.EngineSHA256 == "" {
+			writeMutationAdmissionConflict(c)
+			return
+		}
+		response.MutationClaim = &claim
+	}
 
 	// A run whose configuration is still being captured is refused rather than handed no
 	// configuration (#938). A new replica never offers such a run; an older one during a rolling
@@ -2342,7 +2366,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	}
 
 	// Get Terraform variables (category == "terraform")
-	if h.variableService != nil {
+	if !guardedApply && h.variableService != nil {
 		ctx := c.Request.Context()
 		varsMeta, err := h.variableService.GetVariablesWithMetaForRun(ctx, run.WorkspaceID)
 		if err != nil {
@@ -2377,16 +2401,21 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 
 	// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault (#933, D8).
 	// A run never starts without an identity its organization configured.
-	environment, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars)
-	if err != nil {
-		refuseWithoutIdentity(c, runID, err)
-		return
+	if !guardedApply {
+		environment, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars)
+		if err != nil {
+			refuseWithoutIdentity(c, runID, err)
+			return
+		}
+		response.EnvironmentVars = environment
 	}
-	response.EnvironmentVars = environment
 
 	// TFE-compatible: Include latest state so the self-hosted runner can restore it.
 	// Self-hosted runners use fresh temp dirs per job, so they need the current state
 	// to know about existing resources and avoid re-creating them.
+	stateInput := models.RunnerPlanInput{
+		RunID: run.ID, Attempt: max(run.Attempt, 1), WorkspaceID: run.WorkspaceID, Generation: run.Workspace.StateGeneration,
+	}
 	if h.stateService != nil {
 		// Find the latest state version for this workspace
 		var latestState models.StateVersion
@@ -2398,17 +2427,49 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			// Read state from object storage (the authoritative copy), decrypting at rest
 			// state to plaintext before base64-encoding it into the job payload.
 			ctx := c.Request.Context()
-			stateData, err := h.stateService.GetStateObject(ctx, run.WorkspaceID, latestState.Version)
+			stateData, release, err := h.readRunnerState(ctx, run.Workspace.StatePublicationProfile, &latestState)
+			if release != nil {
+				defer release()
+			}
+			if apierror.StatePublication(c, err) {
+				return
+			}
 			if err != nil || len(stateData) == 0 {
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return
 			}
+			digest := sha256.Sum256(stateData)
+			stateInput.StateVersionID, stateInput.StateDigest, stateInput.StateSizeBytes = &latestState.ID, digest[:], int64(len(stateData))
 			if len(stateData) > h.inlineLimit() && runnerCan(c, runnercontract.CapabilityBlob) {
 				response.StateBlob = blobRef(run.ID, blobState, stateData)
 			} else {
 				response.StateJSON = base64.StdEncoding.EncodeToString(stateData)
 			}
 			logger.Infof("Including state version %d (%d bytes) in artifacts for run %s", latestState.Version, len(stateData), runID)
+		}
+	}
+	if _, confirmed := callingJob(c); confirmed {
+		response.StateInput = describeRunnerPlanInput(&stateInput)
+		if run.Status == models.RunStatusPlanning {
+			if err := repository.NewRunRepository(h.db).RecordRunnerPlanInput(c.Request.Context(), &run, &stateInput); err != nil {
+				writeRunnerPlanError(c, err)
+				return
+			}
+		} else if plan != nil && plan.StateInput != nil {
+			var stateErr error
+			if *plan.StateInput != *response.StateInput {
+				stateErr = repository.ErrClaimConflict
+			} else {
+				stateErr = repository.NewRunRepository(h.db).VerifyRunnerPlanInput(c.Request.Context(), &stateInput)
+			}
+			if errors.Is(stateErr, repository.ErrClaimConflict) {
+				jsonapi.WriteError(c, http.StatusConflict, "Saved Plan State Changed", "The workspace state changed after planning. Start a new plan before applying.")
+				return
+			}
+			if stateErr != nil {
+				writeRunnerPlanError(c, stateErr)
+				return
+			}
 		}
 	}
 
@@ -2801,22 +2862,10 @@ func injectUserIntoInventory(inventoryJSON, username string) (string, error) {
 // This is called after apply (both successful and cancelled) to persist Terraform state.
 // POST /api/v2/runner/jobs/:id/state
 func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
+	h = h.artifactReadContext(c.Request.Context())
 	jobIDStr := c.Param("id")
 	if jobIDStr == "" || !strings.HasPrefix(jobIDStr, "run-") {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "valid run ID required")
-		return
-	}
-
-	// A large state arrives as the raw state file (#933, D2); the JSON form carries it base64.
-	stateData, ok := readStateUpload(c)
-	if !ok {
-		return
-	}
-
-	// Parse state JSON
-	var stateJSON map[string]interface{}
-	if err := json.Unmarshal(stateData, &stateJSON); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "invalid state JSON")
 		return
 	}
 
@@ -2830,12 +2879,36 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 		}
 		return
 	}
+	attempt := max(run.Attempt, 1)
+	if principal, isJob := callingJob(c); isJob && principal.JobID == run.ID {
+		attempt = principal.Attempt
+	}
+	hold, guarded, err := repository.NewRunRepository(h.db).RunnerMutationReportHold(c.Request.Context(), run.WorkspaceID, run.ID, attempt)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "State publication is unavailable")
+		return
+	}
+	if guarded || h.mutationAuthority != nil && run.ClaimedPhase == "apply" {
+		h.publishRunnerState(c, hold, &run)
+		return
+	}
 
 	// AUD-001: writing state to a workspace is the highest-impact write on this
 	// plane (a poisoned state hijacks the next apply). Only the assigned runner in
 	// the run's org+pool may upload it. The body runner_id is not trusted. A canceled run still takes
 	// the state its interrupted apply saved (authorizeRunnerForRunReport).
 	if !h.authorizeRunnerForRunReport(c, &run) {
+		return
+	}
+
+	// Legacy workers can send the raw state or use the base64 JSON form.
+	stateData, ok := readStateUpload(c)
+	if !ok {
+		return
+	}
+	var stateJSON map[string]interface{}
+	if err := json.Unmarshal(stateData, &stateJSON); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "invalid state JSON")
 		return
 	}
 
@@ -2860,10 +2933,7 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 		}
 	}
 
-	// AUD-018: atomically reserve the next version through the shared path - retries on the
-	// (workspace_id, version) unique-violation instead of the old racy MAX(version)+1, and rejects
-	// a serial regression (a stale push) with 409. Row-first, then object storage keyed on the
-	// reserved version; roll the row back if the object write fails.
+	// Reserve and write the legacy version while holding the same guard as first-start.
 	runID := jobIDStr
 	stateVersion := models.StateVersion{
 		WorkspaceID: run.WorkspaceID,
@@ -2873,9 +2943,41 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 		CommitHash:  commitHash,
 		Committer:   committer,
 	}
-	stateVersionRepo := repository.NewStateVersionRepository(h.db)
-	nextVersion, err := stateVersionRepo.CreateNextVersion(&stateVersion)
+	var nextVersion int
+	var storageErr error
+	err = repository.NewStateVersionRepository(h.db).WithOrdinaryStateWrite(c.Request.Context(), run.WorkspaceID, func(tx *gorm.DB) error {
+		var current models.Run
+		if err := tx.First(&current, "id = ?", run.ID).Error; err != nil {
+			return err
+		}
+		if current.Attempt != run.Attempt {
+			writeRunnerForbidden(c, "run attempt is no longer assigned to this upload")
+			return nil
+		}
+		guardedHandler := *h
+		guardedHandler.db = tx
+		if !guardedHandler.authorizeRunnerForRunReport(c, &current) {
+			return nil
+		}
+		versions := repository.NewStateVersionRepository(tx)
+		var err error
+		nextVersion, err = versions.CreateNextVersion(&stateVersion)
+		if err != nil || h.stateService == nil {
+			return err
+		}
+		storageErr = h.stateService.PutStateObject(c.Request.Context(), run.WorkspaceID, nextVersion, stateData)
+		if storageErr != nil {
+			return versions.Delete(stateVersion.ID)
+		}
+		return nil
+	})
+	if c.Writer.Written() {
+		return
+	}
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		if errors.Is(err, repository.ErrStateSerialRegression) {
 			jsonapi.WriteError(c, http.StatusConflict, "Stale state", "incoming state serial is older than the current state version")
 			return
@@ -2885,14 +2987,10 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 		return
 	}
 
-	if h.stateService != nil {
-		// Encrypt at rest before persisting (the state service owns the crypto + key format).
-		if err := h.stateService.PutStateObject(c.Request.Context(), run.WorkspaceID, nextVersion, stateData); err != nil {
-			_ = stateVersionRepo.Delete(stateVersion.ID)
-			logger.Errorf("Failed to save state to object storage for run %s: %v", jobIDStr, err)
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Failed to persist state to object storage")
-			return
-		}
+	if storageErr != nil {
+		logger.Errorf("Failed to save state to object storage for run %s: %v", jobIDStr, storageErr)
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Failed to persist state to object storage")
+		return
 	}
 
 	// Materialize outputs/resources for fast serving (State Storage Rework).

@@ -34,22 +34,24 @@ func init() {
 		},
 		writeCase{
 			// Storage-backed, and it needs a write before it: the version being uploaded to.
-			route: "PUT /api/v2/configuration-versions/:id/upload",
-			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				created := w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/workspaces/:id/configuration-versions"),
-					document("configuration-versions", map[string]any{"auto-queue-runs": false})))
-				// A client uploads to the URL the create hands back, which carries the upload token.
-				data, _ := created["data"].(map[string]any)
-				attrs, _ := data["attributes"].(map[string]any)
-				uploadURL, _ := attrs["upload-url"].(string)
-				u, err := url.Parse(uploadURL)
-				if err != nil || u.Path == "" {
-					t.Fatalf("creating a configuration version returned no usable upload-url: %v", created)
-				}
-				return w.rawRequest(http.MethodPut, u.RequestURI(), "application/octet-stream", tinyConfigArchive(t))
-			},
+			route:   "PUT /api/v2/configuration-versions/:id/upload",
+			prepare: configurationUpload,
 		},
 	)
+}
+
+func configurationUpload(t *testing.T, w *writeRun) *http.Request {
+	t.Helper()
+	created := w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/workspaces/:id/configuration-versions"),
+		document("configuration-versions", map[string]any{"auto-queue-runs": false})))
+	data, _ := created["data"].(map[string]any)
+	attrs, _ := data["attributes"].(map[string]any)
+	uploadURL, _ := attrs["upload-url"].(string)
+	u, err := url.Parse(uploadURL)
+	if err != nil || u.Path == "" {
+		t.Fatal("creating a configuration version returned no usable upload-url")
+	}
+	return w.rawRequest(http.MethodPut, u.RequestURI(), "application/octet-stream", tinyConfigArchive(t))
 }
 
 // workspaceIDByName is the identifier of a seeded workspace other than the one w.id resolves to,

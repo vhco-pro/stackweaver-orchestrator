@@ -208,6 +208,7 @@ func main() {
 		orgRepo:         repository.NewOrganizationRepository(db),
 		userRepo:        changeRequestUserRepo,
 		taskSvc:         runtask.NewService(notifCrypto),
+		taskRepo:        repository.NewRunTaskRepository(db),
 		engine:          runtask.NewEngine(runRepo, taskStageRepo),
 		appURL:          os.Getenv("STACKWEAVER_APP_URL"),
 		apiURL:          os.Getenv("STACKWEAVER_API_URL"),

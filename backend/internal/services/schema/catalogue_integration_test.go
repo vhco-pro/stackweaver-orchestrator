@@ -47,6 +47,12 @@ func dumpCatalogue(t *testing.T, db *gorm.DB) string {
 		FROM pg_constraint WHERE connamespace = current_schema()::regnamespace ORDER BY conrelid::regclass::text, conname`) {
 		fmt.Fprintf(&b, "constraint %s\n", c)
 	}
+	for _, trigger := range scalarSlice(t, db, `SELECT pg_get_triggerdef(t.oid)
+		FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+		WHERE c.relnamespace = current_schema()::regnamespace AND NOT t.tgisinternal
+		ORDER BY c.relname, t.tgname`) {
+		fmt.Fprintf(&b, "trigger %s\n", trigger)
+	}
 	for _, e := range scalarSlice(t, db, `SELECT extname FROM pg_extension ORDER BY extname`) {
 		fmt.Fprintf(&b, "extension %s\n", e)
 	}

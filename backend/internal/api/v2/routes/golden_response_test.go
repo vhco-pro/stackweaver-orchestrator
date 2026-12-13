@@ -1142,15 +1142,15 @@ func asTheSPA(req *http.Request) {
 	}
 }
 
-// captureHTTP keeps the shape fixtures on a real response writer, including deadline
+// captureGoldenHTTP keeps the shape fixtures on a real response writer, including deadline
 // support before authentication. Preserve the fixture host and synthetic caller address;
 // the selected-read socket tests separately prove the actual timeout behavior.
-func (h *goldenHarness) captureHTTP(t *testing.T, req *http.Request) (int, []byte) {
+func captureGoldenHTTP(t *testing.T, router http.Handler, req *http.Request) (int, []byte) {
 	t.Helper()
 	remote := req.RemoteAddr
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, incoming *http.Request) {
 		incoming.RemoteAddr = remote
-		h.router.ServeHTTP(w, incoming)
+		router.ServeHTTP(w, incoming)
 	}))
 	server.Config.ReadTimeout = 30 * time.Second
 	server.Config.WriteTimeout = 30 * time.Second
@@ -1200,7 +1200,7 @@ func (h *goldenHarness) captureError(t *testing.T, method, routePath string) gol
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Content-Type", "application/vnd.api+json")
 	asTheSPA(req)
-	status, raw := h.captureHTTP(t, req)
+	status, raw := captureGoldenHTTP(t, h.router, req)
 
 	var body any
 	if len(raw) > 0 {
@@ -1221,7 +1221,7 @@ func (h *goldenHarness) capture(t *testing.T, method, routePath string) goldenFi
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Content-Type", "application/vnd.api+json")
 	asTheSPA(req)
-	status, raw := h.captureHTTP(t, req)
+	status, raw := captureGoldenHTTP(t, h.router, req)
 
 	var body any
 	if len(raw) > 0 {
