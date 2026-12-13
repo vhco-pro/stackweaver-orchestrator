@@ -287,7 +287,11 @@ type ScheduleAttributes struct {
 	NextRunAt      string                `json:"next-run-at,omitempty"`
 	LastRunAt      string                `json:"last-run-at,omitempty"`
 	LastRunStatus  string                `json:"last-run-status,omitempty"`
-	RunCount       int                   `json:"run-count,omitempty"`
+	// LastRunError is why the last run of an inventory_sync schedule requested no sync (#1112).
+	LastRunError string `json:"last-run-error,omitempty"`
+	RunCount     int    `json:"run-count,omitempty"`
+	// InventoryID is the VCS inventory an inventory_sync schedule syncs (#1112).
+	InventoryID string `json:"inventory-id,omitempty"`
 }
 
 // ScheduleRelationships: organization always; the target and tracking relations only when set.
@@ -296,6 +300,7 @@ type ScheduleRelationships struct {
 	JobTemplate     *jsonapi.Relationship `json:"job-template,omitempty"`
 	InventorySource *jsonapi.Relationship `json:"inventory-source,omitempty"`
 	Playbook        *jsonapi.Relationship `json:"playbook,omitempty"`
+	Inventory       *jsonapi.Relationship `json:"inventory,omitempty"`
 	LastJob         *jsonapi.Relationship `json:"last-job,omitempty"`
 	// LastWorkItem is the sync work item the last run of an inventory_source schedule requested.
 	LastWorkItem *jsonapi.Relationship `json:"last-work-item,omitempty"`

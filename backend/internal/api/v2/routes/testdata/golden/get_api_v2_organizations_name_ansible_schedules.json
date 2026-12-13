@@ -109,7 +109,14 @@
         "prev-page": null,
         "total-count": 3,
         "total-pages": 1
-      }
+      },
+      "schedule-types": [
+        "inventory_source",
+        "inventory_sync",
+        "job_template",
+        "playbook_sync",
+        "workflow"
+      ]
     }
   }
 }

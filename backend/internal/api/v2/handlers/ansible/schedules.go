@@ -3,7 +3,10 @@
 package ansible
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -24,6 +27,50 @@ type ScheduleHandler struct {
 	orgRepo          *repository.OrganizationRepository
 	authService      *auth.Service
 	rbacService      *rbac.Service
+
+	// afterRunNow, when set by a test, runs between the Run now service call and the response.
+	afterRunNow func()
+}
+
+// scheduleTypes are the schedule-type values this API accepts, listed in the schedule list's meta
+// so a client can offer exactly these (#1112: the UI's detection signal for inventory_sync).
+var scheduleTypes = []models.ScheduleType{
+	models.ScheduleTypeJobTemplate, models.ScheduleTypeInventorySource, models.ScheduleTypePlaybookSync,
+	models.ScheduleTypeWorkflow, models.ScheduleTypeInventorySync,
+}
+
+// scheduleListMeta is the schedule list's meta: the page and the accepted schedule types.
+type scheduleListMeta struct {
+	jsonapi.PaginationMeta
+	ScheduleTypes []models.ScheduleType `json:"schedule-types"`
+}
+
+// errTypeAndTargetFixed is the PATCH answer for a document that names the type or a target.
+const errTypeAndTargetFixed = "a schedule's type and target cannot change"
+
+// fixedScheduleFields is what a PATCH may not send, null included: the type, every target
+// attribute and the inventory relationship. UpdateScheduleRequest does not bind them, so the raw
+// body is read for their presence.
+type fixedScheduleFields struct {
+	Data struct {
+		Attributes    map[string]json.RawMessage `json:"attributes"`
+		Relationships map[string]json.RawMessage `json:"relationships"`
+	} `json:"data"`
+}
+
+// sendsTypeOrTarget reports whether a PATCH body names the schedule's type or a target.
+func sendsTypeOrTarget(body []byte) bool {
+	var doc fixedScheduleFields
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return false
+	}
+	for _, key := range []string{"schedule-type", "job-template-id", "inventory-source-id", "playbook-id", "workflow-id", "inventory-id"} {
+		if _, ok := doc.Data.Attributes[key]; ok {
+			return true
+		}
+	}
+	_, ok := doc.Data.Relationships["inventory"]
+	return ok
 }
 
 // NewScheduleHandler creates a new schedule handler
@@ -41,13 +88,16 @@ type CreateScheduleRequest struct {
 	Data struct {
 		Type       string `json:"type" binding:"required"` // Must be "schedules"
 		Attributes struct {
-			Name              string                `json:"name" binding:"required,min=1,max=255"`
-			Description       string                `json:"description"`
-			ScheduleType      models.ScheduleType   `json:"schedule-type" binding:"required,oneof=job_template inventory_source playbook_sync workflow"`
-			JobTemplateID     string                `json:"job-template-id"`
-			InventorySourceID string                `json:"inventory-source-id"`
-			PlaybookID        string                `json:"playbook-id"`
-			WorkflowID        string                `json:"workflow-id"`
+			Name         string              `json:"name" binding:"required,min=1,max=255"`
+			Description  string              `json:"description"`
+			ScheduleType models.ScheduleType `json:"schedule-type" binding:"required,oneof=job_template inventory_source playbook_sync workflow inventory_sync"`
+			// The targets are pointers so that null (absent) and "" (sent) differ: an inventory_sync
+			// schedule refuses any other target that was sent, an empty one included (#1112).
+			JobTemplateID     *string               `json:"job-template-id"`
+			InventorySourceID *string               `json:"inventory-source-id"`
+			PlaybookID        *string               `json:"playbook-id"`
+			WorkflowID        *string               `json:"workflow-id"`
+			InventoryID       *string               `json:"inventory-id"`
 			CronExpression    string                `json:"cron-expression" binding:"required"`
 			Timezone          string                `json:"timezone" binding:"required"`
 			StartDateTime     string                `json:"start-date-time"`
@@ -127,16 +177,16 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 	}
 
 	// Parse target IDs based on type
-	var jobTemplateID, inventorySourceID, playbookID, workflowID *uuid.UUID
+	var jobTemplateID, inventorySourceID, playbookID, workflowID, inventoryID *uuid.UUID
 	attrs := req.Data.Attributes
 
 	switch attrs.ScheduleType {
 	case models.ScheduleTypeJobTemplate:
-		if attrs.JobTemplateID == "" {
+		if deref(attrs.JobTemplateID) == "" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "job-template-id is required for job_template schedules")
 			return
 		}
-		id, err := uuid.Parse(attrs.JobTemplateID)
+		id, err := uuid.Parse(deref(attrs.JobTemplateID))
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid job-template-id")
 			return
@@ -144,11 +194,11 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		jobTemplateID = &id
 
 	case models.ScheduleTypeInventorySource:
-		if attrs.InventorySourceID == "" {
+		if deref(attrs.InventorySourceID) == "" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "inventory-source-id is required for inventory_source schedules")
 			return
 		}
-		id, err := uuid.Parse(attrs.InventorySourceID)
+		id, err := uuid.Parse(deref(attrs.InventorySourceID))
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid inventory-source-id")
 			return
@@ -156,11 +206,11 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		inventorySourceID = &id
 
 	case models.ScheduleTypePlaybookSync:
-		if attrs.PlaybookID == "" {
+		if deref(attrs.PlaybookID) == "" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "playbook-id is required for playbook_sync schedules")
 			return
 		}
-		id, err := uuid.Parse(attrs.PlaybookID)
+		id, err := uuid.Parse(deref(attrs.PlaybookID))
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid playbook-id")
 			return
@@ -168,16 +218,39 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		playbookID = &id
 
 	case models.ScheduleTypeWorkflow:
-		if attrs.WorkflowID == "" {
+		if deref(attrs.WorkflowID) == "" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "workflow-id is required for workflow schedules")
 			return
 		}
-		id, err := uuid.Parse(attrs.WorkflowID)
+		id, err := uuid.Parse(deref(attrs.WorkflowID))
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workflow-id")
 			return
 		}
 		workflowID = &id
+
+	case models.ScheduleTypeInventorySync:
+		// The service checks the inventory and that no other target was sent (#1112, Validation);
+		// a target the caller sent under another key is passed on for it to refuse.
+		ids := []*string{attrs.JobTemplateID, attrs.InventorySourceID, attrs.PlaybookID, attrs.WorkflowID}
+		dst := []**uuid.UUID{&jobTemplateID, &inventorySourceID, &playbookID, &workflowID}
+		for i, raw := range ids {
+			if raw != nil {
+				id := uuid.Nil
+				if parsed, err := uuid.Parse(*raw); err == nil {
+					id = parsed
+				}
+				*dst[i] = &id
+			}
+		}
+		if deref(attrs.InventoryID) != "" {
+			id, err := uuid.Parse(*attrs.InventoryID)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid inventory-id")
+				return
+			}
+			inventoryID = &id
+		}
 	}
 
 	// Parse optional date times
@@ -210,22 +283,15 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		config = make(models.ScheduleConfig)
 	}
 
-	schedule, err := h.schedulerService.CreateSchedule(
-		orgID,
-		attrs.Name,
-		attrs.Description,
-		attrs.ScheduleType,
-		attrs.CronExpression,
-		attrs.Timezone,
-		jobTemplateID,
-		inventorySourceID,
-		playbookID,
-		workflowID,
-		config,
-		createdBy,
-		startDateTime,
-		endDateTime,
-	)
+	schedule, err := h.schedulerService.CreateScheduleFor(c.Request.Context(), ansible.ScheduleSpec{
+		OrganizationID: orgID, Name: attrs.Name, Description: attrs.Description, Type: attrs.ScheduleType,
+		CronExpression: attrs.CronExpression, Timezone: attrs.Timezone,
+		Target: ansible.ScheduleTarget{
+			JobTemplateID: jobTemplateID, InventorySourceID: inventorySourceID,
+			PlaybookID: playbookID, WorkflowID: workflowID, InventoryID: inventoryID,
+		},
+		Config: config, CreatedBy: createdBy, StartDateTime: startDateTime, EndDateTime: endDateTime,
+	})
 	// The service validates the caller's input (cron expression, timezone, the referent) in the
 	// same call that writes the row. Input errors keep their sentence and answer 400; anything
 	// else is logged and answered with an operator-authored message (AUD-063).
@@ -239,6 +305,14 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 	}
 
 	jsonapi.WriteDocument(c, http.StatusCreated, formatScheduleResponse(schedule))
+}
+
+// deref is the string p points at, or "" for nil.
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // formatScheduleResponse formats a schedule for JSON:API response
@@ -260,7 +334,11 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule) jsonapi.Resource[S
 		CreatedAt:      jsonapi.FormatTime(schedule.CreatedAt),
 		UpdatedAt:      jsonapi.FormatTime(schedule.UpdatedAt),
 		LastRunStatus:  schedule.LastRunStatus,
+		LastRunError:   schedule.LastRunError,
 		RunCount:       schedule.RunCount,
+	}
+	if schedule.InventoryID != nil {
+		attributes.InventoryID = schedule.InventoryID.String()
 	}
 
 	if schedule.StartDateTime != nil {
@@ -290,6 +368,10 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule) jsonapi.Resource[S
 	if schedule.PlaybookID != nil {
 		r := jsonapi.ToOne(schedule.PlaybookID.String(), "ansible-playbooks")
 		relationships.Playbook = &r
+	}
+	if schedule.InventoryID != nil {
+		r := jsonapi.ToOne(schedule.InventoryID.String(), "ansible-inventories")
+		relationships.Inventory = &r
 	}
 	if schedule.LastJobID != nil {
 		r := jsonapi.ToOne(schedule.LastJobID.String(), "ansible-jobs")
@@ -371,6 +453,18 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 	}
 	if !hasPermission {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this schedule")
+		return
+	}
+
+	// A schedule's type and target are fixed at create (#1112, Validation).
+	body, err := c.GetRawData()
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Failed to read the request body")
+		return
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	if sendsTypeOrTarget(body) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", errTypeAndTargetFixed)
 		return
 	}
 
@@ -462,7 +556,13 @@ func (h *ScheduleHandler) Enable(c *gin.Context) {
 	// Enabling launches nothing (a status change and a next-run calculation), so there is no
 	// disabled-template conflict to answer here: that is run-now's. A schedule enabled on a
 	// disabled template records a failed run at its next due time.
-	if err := h.schedulerService.EnableSchedule(id); err != nil {
+	// An inventory_sync schedule whose inventory is no longer eligible is the caller's to fix.
+	err = h.schedulerService.EnableSchedule(id)
+	if errors.Is(err, ansible.ErrInvalidInput) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if err != nil {
 		apierror.Internal(c, "Failed to enable schedule", err)
 		return
 	}
@@ -555,7 +655,9 @@ func (h *ScheduleHandler) ListByOrganization(c *gin.Context) {
 	// The JSON:API envelope with meta.pagination: fetchAllPages reads
 	// meta.pagination.total-pages and falls back to "one page" when it is absent, which would
 	// cap the Schedules screen at 20 rows.
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatted, jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatted, scheduleListMeta{
+		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total), ScheduleTypes: scheduleTypes,
+	})
 }
 
 // RunNow triggers immediate execution of a schedule
@@ -591,7 +693,10 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	// handlers answer it with 409 (jobs.go). Every other failure is logged and answered with an
 	// operator-authored message. An inventory source schedule answers once its sync work item is
 	// requested, with the run recorded pending; a launcher runs the sync.
-	err = h.schedulerService.RunScheduleNow(id)
+	ran, err := h.schedulerService.RunScheduleNowContext(c.Request.Context(), id)
+	if h.afterRunNow != nil {
+		h.afterRunNow()
+	}
 	if errors.Is(err, ansible.ErrTemplateDisabled) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
 		return
@@ -606,7 +711,9 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 		return
 	}
 
-	h.writeSchedule(c, id)
+	// The schedule as the run left it: for an inventory_sync schedule the row its own transaction
+	// wrote, which a later run cannot change (#1112); for the other types the row read after the run.
+	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(ran))
 }
 
 // writeSchedule answers an action with the schedule it acted on, read again so that the answer

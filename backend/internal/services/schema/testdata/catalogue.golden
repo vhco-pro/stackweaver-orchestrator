@@ -1,5 +1,5 @@
-version: 3
-inputs: 2ce36efa2d5b96cb351aca3f1dd19c508a916fbfa42142231889f67a5a25f443
+version: 4
+inputs: 71df729eabe34450aad2033b852bf93d02e29fbfba70ce1d6c4504668b2b5d22
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -322,10 +322,12 @@ column ansible_schedules.cron_expression character varying(100) nullable=NO
 column ansible_schedules.description text nullable=YES
 column ansible_schedules.end_date_time timestamp with time zone nullable=YES
 column ansible_schedules.id uuid nullable=NO default uuid_generate_v4()
+column ansible_schedules.inventory_id uuid nullable=YES
 column ansible_schedules.inventory_source_id uuid nullable=YES
 column ansible_schedules.job_template_id uuid nullable=YES
 column ansible_schedules.last_job_id uuid nullable=YES
 column ansible_schedules.last_run_at timestamp with time zone nullable=YES
+column ansible_schedules.last_run_error text nullable=YES
 column ansible_schedules.last_run_status character varying(50) nullable=YES
 column ansible_schedules.last_work_item_id character varying(64) nullable=YES
 column ansible_schedules.name character varying(255) nullable=NO
@@ -1326,6 +1328,7 @@ index CREATE INDEX idx_ansible_playbooks_vcs_connection_id ON public.ansible_pla
 index CREATE UNIQUE INDEX idx_project_playbook ON public.ansible_playbooks USING btree (project_id, name)
 index CREATE UNIQUE INDEX ansible_schedules_pkey ON public.ansible_schedules USING btree (id)
 index CREATE INDEX idx_ansible_schedules_created_by ON public.ansible_schedules USING btree (created_by)
+index CREATE INDEX idx_ansible_schedules_inventory_id ON public.ansible_schedules USING btree (inventory_id)
 index CREATE INDEX idx_ansible_schedules_inventory_source_id ON public.ansible_schedules USING btree (inventory_source_id)
 index CREATE INDEX idx_ansible_schedules_job_template_id ON public.ansible_schedules USING btree (job_template_id)
 index CREATE INDEX idx_ansible_schedules_last_run_status ON public.ansible_schedules USING btree (last_run_status)
@@ -1639,6 +1642,7 @@ constraint ansible_playbooks ansible_playbooks_pkey PRIMARY KEY (id)
 constraint ansible_playbooks fk_ansible_playbooks_vcs_connection FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE SET NULL
 constraint ansible_playbooks fk_projects_playbooks FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 constraint ansible_schedules ansible_schedules_pkey PRIMARY KEY (id)
+constraint ansible_schedules fk_ansible_schedules_inventory FOREIGN KEY (inventory_id) REFERENCES ansible_inventories(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_inventory_source FOREIGN KEY (inventory_source_id) REFERENCES ansible_inventory_sources(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_job_template FOREIGN KEY (job_template_id) REFERENCES ansible_job_templates(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
@@ -2145,10 +2149,12 @@ column ansible_schedules.cron_expression character varying(100) nullable=NO
 column ansible_schedules.description text nullable=YES
 column ansible_schedules.end_date_time timestamp with time zone nullable=YES
 column ansible_schedules.id uuid nullable=NO default uuid_generate_v4()
+column ansible_schedules.inventory_id uuid nullable=YES
 column ansible_schedules.inventory_source_id uuid nullable=YES
 column ansible_schedules.job_template_id uuid nullable=YES
 column ansible_schedules.last_job_id uuid nullable=YES
 column ansible_schedules.last_run_at timestamp with time zone nullable=YES
+column ansible_schedules.last_run_error text nullable=YES
 column ansible_schedules.last_run_status character varying(50) nullable=YES
 column ansible_schedules.last_work_item_id character varying(64) nullable=YES
 column ansible_schedules.name character varying(255) nullable=NO
@@ -3161,6 +3167,7 @@ index CREATE INDEX idx_ansible_playbooks_vcs_connection_id ON public.ansible_pla
 index CREATE UNIQUE INDEX idx_project_playbook ON public.ansible_playbooks USING btree (project_id, name)
 index CREATE UNIQUE INDEX ansible_schedules_pkey ON public.ansible_schedules USING btree (id)
 index CREATE INDEX idx_ansible_schedules_created_by ON public.ansible_schedules USING btree (created_by)
+index CREATE INDEX idx_ansible_schedules_inventory_id ON public.ansible_schedules USING btree (inventory_id)
 index CREATE INDEX idx_ansible_schedules_inventory_source_id ON public.ansible_schedules USING btree (inventory_source_id)
 index CREATE INDEX idx_ansible_schedules_job_template_id ON public.ansible_schedules USING btree (job_template_id)
 index CREATE INDEX idx_ansible_schedules_last_run_status ON public.ansible_schedules USING btree (last_run_status)
@@ -3479,6 +3486,7 @@ constraint ansible_playbooks ansible_playbooks_pkey PRIMARY KEY (id)
 constraint ansible_playbooks fk_ansible_playbooks_vcs_connection FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE SET NULL
 constraint ansible_playbooks fk_projects_playbooks FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 constraint ansible_schedules ansible_schedules_pkey PRIMARY KEY (id)
+constraint ansible_schedules fk_ansible_schedules_inventory FOREIGN KEY (inventory_id) REFERENCES ansible_inventories(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_inventory_source FOREIGN KEY (inventory_source_id) REFERENCES ansible_inventory_sources(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_job_template FOREIGN KEY (job_template_id) REFERENCES ansible_job_templates(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE

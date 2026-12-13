@@ -44,5 +44,53 @@
       },
       "type": "schedules"
     }
-  }
+  },
+  "response_variants": [
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "config": {},
+            "created-at": "\u003ctimestamp\u003e",
+            "cron-expression": "0 * * * *",
+            "description": "",
+            "inventory-id": "\u003cuuid\u003e",
+            "last-run-at": "\u003ctimestamp\u003e",
+            "last-run-error": "the inventory has no repository to sync from",
+            "last-run-status": "failed",
+            "name": "golden-write-inventory-sync",
+            "next-run-at": "\u003ctimestamp\u003e",
+            "run-count": 1,
+            "schedule-type": "inventory_sync",
+            "status": "enabled",
+            "timezone": "Europe/Brussels",
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "created-by": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "users"
+              }
+            },
+            "inventory": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-inventories"
+              }
+            },
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            }
+          },
+          "type": "schedules"
+        }
+      }
+    }
+  ]
 }

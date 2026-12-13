@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -71,6 +72,33 @@ func ansibleVCSConnection(t *testing.T, w *writeRun) string {
 		t.Fatalf("create a VCS connection: %v", err)
 	}
 	return conn.ID.String()
+}
+
+// ansibleSyncedVCSInventory gives the seeded project a VCS inventory whose file sync has applied
+// once, the target an inventory_sync schedule needs (#1112), and returns its identifier.
+func ansibleSyncedVCSInventory(t *testing.T, w *writeRun) string {
+	t.Helper()
+	conn, err := uuid.Parse(ansibleVCSConnection(t, w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := uuid.Parse(w.id("projects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var org models.Organization
+	if err := w.db.Select("id").Where("name = ?", w.org()).First(&org).Error; err != nil {
+		t.Fatalf("read the seeded organization: %v", err)
+	}
+	inv := models.AnsibleInventory{
+		OrganizationID: org.ID, ProjectID: &project, Name: "azure-production", Type: models.InventoryTypeVCS,
+		VCSConnectionID: &conn, VCSRepository: "stackweaver-demo/inventories", VCSBranch: "main", InventoryPath: "azure/production.azure_rm.yml",
+		LastSyncSequence: 1, AppliedSyncSequence: 1, LastSyncStatus: "successful",
+	}
+	if err := w.db.Create(&inv).Error; err != nil {
+		t.Fatalf("create a VCS inventory: %v", err)
+	}
+	return inv.ID.String()
 }
 
 // Write cases for the Ansible inventories and what hangs off one: hosts, groups, dynamic sources
@@ -659,6 +687,23 @@ func init() {
 						"config":          map[string]any{"extra_vars": map[string]any{"compliance_profile": "cis-level-1"}},
 					}))
 			},
+			responseVariants: []writeResponseVariant{
+				{
+					// An inventory_sync schedule names a VCS inventory whose file has synced once
+					// (#1112), and takes no other target.
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/schedules"),
+							document("schedules", map[string]any{
+								"name":            "golden-write-inventory-sync",
+								"description":     "Recorded by the golden write harness",
+								"schedule-type":   "inventory_sync",
+								"inventory-id":    ansibleSyncedVCSInventory(t, w),
+								"cron-expression": "0 * * * *",
+								"timezone":        "Europe/Brussels",
+							}))
+					},
+				},
+			},
 		},
 		writeCase{
 			// Like the create, an update is a schedules document; an omitted attribute is left as it is.
@@ -698,6 +743,23 @@ func init() {
 			route: "POST /api/v2/ansible/schedules/:schedule_id/actions/run-now",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/schedules/:schedule_id/actions/run-now"), nil)
+			},
+			responseVariants: []writeResponseVariant{
+				{
+					// An inventory_sync schedule whose inventory lost its path since: the run requests no
+					// sync and the answer carries the reason (#1112).
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						inv := ansibleSyncedVCSInventory(t, w)
+						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/schedules"), document("schedules", map[string]any{
+							"name": "golden-write-inventory-sync", "schedule-type": "inventory_sync", "inventory-id": inv,
+							"cron-expression": "0 * * * *", "timezone": "Europe/Brussels",
+						}))
+						if err := w.db.Model(&models.AnsibleInventory{}).Where("id = ?", inv).Update("inventory_path", "").Error; err != nil {
+							t.Fatalf("clear the inventory's path: %v", err)
+						}
+						return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/schedules/"+id+"/actions/run-now", nil)
+					},
+				},
 			},
 		},
 	)

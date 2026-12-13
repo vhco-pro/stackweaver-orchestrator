@@ -48,6 +48,11 @@ type errorEnvelopeFixture struct {
 	router *gin.Engine
 	owner  *models.User
 	db     *gorm.DB
+	// schedules is the schedule handler router serves, for a test that sets its seams.
+	schedules *ScheduleHandler
+	orgID     uuid.UUID
+	projectID uuid.UUID
+	otherOrg  string
 	// itemsRouter mounts the manual source sync with a work item service, which router's
 	// handler deliberately lacks; it serves the same path.
 	itemsRouter *gin.Engine
@@ -283,6 +288,10 @@ func setupErrorEnvelope(t *testing.T) *errorEnvelopeFixture {
 		router:                   router,
 		owner:                    owner,
 		db:                       db,
+		schedules:                scheduleHandler,
+		orgID:                    orgA.ID,
+		projectID:                projA.ID,
+		otherOrg:                 orgB.Name,
 		itemsRouter:              itemsRouter,
 		orgName:                  orgA.Name,
 		inventoryID:              inventory.ID.String(),
