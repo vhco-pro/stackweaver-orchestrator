@@ -1,5 +1,5 @@
 version: 3
-inputs: d9b0ea53e976106ab3bfc983d6b1e43664845d5328288716752411a238e7b150
+inputs: 2ce36efa2d5b96cb351aca3f1dd19c508a916fbfa42142231889f67a5a25f443
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()

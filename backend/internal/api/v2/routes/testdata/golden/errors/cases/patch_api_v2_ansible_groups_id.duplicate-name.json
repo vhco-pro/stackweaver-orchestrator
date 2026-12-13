@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/groups/:id",
+  "case": "duplicate-name",
+  "summary": "The inventory already has a host or group with that name.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "a group named \"web\" already exists in this inventory",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

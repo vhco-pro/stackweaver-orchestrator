@@ -4715,6 +4715,31 @@
           }
         }
       },
+      "delete-api-v2-ansible-groups-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-ansible-hosts-id-error-404": {
         "type": "object",
         "properties": {
@@ -4737,6 +4762,31 @@
           }
         }
       },
+      "delete-api-v2-ansible-hosts-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-ansible-hosts-id-groups-group_id-error-404": {
         "type": "object",
         "properties": {
@@ -4745,6 +4795,31 @@
             "items": {
               "type": "object",
               "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-ansible-hosts-id-groups-group_id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -12767,6 +12842,9 @@
             "items": {
               "type": "object",
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -12864,6 +12942,9 @@
             "items": {
               "type": "object",
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -17865,6 +17946,9 @@
             "items": {
               "type": "object",
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -18236,6 +18320,9 @@
             "items": {
               "type": "object",
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -18333,6 +18420,9 @@
             "items": {
               "type": "object",
               "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -36094,6 +36184,31 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-groups-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/ansible/groups/:id",
@@ -36201,6 +36316,31 @@
                       ]
                     }
                   },
+                  "duplicate-name": {
+                    "summary": "The inventory already has a host or group with that name.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "a group named \"web\" already exists in this inventory",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
                   "vcs-inventory": {
                     "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
                     "value": {
@@ -36255,6 +36395,31 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-hosts-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/ansible/hosts/:id",
@@ -36352,6 +36517,31 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "duplicate-name": {
+                    "summary": "The inventory already has a host or group with that name.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "a host named \"web1\" already exists in this inventory",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
                   "vcs-inventory": {
                     "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
                     "value": {
@@ -36414,6 +36604,31 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-hosts-id-groups-group_id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/ansible/hosts/:id/groups/:group_id",
@@ -36466,6 +36681,19 @@
                       "errors": [
                         {
                           "detail": "constructed inventories are built from their inputs and rules: their hosts and groups cannot be added, attached or moved by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
                           "status": "409",
                           "title": "Conflict"
                         }
@@ -36897,6 +37125,31 @@
                       ]
                     }
                   },
+                  "duplicate-name": {
+                    "summary": "The inventory already has a host or group with that name.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "a group named \"web\" already exists in this inventory",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
                   "vcs-inventory": {
                     "summary": "The inventory is a VCS inventory: its hosts and groups come from its repository file.",
                     "value": {
@@ -37041,6 +37294,31 @@
                       "errors": [
                         {
                           "detail": "constructed inventories are built from their inputs and rules: their hosts and groups cannot be added, attached or moved by hand",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "duplicate-name": {
+                    "summary": "The inventory already has a host or group with that name.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "a host named \"web1\" already exists in this inventory",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "inventory-busy": {
+                    "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "inventory-busy",
+                          "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
                           "status": "409",
                           "title": "Conflict"
                         }
