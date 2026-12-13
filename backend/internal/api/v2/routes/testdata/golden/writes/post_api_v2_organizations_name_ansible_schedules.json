@@ -45,17 +45,24 @@
                 "end-date-time": {
                   "type": "string"
                 },
+                "inventory-id": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "inventory-source-id": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "job-template-id": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "name": {
                   "type": "string"
                 },
                 "playbook-id": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "schedule-type": {
                   "type": "string"
@@ -67,7 +74,8 @@
                   "type": "string"
                 },
                 "workflow-id": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 }
               },
               "required": [
@@ -138,5 +146,49 @@
       },
       "type": "schedules"
     }
-  }
+  },
+  "response_variants": [
+    {
+      "status": 201,
+      "response": {
+        "data": {
+          "attributes": {
+            "config": {},
+            "created-at": "\u003ctimestamp\u003e",
+            "cron-expression": "0 * * * *",
+            "description": "Recorded by the golden write harness",
+            "inventory-id": "\u003cuuid\u003e",
+            "name": "golden-write-inventory-sync",
+            "next-run-at": "\u003ctimestamp\u003e",
+            "schedule-type": "inventory_sync",
+            "status": "enabled",
+            "timezone": "Europe/Brussels",
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "created-by": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "users"
+              }
+            },
+            "inventory": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-inventories"
+              }
+            },
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            }
+          },
+          "type": "schedules"
+        }
+      }
+    }
+  ]
 }

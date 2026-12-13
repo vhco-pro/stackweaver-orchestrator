@@ -19810,6 +19810,169 @@
           }
         }
       },
+      "post-api-v2-ansible-schedules-schedule_id-actions-run-now-200-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "cron-expression": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "inventory-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "last-run-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "last-run-error": {
+                    "type": "string"
+                  },
+                  "last-run-status": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "next-run-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "run-count": {
+                    "type": "integer"
+                  },
+                  "schedule-type": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "timezone": {
+                    "type": "string"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "created-by": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "job-template": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "last-job": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-schedules-schedule_id-actions-run-now-error-404": {
         "type": "object",
         "properties": {
@@ -21765,6 +21928,156 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-schedules-201-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "extra_vars": {
+                        "type": "object",
+                        "properties": {
+                          "compliance_profile": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "cron-expression": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "end-date-time": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "inventory-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "next-run-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "schedule-type": {
+                    "type": "string"
+                  },
+                  "start-date-time": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "timezone": {
+                    "type": "string"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "created-by": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "job-template": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-schedules-error-400": {
         "type": "object",
         "properties": {
@@ -21809,17 +22122,24 @@
                   "end-date-time": {
                     "type": "string"
                   },
+                  "inventory-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "inventory-source-id": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "job-template-id": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "name": {
                     "type": "string"
                   },
                   "playbook-id": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "schedule-type": {
                     "type": "string"
@@ -21831,7 +22151,8 @@
                     "type": "string"
                   },
                   "workflow-id": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   }
                 },
                 "required": [
@@ -30594,6 +30915,12 @@
                     "type": "integer"
                   }
                 }
+              },
+              "schedule-types": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -30614,9 +30941,6 @@
                       "extra_vars": {
                         "type": "object",
                         "properties": {
-                          "compliance_profile": {
-                            "type": "string"
-                          },
                           "reboot": {
                             "type": "boolean"
                           }
@@ -30634,17 +30958,6 @@
                   "description": {
                     "type": "string"
                   },
-                  "end-date-time": {
-                    "type": "string",
-                    "format": "date-time"
-                  },
-                  "last-run-at": {
-                    "type": "string",
-                    "format": "date-time"
-                  },
-                  "last-run-status": {
-                    "type": "string"
-                  },
                   "name": {
                     "type": "string"
                   },
@@ -30652,15 +30965,8 @@
                     "type": "string",
                     "format": "date-time"
                   },
-                  "run-count": {
-                    "type": "integer"
-                  },
                   "schedule-type": {
                     "type": "string"
-                  },
-                  "start-date-time": {
-                    "type": "string",
-                    "format": "date-time"
                   },
                   "status": {
                     "type": "string"
@@ -30681,41 +30987,7 @@
               "relationships": {
                 "type": "object",
                 "properties": {
-                  "created-by": {
-                    "type": "object",
-                    "properties": {
-                      "data": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "type": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  },
                   "job-template": {
-                    "type": "object",
-                    "properties": {
-                      "data": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "type": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    }
-                  },
-                  "last-job": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -39414,7 +39686,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/schedules-response"
+                  "$ref": "#/components/schemas/post-api-v2-ansible-schedules-schedule_id-actions-run-now-200-response"
                 }
               }
             },
@@ -43052,7 +43324,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/schedules-response"
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-schedules-201-response"
                 }
               }
             },
