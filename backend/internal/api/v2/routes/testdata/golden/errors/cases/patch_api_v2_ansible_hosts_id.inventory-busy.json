@@ -1,0 +1,17 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/hosts/:id",
+  "case": "inventory-busy",
+  "summary": "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "code": "inventory-busy",
+        "detail": "this inventory is busy with a sync or another change; nothing was saved, try again",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
 )
 
 // HostHandler handles Ansible inventory host API endpoints
@@ -167,11 +168,8 @@ func (h *HostHandler) Create(c *gin.Context) {
 		req.Data.Attributes.Variables,
 		enabled,
 	)
-	if writeInventoryRefusal(c, err) {
-		return
-	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		writeInventoryWriteError(c, err, "Host not found")
 		return
 	}
 
@@ -226,11 +224,8 @@ func (h *HostHandler) Update(c *gin.Context) {
 		req.Data.Attributes.Variables,
 		req.Data.Attributes.Enabled,
 	)
-	if writeInventoryRefusal(c, err) {
-		return
-	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		writeInventoryWriteError(c, err, "Host not found")
 		return
 	}
 
@@ -251,8 +246,8 @@ func (h *HostHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.inventoryService.DeleteHost(id); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+	if err := h.inventoryService.DeleteHost(c.Request.Context(), id); err != nil {
+		writeInventoryWriteError(c, err, "Host not found")
 		return
 	}
 
@@ -309,7 +304,7 @@ func (h *HostHandler) RemoveFromGroup(c *gin.Context) {
 		return
 	}
 
-	if err := h.inventoryService.RemoveHostFromGroup(hostID, groupID); err != nil {
+	if err := h.inventoryService.RemoveHostFromGroup(c.Request.Context(), hostID, groupID); err != nil {
 		writeHostGroupError(c, err)
 		return
 	}
@@ -354,14 +349,36 @@ func writeInventoryRefusal(c *gin.Context, err error) bool {
 // repository's cross-inventory guard backs up authorizeHostGroup, so it answers
 // with the same 404.
 func writeHostGroupError(c *gin.Context, err error) {
-	if writeInventoryRefusal(c, err) {
-		return
-	}
-	if errors.Is(err, repository.ErrHostGroupInventoryMismatch) {
+	writeInventoryWriteError(c, err, "Host or group not found")
+}
+
+// CodeInventoryBusy is the JSON:API error code of the 409 a hand write answers when it could not take
+// the inventory's locks within its bound. No other 409 carries it, so a client retries only this one
+// (#1165, D2).
+const CodeInventoryBusy = "inventory-busy"
+
+// writeInventoryWriteError answers a failed hand write of a host, group or membership (#1165, D2): a
+// constructed inventory's refusal and a busy inventory are 409, as is a name the inventory already
+// has; a host or group removed meanwhile, or a group of another inventory, is 404; a parent the group
+// may not name is 400; anything else is 500.
+func writeInventoryWriteError(c *gin.Context, err error, notFound string) {
+	var duplicate *ansible.DuplicateNameError
+	switch {
+	case writeInventoryRefusal(c, err):
+	case errors.Is(err, repository.ErrInventoryBusy):
+		// The code tells a client this 409 is the one to retry (R-5 F-09).
+		jsonapi.WriteCodedError(c, http.StatusConflict, CodeInventoryBusy, jsonapi.TitleConflict, repository.ErrInventoryBusy.Error())
+	case errors.As(err, &duplicate):
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, duplicate.Error())
+	case errors.Is(err, repository.ErrHostGroupInventoryMismatch):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Group not found")
-		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", notFound)
+	case errors.Is(err, ansible.ErrInvalidInput):
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	default:
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 	}
-	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 }
 
 // formatHostResponse formats a host for JSON:API response
