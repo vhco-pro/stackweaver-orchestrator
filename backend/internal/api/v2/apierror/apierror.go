@@ -7,11 +7,13 @@
 package apierror
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/core/repository"
 )
 
 // Internal logs err with the given context and replies with a JSON:API 500 whose `detail` is the
@@ -20,4 +22,19 @@ import (
 func Internal(c *gin.Context, publicMessage string, err error) {
 	logger.Errorf("%s: %v", publicMessage, err)
 	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", publicMessage)
+}
+
+// StateMutationConflict writes the stable refusal for a fenced workspace.
+func StateMutationConflict(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, repository.ErrStateRecoveryPending):
+		c.Header("Cache-Control", "private, no-store")
+		jsonapi.WriteCodedError(c, http.StatusConflict, "state_recovery_pending", "Conflict", "The workspace is pending state recovery.")
+	case errors.Is(err, repository.ErrWorkspaceMutationBusy):
+		c.Header("Cache-Control", "private, no-store")
+		jsonapi.WriteCodedError(c, http.StatusConflict, "workspace_state_busy", "Conflict", "A workspace state operation is already in progress.")
+	default:
+		return false
+	}
+	return true
 }

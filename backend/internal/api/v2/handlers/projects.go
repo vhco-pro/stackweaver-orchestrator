@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
@@ -691,7 +692,10 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.Update(project); err != nil {
+	if err := h.projectRepo.WithContext(c.Request.Context()).Update(project); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update project")
 		return
 	}
@@ -756,8 +760,11 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 	}
 
 	// The event is recorded only when this request's delete removed the project.
-	removed, err := h.projectRepo.Remove(project.ID)
+	removed, err := h.projectRepo.WithContext(c.Request.Context()).Remove(project.ID)
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
 			return
@@ -854,7 +861,10 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.Update(project); err != nil {
+	if err := h.projectRepo.WithContext(c.Request.Context()).Update(project); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update project")
 		return
 	}
@@ -920,8 +930,11 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// The event is recorded only when this request's delete removed the project.
-	removed, err := h.projectRepo.Remove(project.ID)
+	removed, err := h.projectRepo.WithContext(c.Request.Context()).Remove(project.ID)
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		if errors.Is(err, repository.ErrProjectHasInventories) {
 			writeProjectHasInventories(c)
 			return

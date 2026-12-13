@@ -1,0 +1,14 @@
+{
+  "method": "GET",
+  "path": "/api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+  "status": 404,
+  "body": {
+    "errors": [
+      {
+        "detail": "Private plan access is unavailable for this task association",
+        "status": "404",
+        "title": "Not Found"
+      }
+    ]
+  }
+}

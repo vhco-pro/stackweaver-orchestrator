@@ -1,0 +1,14 @@
+{
+  "method": "GET",
+  "path": "/api/v2/tasks/:id/plan-data",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "plan-data": ""
+      },
+      "id": "\u003cid\u003e",
+      "type": "task-plan-data"
+    }
+  }
+}

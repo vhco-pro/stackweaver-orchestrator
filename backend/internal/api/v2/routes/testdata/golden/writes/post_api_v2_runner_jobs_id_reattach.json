@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/jobs/:id/reattach",
+  "named": {
+    "reason": "needs an artefact only a runner produces",
+    "detail": "The original launcher authenticates and presents the supervisor's immutable runtime identity for the admitted attempt."
+  }
+}

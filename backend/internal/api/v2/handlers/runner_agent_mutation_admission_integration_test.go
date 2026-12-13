@@ -1,0 +1,213 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+//go:build integration
+
+package handlers
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/runnercontract"
+)
+
+func TestRunnerMutationAdmission_RequiresVerifiedPreparation(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	router, keys := f.jobDataRouter(t)
+	run := f.seedRun(t, f.runnerA1)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
+		"status": models.RunStatusApplying, "operation": models.RunOperationPlanAndApply,
+		"dispatched_at": time.Now(), "claimed_phase": "apply", "claimed_run_type": "apply", "phase_attempt": 1,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "apply-job"); code != http.StatusOK {
+		t.Fatalf("minting apply job token: status %d", code)
+	}
+
+	path := "/api/v2/runner/jobs/" + run.ID + "/admit-mutation"
+	for _, tt := range []struct {
+		name string
+		key  string
+		want int
+	}{
+		{name: "launcher token", key: "a1", want: http.StatusForbidden},
+		{name: "worker without verified preparation", key: "apply-job", want: http.StatusConflict},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := runnerDo(t, router, tt.key, http.MethodPost, path, map[string]any{})
+			if got.Code != tt.want {
+				t.Fatalf("admission: status %d, want %d", got.Code, tt.want)
+			}
+		})
+	}
+}
+
+type admissionTestAuthority struct {
+	key   ed25519.PublicKey
+	ready func() bool
+}
+
+func (a *admissionTestAuthority) Key(_ context.Context, _, _ uuid.UUID, driver, authorityID string) ed25519.PublicKey {
+	if driver != "docker" || authorityID != "test-authority" {
+		return nil
+	}
+	return a.key
+}
+
+func (a *admissionTestAuthority) Ready(_ context.Context, _ runnercontract.MutationPreparation) bool {
+	return a.ready == nil || a.ready()
+}
+
+func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	pub, secret, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority := &admissionTestAuthority{key: pub}
+	router, keys := f.jobDataRouterWithMutationAuthority(t, authority)
+	run := f.seedRun(t, f.runnerA1)
+	if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "plan-job"); code != http.StatusOK {
+		t.Fatalf("minting plan job token: status %d", code)
+	}
+	input := collectPlanInputs(t, router, "plan-job", run.ID).StateInput
+	plan := "PK\x03\x04 verified mutation plan"
+	invocation, engine := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	base := "/api/v2/runner/jobs/" + run.ID
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, base+"/plan", strings.NewReader(plan))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("X-Test-Key", "plan-job")
+	req.Header.Set(runnercontract.PlanInvocationHeader, invocation)
+	req.Header.Set(runnercontract.PlanEngineHeader, engine)
+	uploaded := httptest.NewRecorder()
+	router.ServeHTTP(uploaded, req)
+	if uploaded.Code != http.StatusOK {
+		t.Fatalf("uploading saved plan: status %d (%s)", uploaded.Code, uploaded.Body.String())
+	}
+	f.startSavedPlanApply(t, router, keys, run.ID)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
+		"placement_driver": "docker", "placement_placement_id": "job-attempt-2",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	key := f.keys["apply-job"]
+	if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "env", Key: "SYNTHETIC_PROVIDER_AUTH", Value: "mutation-only", Sensitive: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rec := runnerDo(t, router, "apply-job", http.MethodGet, base+"/artifacts", nil); rec.Code != http.StatusConflict ||
+		strings.Contains(rec.Body.String(), "mutation-only") {
+		t.Fatalf("legacy artifact fetch during guarded apply returned status %d", rec.Code)
+	}
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/artifacts", nil)
+	req.Header.Set("X-Test-Key", "apply-job")
+	req.Header.Set(runnercontract.MutationPreparationHeader, "1")
+	assets := httptest.NewRecorder()
+	router.ServeHTTP(assets, req)
+	var prep runnercontract.TofuArtifacts
+	if err := json.Unmarshal(assets.Body.Bytes(), &prep); err != nil {
+		t.Fatal(err)
+	}
+	if assets.Code != http.StatusOK || prep.MutationClaim == nil || prep.MutationClaim.ReporterID != key.ID.String() ||
+		len(prep.EnvironmentVars) != 0 || strings.Contains(assets.Body.String(), "mutation-only") {
+		t.Fatalf("guarded preparation did not return credential-free artifacts: status %d", assets.Code)
+	}
+	digest := sha256.Sum256([]byte(plan))
+	deadline := time.Now().UTC().Truncate(time.Microsecond).Add(15 * time.Minute)
+	prepared := runnercontract.MutationPreparation{
+		OrganizationID: key.OrganizationID.String(), PoolID: f.runnerA1.AgentPoolID.String(),
+		LauncherID: f.runnerA1.ID.String(), ReporterID: key.ID.String(), WorkspaceID: run.WorkspaceID,
+		RunID: run.ID, Attempt: 2, RunType: "apply", Driver: "docker", PlacementID: "job-attempt-2",
+		RuntimeIdentity: `{"boot_id":"test-boot","scope_id":"test-scope","container_id":"job-attempt-2"}`, PlanSHA256: hex.EncodeToString(digest[:]),
+		State: *input, InvocationSHA256: invocation, EngineSHA256: engine, PublicationProfile: "standard",
+		PublicationQualification: "test-profile-one", RecoveryReservationID: "test-volume-one",
+		ExecutionDeadline: deadline, ReportDeadline: deadline.Add(time.Minute),
+	}
+	sign := func(proof runnercontract.MutationPreparation) runnercontract.MutationAdmissionRequest {
+		t.Helper()
+		wire, err := json.Marshal(proof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return runnercontract.MutationAdmissionRequest{
+			AuthorityID: "test-authority", Preparation: wire,
+			Signature: ed25519.Sign(secret, append([]byte(runnercontract.MutationPreparationDomain), wire...)),
+		}
+	}
+	admit := func(request runnercontract.MutationAdmissionRequest, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := runnerDo(t, router, "apply-job", http.MethodPost, base+"/admit-mutation", request)
+		if rec.Code != want {
+			t.Fatalf("admission: status %d, want %d (%s)", rec.Code, want, rec.Body.String())
+		}
+		return rec
+	}
+	matching := sign(prepared)
+	forged := sign(prepared)
+	forged.Signature[0] ^= 1
+	admit(forged, http.StatusConflict)
+	wrongState := prepared
+	wrongState.State.Generation++
+	admit(sign(wrongState), http.StatusConflict)
+	wrongPlacement := prepared
+	wrongPlacement.PlacementID = "another-dispatch"
+	admit(sign(wrongPlacement), http.StatusConflict)
+	authority.ready = func() bool { return false }
+	admit(matching, http.StatusConflict)
+	authority.ready = nil
+
+	var count int64
+	assertHolds := func(want int64) {
+		t.Helper()
+		if err := f.db.Model(&models.RunnerMutationAttempt{}).Where("run_id = ?", run.ID).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != want {
+			t.Fatalf("admission holds = %d, want %d", count, want)
+		}
+	}
+	assertHolds(0)
+	first := admit(matching, http.StatusOK)
+	second := admit(matching, http.StatusOK)
+	if first.Body.String() != second.Body.String() {
+		t.Fatal("an exact repeat must receive the original receipt")
+	}
+	var response runnercontract.MutationAdmissionResponse
+	if err := json.Unmarshal(first.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	receipt := response.Meta
+	var held models.RunnerMutationAttempt
+	if err := f.db.Take(&held, "id = ?", receipt.HoldID).Error; err != nil {
+		t.Fatalf("admission answered before committing the hold: %v", err)
+	}
+	if receipt.EnvironmentVars["SYNTHETIC_PROVIDER_AUTH"] != "mutation-only" {
+		t.Fatal("the committed admission did not provide the original worker's execution environment")
+	}
+	if held.ReportingCredentialID != key.ID || held.PlacementIdentity != prepared.RuntimeIdentity ||
+		held.RecoveryReservationID != prepared.RecoveryReservationID || !receipt.ExecutionDeadline.Equal(deadline) {
+		t.Fatalf("returned receipt does not match the persisted attempt: %+v", receipt)
+	}
+	wrongVolume := prepared
+	wrongVolume.RecoveryReservationID = "another-volume"
+	admit(sign(wrongVolume), http.StatusConflict)
+	authority.ready = func() bool {
+		if err := f.db.Delete(&models.APIKey{}, "id = ?", key.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}
+	admit(matching, http.StatusForbidden)
+	assertHolds(1)
+}

@@ -113,6 +113,10 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "state-publication-profile": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "structured-run-output-enabled": {
                   "type": "boolean",
                   "nullable": true

@@ -1,5 +1,5 @@
-version: 4
-inputs: 71df729eabe34450aad2033b852bf93d02e29fbfba70ce1d6c4504668b2b5d22
+version: 12
+inputs: 7daf0a75d69140c7783d2389552051f21b2233a0ba45d783f986efc8ad292e6a
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -773,9 +773,11 @@ column run_phase_states.resources jsonb nullable=NO
 column run_phase_states.run_id character varying(20) nullable=NO
 column run_phase_states.summary jsonb nullable=YES
 column run_phase_states.updated_at timestamp with time zone nullable=YES
+column run_tasks.association_revision bigint nullable=NO default 1
 column run_tasks.category character varying(50) nullable=NO default 'task'::character varying
 column run_tasks.created_at timestamp with time zone nullable=YES
 column run_tasks.description text nullable=YES
+column run_tasks.destination_revision bigint nullable=NO default 1
 column run_tasks.enabled boolean nullable=NO
 column run_tasks.global_enabled boolean nullable=NO default false
 column run_tasks.global_enforcement_level character varying(20) nullable=YES
@@ -784,6 +786,7 @@ column run_tasks.hmac_key text nullable=YES
 column run_tasks.id character varying(32) nullable=NO
 column run_tasks.name character varying(255) nullable=NO
 column run_tasks.organization_id uuid nullable=NO
+column run_tasks.plan_data character varying(12) nullable=NO default ''::character varying
 column run_tasks.updated_at timestamp with time zone nullable=YES
 column run_tasks.url text nullable=NO
 column run_triggers.created_at timestamp with time zone nullable=YES
@@ -807,6 +810,59 @@ column runner_job_executions.status character varying(50) nullable=NO default 'p
 column runner_job_executions.updated_at timestamp with time zone nullable=YES
 column runner_job_executions.workspace_id character varying(20) nullable=YES
 column runner_job_executions.workspace_name character varying(255) nullable=YES
+column runner_mutation_attempts.admission_key_digest bytea nullable=YES
+column runner_mutation_attempts.agent_pool_id uuid nullable=NO
+column runner_mutation_attempts.attempt bigint nullable=NO
+column runner_mutation_attempts.authority_id character varying(128) nullable=YES
+column runner_mutation_attempts.authorized_at timestamp with time zone nullable=NO
+column runner_mutation_attempts.engine_sha256 character varying(64) nullable=YES
+column runner_mutation_attempts.execution_deadline timestamp with time zone nullable=NO
+column runner_mutation_attempts.id uuid nullable=NO default uuid_generate_v4()
+column runner_mutation_attempts.input_state_absent boolean nullable=NO
+column runner_mutation_attempts.input_state_digest bytea nullable=YES
+column runner_mutation_attempts.input_state_generation bigint nullable=NO
+column runner_mutation_attempts.input_state_version_id character varying(20) nullable=YES
+column runner_mutation_attempts.launcher_id uuid nullable=NO
+column runner_mutation_attempts.organization_id uuid nullable=NO
+column runner_mutation_attempts.placement_id character varying(255) nullable=YES
+column runner_mutation_attempts.placement_identity text nullable=NO
+column runner_mutation_attempts.placement_kind character varying(32) nullable=NO
+column runner_mutation_attempts.plan_digest bytea nullable=NO
+column runner_mutation_attempts.preparation_sha256 character varying(64) nullable=YES
+column runner_mutation_attempts.publication_profile character varying(64) nullable=NO
+column runner_mutation_attempts.publication_qualification character varying(128) nullable=YES
+column runner_mutation_attempts.recovery_reservation_id character varying(128) nullable=YES
+column runner_mutation_attempts.report_deadline timestamp with time zone nullable=NO
+column runner_mutation_attempts.reporting_credential_id uuid nullable=NO
+column runner_mutation_attempts.run_id character varying(20) nullable=NO
+column runner_mutation_attempts.settled_at timestamp with time zone nullable=YES
+column runner_mutation_attempts.workspace_id character varying(20) nullable=NO
+column runner_mutation_isolations.authority_id character varying(128) nullable=NO
+column runner_mutation_isolations.evidence_digest bytea nullable=NO
+column runner_mutation_isolations.evidence_id character varying(128) nullable=NO
+column runner_mutation_isolations.hold_id uuid nullable=NO
+column runner_mutation_isolations.independent boolean nullable=NO
+column runner_mutation_isolations.no_start boolean nullable=NO
+column runner_mutation_isolations.observation character varying(64) nullable=NO
+column runner_mutation_isolations.observed_at timestamp with time zone nullable=NO
+column runner_mutation_isolations.recorded_at timestamp with time zone nullable=NO
+column runner_plan_artifacts.attempt bigint nullable=NO
+column runner_plan_artifacts.created_at timestamp with time zone nullable=YES
+column runner_plan_artifacts.digest bytea nullable=NO
+column runner_plan_artifacts.engine_sha256 character varying(64) nullable=NO default ''::character varying
+column runner_plan_artifacts.id uuid nullable=NO
+column runner_plan_artifacts.input_id uuid nullable=NO
+column runner_plan_artifacts.invocation_sha256 character varying(64) nullable=NO default ''::character varying
+column runner_plan_artifacts.run_id character varying(20) nullable=NO
+column runner_plan_artifacts.size_bytes bigint nullable=NO
+column runner_plan_inputs.attempt bigint nullable=NO
+column runner_plan_inputs.generation bigint nullable=NO
+column runner_plan_inputs.id uuid nullable=NO default uuid_generate_v4()
+column runner_plan_inputs.run_id character varying(20) nullable=NO
+column runner_plan_inputs.state_digest bytea nullable=YES
+column runner_plan_inputs.state_size_bytes bigint nullable=NO default 0
+column runner_plan_inputs.state_version_id character varying(20) nullable=YES
+column runner_plan_inputs.workspace_id character varying(20) nullable=NO
 column runners.agent_pool_id uuid nullable=YES
 column runners.agent_version character varying(50) nullable=YES
 column runners.ansible_version character varying(50) nullable=YES
@@ -873,6 +929,7 @@ column runs.placement_image_level character varying(32) nullable=YES
 column runs.placement_node character varying(255) nullable=YES
 column runs.placement_placement_id character varying(255) nullable=YES
 column runs.plan_completed_at timestamp with time zone nullable=YES
+column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
@@ -897,6 +954,47 @@ column state_locks.lock_id character varying(255) nullable=NO
 column state_locks.locked_by character varying(20) nullable=YES
 column state_locks.operation character varying(50) nullable=NO
 column state_locks.workspace_id character varying(20) nullable=NO
+column state_object_disposals.attempted_at timestamp with time zone nullable=YES
+column state_object_disposals.created_at timestamp with time zone nullable=NO
+column state_object_disposals.disposed_at timestamp with time zone nullable=YES
+column state_object_disposals.publication_id uuid nullable=YES
+column state_object_disposals.state_version_id character varying(20) nullable=NO
+column state_object_disposals.version bigint nullable=NO
+column state_object_disposals.workspace_id character varying(20) nullable=NO
+column state_publications.created_at timestamp with time zone nullable=NO
+column state_publications.digest bytea nullable=NO
+column state_publications.evidence_digest bytea nullable=NO
+column state_publications.evidence_id character varying(128) nullable=NO
+column state_publications.finalized_at timestamp with time zone nullable=YES
+column state_publications.generation bigint nullable=NO
+column state_publications.id uuid nullable=NO
+column state_publications.owner_id uuid nullable=NO
+column state_publications.owner_kind character varying(16) nullable=NO
+column state_publications.size bigint nullable=NO
+column state_publications.state_version bigint nullable=NO default 0
+column state_publications.state_version_id character varying(20) nullable=YES
+column state_publications.workspace_id character varying(20) nullable=NO
+column state_recoveries.base_version_id character varying(20) nullable=YES
+column state_recoveries.candidate_digest bytea nullable=NO
+column state_recoveries.candidate_serial bigint nullable=NO
+column state_recoveries.created_at timestamp with time zone nullable=NO
+column state_recoveries.credential_id uuid nullable=NO
+column state_recoveries.generation bigint nullable=NO
+column state_recoveries.hold_id uuid nullable=NO
+column state_recoveries.id uuid nullable=NO
+column state_recoveries.locked_at timestamp with time zone nullable=YES
+column state_recoveries.operator_id uuid nullable=NO
+column state_recoveries.organization_id uuid nullable=NO
+column state_recoveries.profile character varying(64) nullable=NO
+column state_recoveries.qualification character varying(128) nullable=NO default ''::character varying
+column state_recoveries.retired_at timestamp with time zone nullable=YES
+column state_recoveries.settled_at timestamp with time zone nullable=YES
+column state_recoveries.settlement_digest bytea nullable=YES
+column state_recoveries.settlement_size bigint nullable=NO default 0
+column state_recoveries.state_version_id character varying(20) nullable=YES
+column state_recoveries.unlock_requested_at timestamp with time zone nullable=YES
+column state_recoveries.upload_owner_id uuid nullable=NO
+column state_recoveries.workspace_id character varying(20) nullable=NO
 column state_version_outputs.created_at timestamp with time zone nullable=YES
 column state_version_outputs.id character varying(24) nullable=NO
 column state_version_outputs.name character varying(255) nullable=NO
@@ -921,6 +1019,8 @@ column state_versions.created_at timestamp with time zone nullable=YES
 column state_versions.id character varying(20) nullable=NO
 column state_versions.lineage character varying(255) nullable=YES
 column state_versions.md5 character varying(32) nullable=YES
+column state_versions.object_digest bytea nullable=YES
+column state_versions.publication_id uuid nullable=YES
 column state_versions.resources_processed boolean nullable=YES
 column state_versions.run_id character varying(20) nullable=YES
 column state_versions.serial bigint nullable=YES
@@ -935,6 +1035,15 @@ column tag_bindings.project_id uuid nullable=YES
 column tag_bindings.updated_at timestamp with time zone nullable=YES
 column tag_bindings.value character varying(255) nullable=YES
 column tag_bindings.workspace_id character varying(20) nullable=YES
+column task_plan_grants.association character varying(80) nullable=NO
+column task_plan_grants.destination text nullable=NO
+column task_plan_grants.destination_revision bigint nullable=NO
+column task_plan_grants.grantor_id uuid nullable=NO
+column task_plan_grants.organization_id uuid nullable=NO
+column task_plan_grants.revision uuid nullable=NO
+column task_plan_grants.task_id character varying(32) nullable=NO
+column task_plan_grants.updated_at timestamp with time zone nullable=YES
+column task_plan_grants.workspace_id character varying(20) nullable=NO
 column task_result_outcomes.body text nullable=YES
 column task_result_outcomes.created_at timestamp with time zone nullable=YES
 column task_result_outcomes.description text nullable=YES
@@ -946,6 +1055,7 @@ column task_result_outcomes.updated_at timestamp with time zone nullable=YES
 column task_result_outcomes.url text nullable=YES
 column task_results.canceled_at timestamp with time zone nullable=YES
 column task_results.created_at timestamp with time zone nullable=YES
+column task_results.destination_rev bigint nullable=NO default 0
 column task_results.enforcement_level character varying(20) nullable=NO
 column task_results.errored_at timestamp with time zone nullable=YES
 column task_results.failed_at timestamp with time zone nullable=YES
@@ -953,6 +1063,8 @@ column task_results.hmac_key_encrypted text nullable=YES
 column task_results.id character varying(32) nullable=NO
 column task_results.message text nullable=YES
 column task_results.passed_at timestamp with time zone nullable=YES
+column task_results.plan_association character varying(80) nullable=NO default ''::character varying
+column task_results.plan_data character varying(12) nullable=NO default ''::character varying
 column task_results.running_at timestamp with time zone nullable=YES
 column task_results.status character varying(30) nullable=NO default 'pending'::character varying
 column task_results.task_id character varying(32) nullable=YES
@@ -1237,6 +1349,8 @@ column workspaces.run_timeout bigint nullable=YES default 0
 column workspaces.source_name character varying(255) nullable=YES
 column workspaces.source_url text nullable=YES
 column workspaces.speculative_enabled boolean nullable=NO
+column workspaces.state_generation bigint nullable=NO default 0
+column workspaces.state_publication_profile character varying(16) nullable=NO default 'standard'::character varying
 column workspaces.structured_run_output_enabled boolean nullable=NO
 column workspaces.tag_names text nullable=YES
 column workspaces.tofu_version character varying(50) nullable=YES
@@ -1468,6 +1582,14 @@ index CREATE UNIQUE INDEX runner_blob_fetches_pkey ON public.runner_blob_fetches
 index CREATE INDEX idx_runner_job_executions_job_id ON public.runner_job_executions USING btree (job_id)
 index CREATE INDEX idx_runner_job_executions_runner_id ON public.runner_job_executions USING btree (runner_id)
 index CREATE UNIQUE INDEX runner_job_executions_pkey ON public.runner_job_executions USING btree (id)
+index CREATE UNIQUE INDEX runner_mutation_attempts_pkey ON public.runner_mutation_attempts USING btree (id)
+index CREATE UNIQUE INDEX uq_runner_mutation_run_attempt ON public.runner_mutation_attempts USING btree (run_id, attempt)
+index CREATE UNIQUE INDEX uq_runner_mutation_workspace_unsettled ON public.runner_mutation_attempts USING btree (workspace_id) WHERE (settled_at IS NULL)
+index CREATE UNIQUE INDEX runner_mutation_isolations_pkey ON public.runner_mutation_isolations USING btree (hold_id)
+index CREATE UNIQUE INDEX runner_plan_artifacts_pkey ON public.runner_plan_artifacts USING btree (id)
+index CREATE UNIQUE INDEX uq_runner_plan_artifact_attempt ON public.runner_plan_artifacts USING btree (run_id, attempt)
+index CREATE UNIQUE INDEX runner_plan_inputs_pkey ON public.runner_plan_inputs USING btree (id)
+index CREATE UNIQUE INDEX uq_runner_plan_input_attempt ON public.runner_plan_inputs USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX idx_runner_hosted_name ON public.runners USING btree (name) WHERE ((kind)::text = 'hosted'::text)
 index CREATE UNIQUE INDEX idx_runner_org_name ON public.runners USING btree (organization_id, name)
 index CREATE INDEX idx_runners_agent_pool_id ON public.runners USING btree (agent_pool_id)
@@ -1490,11 +1612,22 @@ index CREATE UNIQUE INDEX schema_version_pkey ON public.schema_version USING btr
 index CREATE INDEX idx_state_locks_workspace_id ON public.state_locks USING btree (workspace_id)
 index CREATE UNIQUE INDEX idx_workspace_lock ON public.state_locks USING btree (workspace_id, lock_id)
 index CREATE UNIQUE INDEX state_locks_pkey ON public.state_locks USING btree (id)
+index CREATE INDEX idx_pending_state_object_disposal ON public.state_object_disposals USING btree (created_at) WHERE (disposed_at IS NULL)
+index CREATE INDEX idx_state_disposal_workspace_version ON public.state_object_disposals USING btree (workspace_id, version)
+index CREATE UNIQUE INDEX state_object_disposals_pkey ON public.state_object_disposals USING btree (state_version_id)
+index CREATE INDEX idx_state_publications_workspace_id ON public.state_publications USING btree (workspace_id)
+index CREATE UNIQUE INDEX state_publications_pkey ON public.state_publications USING btree (id)
+index CREATE UNIQUE INDEX uq_state_publication_authority ON public.state_publications USING btree (owner_kind, owner_id)
+index CREATE UNIQUE INDEX idx_state_recoveries_credential_id ON public.state_recoveries USING btree (credential_id)
+index CREATE INDEX idx_state_recoveries_workspace_id ON public.state_recoveries USING btree (workspace_id)
+index CREATE UNIQUE INDEX state_recoveries_pkey ON public.state_recoveries USING btree (id)
+index CREATE UNIQUE INDEX uq_active_state_recovery ON public.state_recoveries USING btree (hold_id) WHERE (retired_at IS NULL)
 index CREATE UNIQUE INDEX idx_state_version_output_name ON public.state_version_outputs USING btree (state_version_id, name)
 index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_version_outputs USING btree (state_version_id)
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
 index CREATE UNIQUE INDEX state_version_resources_pkey ON public.state_version_resources USING btree (id)
+index CREATE UNIQUE INDEX idx_state_versions_publication_id ON public.state_versions USING btree (publication_id)
 index CREATE INDEX idx_state_versions_run_id ON public.state_versions USING btree (run_id)
 index CREATE INDEX idx_state_versions_workspace_id ON public.state_versions USING btree (workspace_id)
 index CREATE UNIQUE INDEX idx_workspace_version ON public.state_versions USING btree (workspace_id, version)
@@ -1504,6 +1637,8 @@ index CREATE UNIQUE INDEX idx_tag_binding_workspace_key ON public.tag_bindings U
 index CREATE INDEX idx_tag_bindings_project_id ON public.tag_bindings USING btree (project_id)
 index CREATE INDEX idx_tag_bindings_workspace_id ON public.tag_bindings USING btree (workspace_id)
 index CREATE UNIQUE INDEX tag_bindings_pkey ON public.tag_bindings USING btree (id)
+index CREATE INDEX idx_task_plan_grants_organization_id ON public.task_plan_grants USING btree (organization_id)
+index CREATE UNIQUE INDEX task_plan_grants_pkey ON public.task_plan_grants USING btree (workspace_id, task_id, association)
 index CREATE INDEX idx_task_result_outcomes_task_result_id ON public.task_result_outcomes USING btree (task_result_id)
 index CREATE UNIQUE INDEX task_result_outcomes_pkey ON public.task_result_outcomes USING btree (id)
 index CREATE INDEX idx_task_results_task_id ON public.task_results USING btree (task_id)
@@ -1734,6 +1869,26 @@ constraint run_images run_images_pkey PRIMARY KEY (id)
 constraint runner_blob_fetches runner_blob_fetches_pkey PRIMARY KEY (id)
 constraint runner_job_executions fk_runner_job_executions_runner FOREIGN KEY (runner_id) REFERENCES runners(id) ON DELETE CASCADE
 constraint runner_job_executions runner_job_executions_pkey PRIMARY KEY (id)
+constraint runner_mutation_attempts ck_mutation_authority_key CHECK (((admission_key_digest IS NULL) OR (octet_length(admission_key_digest) = 32)))
+constraint runner_mutation_attempts ck_runner_mutation_attempt_positive CHECK ((attempt > 0))
+constraint runner_mutation_attempts ck_runner_mutation_generation_nonnegative CHECK ((input_state_generation >= 0))
+constraint runner_mutation_attempts ck_runner_mutation_input_binding CHECK (((input_state_absent AND (input_state_version_id IS NULL) AND (input_state_digest IS NULL)) OR ((NOT input_state_absent) AND (input_state_version_id IS NOT NULL) AND (input_state_digest IS NOT NULL) AND (octet_length(input_state_digest) = 32))))
+constraint runner_mutation_attempts ck_runner_mutation_plan_digest CHECK ((octet_length(plan_digest) = 32))
+constraint runner_mutation_attempts runner_mutation_attempts_pkey PRIMARY KEY (id)
+constraint runner_mutation_isolations ck_mutation_isolation_digest CHECK ((octet_length(evidence_digest) = 32))
+constraint runner_mutation_isolations runner_mutation_isolations_pkey PRIMARY KEY (hold_id)
+constraint runner_plan_artifacts ck_runner_plan_attempt_positive CHECK ((attempt > 0))
+constraint runner_plan_artifacts ck_runner_plan_digest CHECK ((octet_length(digest) = 32))
+constraint runner_plan_artifacts ck_runner_plan_size_positive CHECK ((size_bytes > 0))
+constraint runner_plan_artifacts fk_runner_plan_artifacts_input FOREIGN KEY (input_id) REFERENCES runner_plan_inputs(id) ON DELETE CASCADE
+constraint runner_plan_artifacts fk_runner_plan_artifacts_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint runner_plan_artifacts runner_plan_artifacts_pkey PRIMARY KEY (id)
+constraint runner_plan_inputs ck_plan_input_state_size CHECK ((state_size_bytes >= 0))
+constraint runner_plan_inputs ck_runner_plan_generation_nonnegative CHECK ((generation >= 0))
+constraint runner_plan_inputs ck_runner_plan_input_attempt_positive CHECK ((attempt > 0))
+constraint runner_plan_inputs ck_runner_plan_input_state_binding CHECK ((((state_version_id IS NULL) AND (state_digest IS NULL)) OR ((state_version_id IS NOT NULL) AND (state_digest IS NOT NULL) AND (octet_length(state_digest) = 32))))
+constraint runner_plan_inputs fk_runner_plan_inputs_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint runner_plan_inputs runner_plan_inputs_pkey PRIMARY KEY (id)
 constraint runners fk_runners_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id)
 constraint runners fk_runners_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint runners runners_pkey PRIMARY KEY (id)
@@ -1756,16 +1911,31 @@ constraint schema_version schema_version_id_check CHECK ((id = 1))
 constraint schema_version schema_version_pkey PRIMARY KEY (id)
 constraint state_locks fk_state_locks_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint state_locks state_locks_pkey PRIMARY KEY (id)
+constraint state_object_disposals state_object_disposals_pkey PRIMARY KEY (state_version_id)
+constraint state_publications ck_publication_digest CHECK ((octet_length(digest) = 32))
+constraint state_publications ck_publication_evidence CHECK ((octet_length(evidence_digest) = 32))
+constraint state_publications ck_publication_generation CHECK ((generation >= 0))
+constraint state_publications ck_publication_size CHECK ((size > 0))
+constraint state_publications ck_state_publication_receipt CHECK ((((finalized_at IS NULL) AND (state_version_id IS NULL) AND (state_version = 0)) OR ((finalized_at IS NOT NULL) AND (state_version_id IS NOT NULL) AND (state_version > 0))))
+constraint state_publications state_publications_pkey PRIMARY KEY (id)
+constraint state_recoveries ck_recovery_candidate_digest CHECK ((octet_length(candidate_digest) = 32))
+constraint state_recoveries ck_recovery_candidate_serial CHECK ((candidate_serial >= 0))
+constraint state_recoveries ck_recovery_generation CHECK ((generation >= 0))
+constraint state_recoveries state_recoveries_pkey PRIMARY KEY (id)
 constraint state_version_outputs fk_state_version_outputs_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
 constraint state_version_outputs state_version_outputs_pkey PRIMARY KEY (id)
 constraint state_version_resources fk_state_version_resources_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
 constraint state_version_resources state_version_resources_pkey PRIMARY KEY (id)
+constraint state_versions ck_state_object_binding CHECK ((((publication_id IS NULL) AND (object_digest IS NULL)) OR ((publication_id IS NOT NULL) AND (object_digest IS NOT NULL) AND (octet_length(object_digest) = 32) AND (size IS NOT NULL) AND (size > 0))))
 constraint state_versions fk_state_versions_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE SET NULL
 constraint state_versions fk_state_versions_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint state_versions state_versions_pkey PRIMARY KEY (id)
 constraint tag_bindings fk_tag_bindings_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 constraint tag_bindings fk_tag_bindings_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint tag_bindings tag_bindings_pkey PRIMARY KEY (id)
+constraint task_plan_grants fk_task_plan_grants_task FOREIGN KEY (task_id) REFERENCES run_tasks(id) ON DELETE CASCADE
+constraint task_plan_grants fk_task_plan_grants_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+constraint task_plan_grants task_plan_grants_pkey PRIMARY KEY (workspace_id, task_id, association)
 constraint task_result_outcomes fk_task_results_outcomes FOREIGN KEY (task_result_id) REFERENCES task_results(id) ON DELETE CASCADE
 constraint task_result_outcomes task_result_outcomes_pkey PRIMARY KEY (id)
 constraint task_results fk_task_results_task FOREIGN KEY (task_id) REFERENCES run_tasks(id) ON DELETE SET NULL
@@ -1820,6 +1990,14 @@ constraint workspaces workspaces_pkey PRIMARY KEY (id)
 constraint workspace_tasks fk_workspace_tasks_task FOREIGN KEY (task_id) REFERENCES run_tasks(id) ON DELETE CASCADE
 constraint workspace_tasks fk_workspace_tasks_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint workspace_tasks workspace_tasks_pkey PRIMARY KEY (id)
+trigger CREATE TRIGGER audit_logs_chain BEFORE INSERT ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION audit_logs_chain()
+trigger CREATE TRIGGER audit_logs_chain_head AFTER INSERT ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION audit_logs_chain_head()
+trigger CREATE TRIGGER audit_logs_no_delete BEFORE DELETE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER audit_logs_no_update BEFORE UPDATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER stackweaver_queue_state_object_disposal AFTER DELETE ON public.state_versions FOR EACH ROW EXECUTE FUNCTION queue_state_object_disposal()
+trigger CREATE TRIGGER stackweaver_state_object_binding_immutable BEFORE UPDATE OF workspace_id, version, size, publication_id, object_digest ON public.state_versions FOR EACH ROW EXECUTE FUNCTION refuse_state_object_binding_change()
+trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DELETE OR UPDATE OF workspace_id, id, version ON public.state_versions FOR EACH ROW EXECUTE FUNCTION bump_workspace_state_generation()
 extension plpgsql
 extension uuid-ossp
 step variable_sets_global
@@ -2612,9 +2790,11 @@ column run_phase_states.resources jsonb nullable=NO
 column run_phase_states.run_id character varying(20) nullable=NO
 column run_phase_states.summary jsonb nullable=YES
 column run_phase_states.updated_at timestamp with time zone nullable=YES
+column run_tasks.association_revision bigint nullable=NO default 1
 column run_tasks.category character varying(50) nullable=NO default 'task'::character varying
 column run_tasks.created_at timestamp with time zone nullable=YES
 column run_tasks.description text nullable=YES
+column run_tasks.destination_revision bigint nullable=NO default 1
 column run_tasks.enabled boolean nullable=NO
 column run_tasks.global_enabled boolean nullable=NO default false
 column run_tasks.global_enforcement_level character varying(20) nullable=YES
@@ -2623,6 +2803,7 @@ column run_tasks.hmac_key text nullable=YES
 column run_tasks.id character varying(32) nullable=NO
 column run_tasks.name character varying(255) nullable=NO
 column run_tasks.organization_id uuid nullable=NO
+column run_tasks.plan_data character varying(12) nullable=NO default ''::character varying
 column run_tasks.updated_at timestamp with time zone nullable=YES
 column run_tasks.url text nullable=NO
 column run_triggers.created_at timestamp with time zone nullable=YES
@@ -2646,6 +2827,59 @@ column runner_job_executions.status character varying(50) nullable=NO default 'p
 column runner_job_executions.updated_at timestamp with time zone nullable=YES
 column runner_job_executions.workspace_id character varying(20) nullable=YES
 column runner_job_executions.workspace_name character varying(255) nullable=YES
+column runner_mutation_attempts.admission_key_digest bytea nullable=YES
+column runner_mutation_attempts.agent_pool_id uuid nullable=NO
+column runner_mutation_attempts.attempt bigint nullable=NO
+column runner_mutation_attempts.authority_id character varying(128) nullable=YES
+column runner_mutation_attempts.authorized_at timestamp with time zone nullable=NO
+column runner_mutation_attempts.engine_sha256 character varying(64) nullable=YES
+column runner_mutation_attempts.execution_deadline timestamp with time zone nullable=NO
+column runner_mutation_attempts.id uuid nullable=NO default uuid_generate_v4()
+column runner_mutation_attempts.input_state_absent boolean nullable=NO
+column runner_mutation_attempts.input_state_digest bytea nullable=YES
+column runner_mutation_attempts.input_state_generation bigint nullable=NO
+column runner_mutation_attempts.input_state_version_id character varying(20) nullable=YES
+column runner_mutation_attempts.launcher_id uuid nullable=NO
+column runner_mutation_attempts.organization_id uuid nullable=NO
+column runner_mutation_attempts.placement_id character varying(255) nullable=YES
+column runner_mutation_attempts.placement_identity text nullable=NO
+column runner_mutation_attempts.placement_kind character varying(32) nullable=NO
+column runner_mutation_attempts.plan_digest bytea nullable=NO
+column runner_mutation_attempts.preparation_sha256 character varying(64) nullable=YES
+column runner_mutation_attempts.publication_profile character varying(64) nullable=NO
+column runner_mutation_attempts.publication_qualification character varying(128) nullable=YES
+column runner_mutation_attempts.recovery_reservation_id character varying(128) nullable=YES
+column runner_mutation_attempts.report_deadline timestamp with time zone nullable=NO
+column runner_mutation_attempts.reporting_credential_id uuid nullable=NO
+column runner_mutation_attempts.run_id character varying(20) nullable=NO
+column runner_mutation_attempts.settled_at timestamp with time zone nullable=YES
+column runner_mutation_attempts.workspace_id character varying(20) nullable=NO
+column runner_mutation_isolations.authority_id character varying(128) nullable=NO
+column runner_mutation_isolations.evidence_digest bytea nullable=NO
+column runner_mutation_isolations.evidence_id character varying(128) nullable=NO
+column runner_mutation_isolations.hold_id uuid nullable=NO
+column runner_mutation_isolations.independent boolean nullable=NO
+column runner_mutation_isolations.no_start boolean nullable=NO
+column runner_mutation_isolations.observation character varying(64) nullable=NO
+column runner_mutation_isolations.observed_at timestamp with time zone nullable=NO
+column runner_mutation_isolations.recorded_at timestamp with time zone nullable=NO
+column runner_plan_artifacts.attempt bigint nullable=NO
+column runner_plan_artifacts.created_at timestamp with time zone nullable=YES
+column runner_plan_artifacts.digest bytea nullable=NO
+column runner_plan_artifacts.engine_sha256 character varying(64) nullable=NO default ''::character varying
+column runner_plan_artifacts.id uuid nullable=NO
+column runner_plan_artifacts.input_id uuid nullable=NO
+column runner_plan_artifacts.invocation_sha256 character varying(64) nullable=NO default ''::character varying
+column runner_plan_artifacts.run_id character varying(20) nullable=NO
+column runner_plan_artifacts.size_bytes bigint nullable=NO
+column runner_plan_inputs.attempt bigint nullable=NO
+column runner_plan_inputs.generation bigint nullable=NO
+column runner_plan_inputs.id uuid nullable=NO default uuid_generate_v4()
+column runner_plan_inputs.run_id character varying(20) nullable=NO
+column runner_plan_inputs.state_digest bytea nullable=YES
+column runner_plan_inputs.state_size_bytes bigint nullable=NO default 0
+column runner_plan_inputs.state_version_id character varying(20) nullable=YES
+column runner_plan_inputs.workspace_id character varying(20) nullable=NO
 column runners.agent_pool_id uuid nullable=YES
 column runners.agent_version character varying(50) nullable=YES
 column runners.ansible_version character varying(50) nullable=YES
@@ -2712,6 +2946,7 @@ column runs.placement_image_level character varying(32) nullable=YES
 column runs.placement_node character varying(255) nullable=YES
 column runs.placement_placement_id character varying(255) nullable=YES
 column runs.plan_completed_at timestamp with time zone nullable=YES
+column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
@@ -2736,6 +2971,47 @@ column state_locks.lock_id character varying(255) nullable=NO
 column state_locks.locked_by character varying(20) nullable=YES
 column state_locks.operation character varying(50) nullable=NO
 column state_locks.workspace_id character varying(20) nullable=NO
+column state_object_disposals.attempted_at timestamp with time zone nullable=YES
+column state_object_disposals.created_at timestamp with time zone nullable=NO
+column state_object_disposals.disposed_at timestamp with time zone nullable=YES
+column state_object_disposals.publication_id uuid nullable=YES
+column state_object_disposals.state_version_id character varying(20) nullable=NO
+column state_object_disposals.version bigint nullable=NO
+column state_object_disposals.workspace_id character varying(20) nullable=NO
+column state_publications.created_at timestamp with time zone nullable=NO
+column state_publications.digest bytea nullable=NO
+column state_publications.evidence_digest bytea nullable=NO
+column state_publications.evidence_id character varying(128) nullable=NO
+column state_publications.finalized_at timestamp with time zone nullable=YES
+column state_publications.generation bigint nullable=NO
+column state_publications.id uuid nullable=NO
+column state_publications.owner_id uuid nullable=NO
+column state_publications.owner_kind character varying(16) nullable=NO
+column state_publications.size bigint nullable=NO
+column state_publications.state_version bigint nullable=NO default 0
+column state_publications.state_version_id character varying(20) nullable=YES
+column state_publications.workspace_id character varying(20) nullable=NO
+column state_recoveries.base_version_id character varying(20) nullable=YES
+column state_recoveries.candidate_digest bytea nullable=NO
+column state_recoveries.candidate_serial bigint nullable=NO
+column state_recoveries.created_at timestamp with time zone nullable=NO
+column state_recoveries.credential_id uuid nullable=NO
+column state_recoveries.generation bigint nullable=NO
+column state_recoveries.hold_id uuid nullable=NO
+column state_recoveries.id uuid nullable=NO
+column state_recoveries.locked_at timestamp with time zone nullable=YES
+column state_recoveries.operator_id uuid nullable=NO
+column state_recoveries.organization_id uuid nullable=NO
+column state_recoveries.profile character varying(64) nullable=NO
+column state_recoveries.qualification character varying(128) nullable=NO default ''::character varying
+column state_recoveries.retired_at timestamp with time zone nullable=YES
+column state_recoveries.settled_at timestamp with time zone nullable=YES
+column state_recoveries.settlement_digest bytea nullable=YES
+column state_recoveries.settlement_size bigint nullable=NO default 0
+column state_recoveries.state_version_id character varying(20) nullable=YES
+column state_recoveries.unlock_requested_at timestamp with time zone nullable=YES
+column state_recoveries.upload_owner_id uuid nullable=NO
+column state_recoveries.workspace_id character varying(20) nullable=NO
 column state_version_outputs.created_at timestamp with time zone nullable=YES
 column state_version_outputs.id character varying(24) nullable=NO
 column state_version_outputs.name character varying(255) nullable=NO
@@ -2760,6 +3036,8 @@ column state_versions.created_at timestamp with time zone nullable=YES
 column state_versions.id character varying(20) nullable=NO
 column state_versions.lineage character varying(255) nullable=YES
 column state_versions.md5 character varying(32) nullable=YES
+column state_versions.object_digest bytea nullable=YES
+column state_versions.publication_id uuid nullable=YES
 column state_versions.resources_processed boolean nullable=YES
 column state_versions.run_id character varying(20) nullable=YES
 column state_versions.serial bigint nullable=YES
@@ -2774,6 +3052,15 @@ column tag_bindings.project_id uuid nullable=YES
 column tag_bindings.updated_at timestamp with time zone nullable=YES
 column tag_bindings.value character varying(255) nullable=YES
 column tag_bindings.workspace_id character varying(20) nullable=YES
+column task_plan_grants.association character varying(80) nullable=NO
+column task_plan_grants.destination text nullable=NO
+column task_plan_grants.destination_revision bigint nullable=NO
+column task_plan_grants.grantor_id uuid nullable=NO
+column task_plan_grants.organization_id uuid nullable=NO
+column task_plan_grants.revision uuid nullable=NO
+column task_plan_grants.task_id character varying(32) nullable=NO
+column task_plan_grants.updated_at timestamp with time zone nullable=YES
+column task_plan_grants.workspace_id character varying(20) nullable=NO
 column task_result_outcomes.body text nullable=YES
 column task_result_outcomes.created_at timestamp with time zone nullable=YES
 column task_result_outcomes.description text nullable=YES
@@ -2785,6 +3072,7 @@ column task_result_outcomes.updated_at timestamp with time zone nullable=YES
 column task_result_outcomes.url text nullable=YES
 column task_results.canceled_at timestamp with time zone nullable=YES
 column task_results.created_at timestamp with time zone nullable=YES
+column task_results.destination_rev bigint nullable=NO default 0
 column task_results.enforcement_level character varying(20) nullable=NO
 column task_results.errored_at timestamp with time zone nullable=YES
 column task_results.failed_at timestamp with time zone nullable=YES
@@ -2792,6 +3080,8 @@ column task_results.hmac_key_encrypted text nullable=YES
 column task_results.id character varying(32) nullable=NO
 column task_results.message text nullable=YES
 column task_results.passed_at timestamp with time zone nullable=YES
+column task_results.plan_association character varying(80) nullable=NO default ''::character varying
+column task_results.plan_data character varying(12) nullable=NO default ''::character varying
 column task_results.running_at timestamp with time zone nullable=YES
 column task_results.status character varying(30) nullable=NO default 'pending'::character varying
 column task_results.task_id character varying(32) nullable=YES
@@ -3076,6 +3366,8 @@ column workspaces.run_timeout bigint nullable=YES default 0
 column workspaces.source_name character varying(255) nullable=YES
 column workspaces.source_url text nullable=YES
 column workspaces.speculative_enabled boolean nullable=NO
+column workspaces.state_generation bigint nullable=NO default 0
+column workspaces.state_publication_profile character varying(16) nullable=NO default 'standard'::character varying
 column workspaces.structured_run_output_enabled boolean nullable=NO
 column workspaces.tag_names text nullable=YES
 column workspaces.tofu_version character varying(50) nullable=YES
@@ -3312,6 +3604,14 @@ index CREATE UNIQUE INDEX runner_blob_fetches_pkey ON public.runner_blob_fetches
 index CREATE INDEX idx_runner_job_executions_job_id ON public.runner_job_executions USING btree (job_id)
 index CREATE INDEX idx_runner_job_executions_runner_id ON public.runner_job_executions USING btree (runner_id)
 index CREATE UNIQUE INDEX runner_job_executions_pkey ON public.runner_job_executions USING btree (id)
+index CREATE UNIQUE INDEX runner_mutation_attempts_pkey ON public.runner_mutation_attempts USING btree (id)
+index CREATE UNIQUE INDEX uq_runner_mutation_run_attempt ON public.runner_mutation_attempts USING btree (run_id, attempt)
+index CREATE UNIQUE INDEX uq_runner_mutation_workspace_unsettled ON public.runner_mutation_attempts USING btree (workspace_id) WHERE (settled_at IS NULL)
+index CREATE UNIQUE INDEX runner_mutation_isolations_pkey ON public.runner_mutation_isolations USING btree (hold_id)
+index CREATE UNIQUE INDEX runner_plan_artifacts_pkey ON public.runner_plan_artifacts USING btree (id)
+index CREATE UNIQUE INDEX uq_runner_plan_artifact_attempt ON public.runner_plan_artifacts USING btree (run_id, attempt)
+index CREATE UNIQUE INDEX runner_plan_inputs_pkey ON public.runner_plan_inputs USING btree (id)
+index CREATE UNIQUE INDEX uq_runner_plan_input_attempt ON public.runner_plan_inputs USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX idx_runner_hosted_name ON public.runners USING btree (name) WHERE ((kind)::text = 'hosted'::text)
 index CREATE UNIQUE INDEX idx_runner_org_name ON public.runners USING btree (organization_id, name)
 index CREATE INDEX idx_runners_agent_pool_id ON public.runners USING btree (agent_pool_id)
@@ -3334,11 +3634,22 @@ index CREATE UNIQUE INDEX schema_version_pkey ON public.schema_version USING btr
 index CREATE INDEX idx_state_locks_workspace_id ON public.state_locks USING btree (workspace_id)
 index CREATE UNIQUE INDEX idx_workspace_lock ON public.state_locks USING btree (workspace_id, lock_id)
 index CREATE UNIQUE INDEX state_locks_pkey ON public.state_locks USING btree (id)
+index CREATE INDEX idx_pending_state_object_disposal ON public.state_object_disposals USING btree (created_at) WHERE (disposed_at IS NULL)
+index CREATE INDEX idx_state_disposal_workspace_version ON public.state_object_disposals USING btree (workspace_id, version)
+index CREATE UNIQUE INDEX state_object_disposals_pkey ON public.state_object_disposals USING btree (state_version_id)
+index CREATE INDEX idx_state_publications_workspace_id ON public.state_publications USING btree (workspace_id)
+index CREATE UNIQUE INDEX state_publications_pkey ON public.state_publications USING btree (id)
+index CREATE UNIQUE INDEX uq_state_publication_authority ON public.state_publications USING btree (owner_kind, owner_id)
+index CREATE UNIQUE INDEX idx_state_recoveries_credential_id ON public.state_recoveries USING btree (credential_id)
+index CREATE INDEX idx_state_recoveries_workspace_id ON public.state_recoveries USING btree (workspace_id)
+index CREATE UNIQUE INDEX state_recoveries_pkey ON public.state_recoveries USING btree (id)
+index CREATE UNIQUE INDEX uq_active_state_recovery ON public.state_recoveries USING btree (hold_id) WHERE (retired_at IS NULL)
 index CREATE UNIQUE INDEX idx_state_version_output_name ON public.state_version_outputs USING btree (state_version_id, name)
 index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_version_outputs USING btree (state_version_id)
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
 index CREATE UNIQUE INDEX state_version_resources_pkey ON public.state_version_resources USING btree (id)
+index CREATE UNIQUE INDEX idx_state_versions_publication_id ON public.state_versions USING btree (publication_id)
 index CREATE INDEX idx_state_versions_run_id ON public.state_versions USING btree (run_id)
 index CREATE INDEX idx_state_versions_workspace_id ON public.state_versions USING btree (workspace_id)
 index CREATE UNIQUE INDEX idx_workspace_version ON public.state_versions USING btree (workspace_id, version)
@@ -3348,6 +3659,8 @@ index CREATE UNIQUE INDEX idx_tag_binding_workspace_key ON public.tag_bindings U
 index CREATE INDEX idx_tag_bindings_project_id ON public.tag_bindings USING btree (project_id)
 index CREATE INDEX idx_tag_bindings_workspace_id ON public.tag_bindings USING btree (workspace_id)
 index CREATE UNIQUE INDEX tag_bindings_pkey ON public.tag_bindings USING btree (id)
+index CREATE INDEX idx_task_plan_grants_organization_id ON public.task_plan_grants USING btree (organization_id)
+index CREATE UNIQUE INDEX task_plan_grants_pkey ON public.task_plan_grants USING btree (workspace_id, task_id, association)
 index CREATE INDEX idx_task_result_outcomes_task_result_id ON public.task_result_outcomes USING btree (task_result_id)
 index CREATE UNIQUE INDEX task_result_outcomes_pkey ON public.task_result_outcomes USING btree (id)
 index CREATE INDEX idx_task_results_task_id ON public.task_results USING btree (task_id)
@@ -3579,6 +3892,26 @@ constraint run_images run_images_pkey PRIMARY KEY (id)
 constraint runner_blob_fetches runner_blob_fetches_pkey PRIMARY KEY (id)
 constraint runner_job_executions fk_runner_job_executions_runner FOREIGN KEY (runner_id) REFERENCES runners(id) ON DELETE CASCADE
 constraint runner_job_executions runner_job_executions_pkey PRIMARY KEY (id)
+constraint runner_mutation_attempts ck_mutation_authority_key CHECK (((admission_key_digest IS NULL) OR (octet_length(admission_key_digest) = 32)))
+constraint runner_mutation_attempts ck_runner_mutation_attempt_positive CHECK ((attempt > 0))
+constraint runner_mutation_attempts ck_runner_mutation_generation_nonnegative CHECK ((input_state_generation >= 0))
+constraint runner_mutation_attempts ck_runner_mutation_input_binding CHECK (((input_state_absent AND (input_state_version_id IS NULL) AND (input_state_digest IS NULL)) OR ((NOT input_state_absent) AND (input_state_version_id IS NOT NULL) AND (input_state_digest IS NOT NULL) AND (octet_length(input_state_digest) = 32))))
+constraint runner_mutation_attempts ck_runner_mutation_plan_digest CHECK ((octet_length(plan_digest) = 32))
+constraint runner_mutation_attempts runner_mutation_attempts_pkey PRIMARY KEY (id)
+constraint runner_mutation_isolations ck_mutation_isolation_digest CHECK ((octet_length(evidence_digest) = 32))
+constraint runner_mutation_isolations runner_mutation_isolations_pkey PRIMARY KEY (hold_id)
+constraint runner_plan_artifacts ck_runner_plan_attempt_positive CHECK ((attempt > 0))
+constraint runner_plan_artifacts ck_runner_plan_digest CHECK ((octet_length(digest) = 32))
+constraint runner_plan_artifacts ck_runner_plan_size_positive CHECK ((size_bytes > 0))
+constraint runner_plan_artifacts fk_runner_plan_artifacts_input FOREIGN KEY (input_id) REFERENCES runner_plan_inputs(id) ON DELETE CASCADE
+constraint runner_plan_artifacts fk_runner_plan_artifacts_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint runner_plan_artifacts runner_plan_artifacts_pkey PRIMARY KEY (id)
+constraint runner_plan_inputs ck_plan_input_state_size CHECK ((state_size_bytes >= 0))
+constraint runner_plan_inputs ck_runner_plan_generation_nonnegative CHECK ((generation >= 0))
+constraint runner_plan_inputs ck_runner_plan_input_attempt_positive CHECK ((attempt > 0))
+constraint runner_plan_inputs ck_runner_plan_input_state_binding CHECK ((((state_version_id IS NULL) AND (state_digest IS NULL)) OR ((state_version_id IS NOT NULL) AND (state_digest IS NOT NULL) AND (octet_length(state_digest) = 32))))
+constraint runner_plan_inputs fk_runner_plan_inputs_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint runner_plan_inputs runner_plan_inputs_pkey PRIMARY KEY (id)
 constraint runners fk_runners_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id)
 constraint runners fk_runners_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint runners runners_pkey PRIMARY KEY (id)
@@ -3601,16 +3934,31 @@ constraint schema_version schema_version_id_check CHECK ((id = 1))
 constraint schema_version schema_version_pkey PRIMARY KEY (id)
 constraint state_locks fk_state_locks_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint state_locks state_locks_pkey PRIMARY KEY (id)
+constraint state_object_disposals state_object_disposals_pkey PRIMARY KEY (state_version_id)
+constraint state_publications ck_publication_digest CHECK ((octet_length(digest) = 32))
+constraint state_publications ck_publication_evidence CHECK ((octet_length(evidence_digest) = 32))
+constraint state_publications ck_publication_generation CHECK ((generation >= 0))
+constraint state_publications ck_publication_size CHECK ((size > 0))
+constraint state_publications ck_state_publication_receipt CHECK ((((finalized_at IS NULL) AND (state_version_id IS NULL) AND (state_version = 0)) OR ((finalized_at IS NOT NULL) AND (state_version_id IS NOT NULL) AND (state_version > 0))))
+constraint state_publications state_publications_pkey PRIMARY KEY (id)
+constraint state_recoveries ck_recovery_candidate_digest CHECK ((octet_length(candidate_digest) = 32))
+constraint state_recoveries ck_recovery_candidate_serial CHECK ((candidate_serial >= 0))
+constraint state_recoveries ck_recovery_generation CHECK ((generation >= 0))
+constraint state_recoveries state_recoveries_pkey PRIMARY KEY (id)
 constraint state_version_outputs fk_state_version_outputs_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
 constraint state_version_outputs state_version_outputs_pkey PRIMARY KEY (id)
 constraint state_version_resources fk_state_version_resources_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
 constraint state_version_resources state_version_resources_pkey PRIMARY KEY (id)
+constraint state_versions ck_state_object_binding CHECK ((((publication_id IS NULL) AND (object_digest IS NULL)) OR ((publication_id IS NOT NULL) AND (object_digest IS NOT NULL) AND (octet_length(object_digest) = 32) AND (size IS NOT NULL) AND (size > 0))))
 constraint state_versions fk_state_versions_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE SET NULL
 constraint state_versions fk_state_versions_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint state_versions state_versions_pkey PRIMARY KEY (id)
 constraint tag_bindings fk_tag_bindings_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 constraint tag_bindings fk_tag_bindings_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint tag_bindings tag_bindings_pkey PRIMARY KEY (id)
+constraint task_plan_grants fk_task_plan_grants_task FOREIGN KEY (task_id) REFERENCES run_tasks(id) ON DELETE CASCADE
+constraint task_plan_grants fk_task_plan_grants_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+constraint task_plan_grants task_plan_grants_pkey PRIMARY KEY (workspace_id, task_id, association)
 constraint task_result_outcomes fk_task_results_outcomes FOREIGN KEY (task_result_id) REFERENCES task_results(id) ON DELETE CASCADE
 constraint task_result_outcomes task_result_outcomes_pkey PRIMARY KEY (id)
 constraint task_results fk_task_results_task FOREIGN KEY (task_id) REFERENCES run_tasks(id) ON DELETE SET NULL
@@ -3665,6 +4013,15 @@ constraint workspaces workspaces_pkey PRIMARY KEY (id)
 constraint workspace_tasks fk_workspace_tasks_task FOREIGN KEY (task_id) REFERENCES run_tasks(id) ON DELETE CASCADE
 constraint workspace_tasks fk_workspace_tasks_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint workspace_tasks workspace_tasks_pkey PRIMARY KEY (id)
+trigger CREATE TRIGGER audit_logs_chain BEFORE INSERT ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION audit_logs_chain()
+trigger CREATE TRIGGER audit_logs_chain_head AFTER INSERT ON public.audit_logs FOR EACH ROW EXECUTE FUNCTION audit_logs_chain_head()
+trigger CREATE TRIGGER audit_logs_no_delete BEFORE DELETE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER audit_logs_no_update BEFORE UPDATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER audit_logs_legacy_read_only BEFORE INSERT OR DELETE OR UPDATE OR TRUNCATE ON public.audit_logs_legacy FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER stackweaver_queue_state_object_disposal AFTER DELETE ON public.state_versions FOR EACH ROW EXECUTE FUNCTION queue_state_object_disposal()
+trigger CREATE TRIGGER stackweaver_state_object_binding_immutable BEFORE UPDATE OF workspace_id, version, size, publication_id, object_digest ON public.state_versions FOR EACH ROW EXECUTE FUNCTION refuse_state_object_binding_change()
+trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DELETE OR UPDATE OF workspace_id, id, version ON public.state_versions FOR EACH ROW EXECUTE FUNCTION bump_workspace_state_generation()
 extension plpgsql
 extension uuid-ossp
 step variable_sets_global

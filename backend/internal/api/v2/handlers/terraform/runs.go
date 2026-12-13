@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
 	"github.com/michielvha/stackweaver/core/services/logparser"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -50,6 +51,7 @@ type RunHandlerV2 struct {
 	cryptoSvc         *crypto.CryptoService // decrypts sensitive output values at rest (#95); nil = disabled
 	taskStageRepo     *repository.TaskStageRepository
 	taskResultRepo    *repository.TaskResultRepository
+	taskPlanRepo      *repository.RunTaskRepository
 	// orgResolver answers the org wall's membership questions for POST /runs, whose
 	// target org arrives in the request body and so is invisible to the wall (#806).
 	orgResolver middleware.OrgResolver
@@ -422,6 +424,12 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		attributes.CompletedAt = jsonapi.FormatTime(*run.CompletedAt)
 	}
 	attributes.ErrorMessage = run.ErrorMessage
+	if ProtectedPlanDeliveryEnabled() {
+		attributes.ErrorMessage = ""
+		if run.Status == models.RunStatusErrored {
+			attributes.ErrorMessage = "Execution failed. Private diagnostics are available to authorized readers."
+		}
+	}
 
 	// Self-hosted runner info
 	if run.AgentPoolID != nil {
@@ -1042,6 +1050,9 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 	// frontend when present.
 	if len(run.PlanOutput) > 0 {
 		attributes.PlanJSON = run.PlanOutput
+		if ProtectedPlanDeliveryEnabled() {
+			attributes.PlanJSON = projectPlanStructure(run.PlanOutput)
+		}
 	}
 
 	// TFE-compatible: log-read-url should be an absolute URL
@@ -1067,7 +1078,7 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 	attributes.LogReadURL = buildLogReadURL(c, scheme, host, run.ID, "plan")
 
 	// TFE Plans API requires relationships.state-versions and links (self, json-output).
-	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[PlanAttributes]{
+	document := jsonapi.Resource[PlanAttributes]{
 		ID:            run.ID,
 		Type:          "plans",
 		Attributes:    attributes,
@@ -1076,7 +1087,16 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 			Self:       fmt.Sprintf("%s://%s/api/v2/plans/%s", scheme, host, run.ID),
 			JSONOutput: fmt.Sprintf("%s://%s/api/v2/plans/%s/json-output", scheme, host, run.ID),
 		},
-	})
+	}
+	if ProtectedPlanDeliveryEnabled() {
+		c.Header("Cache-Control", "private, no-store")
+		jsonapi.WriteDocumentMeta(c, http.StatusOK, document, map[string]any{
+			"capabilities": map[string]bool{"stackweaver-protected-plan-v1": true},
+			"permissions":  map[string]bool{"can-read-full-plan": h.canReadPrivatePlan(c, run)},
+		})
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, document)
 }
 
 // runHasApplyPhase reports whether a run operation produces an apply phase, and
@@ -1115,9 +1135,14 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	var applyResources []models.ResourceState
 
 	// Try to get stored phase state first
-	phaseState, err := h.phaseStateRepo.GetByRunIDAndPhase(run.ID, "apply")
-	if !runHasApplyPhase(run.Operation) {
-		phaseState, err = nil, gorm.ErrRecordNotFound
+	var phaseState *models.RunPhaseState
+	var err error
+	if runHasApplyPhase(run.Operation) {
+		phase := "apply"
+		if ProtectedPlanDeliveryEnabled() {
+			phase = runnercontract.MutationProgressPhase(run.Attempt)
+		}
+		phaseState, err = h.phaseStateRepo.GetByRunIDAndPhase(run.ID, phase)
 	}
 	if err == nil && phaseState != nil {
 		// Use stored state
@@ -1125,7 +1150,7 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 		resourceAdditions = phaseState.Summary.Additions
 		resourceChanges = phaseState.Summary.Changes
 		resourceDestructions = phaseState.Summary.Destructions
-	} else if h.storageClient != nil && runHasApplyPhase(run.Operation) {
+	} else if !ProtectedPlanDeliveryEnabled() && h.storageClient != nil && runHasApplyPhase(run.Operation) {
 		// Fallback: parse apply logs from storage (e.g. self-hosted destroy runs) so apply-resources and status update
 		logsKey := models.RunLogKey(run.ID, "apply")
 		if logsBytes, getErr := h.storageClient.Get(c.Request.Context(), logsKey); getErr == nil && len(logsBytes) > 0 {
@@ -1375,6 +1400,10 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 		}
 	}
 
+	if ProtectedPlanDeliveryEnabled() {
+		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+		return
+	}
 	// Handle different execution modes
 	var logs []byte
 	switch workspace.ExecutionMode {
@@ -1453,6 +1482,10 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 
 	// Always use "plan" phase for this endpoint
 	phase := "plan"
+	if ProtectedPlanDeliveryEnabled() {
+		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+		return
+	}
 
 	// Handle different execution modes
 	var logs []byte
@@ -1535,6 +1568,10 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 
 	// Always use "apply" phase for this endpoint
 	phase := "apply"
+	if ProtectedPlanDeliveryEnabled() {
+		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+		return
+	}
 
 	// Handle different execution modes
 	var logs []byte
@@ -1628,8 +1665,11 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		// its own (#933, decision 16): it goes back to its apply phase, unclaimed, and its saved plan
 		// is applied as a new attempt. The executor refuses the plan if the state moved meanwhile.
 		if planRun.Status == models.RunStatusErrored && planRun.ErrorMessage == repository.LostDuringApply {
-			ok, err := h.runRepo.RequeueLostApply(planRun.ID)
+			ok, err := h.runRepo.WithContext(c.Request.Context()).RequeueLostApply(planRun.ID)
 			if err != nil {
+				if apierror.StateMutationConflict(c, err) {
+					return
+				}
 				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to re-queue the lost apply")
 				return
 			}
@@ -1676,13 +1716,16 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 			// stage passes; the run is not dispatchable while its pre_apply tasks execute.
 			fields = map[string]any{}
 		}
-		ok, err := h.runRepo.TransitionStatus(
+		ok, err := h.runRepo.WithContext(c.Request.Context()).TransitionStatus(
 			planRun.ID,
 			confirmable,
 			target,
 			fields,
 		)
 		if err != nil {
+			if apierror.StateMutationConflict(c, err) {
+				return
+			}
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to transition run to applying phase")
 			return
 		}
@@ -1922,7 +1965,10 @@ func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
 	workspace.LockedBy = nil
 	workspace.LockedAt = nil
 	workspace.LockedReason = ""
-	if _, err := h.workspaceRepo.Unlock(workspace.ID, nil); err != nil {
+	if _, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, nil); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to unlock workspace")
 		return
 	}

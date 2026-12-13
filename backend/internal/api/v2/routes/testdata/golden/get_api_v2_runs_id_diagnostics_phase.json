@@ -1,0 +1,13 @@
+{
+  "method": "GET",
+  "path": "/api/v2/runs/:id/diagnostics/:phase",
+  "status": 404,
+  "body": {
+    "errors": [
+      {
+        "status": "404",
+        "title": "Run diagnostics not found"
+      }
+    ]
+  }
+}

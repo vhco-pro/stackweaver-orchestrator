@@ -35,14 +35,15 @@ func TestRunnerToken_RefusedOnPlanAndSnapshot(t *testing.T) {
 		if rec := rawPost(t, r, "a1", path, []byte("PK\x03\x04 plan")); rec.Code != http.StatusForbidden {
 			t.Errorf("POST plan with the runner token: status %d, want 403 (%s)", rec.Code, rec.Body.String())
 		}
-		if _, err := store.Get(t.Context(), planFileKey(run.ID)); err == nil {
-			t.Error("a refused upload stored a plan")
+		if objects, err := store.List(t.Context(), models.RunStoragePrefix(run.ID)); err != nil || len(objects) != 0 {
+			t.Errorf("a refused upload changed plan storage: objects=%d, error=%v", len(objects), err)
 		}
 
 		// The job token stores it, and the runner token still cannot read it back.
 		if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
 			t.Fatalf("mint: %d", code)
 		}
+		collectPlanInputs(t, r, "job", run.ID)
 		if rec := rawPost(t, r, "job", path, []byte("PK\x03\x04 plan")); rec.Code != http.StatusOK {
 			t.Fatalf("POST plan with the job token: status %d, want 200 (%s)", rec.Code, rec.Body.String())
 		}

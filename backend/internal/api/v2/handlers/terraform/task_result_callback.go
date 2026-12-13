@@ -3,14 +3,18 @@
 package terraform
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/runtask"
+	"gorm.io/gorm"
 )
 
 // TaskResultCallback handles PATCH /task-results/:id/callback - the endpoint an external run-task
@@ -56,21 +60,29 @@ func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
 		taskError(c, http.StatusUnauthorized, "Unauthorized", "A run task access token is required")
 		return
 	}
-	tokenResultID, _, ok := verifyTaskResultToken(tok)
+	tokenResultID, tokenRunID, ok := verifyTaskResultToken(tok)
 	if !ok || tokenResultID != c.Param("id") {
 		taskError(c, http.StatusUnauthorized, "Unauthorized", "Invalid, expired, or mismatched run task access token")
 		return
 	}
 
 	tr, err := h.taskResultRepo.GetByID(tokenResultID)
-	if err != nil || tr.TaskStage == nil {
+	if err != nil || tr.TaskStage == nil || tr.TaskStage.RunID != tokenRunID {
 		taskError(c, http.StatusNotFound, "Not Found", "Task result not found")
 		return
+	}
+	protected := ProtectedPlanDeliveryEnabled()
+	if protected {
+		c.Header("Cache-Control", "private, no-store")
 	}
 
 	var doc taskCallbackDocument
 	if err := c.ShouldBindJSON(&doc); err != nil {
-		taskError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		if protected {
+			taskError(c, http.StatusBadRequest, "Bad Request", "Invalid task result document")
+		} else {
+			taskError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		}
 		return
 	}
 	// TFE accepts both spellings of the type (its own SDKs disagree).
@@ -84,14 +96,10 @@ func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
 		return
 	}
 
-	// Every callback (including heartbeats) refreshes the stage's no-progress deadline.
-	if err := h.taskStageRepo.BumpProgress(tr.TaskStageID); err != nil {
-		logger.Warnf("failed to bump progress for stage %s: %v", tr.TaskStageID, err)
-	}
-
+	var outcomes []*models.TaskResultOutcome
 	// Outcomes replace wholesale on every callback that carries them (last write wins, as TFE).
 	if len(doc.Included) > 0 {
-		outcomes := make([]*models.TaskResultOutcome, 0, len(doc.Included))
+		outcomes = make([]*models.TaskResultOutcome, 0, len(doc.Included))
 		for _, inc := range doc.Included {
 			if inc.Type != "task-result-outcomes" && inc.Type != "task_result_outcomes" {
 				continue
@@ -115,6 +123,16 @@ func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
 				Tags:        tags,
 			})
 		}
+	}
+	if protected {
+		h.applyProtectedTaskCallback(c, tok, tr, status, doc, outcomes)
+		return
+	}
+	// Every callback refreshes the stage's no-progress deadline.
+	if err := h.taskStageRepo.BumpProgress(tr.TaskStageID); err != nil {
+		logger.Warnf("failed to bump progress for stage %s: %v", tr.TaskStageID, err)
+	}
+	if outcomes != nil {
 		if err := h.taskResultRepo.ReplaceOutcomes(tr.ID, outcomes); err != nil {
 			taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to store outcomes")
 			return
@@ -149,6 +167,55 @@ func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
 	reloaded, err := h.taskResultRepo.GetByID(tr.ID)
 	if err != nil {
 		reloaded = tr
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, formatTaskResult(reloaded))
+}
+
+func (h *RunHandlerV2) applyProtectedTaskCallback(c *gin.Context, token string, result *models.TaskResult, status string, doc taskCallbackDocument, outcomes []*models.TaskResultOutcome) {
+	claims, ok := scopedTaskClaims(token)
+	if !ok || claims.ResultID != result.ID || result.TaskStage == nil || claims.StageID != result.TaskStageID || claims.RunID != result.TaskStage.RunID {
+		taskError(c, http.StatusForbidden, "Forbidden", "The task result's plan authorization is unavailable")
+		return
+	}
+	available, err := h.taskResultRepo.ApplyProtectedCallback(c.Request.Context(), result.ID, status, doc.Data.Attributes.Message, doc.Data.Attributes.URL, outcomes,
+		func(ctx context.Context, tasks *repository.RunTaskRepository, runs *repository.RunRepository, current *models.TaskResult) (bool, error) {
+			run, err := runs.GetByID(claims.RunID)
+			if err != nil {
+				return false, err
+			}
+			if claims.Purpose == models.TaskPlanFull && current.TaskID != nil {
+				err = tasks.LockPlanAccess(ctx, run.WorkspaceID, *current.TaskID, run.Workspace.Project.OrganizationID)
+				if errors.Is(err, repository.ErrPrivatePlanUnavailable) || errors.Is(err, gorm.ErrRecordNotFound) {
+					return false, nil
+				}
+				if err != nil {
+					return false, err
+				}
+			}
+			_, err = checkScopedTaskPlan(ctx, tasks, token, run, current)
+			return err == nil, nil
+		})
+	if errors.Is(err, repository.ErrTerminalTaskCallback) {
+		taskError(c, http.StatusConflict, "Conflict", "Task result is already in a terminal state")
+		return
+	}
+	if err != nil {
+		taskError(c, http.StatusServiceUnavailable, "Service Unavailable", "The task result could not be updated")
+		return
+	}
+	if !available || status != models.TaskResultStatusRunning {
+		if stage, err := h.taskStageRepo.GetByID(result.TaskStageID); err == nil {
+			_ = runtask.NewEngine(h.runRepo, h.taskStageRepo).FinalizeStage(stage)
+		}
+	}
+	if !available {
+		taskError(c, http.StatusForbidden, "Forbidden", "The task result's plan authorization is unavailable")
+		return
+	}
+	reloaded, err := h.taskResultRepo.GetByID(result.ID)
+	if err != nil {
+		taskError(c, http.StatusServiceUnavailable, "Service Unavailable", "The task result could not be loaded")
+		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, formatTaskResult(reloaded))
 }

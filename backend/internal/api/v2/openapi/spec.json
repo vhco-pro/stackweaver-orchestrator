@@ -6260,6 +6260,28 @@
           }
         }
       },
+      "delete-api-v2-workspaces-id-run-tasks-task_id-plan-access-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-workspaces-id-tasks-tid-error-404": {
         "type": "object",
         "properties": {
@@ -8360,6 +8382,25 @@
           }
         }
       },
+      "get-api-v2-runs-id-diagnostics-phase-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-runs-id-logs-apply-token-error-401": {
         "type": "object",
         "properties": {
@@ -9287,6 +9328,28 @@
         }
       },
       "get-api-v2-workspaces-id-relationships-team-access-access_id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-workspaces-id-run-tasks-task_id-plan-access-error-404": {
         "type": "object",
         "properties": {
           "errors": {
@@ -14790,6 +14853,10 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "state-publication-profile": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "structured-run-output-enabled": {
                     "type": "boolean",
                     "nullable": true
@@ -15867,6 +15934,53 @@
           }
         }
       },
+      "patch-api-v2-tasks-id-plan-data-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-tasks-id-plan-data-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "plan-data": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "patch-api-v2-tasks-id-request": {
         "type": "object",
         "properties": {
@@ -16659,6 +16773,10 @@
                   },
                   "speculative-enabled": {
                     "type": "boolean",
+                    "nullable": true
+                  },
+                  "state-publication-profile": {
+                    "type": "string",
                     "nullable": true
                   },
                   "structured-run-output-enabled": {
@@ -24626,6 +24744,28 @@
           "runner_id"
         ]
       },
+      "post-api-v2-runner-jobs-id-admit-mutation-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-runner-jobs-id-complete-5a9aa4": {
         "type": "object",
         "properties": {
@@ -24841,6 +24981,20 @@
       "post-api-v2-runner-jobs-id-output-request": {
         "type": "object",
         "properties": {
+          "mutation_progress": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "evidence": {
+                "type": "string",
+                "format": "byte"
+              },
+              "signature": {
+                "type": "string",
+                "format": "byte"
+              }
+            }
+          },
           "output": {
             "type": "string"
           },
@@ -24934,6 +25088,10 @@
               }
             }
           },
+          "private_diagnostics": {
+            "type": "string",
+            "format": "byte"
+          },
           "runner_id": {
             "type": "string"
           },
@@ -24954,6 +25112,50 @@
         }
       },
       "post-api-v2-runner-jobs-id-plan-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-reattach-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-settle-failure-error-403": {
         "type": "object",
         "properties": {
           "errors": {
@@ -26766,6 +26968,28 @@
           }
         }
       },
+      "post-api-v2-workspaces-id-actions-authorize-state-recovery-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-workspaces-id-actions-force-unlock-error-404": {
         "type": "object",
         "properties": {
@@ -26840,7 +27064,51 @@
           }
         }
       },
+      "post-api-v2-workspaces-id-actions-settle-state-recovery-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-workspaces-id-actions-unlock-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-actions-verify-runner-isolation-error-404": {
         "type": "object",
         "properties": {
           "errors": {
@@ -29311,6 +29579,54 @@
           }
         }
       },
+      "put-api-v2-workspaces-id-run-tasks-task_id-plan-access-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put-api-v2-workspaces-id-run-tasks-task_id-plan-access-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "full-plan-access": {
+                    "type": "boolean",
+                    "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "queue-depths-response": {
         "type": "object",
         "properties": {
@@ -31095,8 +31411,7 @@
                     "type": "boolean"
                   },
                   "serial": {
-                    "type": "integer",
-                    "nullable": true
+                    "type": "integer"
                   },
                   "size": {
                     "type": "integer"
@@ -31215,6 +31530,30 @@
                     "type": "integer"
                   }
                 }
+              }
+            }
+          }
+        }
+      },
+      "task-plan-data-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "plan-data": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
               }
             }
           }
@@ -33797,6 +34136,33 @@
                     }
                   }
                 }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "workspace-task-plan-access-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "full-plan-access": {
+                    "type": "boolean"
+                  },
+                  "inherit-organization-task": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
               },
               "type": {
                 "type": "string"
@@ -49333,6 +49699,38 @@
         ]
       }
     },
+    "/api/v2/runner/jobs/{id}/admit-mutation": {
+      "post": {
+        "description": "Not recorded: a successful call needs an artefact only a runner produces. The original reporter supplies signed preparation evidence from a qualified runner. The evidence binds its reserved recovery storage, runtime placement, saved plan and state input. No request was sent, so this operation's request body and success response are not described.",
+        "operationId": "post-api-v2-runner-jobs-id-admit-mutation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-admit-mutation-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/runner/jobs/:id/admit-mutation",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
     "/api/v2/runner/jobs/{id}/artifacts": {
       "get": {
         "operationId": "get-api-v2-runner-jobs-id-artifacts",
@@ -49691,6 +50089,70 @@
           }
         },
         "summary": "GET /api/v2/runner/jobs/:id/playbook-snapshot",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
+    "/api/v2/runner/jobs/{id}/reattach": {
+      "post": {
+        "description": "Not recorded: a successful call needs an artefact only a runner produces. The original launcher authenticates and presents the supervisor's immutable runtime identity for the admitted attempt. No request was sent, so this operation's request body and success response are not described.",
+        "operationId": "post-api-v2-runner-jobs-id-reattach",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-reattach-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/runner/jobs/:id/reattach",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
+    "/api/v2/runner/jobs/{id}/settle-failure": {
+      "post": {
+        "description": "Not recorded: a successful call needs an artefact only a runner produces. The original launcher supplies signed evidence from the supervisor that the original scope has stopped. No request was sent, so this operation's request body and success response are not described.",
+        "operationId": "post-api-v2-runner-jobs-id-settle-failure",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-settle-failure-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/runner/jobs/:id/settle-failure",
         "tags": [
           "runner"
         ]
@@ -50475,6 +50937,72 @@
           }
         },
         "summary": "POST /api/v2/runs/:id/actions/force-execute",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v2/runs/{id}/diagnostics/{phase}": {
+      "get": {
+        "operationId": "get-api-v2-runs-id-diagnostics-phase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "phase",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Return the terminal failure detail instead of streamed diagnostics for this phase.",
+            "in": "query",
+            "name": "failure",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The most to return in one response.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How far in to start, counted from 0.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runs-id-diagnostics-phase-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/runs/:id/diagnostics/:phase",
         "tags": [
           "runs"
         ]
@@ -51428,6 +51956,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "private",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -51456,6 +51992,14 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "private",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -51592,6 +52136,14 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "private",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -51841,6 +52393,95 @@
           }
         },
         "summary": "PATCH /api/v2/tasks/:id",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/v2/tasks/{id}/plan-data": {
+      "get": {
+        "operationId": "get-api-v2-tasks-id-plan-data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/task-plan-data-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/tasks/:id/plan-data",
+        "tags": [
+          "tasks"
+        ]
+      },
+      "patch": {
+        "operationId": "patch-api-v2-tasks-id-plan-data",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "plan-data": "full"
+                  },
+                  "type": "task-plan-data"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-tasks-id-plan-data-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/task-plan-data-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-tasks-id-plan-data-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/tasks/:id/plan-data",
         "tags": [
           "tasks"
         ]
@@ -54546,6 +55187,38 @@
         ]
       }
     },
+    "/api/v2/workspaces/{id}/actions/authorize-state-recovery": {
+      "post": {
+        "description": "Not recorded: a successful call needs an artefact only a runner produces. Authorization needs an isolated original mutation and a digest identifying the operator's reconciled state. No request was sent, so this operation's request body and success response are not described.",
+        "operationId": "post-api-v2-workspaces-id-actions-authorize-state-recovery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-actions-authorize-state-recovery-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/workspaces/:id/actions/authorize-state-recovery",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
     "/api/v2/workspaces/{id}/actions/force-unlock": {
       "post": {
         "description": "Takes no request body.",
@@ -54677,6 +55350,38 @@
         ]
       }
     },
+    "/api/v2/workspaces/{id}/actions/settle-state-recovery": {
+      "post": {
+        "description": "Not recorded: a successful call needs an artefact only a runner produces. The scoped recovery bearer and its recorded CLI lock bind authenticated readback to the original hold. No request was sent, so this operation's request body and success response are not described.",
+        "operationId": "post-api-v2-workspaces-id-actions-settle-state-recovery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-actions-settle-state-recovery-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/workspaces/:id/actions/settle-state-recovery",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
     "/api/v2/workspaces/{id}/actions/unlock": {
       "post": {
         "description": "Takes no request body.",
@@ -54714,6 +55419,38 @@
           }
         },
         "summary": "POST /api/v2/workspaces/:id/actions/unlock",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v2/workspaces/{id}/actions/verify-runner-isolation": {
+      "post": {
+        "description": "Not recorded: a successful call needs an artefact only a runner produces. An authorized recovery operator supplies independently signed evidence identifying the held runtime scope. No request was sent, so this operation's request body and success response are not described.",
+        "operationId": "post-api-v2-workspaces-id-actions-verify-runner-isolation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-actions-verify-runner-isolation-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/workspaces/:id/actions/verify-runner-isolation",
         "tags": [
           "workspaces"
         ]
@@ -55403,6 +56140,176 @@
           }
         },
         "summary": "PATCH /api/v2/workspaces/:id/relationships/team-access/:access_id",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v2/workspaces/{id}/run-tasks/{task_id}/plan-access": {
+      "delete": {
+        "description": "Takes no request body.",
+        "operationId": "delete-api-v2-workspaces-id-run-tasks-task_id-plan-access",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "inherit_organization_task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-workspaces-id-run-tasks-task_id-plan-access-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "get": {
+        "operationId": "get-api-v2-workspaces-id-run-tasks-task_id-plan-access",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "inherit_organization_task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-run-tasks-task_id-plan-access-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "operationId": "put-api-v2-workspaces-id-run-tasks-task_id-plan-access",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "inherit_organization_task",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "full-plan-access": true
+                  },
+                  "type": "workspace-task-plan-access"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/put-api-v2-workspaces-id-run-tasks-task_id-plan-access-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspace-task-plan-access-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/put-api-v2-workspaces-id-run-tasks-task_id-plan-access-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PUT /api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
         "tags": [
           "workspaces"
         ]

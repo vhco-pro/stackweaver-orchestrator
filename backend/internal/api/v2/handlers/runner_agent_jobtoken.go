@@ -79,15 +79,16 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID, expected runnercontract.JobTokenRequest, cacheHint *func(*RunnerAgentHandler) *runnercontract.CacheDescriptor) (*runnercontract.JobToken, bool) {
 	jobID := c.Param("id")
 	var (
-		orgID            uuid.UUID
-		kind             models.JobType
-		attempt, timeout int
-		phase, runType   string
-		recovery, active bool
-		pool             *uuid.UUID
-		target           any
-		placement        models.JobPlacement
-		authorize        func() bool
+		orgID             uuid.UUID
+		kind              models.JobType
+		attempt, timeout  int
+		phase, runType    string
+		mutationWorkspace string
+		recovery, active  bool
+		pool              *uuid.UUID
+		target            any
+		placement         models.JobPlacement
+		authorize         func() bool
 	)
 	metadata := map[string]any{}
 	deployment := settings.DeploymentRunTimeout(os.Getenv)
@@ -122,12 +123,19 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			timeout = settings.SyncTimeout(os.Getenv)
 		}
 	case strings.HasPrefix(jobID, "run-"):
+		if err := repository.LockRunnerMutationWorkspace(h.db, jobID); err != nil {
+			writeRunnerJobReadError(c, err)
+			return nil, false
+		}
 		var run models.Run
 		if err := locked.Preload("Workspace.Project.Organization").First(&run, "id = ?", jobID).Error; err != nil {
 			writeRunnerJobReadError(c, err)
 			return nil, false
 		}
 		orgID, kind, attempt, pool = run.Workspace.Project.OrganizationID, models.JobTypeTofuRun, run.Attempt, run.AgentPoolID
+		if run.ClaimedPhase == "apply" {
+			mutationWorkspace = run.WorkspaceID
+		}
 		if pool == nil {
 			pool = run.Workspace.AgentPoolID
 		}
@@ -220,6 +228,17 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	if err := validateJobTokenClaim(expected, actual, kind, recovery); err != nil {
 		writeRunnerClaimError(c, err)
 		return nil, false
+	}
+	if mutationWorkspace != "" {
+		_, guarded, err := repository.NewRunRepository(h.db).RunnerMutationReportHold(c.Request.Context(), mutationWorkspace, jobID, attempt)
+		if err != nil {
+			writeRunnerJobReadError(c, err)
+			return nil, false
+		}
+		if guarded {
+			writePublicationConflict(c, "the admitted mutation already has its original reporter")
+			return nil, false
+		}
 	}
 	if len(metadata) > 0 {
 		if err := h.db.Model(target).Updates(metadata).Error; err != nil {

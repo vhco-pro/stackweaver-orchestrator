@@ -1,0 +1,191 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+//go:build integration
+
+package terraform
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"gorm.io/gorm"
+)
+
+func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
+	db := dbtest.Throwaway(t, "sw_private_plan_", &gorm.Config{})
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	org := models.Organization{ID: uuid.New(), Name: "protected-fixture"}
+	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
+	workspace := models.Workspace{ProjectID: project.ID, Name: "protected"}
+	for _, model := range []any{&org, &project, &workspace} {
+		if err := db.Create(model).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	cryptoSvc, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const original = "{\n  \"format_version\":\"1.2\",\n  \"resource_changes\":[{\"address\":\"terraform_data.fixture[\\\"secret-key-canary\\\"]\",\"name\":\"fixture\",\"type\":\"terraform_data\",\"mode\":\"managed\",\"change\":{\"actions\":[\"create\"],\"after\":{\"value\":\"secret-value-canary\"}}}],\n  \"output_changes\":{\"fixture\":{\"actions\":[\"create\"],\"after\":\"secret-output-canary\"}}\n}\n"
+	var normalized models.PlanOutput
+	if err := json.Unmarshal([]byte(original), &normalized); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(original))
+	run := models.Run{
+		WorkspaceID: workspace.ID, Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPreApplyRunning,
+		PlanOutput: normalized, PlanJSONDigest: hex.EncodeToString(sum[:]),
+	}
+	if err := db.Create(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	store := storagetest.NewMemory()
+	sealed, err := cryptoSvc.EncryptAtRest([]byte(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(t.Context(), models.RunPrivatePlanJSONKey(run.ID, run.PlanJSONDigest), sealed); err != nil {
+		t.Fatal(err)
+	}
+	createReader := func(name, state string) models.User {
+		t.Helper()
+		access, runs := "custom", "read"
+		user := models.User{ID: uuid.New(), ZitadelSubject: name, Email: name + "@test.example"}
+		team := models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: name}
+		for _, row := range []any{
+			&user, &team, &models.OrganizationMember{OrganizationID: org.ID, UserID: user.ID},
+			&models.TeamMember{TeamID: team.ID, UserID: user.ID}, &models.TeamProjectAccess{
+				TeamID: team.ID, ProjectID: project.ID,
+				Access: &access, WorkspaceStateVersions: &state, WorkspaceRuns: &runs,
+			},
+		} {
+			if err := db.Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		return user
+	}
+	ordinary, full := createReader("outputs-only", "read-outputs"), createReader("full-state", "read")
+	authService := auth.NewService(repository.NewUserRepository(db))
+	orgRepo := repository.NewOrganizationRepository(db)
+	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db))
+	tasks := repository.NewRunTaskRepository(db)
+	h := &RunHandlerV2{
+		runRepo: repository.NewRunRepository(db), workspaceRepo: repository.NewWorkspaceRepository(db),
+		authService: authService, rbacService: rbacService, orgRepo: orgRepo, storageClient: store, cryptoSvc: cryptoSvc,
+		taskPlanRepo: tasks, taskResultRepo: repository.NewTaskResultRepository(db), taskStageRepo: repository.NewTaskStageRepository(db),
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		id, _ := uuid.Parse(c.GetHeader("X-Fixture-User"))
+		c.Set("user_id", id)
+		c.Next()
+	})
+	router.GET("/api/v2/plans/:id", h.GetPlan)
+	router.GET("/api/v2/plans/:id/json-output", TaskTokenGate(func(c *gin.Context, _, id string) bool { return id == c.Param("id") }, h.GetPlanJSONOutput), h.GetPlanJSONOutput)
+	router.PATCH("/api/v2/task-results/:id/callback", h.TaskResultCallback)
+	request := func(user models.User, method, path, tok, payload string, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		req.Header.Set("X-Fixture-User", user.ID.String())
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		reply := httptest.NewRecorder()
+		router.ServeHTTP(reply, req)
+		if reply.Code != code {
+			t.Fatalf("%s %s returned %d, want %d (%s)", method, path, reply.Code, code, reply.Body.String())
+		}
+		return reply
+	}
+	plan := "/api/v2/plans/" + run.ID
+	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "false")
+	legacy := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
+	if strings.Contains(legacy.Body.String(), "stackweaver-protected-plan-v1") || !strings.Contains(legacy.Body.String(), "secret-value-canary") {
+		t.Fatal("the legacy API contract changed")
+	}
+	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
+	public := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
+	if strings.Contains(public.Body.String(), "canary") || !strings.Contains(public.Body.String(), "terraform_data.fixture[…]") ||
+		!strings.Contains(public.Body.String(), "stackweaver-protected-plan-v1") || public.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("wrong structural plan response: %s", public.Body.String())
+	}
+	request(ordinary, http.MethodGet, plan+"/json-output", "", "", http.StatusForbidden)
+	if raw := request(full, http.MethodGet, plan+"/json-output", "", "", http.StatusOK); raw.Body.String() != original {
+		t.Fatal("the full-state reader did not receive the exact original bytes")
+	}
+	stage := models.TaskStage{RunID: run.ID, Stage: models.TaskStagePreApply, Status: models.TaskStageStatusRunning}
+	if err := db.Create(&stage).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldSecret := taskTokenSecret
+	SetTaskTokenSecret([]byte("fixture-only-task-signature-key"))
+	t.Cleanup(func() { SetTaskTokenSecret(oldSecret) })
+	makeResult := func(requirement, endpoint string) (models.TaskResult, TaskPlanTokenClaims) {
+		t.Helper()
+		task := models.RunTask{
+			OrganizationID: org.ID, Name: requirement + "-fixture", URL: endpoint, Enabled: true,
+			GlobalEnabled: true, GlobalStages: models.StringArray{models.TaskStagePreApply}, GlobalEnforcementLevel: models.TaskEnforcementMandatory,
+		}
+		if err := tasks.Create(&task); err != nil {
+			t.Fatal(err)
+		}
+		if err := tasks.SetPlanData(t.Context(), task.ID, org.ID, requirement); err != nil {
+			t.Fatal(err)
+		}
+		grant, err := tasks.SetPlanAccess(t.Context(), workspace.ID, task.ID, org.ID, full.ID, requirement == models.TaskPlanFull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := models.TaskResult{
+			TaskStageID: stage.ID, TaskID: &task.ID, TaskName: task.Name, TaskURL: task.URL,
+			PlanData: requirement, PlanAssociation: grant.Association, DestinationRev: grant.DestinationRevision,
+			EnforcementLevel: models.TaskEnforcementMandatory, Status: models.TaskResultStatusPending,
+		}
+		if err := db.Create(&result).Error; err != nil {
+			t.Fatal(err)
+		}
+		claims := TaskPlanTokenClaims{ResultID: result.ID, RunID: run.ID, StageID: stage.ID, WorkspaceID: workspace.ID, Purpose: requirement, PlanSHA256: run.PlanJSONDigest}
+		if requirement == models.TaskPlanFull {
+			claims.GrantRevision, claims.DestinationRevision = grant.Revision, grant.DestinationRevision
+		}
+		return result, claims
+	}
+	_, structure := makeResult(models.TaskPlanStructure, "https://structures.example/plan")
+	if projection := request(models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(structure), "", http.StatusOK); strings.Contains(projection.Body.String(), "canary") {
+		t.Fatal("the structural task token returned private values")
+	}
+	result, private := makeResult(models.TaskPlanFull, "https://approved.example/plan")
+	if raw := request(models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(private), "", http.StatusOK); raw.Body.String() != original {
+		t.Fatal("the task's active grant did not return the exact private artifact")
+	}
+	if _, err := tasks.SetPlanAccess(t.Context(), workspace.ID, *result.TaskID, org.ID, full.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	request(models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(private), "", http.StatusForbidden)
+	request(models.User{}, http.MethodPatch, "/api/v2/task-results/"+result.ID+"/callback", MintTaskPlanToken(private),
+		`{"data":{"type":"task-results","attributes":{"status":"passed","message":"callback-canary"}}}`, http.StatusForbidden)
+	stored, err := h.taskResultRepo.GetByID(result.ID)
+	if err != nil || stored.Status != models.TaskResultStatusUnreachable || strings.Contains(stored.Message, "canary") {
+		t.Fatalf("a revoked private grant changed the mandatory result: %+v, %v", stored, err)
+	}
+}

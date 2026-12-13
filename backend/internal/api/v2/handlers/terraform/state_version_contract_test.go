@@ -19,15 +19,20 @@
 package terraform
 
 import (
+	"bytes"
+	"context"
 	"crypto/md5" //nolint:gosec // TFE's integrity check of the state is an MD5 of it, not a security boundary
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +56,7 @@ type stateVersionFixture struct {
 	other     *models.User
 	workspace *models.Workspace
 	runID     string
+	store     *storagetest.Memory
 }
 
 func setupStateVersionContract(t *testing.T) *stateVersionFixture {
@@ -100,11 +106,15 @@ func setupStateVersionContract(t *testing.T) *stateVersionFixture {
 		db.Where("id IN ?", []uuid.UUID{owner.ID, other.ID}).Delete(&models.User{})
 	})
 
+	store := storagetest.NewMemory()
+	return &stateVersionFixture{db: db, router: stateVersionContractRouter(db, store), owner: owner, other: other, workspace: workspace, runID: run.ID, store: store}
+}
+
+func stateVersionContractRouter(db *gorm.DB, store *storagetest.Memory) *gin.Engine {
 	orgRepo := repository.NewOrganizationRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 	versionRepo := repository.NewStateVersionRepository(db)
-	store := storagetest.NewMemory()
 	stateService := state.NewService(versionRepo, repository.NewStateLockRepository(db), workspaceRepo, store, nil, nil)
 	h := NewStateVersionHandlerV2(versionRepo, workspaceRepo, projectRepo,
 		auth.NewService(repository.NewUserRepository(db)),
@@ -122,7 +132,11 @@ func setupStateVersionContract(t *testing.T) *stateVersionFixture {
 	r.GET("/workspaces/:id/state-versions", h.ListByWorkspace)
 	r.POST("/workspaces/:id/state-versions", h.Create)
 	r.POST("/workspaces/:id/state-versions/remove-resource", h.RemoveResource)
-	return &stateVersionFixture{db: db, router: r, owner: owner, other: other, workspace: workspace, runID: run.ID}
+	r.DELETE("/state-versions/:id", h.Delete)
+	r.GET("/state-versions/:id/download", h.Download)
+	r.GET("/workspaces/:id/current-state-version", h.CurrentStateVersion)
+	r.GET("/workspaces/:id/current-state-version-outputs", h.CurrentStateVersionOutputs)
+	return r
 }
 
 func (f *stateVersionFixture) call(t *testing.T, as uuid.UUID, method, path, body string) (int, []byte) {
@@ -323,4 +337,222 @@ func TestStateVersionContract(t *testing.T) {
 			t.Errorf("remove-resource answered %+v, want the new, third version", v)
 		}
 	})
+}
+
+func TestStateVersionContract_FinalizedBindingServesDownloadAndRemoval(t *testing.T) {
+	f := setupStateVersionContract(t)
+	raw := []byte(`{"version":4,"serial":5,"lineage":"binding-fixture","outputs":{},"resources":[{"mode":"managed","type":"terraform_data","name":"example","instances":[{"attributes":{"id":"fixture"}}]}]}`)
+	digest := sha256.Sum256(raw)
+	publication := uuid.New()
+	serial := 5
+	version := &models.StateVersion{
+		WorkspaceID: f.workspace.ID, Version: 1, Serial: &serial, PublicationID: &publication,
+		ObjectDigest: digest[:], Size: int64(len(raw)),
+	}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(t.Context(), version.ObjectKey(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(t.Context(), models.StateObjectKey(f.workspace.ID, 1), []byte(`{"version":4,"serial":5,"resources":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	url := "/state-versions/" + version.ID + "/download"
+	if code, got := f.call(t, f.owner.ID, http.MethodGet, url, ""); code != http.StatusOK || !bytes.Equal(got, raw) {
+		t.Fatalf("raw download used an unexpected object: status %d", code)
+	}
+
+	remove := "/workspaces/" + f.workspace.ID + "/state-versions/remove-resource"
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, remove, `{"data":{"type":"state-versions","attributes":{"address":"terraform_data.example"}}}`); code != http.StatusCreated {
+		t.Fatalf("resource removal did not find the resource in the bound state: status %d (%s)", code, body)
+	}
+	newVersion, err := repository.NewStateVersionRepository(f.db).GetLatest(f.workspace.ID)
+	if err != nil || newVersion.ID == version.ID || newVersion.Serial == nil || *newVersion.Serial != 6 {
+		t.Fatalf("resource removal did not save its successor: %v", err)
+	}
+	code, after := f.call(t, f.owner.ID, http.MethodGet, "/state-versions/"+newVersion.ID+"/download", "")
+	if code != http.StatusOK || bytes.Contains(after, []byte(`"name":"example"`)) {
+		t.Fatalf("the successor still contains the removed resource: status %d", code)
+	}
+	if code, after := f.call(t, f.owner.ID, http.MethodGet, url, ""); code != http.StatusOK || !bytes.Equal(after, raw) {
+		t.Fatalf("resource removal changed the prior bound state: status %d", code)
+	}
+}
+
+func (f *stateVersionFixture) seedRecoveryHold(t *testing.T) {
+	t.Helper()
+	var project models.Project
+	if err := f.db.Take(&project, "id = ?", f.workspace.ProjectID).Error; err != nil {
+		t.Fatal(err)
+	}
+	plan := sha256.Sum256([]byte("exact plan"))
+	until := time.Now().Add(time.Hour)
+	hold := &models.RunnerMutationAttempt{
+		WorkspaceID: f.workspace.ID, RunID: f.runID, Attempt: 1, OrganizationID: project.OrganizationID,
+		AgentPoolID: uuid.New(), LauncherID: uuid.New(), PlacementKind: "docker", PlacementIdentity: "test-scope",
+		InputStateAbsent: true, PlanDigest: plan[:], PublicationProfile: "standard", ReportingCredentialID: uuid.New(),
+		AuthorizedAt: time.Now(), ExecutionDeadline: until, ReportDeadline: until,
+	}
+	if err := f.db.Create(hold).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(hold) })
+}
+
+func TestStateVersionContract_RecoveryHoldsOrdinaryRawReadsAndWrites(t *testing.T) {
+	f := setupStateVersionContract(t)
+	f.lockBy(t, &f.owner.ID)
+	f.seedRecoveryHold(t)
+	held := func(method, path, body string) {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		req.Header.Set("X-Test-User", f.owner.ID.String())
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict || rec.Header().Get("Cache-Control") != "private, no-store" ||
+			!strings.Contains(rec.Body.String(), "state_recovery_pending") {
+			t.Errorf("held %s %s: status=%d cache=%q body=%s", method, path, rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
+		}
+	}
+	discovery := "/workspaces/" + f.workspace.ID + "/current-state-version"
+	held(http.MethodGet, discovery, "")
+	versions := "/workspaces/" + f.workspace.ID + "/state-versions"
+	held(http.MethodPost, versions, stateDocument(t, 3, "", ""))
+	for number := 1; number <= 2; number++ {
+		version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: number}
+		if err := f.db.Create(version).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Put(t.Context(), version.ObjectKey(), []byte(`{"version":4,"resources":[]}`)); err != nil {
+			t.Fatal(err)
+		}
+		held(http.MethodGet, "/state-versions/"+version.ID+"/download", "")
+		held(http.MethodDelete, "/state-versions/"+version.ID, "")
+	}
+	held(http.MethodGet, discovery, "")
+	held(http.MethodPost, versions+"/remove-resource", `{"data":{"type":"state-versions","attributes":{"address":"null_resource.a"}}}`)
+	if code, _ := f.call(t, f.owner.ID, http.MethodGet, discovery+"-outputs", ""); code != http.StatusOK {
+		t.Fatalf("structured outputs during recovery returned %d", code)
+	}
+}
+
+func TestStateVersionContract_OutputsOnlyGrantsKeepRawStatePrivate(t *testing.T) {
+	for _, scope := range []string{"workspace", "project"} {
+		t.Run(scope, func(t *testing.T) {
+			f := setupStateVersionContract(t)
+			var project models.Project
+			if err := f.db.Take(&project, "id = ?", f.workspace.ProjectID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Where("user_id = ?", f.other.ID).Delete(&models.TeamMember{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			team := &models.Team{ID: uuid.New(), OrganizationID: project.OrganizationID, Name: "outputs-reviewers"}
+			userTeam := &models.TeamMember{ID: uuid.New(), TeamID: team.ID, UserID: f.other.ID}
+			for _, row := range []any{team, userTeam} {
+				if err := f.db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.db.Delete(row) })
+			}
+			custom, outputs := "custom", "read-outputs"
+			var grant any
+			column := "state_versions"
+			if scope == "workspace" {
+				grant = &models.TeamWorkspaceAccess{TeamID: team.ID, WorkspaceID: f.workspace.ID, Access: &custom, StateVersions: &outputs}
+			} else {
+				column = "workspace_state_versions"
+				grant = &models.TeamProjectAccess{TeamID: team.ID, ProjectID: project.ID, Access: &custom, WorkspaceStateVersions: &outputs}
+			}
+			if err := f.db.Create(grant).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.db.Delete(grant) })
+
+			version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+			if err := f.db.Create(version).Error; err != nil {
+				t.Fatal(err)
+			}
+			raw := []byte(`{"version":4,"outputs":{},"resources":[]}`)
+			if err := f.store.Put(t.Context(), version.ObjectKey(), raw); err != nil {
+				t.Fatal(err)
+			}
+			base := "/workspaces/" + f.workspace.ID + "/current-state-version"
+			rawPath := "/state-versions/" + version.ID + "/download"
+			for _, path := range []string{base, rawPath} {
+				if code, _ := f.call(t, f.other.ID, http.MethodGet, path, ""); code != http.StatusForbidden {
+					t.Errorf("outputs-only access to %s returned %d, want 403", path, code)
+				}
+			}
+			if code, _ := f.call(t, f.other.ID, http.MethodGet, base+"-outputs", ""); code != http.StatusOK {
+				t.Fatalf("structured outputs returned %d, want 200", code)
+			}
+			if err := f.db.Model(grant).UpdateColumn(column, "read").Error; err != nil {
+				t.Fatal(err)
+			}
+			if code, data := f.call(t, f.other.ID, http.MethodGet, rawPath, ""); code != http.StatusOK || !bytes.Equal(data, raw) {
+				t.Fatalf("full-state read returned %d instead of the exact state", code)
+			}
+		})
+	}
+}
+
+type delayedStateResponse struct {
+	*httptest.ResponseRecorder
+	started chan struct{}
+	release chan struct{}
+}
+
+func (w *delayedStateResponse) Write(data []byte) (int, error) {
+	close(w.started)
+	<-w.release
+	return w.ResponseRecorder.Write(data)
+}
+
+func TestStateVersionContract_FirstStartWaitsForAnAdmittedDownload(t *testing.T) {
+	f := setupStateVersionContract(t)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(t.Context(), version.ObjectKey(), []byte(`{"version":4}`)); err != nil {
+		t.Fatal(err)
+	}
+	w := &delayedStateResponse{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{}), release: make(chan struct{})}
+	finishWrite := sync.OnceFunc(func() { close(w.release) })
+	defer finishWrite()
+	readCtx, cancelRead := context.WithCancel(t.Context())
+	defer cancelRead()
+	req := httptest.NewRequestWithContext(readCtx, http.MethodGet, "/state-versions/"+version.ID+"/download", nil)
+	req.Header.Set("X-Test-User", f.owner.ID.String())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		f.router.ServeHTTP(w, req)
+	}()
+	select {
+	case <-w.started:
+	case <-finished:
+		t.Fatalf("the download did not start its response, status %d", w.Code)
+	}
+	// A canceled request can still be unwinding its body write. The original
+	// database connection must retain the guard until the handler returns.
+	cancelRead()
+	startCtx, cancelStart := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	err := f.db.WithContext(startCtx).Transaction(func(tx *gorm.DB) error {
+		return repository.LockRunnerMutationWorkspace(tx, f.runID)
+	})
+	cancelStart()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("first-start did not wait for the raw response to finish: %v", err)
+	}
+	finishWrite()
+	<-finished
+	if err := f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		return repository.LockRunnerMutationWorkspace(tx, f.runID)
+	}); err != nil {
+		t.Fatalf("first-start could not proceed after the raw response finished: %v", err)
+	}
 }

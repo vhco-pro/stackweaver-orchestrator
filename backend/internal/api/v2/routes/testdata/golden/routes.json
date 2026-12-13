@@ -2063,6 +2063,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).GetPullCredential-fm"
     },
     {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/:id/admit-mutation",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).AdmitMutation-fm"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/runner/jobs/:id/artifacts",
       "mutating": false,
@@ -2109,6 +2115,18 @@
       "path": "/api/v2/runner/jobs/:id/playbook-snapshot",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).GetPlaybookSnapshot-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/:id/reattach",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).ReattachMutation-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/:id/settle-failure",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).SettleMutationFailure-fm"
     },
     {
       "method": "POST",
@@ -2217,6 +2235,17 @@
       "path": "/api/v2/runs/:id/actions/force-execute",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).ForceExecute-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/runs/:id/diagnostics/:phase",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPrivateDiagnostics-fm",
+      "query": [
+        "failure",
+        "limit",
+        "offset"
+      ]
     },
     {
       "method": "GET",
@@ -2401,13 +2430,19 @@
       "method": "GET",
       "path": "/api/v2/task-result-outcomes/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetTaskResultOutcome-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetTaskResultOutcome-fm",
+      "query": [
+        "private"
+      ]
     },
     {
       "method": "GET",
       "path": "/api/v2/task-results/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetTaskResult-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetTaskResult-fm",
+      "query": [
+        "private"
+      ]
     },
     {
       "method": "PATCH",
@@ -2422,7 +2457,8 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).ListTaskResultOutcomes-fm",
       "query": [
         "page[number]",
-        "page[size]"
+        "page[size]",
+        "private"
       ]
     },
     {
@@ -2460,6 +2496,18 @@
       "path": "/api/v2/tasks/:id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunTaskHandlerV2).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/tasks/:id/plan-data",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunTaskHandlerV2).PlanData-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/tasks/:id/plan-data",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunTaskHandlerV2).PlanData-fm"
     },
     {
       "method": "GET",
@@ -2838,6 +2886,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/workspaces/:id/actions/authorize-state-recovery",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).AuthorizeStateRecovery-fm"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/workspaces/:id/actions/force-unlock",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).ForceUnlock-fm"
@@ -2856,9 +2910,21 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/workspaces/:id/actions/settle-state-recovery",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).SettleStateRecovery-fm"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/workspaces/:id/actions/unlock",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Unlock-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/workspaces/:id/actions/verify-runner-isolation",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).VerifyRunnerIsolation-fm"
     },
     {
       "method": "GET",
@@ -2966,6 +3032,33 @@
       "path": "/api/v2/workspaces/:id/relationships/team-access/:access_id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamWorkspaceAccessHandlerV2).Update-fm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceRunTaskHandlerV2).PlanAccess-fm",
+      "query": [
+        "inherit_organization_task"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceRunTaskHandlerV2).PlanAccess-fm",
+      "query": [
+        "inherit_organization_task"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/workspaces/:id/run-tasks/:task_id/plan-access",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceRunTaskHandlerV2).PlanAccess-fm",
+      "query": [
+        "inherit_organization_task"
+      ]
     },
     {
       "method": "GET",

@@ -26,12 +26,18 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/variable"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 )
 
 // jobDataRouter mounts every route that carries one job's data, behind the guards SetupV2Routes
 // gives them, plus the token route the launcher mints with.
 func (f *agentPrepFixture) jobDataRouter(t *testing.T) (*gin.Engine, *apikey.Service) {
+	t.Helper()
+	return f.jobDataRouterWithMutationAuthority(t, nil)
+}
+
+func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, authority MutationAdmissionAuthority) (*gin.Engine, *apikey.Service) {
 	t.Helper()
 	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
@@ -40,15 +46,20 @@ func (f *agentPrepFixture) jobDataRouter(t *testing.T) (*gin.Engine, *apikey.Ser
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
 	playbookRepo := repository.NewAnsiblePlaybookRepository(f.db)
 	h := &RunnerAgentHandler{
-		db:             f.db,
-		runnerRepo:     repository.NewRunnerRepository(f.db),
-		jobExecRepo:    repository.NewRunnerJobExecutionRepository(f.db),
-		apiKeyService:  svc,
-		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
-		playbookRepo:   playbookRepo,
-		vcsRegistry:    vcs.NewProviderRegistry(nil, nil, nil, nil),
-		storageClient:  newSnapshotStore(),
-		cryptoService:  cs,
+		db:                f.db,
+		runnerRepo:        repository.NewRunnerRepository(f.db),
+		jobExecRepo:       repository.NewRunnerJobExecutionRepository(f.db),
+		apiKeyService:     svc,
+		ansibleJobRepo:    repository.NewAnsibleJobRepository(f.db),
+		playbookRepo:      playbookRepo,
+		vcsRegistry:       vcs.NewProviderRegistry(nil, nil, nil, nil),
+		storageClient:     newSnapshotStore(),
+		cryptoService:     cs,
+		mutationAuthority: authority,
+	}
+	if authority != nil {
+		h.SetPublicationCapacity(runnerTestPublicationCapacity(t))
+		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db), nil, nil, nil)
 	}
 	f.jobDataStore = h.storageClient.(*snapshotStore)
 	return f.router(func(authed *gin.RouterGroup) {
@@ -59,6 +70,9 @@ func (f *agentPrepFixture) jobDataRouter(t *testing.T) (*gin.Engine, *apikey.Ser
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
 		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
 		authed.POST("/jobs/:id/state", middleware.JobData(), h.UploadState)
+		authed.POST("/jobs/:id/admit-mutation", middleware.JobData(), middleware.MaxBodyBytes(runnercontract.MaxMutationAdmissionBodyBytes), h.AdmitMutation)
+		authed.POST("/jobs/:id/reattach", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), h.ReattachMutation)
+		authed.POST("/jobs/:id/settle-failure", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), h.SettleMutationFailure)
 		authed.POST("/jobs/:id/plan", middleware.JobData(), h.UploadPlan)
 		authed.GET("/jobs/:id/plan", middleware.JobData(), h.DownloadPlan)
 	}), svc
@@ -130,6 +144,7 @@ func TestJobToken_AnotherJobRefusedOnStateAndPlan(t *testing.T) {
 	}
 
 	// The token still reaches its own run's plan route, so the refusals above are about the job.
+	collectPlanInputs(t, r, "job", mine.ID)
 	if code, _, body := f.doJobData(t, r, "job", jobDataCall{method: http.MethodPost, path: "/api/v2/runner/jobs/" + mine.ID + "/plan", raw: true}); code != http.StatusOK {
 		t.Errorf("POST plan of its own run: status %d, want 200 (%s)", code, body)
 	}

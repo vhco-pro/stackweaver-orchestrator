@@ -667,12 +667,29 @@ func init() {
 		},
 		writeCase{
 			// The plan phase uploads its saved plan as the raw plan file. The server seals it and
-			// stores it for the apply phase; a few bytes stand in for a real plan.
+			// stores it with the state bound during the executor's artifact read.
 			route: "POST /api/v2/runner/jobs/:id/plan",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
-				req := w.rawRequest(http.MethodPost, "/api/v2/runner/jobs/"+infraStartedRun(t, w, r)+"/plan", "application/octet-stream", []byte("PK\x03\x04 golden write saved plan"))
-				req.Header.Set("Authorization", "Bearer "+r.token)
+				w.mustSend(t, configurationUpload(t, w))
+				jobPath := "/api/v2/runner/jobs/" + infraStartedRun(t, w, r)
+				minted := w.mustSend(t, infraRunnerRequest(t, w, r.token, jobPath+"/token",
+					map[string]any{"attempt": 1, "phase": "plan", "run_type": "plan"}))
+				token, _ := minted["token"].(string)
+				if token == "" {
+					t.Fatal("plan preparation returned no job token")
+				}
+				artifacts := w.rawRequest(http.MethodGet, jobPath+"/artifacts", "", nil)
+				artifacts.Header.Set("Authorization", "Bearer "+token)
+				artifacts.Header.Set(runnercontract.ArtifactSequenceHeader, "1")
+				if err := w.guard.check(artifacts, nil); err != nil {
+					t.Fatalf("identity guard: %v", err)
+				}
+				if status, _ := captureGoldenHTTP(t, w.router, artifacts); status != http.StatusOK {
+					t.Fatalf("the executor could not read its plan inputs: HTTP %d", status)
+				}
+				req := w.rawRequest(http.MethodPost, jobPath+"/plan", "application/octet-stream", []byte("PK\x03\x04 golden write saved plan"))
+				req.Header.Set("Authorization", "Bearer "+token)
 				return req
 			},
 		},
@@ -969,6 +986,30 @@ func init() {
 	)
 
 	nameWrites(map[string]namedWrite{
+		"POST /api/v2/runner/jobs/:id/reattach": {
+			reason: needsRunnerArtefact,
+			detail: "The original launcher authenticates and presents the supervisor's immutable runtime identity for the admitted attempt.",
+		},
+		"POST /api/v2/runner/jobs/:id/settle-failure": {
+			reason: needsRunnerArtefact,
+			detail: "The original launcher supplies signed evidence from the supervisor that the original scope has stopped.",
+		},
+		"POST /api/v2/workspaces/:id/actions/authorize-state-recovery": {
+			reason: needsRunnerArtefact,
+			detail: "Authorization needs an isolated original mutation and a digest identifying the operator's reconciled state.",
+		},
+		"POST /api/v2/workspaces/:id/actions/settle-state-recovery": {
+			reason: needsRunnerArtefact,
+			detail: "The scoped recovery bearer and its recorded CLI lock bind authenticated readback to the original hold.",
+		},
+		"POST /api/v2/workspaces/:id/actions/verify-runner-isolation": {
+			reason: needsRunnerArtefact,
+			detail: "An authorized recovery operator supplies independently signed evidence identifying the held runtime scope.",
+		},
+		"POST /api/v2/runner/jobs/:id/admit-mutation": {
+			reason: needsRunnerArtefact,
+			detail: "The original reporter supplies signed preparation evidence from a qualified runner. The evidence binds its reserved recovery storage, runtime placement, saved plan and state input.",
+		},
 		"POST /api/v2/organizations/:name/vcs-connections/github/installations/:installation_id": {
 			reason: needsOutsideSystem,
 			detail: "The server exchanges the code GitHub issued when a person authorized the GitHub App, confirms with GitHub that the person can access the installation, and asks GitHub which account the installation belongs to before it stores the connection. Success needs a browser sign-in at GitHub, a real installation of that App and GitHub to answer for it.",

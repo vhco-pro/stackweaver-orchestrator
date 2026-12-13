@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
@@ -895,7 +896,10 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 
 	// AUD-109: a rename passes the same permanent-reservation check as Create, so an
 	// org cannot be renamed onto a deleted org's name; same 422 as Create.
-	if err := h.orgRepo.UpdateWithRename(org, previousName, supplied...); err != nil {
+	if err := h.orgRepo.WithContext(c.Request.Context()).UpdateWithRename(org, previousName, supplied...); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		if errors.Is(err, repository.ErrOrganizationNameReserved) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Organization name is reserved and cannot be reused")
 			return
@@ -956,8 +960,11 @@ func (h *OrganizationHandlerV2) Delete(c *gin.Context) {
 	// The name and identity are captured before the delete; the event is recorded only when this
 	// request's delete removed the organization, so one that lost a race records nothing.
 	orgID, orgName := org.ID, org.Name
-	removed, err := h.orgRepo.Remove(orgID)
+	removed, err := h.orgRepo.WithContext(c.Request.Context()).Remove(orgID)
 	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete organization")
 		return
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
@@ -69,15 +70,41 @@ func (h *RunnerAgentHandler) configTarball(ctx context.Context, run *models.Run)
 	return h.storageClient.Get(ctx, cv.TarballKey())
 }
 
-func (h *RunnerAgentHandler) latestState(ctx context.Context, workspaceID string) ([]byte, error) {
-	if h.stateService == nil {
-		return nil, errors.New("state service is not configured")
-	}
+func (h *RunnerAgentHandler) latestState(ctx context.Context, workspaceID string) ([]byte, func(), error) {
 	var latest models.StateVersion
 	if err := h.db.WithContext(ctx).Where("workspace_id = ?", workspaceID).Order("version DESC").First(&latest).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return h.stateService.GetStateObject(ctx, workspaceID, latest.Version)
+	profile := ""
+	if h.publicationCapacity != nil {
+		var workspace models.Workspace
+		if err := h.db.WithContext(ctx).Select("state_publication_profile").Take(&workspace, "id = ?", workspaceID).Error; err != nil {
+			return nil, nil, err
+		}
+		profile = workspace.StatePublicationProfile
+	}
+	return h.readRunnerState(ctx, profile, &latest)
+}
+
+func (h *RunnerAgentHandler) readRunnerState(ctx context.Context, profileName string, version *models.StateVersion) ([]byte, func(), error) {
+	if h.stateService == nil {
+		return nil, nil, errors.New("state service is not configured")
+	}
+	capacity := h.publicationCapacity
+	if capacity == nil {
+		raw, err := h.stateService.ReadVersionObject(ctx, version.ID)
+		return raw, nil, err
+	}
+	profile, err := capacity.Qualified(profileName)
+	if err != nil {
+		return nil, nil, err
+	}
+	limit, release, err := capacity.AcquireStateRead(profile, version.Size, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, err := h.stateService.ReadBoundedVersionObject(ctx, version.ID, limit)
+	return raw, release, err
 }
 
 // GetJobBlob serves required configuration or state through the API. Persisted recovery claims
@@ -120,9 +147,16 @@ func (h *RunnerAgentHandler) GetJobBlob(c *gin.Context) {
 	case blobConfigTarball:
 		data, err = h.configTarball(c.Request.Context(), run)
 	case blobState:
-		data, err = h.latestState(c.Request.Context(), run.WorkspaceID)
+		var release func()
+		data, release, err = h.latestState(c.Request.Context(), run.WorkspaceID)
+		if release != nil {
+			defer release()
+		}
 	default:
 		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "No such blob")
+		return
+	}
+	if apierror.StatePublication(c, err) {
 		return
 	}
 	if err != nil {

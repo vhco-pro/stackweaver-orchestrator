@@ -38,6 +38,7 @@ type completedClaim struct {
 	cancelMarker bool
 	organization uuid.UUID
 	pool         *uuid.UUID
+	reporter     uuid.UUID
 }
 
 func refuseCompletedClaim(c *gin.Context) error {
@@ -104,8 +105,8 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 				return err
 			}
 		}
-		keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
-		if err := keys.RevokeJobTokens(effect.kind, id); err != nil {
+		keys := repository.NewAPIKeyRepository(tx)
+		if err := keys.RevokeJobTokensExceptReporter(effect.kind, id, time.Now().UTC(), effect.reporter); err != nil {
 			return err
 		}
 		return updateRunnerAfterClaim(tx, principal.RunnerID)
@@ -209,6 +210,22 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 }
 
 func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
+	orgID, err := h.jobOrganizationID(effect.id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return errCompletionMissing
+	}
+	if err != nil {
+		return err
+	}
+	if !lockLiveOrganization(c, h.db, orgID) {
+		return errCompletionAnswered
+	}
+	if err := repository.LockRunnerMutationWorkspace(h.db, effect.id); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return errCompletionMissing
+		}
+		return err
+	}
 	var run models.Run
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, "id = ?", effect.id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -232,10 +249,19 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		return refuseCompletedClaim(c)
 	}
 	effect.phase, effect.cancelMarker = phase, canceled
-	var err error
 	effect.organization, effect.pool, err = h.runOrgAndPool(&run)
 	if err != nil {
 		return err
+	}
+	if phase == "apply" {
+		if err := h.checkMutationCompletion(c, principal, &run, req.Status, effect); err != nil {
+			return err
+		}
+	}
+	if phase == "plan" && req.Status == "completed" && !canceled {
+		if err := h.capturePrivatePlan(c.Request.Context(), &run, req.PlanJSON); err != nil {
+			return err
+		}
 	}
 	if req.PlanJSON != "" || req.HasChanges {
 		if run.PlanOutput == nil {
@@ -258,7 +284,7 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	if !canceled {
 		switch req.Status {
 		case "completed":
-			if err := h.completeRunPhase(&run, phase, now); err != nil {
+			if err := h.completeRunPhase(c.Request.Context(), &run, phase, now); err != nil {
 				return err
 			}
 		case "failed":
@@ -281,13 +307,50 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		run.RunnerID = nil
 	}
 	if err := h.db.Model(&run).Omit(clause.Associations).
-		Select("status", "completed_at", "plan_completed_at", "auto_apply_resolved", "plan_output", "error_message", "dispatched_at", "runner_id").Updates(&run).Error; err != nil {
+		Select("status", "completed_at", "plan_completed_at", "auto_apply_resolved", "plan_output", "plan_json_digest", "error_message", "dispatched_at", "runner_id").Updates(&run).Error; err != nil {
 		return err
 	}
 	return repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID)
 }
 
-func (h *RunnerAgentHandler) completeRunPhase(run *models.Run, phase string, now time.Time) error {
+func (h *RunnerAgentHandler) checkMutationCompletion(c *gin.Context, principal apikey.JobPrincipal, run *models.Run, status string, effect *completedClaim) error {
+	ctx := c.Request.Context()
+	repo := repository.NewRunRepository(h.db)
+	hold, guarded, err := repo.RunnerMutationReportHold(ctx, run.WorkspaceID, run.ID, principal.Attempt)
+	if err != nil {
+		return err
+	}
+	if hold == nil {
+		if (guarded || h.mutationAuthority != nil) && status == "completed" && !effect.cancelMarker {
+			writePublicationConflict(c, "the original mutation has no confirmed state receipt")
+			return errCompletionAnswered
+		}
+		return nil
+	}
+	rawKey, _ := c.Get("api_key")
+	key, _ := rawKey.(*models.APIKey)
+	if key == nil || key.ID != hold.ReportingCredentialID || !hold.ReportDeadline.After(time.Now()) {
+		writeRunnerForbidden(c, "the original mutation reporter is required")
+		return errCompletionAnswered
+	}
+	if !jobKeyStillAuthorizes(c, h.db, key, principal) {
+		return errCompletionAnswered
+	}
+	if status == "completed" && !effect.cancelMarker {
+		settled, err := repo.SettlePublishedRunnerMutation(ctx, hold.ID)
+		if err != nil {
+			return err
+		}
+		if !settled {
+			writePublicationConflict(c, "the original mutation has no confirmed state receipt")
+			return errCompletionAnswered
+		}
+	}
+	effect.reporter = hold.ReportingCredentialID
+	return nil
+}
+
+func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.Run, phase string, now time.Time) error {
 	stages := repository.NewTaskStageRepository(h.db)
 	if phase == "apply" {
 		hasStage, err := stages.HasStage(run.ID, models.TaskStagePostApply)
@@ -316,6 +379,13 @@ func (h *RunnerAgentHandler) completeRunPhase(run *models.Run, phase string, now
 				autoApply = autoApply || workspace.AutoApply
 			}
 		}
+	}
+	if autoApply {
+		_, held, err := repository.NewRunRepository(h.db).RunnerMutationReportHold(ctx, run.WorkspaceID, run.ID, run.Attempt)
+		if err != nil {
+			return err
+		}
+		autoApply = !held
 	}
 	hasStage, err := stages.HasStage(run.ID, models.TaskStagePostPlan)
 	if err != nil {

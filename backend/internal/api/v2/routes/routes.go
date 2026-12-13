@@ -33,6 +33,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/encryptionkey"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
@@ -58,11 +59,15 @@ type setupConfig struct {
 	// verifyMaxOpenConns and verifyWriteTimeout size the audit verify routes' budget, as the API
 	// loaded them, an explicit zero or negative value included; verifyLimitsSet is false only for a
 	// caller that omitted WithAuditVerifyLimits, which gets the API's defaults.
-	verifyMaxOpenConns int
-	verifyWriteTimeout time.Duration
-	verifyLimitsSet    bool
-	redisConfig        *queue.Prepared
-	startupCtx         context.Context
+	verifyMaxOpenConns   int
+	verifyWriteTimeout   time.Duration
+	verifyLimitsSet      bool
+	redisConfig          *queue.Prepared
+	startupCtx           context.Context
+	stateDisposalContext context.Context
+	runnerIsolation      terraformHandlers.RunnerIsolationAuthority
+	mutationAuthority    handlers.MutationAdmissionAuthority
+	publicationCapacity  *state.PublicationCapacity
 }
 
 // WithAuditVerifyLimits gives the audit verify routes the API's pool size and server write timeout,
@@ -118,6 +123,26 @@ func (c *setupConfig) redisConnector() func() (*queue.RedisQueue, error) {
 		q, _, waitErr := queue.WaitFor(ctx, prepared, 0)
 		return q, waitErr
 	}
+}
+
+// WithRunnerIsolationAuthority supplies the independent runtime trust for operator recovery.
+func WithRunnerIsolationAuthority(a terraformHandlers.RunnerIsolationAuthority) Option {
+	return func(cfg *setupConfig) { cfg.runnerIsolation = a }
+}
+
+// WithMutationAdmissionAuthority installs the original prepared runner trust.
+func WithMutationAdmissionAuthority(authority handlers.MutationAdmissionAuthority) Option {
+	return func(cfg *setupConfig) { cfg.mutationAuthority = authority }
+}
+
+// WithStatePublicationCapacity supplies the shared, installed limits for all publication paths.
+func WithStatePublicationCapacity(capacity *state.PublicationCapacity) Option {
+	return func(cfg *setupConfig) { cfg.publicationCapacity = capacity }
+}
+
+// WithStateDisposal starts the state disposal sweep for the API process lifetime.
+func WithStateDisposal(ctx context.Context) Option {
+	return func(c *setupConfig) { c.stateDisposalContext = ctx }
 }
 
 // WithPlatformAdmin gives the install-wide routes the platform administrator the API started
@@ -262,6 +287,7 @@ func SetupV2Routes(
 	teamWorkspaceAccessHandler := handlers.NewTeamWorkspaceAccessHandlerV2(teamRepo, workspaceRepo, projectRepo, orgRepo, authService, rbacService, orgResolver)
 	teamProjectAccessHandler := handlers.NewTeamProjectAccessHandlerV2(teamRepo, projectRepo, orgRepo, authService, rbacService, orgResolver)
 	workspaceHandler := terraformHandlers.NewWorkspaceHandlerV2(workspaceRepo, projectRepo, orgRepo, vcsConnectionRepo, teamRepo, agentPoolRepo, runRepo, authService, activityService, rbacService, vcsRegistry, db)
+	workspaceHandler.SetRunnerIsolationAuthority(cfg.runnerIsolation)
 
 	// User repository for organization memberships
 	userRepo := repository.NewUserRepository(db)
@@ -586,11 +612,16 @@ func SetupV2Routes(
 	v2.GET("/tasks/:id", runTaskHandler.Read)
 	v2.PATCH("/tasks/:id", runTaskHandler.Update)
 	v2.DELETE("/tasks/:id", runTaskHandler.Delete)
+	v2.GET("/tasks/:id/plan-data", runTaskHandler.PlanData)
+	v2.PATCH("/tasks/:id/plan-data", runTaskHandler.PlanData)
 	v2.POST("/workspaces/:id/tasks", workspaceRunTaskHandler.Create)
 	v2.GET("/workspaces/:id/tasks", workspaceRunTaskHandler.List)
 	v2.GET("/workspaces/:id/tasks/:tid", workspaceRunTaskHandler.Read)
 	v2.PATCH("/workspaces/:id/tasks/:tid", workspaceRunTaskHandler.Update)
 	v2.DELETE("/workspaces/:id/tasks/:tid", workspaceRunTaskHandler.Delete)
+	v2.GET("/workspaces/:id/run-tasks/:task_id/plan-access", workspaceRunTaskHandler.PlanAccess)
+	v2.PUT("/workspaces/:id/run-tasks/:task_id/plan-access", workspaceRunTaskHandler.PlanAccess)
+	v2.DELETE("/workspaces/:id/run-tasks/:task_id/plan-access", workspaceRunTaskHandler.PlanAccess)
 	// Task stage/result READ routes are registered further down, after runHandler is constructed
 	// (they are RunHandlerV2 methods; binding them here would capture a nil receiver).
 
@@ -621,6 +652,9 @@ func SetupV2Routes(
 		workspaceActions.POST("/actions/lock", workspaceHandler.Lock)
 		workspaceActions.POST("/actions/unlock", workspaceHandler.Unlock)
 		workspaceActions.POST("/actions/force-unlock", workspaceHandler.ForceUnlock)
+		workspaceActions.POST("/actions/verify-runner-isolation", middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), workspaceHandler.VerifyRunnerIsolation)
+		workspaceActions.POST("/actions/authorize-state-recovery", middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), workspaceHandler.AuthorizeStateRecovery)
+		workspaceActions.POST("/actions/settle-state-recovery", workspaceHandler.SettleStateRecovery)
 		workspaceActions.POST("/actions/safe-delete", workspaceHandler.SafeDeleteByID)
 	}
 
@@ -716,6 +750,7 @@ func SetupV2Routes(
 	taskStageRepo := repository.NewTaskStageRepository(db)
 	taskResultRepo := repository.NewTaskResultRepository(db)
 	runHandler = terraformHandlers.NewRunHandlerV2(runRepo, workspaceRepo, orgRepo, authService, storageClient, configVersionRepo, vcsConnectionRepo, vcsRegistry, logBufferService, phaseStateRepo, rbacService, stateVersionRepo, stateOutputRepo, atRestCrypto, taskStageRepo, taskResultRepo, orgResolver)
+	runHandler.SetTaskPlanAccessRepo(runTaskRepo)
 
 	// Terraform Runs (TFE-compatible)
 	// TFE expects: /api/v2/runs/:id
@@ -729,6 +764,7 @@ func SetupV2Routes(
 		tfRuns.GET("/:id/logs", runHandler.GetLogs)            // Generic endpoint (backward compatible)
 		tfRuns.GET("/:id/logs/plan", runHandler.GetPlanLogs)   // Explicit plan logs endpoint
 		tfRuns.GET("/:id/logs/apply", runHandler.GetApplyLogs) // Explicit apply logs endpoint
+		tfRuns.GET("/:id/diagnostics/:phase", runHandler.GetPrivateDiagnostics)
 		// The log-read-url of a plan or apply: the same logs, authorized by the run-bound log token
 		// in the path (buildLogReadURL), which go-tfe's log reader keeps when it rewrites the query.
 		tfRuns.GET("/:id/logs/plan/:token", runHandler.GetPlanLogs)
@@ -772,7 +808,7 @@ func SetupV2Routes(
 		runHandler.GetPlanJSONOutput)
 	r.GET("/api/v2/configuration-versions/:id/download",
 		terraformHandlers.TaskTokenGate(
-			terraformHandlers.TaskTokenMatchesConfigurationVersion(runRepo, configVersionRepo),
+			runHandler.MatchTaskConfigurationVersion(runRepo, configVersionRepo),
 			configVersionHandler.DownloadConfigurationVersion),
 		middleware.AuthMiddleware(authService),
 		rootChainWall,
@@ -864,6 +900,11 @@ func SetupV2Routes(
 	// State Service (for lock checking and state management)
 	// Use same storage client as configuration versions (state stored in same bucket, different paths)
 	stateService := state.NewService(stateVersionRepo, stateLockRepo, workspaceRepo, storageClient, stateMaterializer, atRestCrypto)
+	stateService.SetPublicationCapacity(cfg.publicationCapacity)
+	workspaceHandler.SetStateRecoveryService(stateService)
+	if cfg.stateDisposalContext != nil {
+		go stateService.RunObjectDisposal(cfg.stateDisposalContext)
+	}
 
 	// State Versions Handlers (reuse same storage client as configuration versions)
 	stateVersionHandler := terraformHandlers.NewStateVersionHandlerV2(stateVersionRepo, workspaceRepo, projectRepo, authService, rbacService, stateService, storageClient, stateOutputRepo, stateResourceRepo)
@@ -1601,6 +1642,8 @@ func SetupV2Routes(
 	}
 	// The deployment's mirror, proxy and CA block, served to every job (#933, D2).
 	runnerAgentHandler.SetMirror(settings.DeploymentMirror())
+	runnerAgentHandler.SetPublicationCapacity(cfg.publicationCapacity)
+	runnerAgentHandler.SetMutationAdmissionAuthority(cfg.mutationAuthority)
 	// images.allowed_registries, checked at job start as it is when a run image is saved (#933, D6).
 	runnerAgentHandler.SetAllowedRegistries(settings.AllowedRegistries(os.Getenv))
 	// The per-organization caches stay under their cache_size_limit (#933, D7, AC36). Every API
@@ -1649,6 +1692,9 @@ func SetupV2Routes(
 			// JobComplete admits only bound failed-start reports from launcher keys.
 			runnerAuthed.POST("/jobs/:id/complete", runnerAgentHandler.JobComplete)
 			runnerAuthed.POST("/jobs/:id/state", middleware.JobData(), runnerAgentHandler.UploadState)
+			runnerAuthed.POST("/jobs/:id/admit-mutation", middleware.JobData(), middleware.MaxBodyBytes(runnercontract.MaxMutationAdmissionBodyBytes), runnerAgentHandler.AdmitMutation)
+			runnerAuthed.POST("/jobs/:id/reattach", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), runnerAgentHandler.ReattachMutation)
+			runnerAuthed.POST("/jobs/:id/settle-failure", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), runnerAgentHandler.SettleMutationFailure)
 			// The saved plan of a run's plan phase, applied as is by its apply phase (#933, D2).
 			runnerAuthed.POST("/jobs/:id/plan", middleware.JobData(), runnerAgentHandler.UploadPlan)
 			runnerAuthed.GET("/jobs/:id/plan", middleware.JobData(), runnerAgentHandler.DownloadPlan)

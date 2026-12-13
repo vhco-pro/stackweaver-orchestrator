@@ -4,6 +4,7 @@ package middleware
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -269,6 +270,16 @@ func TokenMayReachOrg(c *gin.Context, resolver OrgResolver, orgID uuid.UUID) boo
 // otherwise the reason it may not.
 func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, targetOrg uuid.UUID, fullPath string) string {
 	switch kind {
+	case models.APIKeyKindStateRecovery:
+		raw, _ := c.Get("api_key")
+		key, _ := raw.(*models.APIKey)
+		p, ok := apikey.ParseStateRecoveryPrincipal(key)
+		if !ok || p.OrganizationID != targetOrg {
+			return "this credential belongs to a different recovery workspace"
+		}
+		if strings.HasPrefix(fullPath, "/api/v2/workspaces/:id") && c.Param("id") != p.WorkspaceID {
+			return "this credential belongs to a different recovery workspace"
+		}
 	case models.APIKeyKindOrg:
 		boundVal, ok := c.Get("token_org_id")
 		boundOrg, _ := boundVal.(uuid.UUID)
