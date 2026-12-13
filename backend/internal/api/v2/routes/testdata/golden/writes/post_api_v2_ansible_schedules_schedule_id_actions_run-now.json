@@ -13,7 +13,7 @@
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
         "last-run-at": "\u003ctimestamp\u003e",
-        "last-run-status": "successful",
+        "last-run-status": "pending",
         "name": "nightly-patch-baseline",
         "run-count": 1,
         "schedule-type": "job_template",
