@@ -264,6 +264,8 @@ func SetupAnsibleRoutes(
 	inventorySourceHandler.SetLevelRefs(levelrefs.New(db))
 	inventoryHandler.SetLevelRefs(levelrefs.New(db))
 	playbookHandler.SetLevelRefs(levelrefs.New(db))
+	// The snapshot-file route reads published snapshots from the repository's object storage.
+	playbookHandler.SetSnapshotStorage(playbookRepo.Storage())
 	inventorySyncHandler := ansibleHandlers.NewInventorySyncHandler(repository.NewAnsibleInventorySyncRepository(db), inventoryRepo, authService, rbacService)
 	scheduleHandler := ansibleHandlers.NewScheduleHandler(schedulerService, orgRepo, authService, rbacService)
 	collectionsHandler := ansibleHandlers.NewCollectionsHandler(jobService, authService, rbacService)
@@ -390,6 +392,9 @@ func SetupAnsibleRoutes(
 		playbooks.DELETE("/:id", playbookHandler.DeletePlaybook)
 		// Sync action
 		playbooks.POST("/:id/actions/sync", playbookHandler.SyncPlaybook)
+		// How the branch head compares with the published snapshot, and the file the snapshot holds
+		playbooks.GET("/:id/source-status", playbookHandler.GetPlaybookSourceStatus)
+		playbooks.GET("/:id/snapshot-file", playbookHandler.GetPlaybookSnapshotFile)
 	}
 
 	// ==========================================

@@ -242,6 +242,36 @@
         "launch-on-webhook": false,
         "limit": "webservers",
         "name": "baseline-compliance",
+        "recent-runs": [
+          {
+            "created-at": "\u003ctimestamp\u003e",
+            "finished-at": "\u003ctimestamp\u003e",
+            "id": "\u003cuuid\u003e",
+            "job-count": 1,
+            "status": "failed"
+          },
+          {
+            "created-at": "\u003ctimestamp\u003e",
+            "finished-at": "\u003ctimestamp\u003e",
+            "id": "\u003cuuid\u003e",
+            "job-count": 1,
+            "status": "failed"
+          },
+          {
+            "created-at": "\u003ctimestamp\u003e",
+            "finished-at": "\u003ctimestamp\u003e",
+            "id": "\u003cuuid\u003e",
+            "job-count": 1,
+            "status": "successful"
+          },
+          {
+            "created-at": "\u003ctimestamp\u003e",
+            "finished-at": "\u003ctimestamp\u003e",
+            "id": "\u003cuuid\u003e",
+            "job-count": 1,
+            "status": "successful"
+          }
+        ],
         "retention-days": null,
         "run-image-id": "\u003cuuid\u003e",
         "schedule-cron": "",

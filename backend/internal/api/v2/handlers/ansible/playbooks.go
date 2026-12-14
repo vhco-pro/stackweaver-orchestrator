@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	vcs "github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
+	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
 
@@ -51,6 +53,8 @@ type PlaybookHandler struct {
 	// providers resolves a connection's VCS provider for the playbook file listing. It is the
 	// registry in production; a test serves a fixed listing through it.
 	providers providerSource
+	// snapshots is the object storage the published playbook snapshots are read from.
+	snapshots storage.Client
 }
 
 // providerSource is the one method of vcs.ProviderRegistry the playbook file listing calls,
@@ -915,7 +919,12 @@ func (h *PlaybookHandler) ListTemplates(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobTemplatesResponse(templates), jsonapi.NewPaginationMeta(page, perPage, total))
+	resources, err := h.templateResources(c, templates)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job templates' runs")
+		return
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
 // ListTemplatesByOrganization lists all job templates for an organization
@@ -947,13 +956,29 @@ func (h *PlaybookHandler) ListTemplatesByOrganization(c *gin.Context) {
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	templates, total, err := h.templateRepo.ListByOrganization(org.ID, perPage, offset)
+	// filter[playbook-id] narrows the list to one playbook's templates, so its detail page reads
+	// them all without paging through the organization's.
+	var playbookID *uuid.UUID
+	if raw := c.Query("filter[playbook-id]"); raw != "" {
+		id, parseErr := uuid.Parse(raw)
+		if parseErr != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid filter[playbook-id]: must be a UUID")
+			return
+		}
+		playbookID = &id
+	}
+	templates, total, err := h.templateRepo.ListByOrganizationAndPlaybook(org.ID, playbookID, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list job templates")
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobTemplatesResponse(templates), jsonapi.NewPaginationMeta(page, perPage, total))
+	resources, err := h.templateResources(c, templates)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job templates' runs")
+		return
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
 // GetTemplate retrieves a job template by ID
@@ -995,7 +1020,7 @@ func (h *PlaybookHandler) GetTemplate(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatJobTemplateResponse(template))
+	h.writeTemplate(c, http.StatusOK, template)
 }
 
 // CreateTemplateByOrganization creates a new job template (org-scoped, TFE-compatible pattern)
@@ -1145,7 +1170,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 
 	h.applyTemplateCredentials(c, template, credentialIDs)
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatJobTemplateResponse(template))
+	h.writeSavedTemplate(c, http.StatusCreated, template)
 }
 
 // SetLevelRefs sets the checker of the run image and identity binding a template selects.
@@ -1457,7 +1482,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 
 	logger.Debugf("UpdateTemplate: After reload - InventoryID: %s", updatedTemplate.InventoryID.String())
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatJobTemplateResponse(updatedTemplate))
+	h.writeSavedTemplate(c, http.StatusOK, updatedTemplate)
 }
 
 // DeleteTemplate deletes a job template
@@ -1528,7 +1553,9 @@ func (h *PlaybookHandler) DeleteTemplate(c *gin.Context) {
 // loaded with: that association is whatever row the playbook names, and a playbook row stored
 // before a write checked its connection may name one of another organization. A handler
 // supplies the connection held to the playbook's organization (PlaybookHandler.playbookResponse).
-func formatPlaybookResponse(playbook *models.AnsiblePlaybook, conn *models.VCSConnection) jsonapi.Resource[PlaybookAttributes] {
+//
+// subject and author describe the published snapshot's commit (PlaybookHandler.playbookResponse).
+func formatPlaybookResponse(playbook *models.AnsiblePlaybook, conn *models.VCSConnection, subject, author string) jsonapi.Resource[PlaybookAttributes] {
 	vcsProvider := ""
 	vcsAccountName := ""
 	if conn != nil {
@@ -1537,21 +1564,24 @@ func formatPlaybookResponse(playbook *models.AnsiblePlaybook, conn *models.VCSCo
 	}
 
 	attributes := PlaybookAttributes{
-		Name:            playbook.Name,
-		Description:     playbook.Description,
-		VCSRepository:   playbook.VCSRepository,
-		VCSBranch:       playbook.VCSBranch,
-		VCSProvider:     vcsProvider,
-		VCSAccountName:  vcsAccountName,
-		PlaybookPath:    playbook.PlaybookPath,
-		SourceMode:      playbook.SourceMode,
-		LastSyncStatus:  playbook.LastSyncStatus,
-		LastSyncCommit:  playbook.LastSyncCommit,
-		LastSyncError:   playbook.LastSyncError,
-		CachedCommit:    playbook.CachedCommit,
-		CachedSizeBytes: playbook.CachedSizeBytes,
-		CreatedAt:       jsonapi.FormatTime(playbook.CreatedAt),
-		UpdatedAt:       jsonapi.FormatTime(playbook.UpdatedAt),
+		Name:                playbook.Name,
+		Description:         playbook.Description,
+		VCSRepository:       playbook.VCSRepository,
+		VCSBranch:           playbook.VCSBranch,
+		VCSProvider:         vcsProvider,
+		VCSAccountName:      vcsAccountName,
+		PlaybookPath:        playbook.PlaybookPath,
+		SourceMode:          playbook.SourceMode,
+		LastSyncStatus:      playbook.LastSyncStatus,
+		LastSyncCommit:      playbook.LastSyncCommit,
+		LastSyncError:       playbook.LastSyncError,
+		CachedCommit:        playbook.CachedCommit,
+		CachedCommitSubject: subject,
+		CachedCommitAuthor:  author,
+		SnapshotCurrent:     playbook.SnapshotCurrent(),
+		CachedSizeBytes:     playbook.CachedSizeBytes,
+		CreatedAt:           jsonapi.FormatTime(playbook.CreatedAt),
+		UpdatedAt:           jsonapi.FormatTime(playbook.UpdatedAt),
 	}
 	if playbook.LastSyncAt != nil {
 		v := jsonapi.FormatTime(*playbook.LastSyncAt)
@@ -1582,7 +1612,15 @@ func formatPlaybookResponse(playbook *models.AnsiblePlaybook, conn *models.VCSCo
 // belongs to the playbook's organization (storedVCSConnection). It is how every handler renders
 // a playbook, a list included.
 func (h *PlaybookHandler) playbookResponse(ctx context.Context, playbook *models.AnsiblePlaybook) jsonapi.Resource[PlaybookAttributes] {
-	return formatPlaybookResponse(playbook, h.storedVCSConnection(ctx, playbook))
+	var subject, author string
+	if playbook.PublishedSnapshotID != nil {
+		var err error
+		if subject, author, err = h.playbookRepo.PublishedCommit(*playbook.PublishedSnapshotID); err != nil {
+			// The description is informative: the playbook still renders without it.
+			logger.Warnf("playbook %s: %v", playbook.ID, err)
+		}
+	}
+	return formatPlaybookResponse(playbook, h.storedVCSConnection(ctx, playbook), subject, author)
 }
 
 // playbooksResponse formats multiple playbooks for JSON:API response
@@ -1684,11 +1722,78 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 	}
 }
 
-// formatJobTemplatesResponse formats multiple job templates for JSON:API response
-func formatJobTemplatesResponse(templates []models.AnsibleJobTemplate) []jsonapi.Resource[JobTemplateAttributes] {
-	result := make([]jsonapi.Resource[JobTemplateAttributes], len(templates))
-	for i, template := range templates {
-		result[i] = formatJobTemplateResponse(&template)
+// recentTemplateRuns is how many runs a job template resource reports.
+const recentTemplateRuns = 8
+
+// templateResources formats job templates with their recent runs. Template and job read grants
+// are independent, so a template's runs are shown only to a caller who may read the jobs of its
+// project, checked once per project; for anyone else recent-runs is null. Every template's runs
+// come from one query.
+func (h *PlaybookHandler) templateResources(c *gin.Context, templates []models.AnsibleJobTemplate) ([]jsonapi.Resource[JobTemplateAttributes], error) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return nil, fmt.Errorf("reading the caller: %w", err)
 	}
-	return result
+	readsJobs := make(map[uuid.UUID]bool)
+	var visible []uuid.UUID
+	for i := range templates {
+		project := templates[i].ProjectID
+		ok, seen := readsJobs[project]
+		if !seen {
+			if ok, err = h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), user.ID,
+				rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobRead, &project); err != nil {
+				return nil, fmt.Errorf("checking job read in project %s: %w", project, err)
+			}
+			readsJobs[project] = ok
+		}
+		if ok {
+			visible = append(visible, templates[i].ID)
+		}
+	}
+	runs, err := h.jobRepo.RecentTemplateRuns(visible, recentTemplateRuns)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]jsonapi.Resource[JobTemplateAttributes], len(templates))
+	for i := range templates {
+		result[i] = formatJobTemplateResponse(&templates[i])
+		if !readsJobs[templates[i].ProjectID] {
+			continue
+		}
+		list := make([]TemplateRunAttributes, 0, len(runs[templates[i].ID]))
+		for _, run := range runs[templates[i].ID] {
+			attrs := TemplateRunAttributes{ID: run.ID.String(), Status: run.Status, CreatedAt: jsonapi.FormatTime(run.CreatedAt), JobCount: run.JobCount}
+			if run.FinishedAt != nil {
+				v := jsonapi.FormatTime(*run.FinishedAt)
+				attrs.FinishedAt = &v
+			}
+			list = append(list, attrs)
+		}
+		result[i].Attributes.RecentRuns = &list
+	}
+	return result, nil
+}
+
+// writeTemplate answers with one job template and its recent runs.
+func (h *PlaybookHandler) writeTemplate(c *gin.Context, status int, template *models.AnsibleJobTemplate) {
+	resources, err := h.templateResources(c, []models.AnsibleJobTemplate{*template})
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job template's runs")
+		return
+	}
+	jsonapi.WriteDocument(c, status, resources[0])
+}
+
+// writeSavedTemplate answers a create or update. The change is already saved, so a failed read of
+// the run history or of the caller's job permission must not report it as failed: a client that
+// retried a reported create would create the template twice. The response then carries
+// recent-runs as null, and the error is logged.
+func (h *PlaybookHandler) writeSavedTemplate(c *gin.Context, status int, template *models.AnsibleJobTemplate) {
+	resources, err := h.templateResources(c, []models.AnsibleJobTemplate{*template})
+	if err != nil {
+		logger.Warnf("job template %s saved; reading its recent runs for the response: %v", template.ID, err)
+		jsonapi.WriteDocument(c, status, formatJobTemplateResponse(template))
+		return
+	}
+	jsonapi.WriteDocument(c, status, resources[0])
 }

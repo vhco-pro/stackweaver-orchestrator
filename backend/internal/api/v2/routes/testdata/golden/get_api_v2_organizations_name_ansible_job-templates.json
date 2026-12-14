@@ -21,6 +21,36 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "baseline-compliance",
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "failed"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "failed"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            }
+          ],
           "retention-days": null,
           "run-image-id": null,
           "schedule-cron": "",
@@ -71,6 +101,57 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "deploy-web-tier",
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "canceled"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "canceled"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            }
+          ],
           "retention-days": null,
           "run-image-id": null,
           "schedule-cron": "",
@@ -121,6 +202,50 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "patch-linux-fleet",
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": null,
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "running"
+            }
+          ],
           "retention-days": null,
           "run-image-id": null,
           "schedule-cron": "",
@@ -171,6 +296,43 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "rotate-certificates",
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "failed"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "failed"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": null,
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "running"
+            }
+          ],
           "retention-days": null,
           "run-image-id": null,
           "schedule-cron": "",

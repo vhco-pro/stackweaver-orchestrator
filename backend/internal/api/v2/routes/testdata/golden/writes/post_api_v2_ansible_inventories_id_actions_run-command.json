@@ -117,6 +117,7 @@
         "slice-count": 0,
         "slice-group-id": null,
         "slice-number": 0,
+        "source-commit": "",
         "started-at": null,
         "status": "pending",
         "tags": "",

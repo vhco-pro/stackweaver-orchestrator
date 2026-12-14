@@ -424,6 +424,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/projects/:id/ansible/playbooks":        resource("id", rProject),
 	"/api/v2/ansible/playbooks/:id":                 resource("id", rAnsiblePlaybook),
 	"/api/v2/ansible/playbooks/:id/actions/sync":    resource("id", rAnsiblePlaybook),
+	"/api/v2/ansible/playbooks/:id/source-status":   resource("id", rAnsiblePlaybook),
+	"/api/v2/ansible/playbooks/:id/snapshot-file":   resource("id", rAnsiblePlaybook),
 
 	// --- ansible: job templates ---
 	"/api/v2/organizations/:name/ansible/job-templates":    orgByName(),

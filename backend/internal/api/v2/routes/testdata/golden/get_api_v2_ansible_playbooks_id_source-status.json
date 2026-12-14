@@ -1,0 +1,18 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ansible/playbooks/:id/source-status",
+  "status": 200,
+  "body": {
+    "meta": {
+      "source-status": {
+        "ahead-by": 0,
+        "behind-by": 0,
+        "branch": "main",
+        "checked-at": "\u003ctimestamp\u003e",
+        "head-commit": "",
+        "snapshot-commit": "",
+        "state": "not-applicable"
+      }
+    }
+  }
+}

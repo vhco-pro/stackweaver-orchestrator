@@ -69,6 +69,8 @@
       "attributes": {
         "cached-at": null,
         "cached-commit": "",
+        "cached-commit-author": "",
+        "cached-commit-subject": "",
         "cached-size-bytes": 0,
         "created-at": "\u003ctimestamp\u003e",
         "description": "",
@@ -78,6 +80,7 @@
         "last-sync-status": "syncing",
         "name": "golden-write-hardening",
         "playbook-path": "playbooks/hardening.yml",
+        "snapshot-current": false,
         "source-mode": "fresh",
         "updated-at": "\u003ctimestamp\u003e",
         "vcs-account-name": "stackweaver-demo",

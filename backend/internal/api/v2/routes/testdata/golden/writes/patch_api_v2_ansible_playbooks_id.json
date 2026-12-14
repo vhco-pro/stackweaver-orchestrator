@@ -90,6 +90,8 @@
       "attributes": {
         "cached-at": null,
         "cached-commit": "",
+        "cached-commit-author": "",
+        "cached-commit-subject": "",
         "cached-size-bytes": 0,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
@@ -99,6 +101,7 @@
         "last-sync-status": "",
         "name": "deploy-app",
         "playbook-path": "playbooks/deploy-app.yml",
+        "snapshot-current": false,
         "source-mode": "cached",
         "updated-at": "\u003ctimestamp\u003e",
         "vcs-account-name": "",

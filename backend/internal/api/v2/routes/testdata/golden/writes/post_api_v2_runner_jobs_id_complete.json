@@ -106,6 +106,12 @@
             "commit": {
               "type": "string"
             },
+            "commit_author": {
+              "type": "string"
+            },
+            "commit_subject": {
+              "type": "string"
+            },
             "inventory": {},
             "stderr": {
               "type": "string"
