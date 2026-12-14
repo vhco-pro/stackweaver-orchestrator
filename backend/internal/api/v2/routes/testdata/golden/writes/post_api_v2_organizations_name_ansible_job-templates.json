@@ -249,6 +249,7 @@
         "launch-on-webhook": false,
         "limit": "webservers",
         "name": "golden-write-template",
+        "recent-runs": [],
         "retention-days": 30,
         "run-image-id": null,
         "schedule-cron": "",

@@ -18,7 +18,10 @@ type JobAttributes struct {
 	JobType models.AnsibleJobType `json:"job-type"`
 	// PlaybookName is the name of the playbook the job ran, recorded at launch. It stays when the
 	// playbook is deleted and the playbook relationship is gone; empty for ad hoc jobs.
-	PlaybookName     string                  `json:"playbook-name"`
+	PlaybookName string `json:"playbook-name"`
+	// SourceCommit is the commit of the playbook snapshot the job ran; empty for ad hoc jobs and
+	// jobs that ran before it was recorded.
+	SourceCommit     string                  `json:"source-commit"`
 	Status           models.AnsibleJobStatus `json:"status"`
 	ExtraVars        models.JobExtraVars     `json:"extra-vars"`
 	Limit            string                  `json:"limit"`
@@ -206,19 +209,26 @@ type WorkflowEdgeRelationships struct {
 // PlaybookAttributes: LastSyncAt and CachedAt are pointers - the map emitted them as null
 // until set, present either way.
 type PlaybookAttributes struct {
-	Name            string  `json:"name"`
-	Description     string  `json:"description"`
-	VCSRepository   string  `json:"vcs-repository"`
-	VCSBranch       string  `json:"vcs-branch"`
-	VCSProvider     string  `json:"vcs-provider"`
-	VCSAccountName  string  `json:"vcs-account-name"`
-	PlaybookPath    string  `json:"playbook-path"`
-	SourceMode      string  `json:"source-mode"`
-	LastSyncAt      *string `json:"last-sync-at"`
-	LastSyncStatus  string  `json:"last-sync-status"`
-	LastSyncCommit  string  `json:"last-sync-commit"`
-	LastSyncError   string  `json:"last-sync-error"`
-	CachedCommit    string  `json:"cached-commit"`
+	Name           string  `json:"name"`
+	Description    string  `json:"description"`
+	VCSRepository  string  `json:"vcs-repository"`
+	VCSBranch      string  `json:"vcs-branch"`
+	VCSProvider    string  `json:"vcs-provider"`
+	VCSAccountName string  `json:"vcs-account-name"`
+	PlaybookPath   string  `json:"playbook-path"`
+	SourceMode     string  `json:"source-mode"`
+	LastSyncAt     *string `json:"last-sync-at"`
+	LastSyncStatus string  `json:"last-sync-status"`
+	LastSyncCommit string  `json:"last-sync-commit"`
+	LastSyncError  string  `json:"last-sync-error"`
+	CachedCommit   string  `json:"cached-commit"`
+	// CachedCommitSubject and CachedCommitAuthor describe the published snapshot's commit: its
+	// subject line and its author's name. Empty when the capture recorded neither.
+	CachedCommitSubject string `json:"cached-commit-subject"`
+	CachedCommitAuthor  string `json:"cached-commit-author"`
+	// SnapshotCurrent is true when a published snapshot exists and was captured from the
+	// playbook's current source, so cached-mode jobs reuse it.
+	SnapshotCurrent bool    `json:"snapshot-current"`
 	CachedAt        *string `json:"cached-at"`
 	CachedSizeBytes int64   `json:"cached-size-bytes"`
 	CreatedAt       string  `json:"created-at"`
@@ -258,6 +268,19 @@ type JobTemplateAttributes struct {
 	HostConfigKey     string                    `json:"host-config-key"`
 	CreatedAt         string                    `json:"created-at"`
 	UpdatedAt         string                    `json:"updated-at"`
+	// RecentRuns is the template's eight newest runs, newest first, a sliced launch counted once.
+	// Null for a caller who may read the template but not the jobs of its project.
+	RecentRuns *[]TemplateRunAttributes `json:"recent-runs"`
+}
+
+// TemplateRunAttributes is one run of a job template: a job, or the slices of one sliced launch.
+type TemplateRunAttributes struct {
+	// ID is the run's first job.
+	ID         string  `json:"id"`
+	Status     string  `json:"status"`
+	CreatedAt  string  `json:"created-at"`
+	FinishedAt *string `json:"finished-at"`
+	JobCount   int     `json:"job-count"`
 }
 
 // JobTemplateRelationships: the fixed trio plus optional credentials and agent pool.

@@ -1,5 +1,5 @@
-version: 12
-inputs: e9e50347f34b8fba9120b0d7ea122dd194bf2f26ad7ceab5960964287d7b8a33
+version: 13
+inputs: 846bf8f1e0051554d666951b905af16fb1d7cad6d9c8f4d2eb799dcdcfa48ae4
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -268,6 +268,7 @@ column ansible_jobs.skip_tags character varying(500) nullable=YES
 column ansible_jobs.slice_count bigint nullable=YES default 0
 column ansible_jobs.slice_group_id uuid nullable=YES
 column ansible_jobs.slice_number bigint nullable=YES default 0
+column ansible_jobs.source_commit character varying(100) nullable=NO default ''::character varying
 column ansible_jobs.started_at timestamp with time zone nullable=YES
 column ansible_jobs.status character varying(50) nullable=NO default 'pending'::character varying
 column ansible_jobs.tags character varying(500) nullable=YES
@@ -669,6 +670,8 @@ column organizations.user_tokens_enabled boolean nullable=YES default true
 column playbook_snapshot_uploads.attempt bigint nullable=NO
 column playbook_snapshot_uploads.cleanup_checked_at timestamp with time zone nullable=YES
 column playbook_snapshot_uploads.commit character varying(100) nullable=NO
+column playbook_snapshot_uploads.commit_author character varying(255) nullable=NO default ''::character varying
+column playbook_snapshot_uploads.commit_subject character varying(500) nullable=NO default ''::character varying
 column playbook_snapshot_uploads.created_at timestamp with time zone nullable=YES
 column playbook_snapshot_uploads.id uuid nullable=NO
 column playbook_snapshot_uploads.playbook_id uuid nullable=NO
@@ -1430,6 +1433,7 @@ index CREATE INDEX idx_ansible_jobs_queued_at ON public.ansible_jobs USING btree
 index CREATE INDEX idx_ansible_jobs_runner_id ON public.ansible_jobs USING btree (runner_id)
 index CREATE INDEX idx_ansible_jobs_slice_group_id ON public.ansible_jobs USING btree (slice_group_id)
 index CREATE INDEX idx_ansible_jobs_status ON public.ansible_jobs USING btree (status)
+index CREATE INDEX idx_ansible_jobs_template_created ON public.ansible_jobs USING btree (template_id, created_at DESC)
 index CREATE INDEX idx_ansible_jobs_template_id ON public.ansible_jobs USING btree (template_id)
 index CREATE UNIQUE INDEX ansible_notification_attachments_pkey ON public.ansible_notification_attachments USING btree (id)
 index CREATE INDEX idx_ansible_notification_attachments_job_template_id ON public.ansible_notification_attachments USING btree (job_template_id)
@@ -2273,6 +2277,7 @@ column ansible_jobs.skip_tags character varying(500) nullable=YES
 column ansible_jobs.slice_count bigint nullable=YES default 0
 column ansible_jobs.slice_group_id uuid nullable=YES
 column ansible_jobs.slice_number bigint nullable=YES default 0
+column ansible_jobs.source_commit character varying(100) nullable=NO default ''::character varying
 column ansible_jobs.started_at timestamp with time zone nullable=YES
 column ansible_jobs.status character varying(50) nullable=NO default 'pending'::character varying
 column ansible_jobs.tags character varying(500) nullable=YES
@@ -2686,6 +2691,8 @@ column organizations.user_tokens_enabled boolean nullable=YES default true
 column playbook_snapshot_uploads.attempt bigint nullable=NO
 column playbook_snapshot_uploads.cleanup_checked_at timestamp with time zone nullable=YES
 column playbook_snapshot_uploads.commit character varying(100) nullable=NO
+column playbook_snapshot_uploads.commit_author character varying(255) nullable=NO default ''::character varying
+column playbook_snapshot_uploads.commit_subject character varying(500) nullable=NO default ''::character varying
 column playbook_snapshot_uploads.created_at timestamp with time zone nullable=YES
 column playbook_snapshot_uploads.id uuid nullable=NO
 column playbook_snapshot_uploads.playbook_id uuid nullable=NO
@@ -3447,6 +3454,7 @@ index CREATE INDEX idx_ansible_jobs_queued_at ON public.ansible_jobs USING btree
 index CREATE INDEX idx_ansible_jobs_runner_id ON public.ansible_jobs USING btree (runner_id)
 index CREATE INDEX idx_ansible_jobs_slice_group_id ON public.ansible_jobs USING btree (slice_group_id)
 index CREATE INDEX idx_ansible_jobs_status ON public.ansible_jobs USING btree (status)
+index CREATE INDEX idx_ansible_jobs_template_created ON public.ansible_jobs USING btree (template_id, created_at DESC)
 index CREATE INDEX idx_ansible_jobs_template_id ON public.ansible_jobs USING btree (template_id)
 index CREATE UNIQUE INDEX ansible_notification_attachments_pkey ON public.ansible_notification_attachments USING btree (id)
 index CREATE INDEX idx_ansible_notification_attachments_job_template_id ON public.ansible_notification_attachments USING btree (job_template_id)

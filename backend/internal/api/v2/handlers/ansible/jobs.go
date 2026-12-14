@@ -953,6 +953,7 @@ func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 		Name:             job.Name,
 		JobType:          job.JobType,
 		PlaybookName:     job.PlaybookName,
+		SourceCommit:     job.SourceCommit,
 		Status:           job.Status,
 		ExtraVars:        shownExtraVars(job),
 		Limit:            job.Limit,

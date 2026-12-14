@@ -47,6 +47,7 @@
         "slice-count": "\u003cnumber\u003e",
         "slice-group-id": null,
         "slice-number": "\u003cnumber\u003e",
+        "source-commit": "",
         "started-at": "\u003ctimestamp\u003e",
         "status": "successful",
         "tags": "",

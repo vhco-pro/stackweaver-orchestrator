@@ -667,6 +667,18 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).SyncPlaybook-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/ansible/playbooks/:id/snapshot-file",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).GetPlaybookSnapshotFile-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/ansible/playbooks/:id/source-status",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).GetPlaybookSourceStatus-fm"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/ansible/schedules/:schedule_id",
       "mutating": true,
@@ -1113,6 +1125,7 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).ListTemplatesByOrganization-fm",
       "query": [
+        "filter[playbook-id]",
         "page[number]",
         "page[size]"
       ]

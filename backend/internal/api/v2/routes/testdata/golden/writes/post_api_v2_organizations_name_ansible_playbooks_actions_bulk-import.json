@@ -86,6 +86,8 @@
         "attributes": {
           "cached-at": null,
           "cached-commit": "",
+          "cached-commit-author": "",
+          "cached-commit-subject": "",
           "cached-size-bytes": 0,
           "created-at": "\u003ctimestamp\u003e",
           "description": "",
@@ -95,6 +97,7 @@
           "last-sync-status": "syncing",
           "name": "golden-write-databases",
           "playbook-path": "playbooks/databases.yml",
+          "snapshot-current": false,
           "source-mode": "cached",
           "updated-at": "\u003ctimestamp\u003e",
           "vcs-account-name": "stackweaver-demo",
@@ -123,6 +126,8 @@
         "attributes": {
           "cached-at": null,
           "cached-commit": "",
+          "cached-commit-author": "",
+          "cached-commit-subject": "",
           "cached-size-bytes": 0,
           "created-at": "\u003ctimestamp\u003e",
           "description": "",
@@ -132,6 +137,7 @@
           "last-sync-status": "syncing",
           "name": "golden-write-webservers",
           "playbook-path": "playbooks/webservers.yml",
+          "snapshot-current": false,
           "source-mode": "cached",
           "updated-at": "\u003ctimestamp\u003e",
           "vcs-account-name": "stackweaver-demo",
