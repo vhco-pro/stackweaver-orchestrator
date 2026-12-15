@@ -82,7 +82,7 @@
         "ask-variables-on-launch": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
-        "extra-vars": "{\"environment\":\"production\",\"canary\":true}",
+        "extra-vars": "{\"canary\": true, \"environment\": \"production\"}",
         "limit": "webservers",
         "name": "patch-and-verify",
         "survey-enabled": false,

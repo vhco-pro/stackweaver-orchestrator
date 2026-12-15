@@ -74,6 +74,7 @@ func (p contractProviders) GetProvider(*models.VCSConnection) (vcs.ProviderServi
 
 type requestContractFixture struct {
 	router       *gin.Engine
+	db           *gorm.DB
 	owner        uuid.UUID
 	orgName      string
 	projectID    string
@@ -81,6 +82,8 @@ type requestContractFixture struct {
 	templateID   string
 	credentialID string
 	workflowID   string
+	gateID       string
+	inventoryID  string
 	channelID    string
 	connectionID string
 	jobID        string
@@ -204,6 +207,8 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	router := storedAsSentRouter()
 	// The paths and parameter names of ansible_routes.go.
 	router.PATCH("/ansible/schedules/:schedule_id", scheduleHandler.Update)
+	router.POST("/organizations/:name/ansible/schedules", scheduleHandler.Create)
+	router.GET("/organizations/:name/ansible/schedules", scheduleHandler.ListByOrganization)
 	router.POST("/ansible/schedules/:schedule_id/actions/enable", scheduleHandler.Enable)
 	router.POST("/ansible/schedules/:schedule_id/actions/disable", scheduleHandler.Disable)
 	router.POST("/ansible/schedules/:schedule_id/actions/run-now", scheduleHandler.RunNow)
@@ -212,6 +217,8 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	router.POST("/organizations/:name/ansible/notification-attachments", notificationHandler.Attach)
 	router.POST("/ansible/job-templates/:id/credentials", playbookHandler.AttachTemplateCredential)
 	router.POST("/ansible/workflows/:id/launch", workflowHandler.LaunchWorkflow)
+	router.PATCH("/ansible/workflows/:id", workflowHandler.Update)
+	router.PATCH("/ansible/workflow-nodes/:id", workflowHandler.UpdateNode)
 	router.POST("/organizations/:name/ansible/playbooks/actions/bulk-import", playbookHandler.BulkImportPlaybooks)
 	router.POST("/organizations/:name/ansible/playbooks/actions/find-or-create", playbookHandler.FindOrCreatePlaybook)
 	router.GET("/organizations/:name/ansible/vcs-playbook-files", playbookHandler.ListPlaybookFiles)
@@ -220,6 +227,7 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 
 	return &requestContractFixture{
 		router:       router,
+		db:           db,
 		owner:        owner.ID,
 		orgName:      org.Name,
 		projectID:    project.ID.String(),
@@ -227,6 +235,8 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 		templateID:   template.ID.String(),
 		credentialID: credential.ID.String(),
 		workflowID:   workflow.ID.String(),
+		gateID:       gate.ID.String(),
+		inventoryID:  inventory.ID.String(),
 		channelID:    channel.ID.String(),
 		connectionID: connection.ID.String(),
 		jobID:        job.ID.String(),

@@ -22,6 +22,7 @@
         "name": "golden-write-constructed",
         "source": "",
         "source-vars": "",
+        "sync-schedulable": false,
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {},
         "vcs_branch": "main"

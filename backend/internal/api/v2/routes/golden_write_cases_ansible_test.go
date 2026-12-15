@@ -678,6 +678,7 @@ func init() {
 					document("schedules", map[string]any{
 						"name":            "golden-write-schedule",
 						"description":     "Recorded by the golden write harness",
+						"status":          "enabled",
 						"schedule-type":   "job_template",
 						"job-template-id": w.id("job-templates"),
 						"cron-expression": "30 3 * * 1-5",

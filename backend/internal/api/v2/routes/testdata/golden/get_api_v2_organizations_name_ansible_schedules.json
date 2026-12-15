@@ -110,6 +110,9 @@
         "total-count": 3,
         "total-pages": 1
       },
+      "schedule-create-attributes": [
+        "status"
+      ],
       "schedule-types": [
         "inventory_source",
         "inventory_sync",

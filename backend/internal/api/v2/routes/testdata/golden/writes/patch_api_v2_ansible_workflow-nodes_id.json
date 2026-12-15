@@ -97,7 +97,7 @@
         "approval-message": "",
         "approval-timeout": 0,
         "created-at": "\u003ctimestamp\u003e",
-        "extra-vars": "{\"reboot\":false}",
+        "extra-vars": "{\"reboot\": false}",
         "identifier": "patch",
         "job-template-name": "patch-linux-fleet",
         "limit": "webservers",

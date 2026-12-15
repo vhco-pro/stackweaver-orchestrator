@@ -34,7 +34,8 @@
                   "additionalProperties": true
                 },
                 "description": {
-                  "type": "string"
+                  "type": "string",
+                  "nullable": true
                 },
                 "name": {
                   "type": "string"

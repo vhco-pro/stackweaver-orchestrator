@@ -150,6 +150,7 @@
         "name": "golden-write-inventory",
         "source": "",
         "source-vars": "",
+        "sync-schedulable": false,
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {
           "ansible_user": "deploy",

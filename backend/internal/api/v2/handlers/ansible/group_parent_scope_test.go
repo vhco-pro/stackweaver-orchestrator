@@ -253,3 +253,18 @@ func TestGroupParent_StoredRowIsNotTrusted(t *testing.T) {
 		}
 	})
 }
+
+// AC-10: a group PATCH naming its own child as parent answers 400 with the cycle sentence.
+func TestGroupParent_ADescendantIsRefused(t *testing.T) {
+	f := setupGroupParents(t)
+	f.exec(t, "UPDATE ansible_inventory_groups SET parent_id = ? WHERE id = ?", f.own.ID, f.ownParent.ID)
+
+	code, body := f.send(t, http.MethodPatch, "/api/v2/ansible/groups/"+f.own.ID.String(),
+		neighbourDocument(t, "ansible-groups", map[string]any{}, map[string]string{"parent": f.ownParent.ID.String()}, nil))
+	if code != http.StatusBadRequest || !strings.Contains(string(body), "a group cannot be its own ancestor") {
+		t.Errorf("hanging a group under its own child: %d %s, want 400 with the cycle sentence", code, body)
+	}
+	if got := f.parentOf(t, f.own.ID); got != "" {
+		t.Errorf("the group hangs under %q, want no parent", got)
+	}
+}

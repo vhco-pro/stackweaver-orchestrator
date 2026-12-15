@@ -53,6 +53,8 @@ type PlaybookHandler struct {
 	// providers resolves a connection's VCS provider for the playbook file listing. It is the
 	// registry in production; a test serves a fixed listing through it.
 	providers providerSource
+	// tx is set on a copy bound to a locked template update (boundTo): reads go through it.
+	tx *gorm.DB
 	// snapshots is the object storage the published playbook snapshots are read from.
 	snapshots storage.Client
 }
@@ -612,6 +614,10 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 
 // UpdatePlaybook updates a playbook
 // PATCH /api/v2/ansible/playbooks/:id
+//
+// The edit runs under the playbook's row lock (AnsiblePlaybookRepository.UpdateLocked) and writes
+// only the columns the request names, so it never rolls back a snapshot the sync machinery
+// published or a connection a delete cleared while the request was in flight (#1330, D2).
 func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
@@ -620,7 +626,8 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		return
 	}
 
-	playbook, err := h.playbookRepo.GetByID(id)
+	// The project a playbook belongs to never changes, so this read only serves the permission check.
+	current, err := h.playbookRepo.GetByID(id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Playbook not found")
 		return
@@ -636,9 +643,9 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		c.Request.Context(),
 		user.ID,
 		rbac.ResourceTypeAnsiblePlaybook,
-		playbook.ID.String(),
+		current.ID.String(),
 		rbac.PermissionAnsiblePlaybookWrite,
-		&playbook.ProjectID,
+		&current.ProjectID,
 	)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
@@ -654,50 +661,60 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-
-	if req.Data.Attributes.Name != nil {
-		playbook.Name = *req.Data.Attributes.Name
-	}
-	if req.Data.Attributes.Description != nil {
-		playbook.Description = *req.Data.Attributes.Description
-	}
-	if req.Data.Attributes.VCSRepository != nil {
-		playbook.VCSRepository = *req.Data.Attributes.VCSRepository
-	}
-	if req.Data.Attributes.VCSBranch != nil {
-		playbook.VCSBranch = *req.Data.Attributes.VCSBranch
-	}
-	if req.Data.Attributes.PlaybookPath != nil {
-		playbook.PlaybookPath = *req.Data.Attributes.PlaybookPath
-	}
-	if req.Data.Attributes.SourceMode != nil {
-		playbook.SourceMode = normalizeSourceMode(*req.Data.Attributes.SourceMode)
-	}
-
-	// Handle VCS connection relationship update. The loaded connection is replaced together
-	// with its identifier: the playbook came from GetByID with the connection attached, and a
-	// save writes the attached row's identifier back over the one set here.
+	attrs := req.Data.Attributes
+	var newConnectionID *uuid.UUID
+	clearConnection := false
 	if req.Data.Relationships.VCSConnection.Data != nil {
 		if req.Data.Relationships.VCSConnection.Data.ID == "" {
-			// Explicitly setting to null
-			playbook.VCSConnectionID = nil
-			playbook.VCSConnection = nil
+			clearConnection = true
 		} else {
 			vid, err := uuid.Parse(req.Data.Relationships.VCSConnection.Data.ID)
 			if err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
 				return
 			}
-			conn, ok := h.vcsConnectionAccepted(c, playbook.ProjectID, vid)
-			if !ok {
-				return
-			}
-			playbook.VCSConnectionID = &vid
-			playbook.VCSConnection = conn
+			newConnectionID = &vid
 		}
 	}
 
-	if err := h.playbookRepo.Update(playbook); err != nil {
+	playbook, err := h.playbookRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, playbook *models.AnsiblePlaybook) (map[string]any, error) {
+		columns := map[string]any{}
+		if attrs.Name != nil {
+			columns["name"] = *attrs.Name
+		}
+		if attrs.Description != nil {
+			columns["description"] = *attrs.Description
+		}
+		if attrs.VCSRepository != nil {
+			columns["vcs_repository"] = *attrs.VCSRepository
+		}
+		if attrs.VCSBranch != nil {
+			columns["vcs_branch"] = *attrs.VCSBranch
+		}
+		if attrs.PlaybookPath != nil {
+			columns["playbook_path"] = *attrs.PlaybookPath
+		}
+		if attrs.SourceMode != nil {
+			columns["source_mode"] = normalizeSourceMode(*attrs.SourceMode)
+		}
+		if clearConnection {
+			columns["vcs_connection_id"] = nil
+		} else if newConnectionID != nil {
+			if _, ok := h.boundTo(tx).vcsConnectionAccepted(c, playbook.ProjectID, *newConnectionID); !ok {
+				return nil, errUpdateAnswered
+			}
+			columns["vcs_connection_id"] = *newConnectionID
+		}
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, errUpdateAnswered):
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Playbook not found")
+		return
+	case err != nil:
+		logger.Warnf("Failed to update playbook %s: %v", id, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update playbook")
 		return
 	}
@@ -1241,8 +1258,37 @@ func (h *PlaybookHandler) checkTemplateIdentityOffered(c *gin.Context, t *models
 
 func sameUUID(a, b *uuid.UUID) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
+// errUpdateAnswered marks a locked update whose apply has already written the error response: the
+// transaction rolls back and the handler writes nothing more.
+var errUpdateAnswered = errors.New("job template update answered")
+
+// boundTo is a copy of h whose repositories and checkers read through tx, the transaction that
+// holds a row lock for an update, so a locked update makes every read on that one connection
+// (#1330, D2).
+func (h *PlaybookHandler) boundTo(tx *gorm.DB) *PlaybookHandler {
+	b := *h
+	b.tx = tx
+	b.templateRepo = repository.NewAnsibleJobTemplateRepository(tx)
+	b.projectRepo = repository.NewProjectRepository(tx)
+	if h.agentPoolRepo != nil {
+		b.agentPoolRepo = repository.NewAgentPoolRepository(tx)
+	}
+	if h.levelRefs != nil {
+		b.levelRefs = levelrefs.New(tx)
+	}
+	if h.vcsConnectionRepo != nil {
+		b.vcsConnectionRepo = repository.NewVCSConnectionRepository(tx)
+	}
+	return &b
+}
+
 // UpdateTemplate updates a job template
 // PATCH /api/v2/ansible/job-templates/:id
+//
+// The edit runs under the template's row lock (AnsibleJobTemplateRepository.UpdateLocked) and
+// writes only the columns the request names and the ones derived from them, so it never puts back
+// a value another writer changed after this request started (#1330). The checks run against the
+// locked row, and a credential set the request sends replaces the old one in the same transaction.
 func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := uuid.Parse(idStr)
@@ -1251,12 +1297,12 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		return
 	}
 
-	template, err := h.templateRepo.GetByID(id)
+	// The project a template belongs to never changes, so this read only serves the permission check.
+	current, err := h.templateRepo.GetByID(id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Job template not found")
 		return
 	}
-	beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
 
 	// RBAC: check resource-level write permission
 	user, err := h.authService.GetUserFromContext(c)
@@ -1268,9 +1314,9 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		c.Request.Context(),
 		user.ID,
 		rbac.ResourceTypeAnsibleJobTemplate,
-		template.ID.String(),
+		current.ID.String(),
 		rbac.PermissionAnsibleJobTemplateWrite,
-		&template.ProjectID,
+		&current.ProjectID,
 	)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
@@ -1287,149 +1333,46 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		return
 	}
 
-	// Debug logging: Check what relationships were received
-	logger.Debugf("UpdateTemplate: Received request - Inventory.Data: %v, Credentials.Data: %d",
-		req.Data.Relationships.Inventory.Data != nil, len(req.Data.Relationships.Credentials.Data))
-	if req.Data.Relationships.Inventory.Data != nil {
-		logger.Debugf("UpdateTemplate: Inventory ID in request: %s", req.Data.Relationships.Inventory.Data.ID)
-	}
-	if len(req.Data.Relationships.Credentials.Data) > 0 {
-		logger.Debugf("UpdateTemplate: %d credential(s) in request", len(req.Data.Relationships.Credentials.Data))
-	}
-
-	if req.Data.Attributes.Name != nil {
-		template.Name = *req.Data.Attributes.Name
-	}
-	if req.Data.Attributes.Description != nil {
-		template.Description = *req.Data.Attributes.Description
-	}
-	if req.Data.Attributes.ExtraVars != nil {
-		template.ExtraVars = *req.Data.Attributes.ExtraVars
-	}
-	if req.Data.Attributes.Limit != nil {
-		template.Limit = *req.Data.Attributes.Limit
-	}
-	if req.Data.Attributes.Tags != nil {
-		template.Tags = *req.Data.Attributes.Tags
-	}
-	if req.Data.Attributes.SkipTags != nil {
-		template.SkipTags = *req.Data.Attributes.SkipTags
-	}
-	if req.Data.Attributes.Verbosity != nil {
-		template.Verbosity = *req.Data.Attributes.Verbosity
-	}
-	if req.Data.Attributes.Forks != nil {
-		template.Forks = *req.Data.Attributes.Forks
-	}
-	if req.Data.Attributes.BecomeEnabled != nil {
-		template.BecomeEnabled = *req.Data.Attributes.BecomeEnabled
-	}
-	if req.Data.Attributes.DiffMode != nil {
-		template.DiffMode = *req.Data.Attributes.DiffMode
-	}
-	if req.Data.Attributes.ScheduleEnabled != nil {
-		template.ScheduleEnabled = *req.Data.Attributes.ScheduleEnabled
-	}
-	if req.Data.Attributes.ScheduleCron != nil {
-		template.ScheduleCron = *req.Data.Attributes.ScheduleCron
-	}
-	if req.Data.Attributes.Enabled != nil {
-		template.Disabled = !*req.Data.Attributes.Enabled
-	}
-	if req.Data.Attributes.TimeoutSeconds != nil {
-		if detail := settings.CheckRunTimeout("timeout-seconds", *req.Data.Attributes.TimeoutSeconds); detail != "" {
+	// Everything that can be read from the request alone is checked before the lock is taken.
+	attrs := req.Data.Attributes
+	if attrs.TimeoutSeconds != nil {
+		if detail := settings.CheckRunTimeout("timeout-seconds", *attrs.TimeoutSeconds); detail != "" {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 			return
 		}
-		template.TimeoutSeconds = *req.Data.Attributes.TimeoutSeconds
 	}
-	if req.Data.Attributes.RunImageID != nil || req.Data.Attributes.IdentityBindingID != nil {
-		project, err := h.projectRepo.GetByID(template.ProjectID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the template's project")
-			return
-		}
-		if !h.applyTemplateLevelRefs(c, template, project.OrganizationID, req.Data.Attributes.RunImageID, req.Data.Attributes.IdentityBindingID) {
-			return
-		}
-	}
-	if req.Data.Attributes.AllowSimultaneous != nil {
-		template.AllowSimultaneous = *req.Data.Attributes.AllowSimultaneous
-	}
-	if req.Data.Attributes.RetentionDays != nil {
-		if *req.Data.Attributes.RetentionDays < 0 {
-			template.RetentionDays = nil // inherit the organization setting
-		} else {
-			template.RetentionDays = req.Data.Attributes.RetentionDays
-		}
-	}
-	if req.Data.Attributes.JobSliceCount != nil {
-		template.JobSliceCount = normalizeJobSliceCount(*req.Data.Attributes.JobSliceCount)
-	}
-	if req.Data.Attributes.LaunchOnWebhook != nil {
-		template.LaunchOnWebhook = *req.Data.Attributes.LaunchOnWebhook
-	}
-	if req.Data.Attributes.AllowCallbacks != nil {
-		template.AllowCallbacks = *req.Data.Attributes.AllowCallbacks
-		if template.AllowCallbacks && template.HostConfigKey == "" {
-			key, err := generateHostConfigKey()
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to generate host config key")
-				return
-			}
-			template.HostConfigKey = key
-		}
-	}
-
-	// Handle playbook relationship update. The organization is the tenant boundary: the UI
-	// lists playbooks org-wide and a template may name a playbook of a sibling project, so the
-	// check below holds the playbook to the organization, not to the project.
-	var newPlaybookID *uuid.UUID
+	var newPlaybookID, newInventoryID, newPoolID *uuid.UUID
+	clearPool := false
 	if req.Data.Relationships.Playbook.Data != nil {
 		pbid, err := uuid.Parse(req.Data.Relationships.Playbook.Data.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid playbook ID")
 			return
 		}
-		template.PlaybookID = pbid
 		newPlaybookID = &pbid
 	}
-
-	// Handle inventory relationship update
-	var newInventoryID *uuid.UUID
 	if req.Data.Relationships.Inventory.Data != nil {
 		iid, err := uuid.Parse(req.Data.Relationships.Inventory.Data.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid inventory ID")
 			return
 		}
-		logger.Debugf("UpdateTemplate: Setting InventoryID from %s to %s", template.InventoryID.String(), iid.String())
-		template.InventoryID = iid
 		newInventoryID = &iid
-	} else {
-		logger.Debugf("UpdateTemplate: Inventory relationship not provided in request (Data is nil)")
 	}
-
-	// Handle agent pool relationship update
 	if req.Data.Relationships.AgentPool.Data != nil {
 		if req.Data.Relationships.AgentPool.Data.ID == "" {
-			// Explicitly setting to null (remove agent pool assignment)
-			template.AgentPoolID = nil
+			clearPool = true
 		} else {
 			apid, err := uuid.Parse(req.Data.Relationships.AgentPool.Data.ID)
 			if err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid agent pool ID")
 				return
 			}
-			if !h.validateAgentPoolInOrg(c, apid, template.Project.OrganizationID) {
-				return
-			}
-			template.AgentPoolID = &apid
+			newPoolID = &apid
 		}
 	}
-
-	// Credential set update. Omitting the relationship leaves the set alone;
-	// sending it (including an empty array) replaces it wholesale.
+	// Credential set update. Omitting the relationship leaves the set alone; sending it (including
+	// an empty array) replaces it wholesale.
 	credentialsProvided := req.Data.Relationships.Credentials.Data != nil
 	var credentialIDs []uuid.UUID
 	if credentialsProvided {
@@ -1443,45 +1386,173 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		}
 	}
 
-	// What the update changes the template to name is held to the template's organization
-	// before anything is written. A relationship the request left out is not checked.
-	if !h.templateReferentsAccepted(c, template.ProjectID, newPlaybookID, newInventoryID, credentialIDs, "Failed to update job template") {
-		return
-	}
-	if !h.checkTemplateIdentityOffered(c, template, &beforeBinding, &beforePool) {
-		return
-	}
+	updatedTemplate, err := h.templateRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, template *models.AnsibleJobTemplate) (map[string]any, error) {
+		b := h.boundTo(tx)
+		beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
+		columns := map[string]any{}
+		set := func(column string, value any) { columns[column] = value }
 
-	logger.Debugf("UpdateTemplate: Before Save - InventoryID: %s", template.InventoryID.String())
-	if err := h.templateRepo.Update(template); err != nil {
+		if attrs.Name != nil {
+			template.Name = *attrs.Name
+			set("name", template.Name)
+		}
+		if attrs.Description != nil {
+			template.Description = *attrs.Description
+			set("description", template.Description)
+		}
+		if attrs.ExtraVars != nil {
+			template.ExtraVars = *attrs.ExtraVars
+			set("extra_vars", template.ExtraVars)
+		}
+		if attrs.Limit != nil {
+			template.Limit = *attrs.Limit
+			set("limit", template.Limit)
+		}
+		if attrs.Tags != nil {
+			template.Tags = *attrs.Tags
+			set("tags", template.Tags)
+		}
+		if attrs.SkipTags != nil {
+			template.SkipTags = *attrs.SkipTags
+			set("skip_tags", template.SkipTags)
+		}
+		if attrs.Verbosity != nil {
+			template.Verbosity = *attrs.Verbosity
+			set("verbosity", template.Verbosity)
+		}
+		if attrs.Forks != nil {
+			template.Forks = *attrs.Forks
+			set("forks", template.Forks)
+		}
+		if attrs.BecomeEnabled != nil {
+			template.BecomeEnabled = *attrs.BecomeEnabled
+			set("become_enabled", template.BecomeEnabled)
+		}
+		if attrs.DiffMode != nil {
+			template.DiffMode = *attrs.DiffMode
+			set("diff_mode", template.DiffMode)
+		}
+		if attrs.ScheduleEnabled != nil {
+			template.ScheduleEnabled = *attrs.ScheduleEnabled
+			set("schedule_enabled", template.ScheduleEnabled)
+		}
+		if attrs.ScheduleCron != nil {
+			template.ScheduleCron = *attrs.ScheduleCron
+			set("schedule_cron", template.ScheduleCron)
+		}
+		if attrs.Enabled != nil {
+			template.Disabled = !*attrs.Enabled
+			set("disabled", template.Disabled)
+		}
+		if attrs.TimeoutSeconds != nil {
+			template.TimeoutSeconds = *attrs.TimeoutSeconds
+			set("timeout_seconds", template.TimeoutSeconds)
+		}
+		if attrs.RunImageID != nil || attrs.IdentityBindingID != nil {
+			if !b.applyTemplateLevelRefs(c, template, template.Project.OrganizationID, attrs.RunImageID, attrs.IdentityBindingID) {
+				return nil, errUpdateAnswered
+			}
+			if attrs.RunImageID != nil {
+				set("run_image_id", template.RunImageID)
+			}
+			if attrs.IdentityBindingID != nil {
+				set("identity_binding_id", template.IdentityBindingID)
+			}
+		}
+		if attrs.AllowSimultaneous != nil {
+			template.AllowSimultaneous = *attrs.AllowSimultaneous
+			set("allow_simultaneous", template.AllowSimultaneous)
+		}
+		if attrs.RetentionDays != nil {
+			if *attrs.RetentionDays < 0 {
+				template.RetentionDays = nil // inherit the organization setting
+			} else {
+				template.RetentionDays = attrs.RetentionDays
+			}
+			set("retention_days", template.RetentionDays)
+		}
+		if attrs.JobSliceCount != nil {
+			template.JobSliceCount = normalizeJobSliceCount(*attrs.JobSliceCount)
+			set("job_slice_count", template.JobSliceCount)
+		}
+		if attrs.LaunchOnWebhook != nil {
+			template.LaunchOnWebhook = *attrs.LaunchOnWebhook
+			set("launch_on_webhook", template.LaunchOnWebhook)
+		}
+		if attrs.AllowCallbacks != nil {
+			template.AllowCallbacks = *attrs.AllowCallbacks
+			set("allow_callbacks", template.AllowCallbacks)
+			// A key is generated the first time callbacks are turned on; the locked row says
+			// whether the template has one.
+			if template.AllowCallbacks && template.HostConfigKey == "" {
+				key, err := generateHostConfigKey()
+				if err != nil {
+					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to generate host config key")
+					return nil, errUpdateAnswered
+				}
+				template.HostConfigKey = key
+				set("host_config_key", template.HostConfigKey)
+			}
+		}
+		// The organization is the tenant boundary: the UI lists playbooks org-wide and a template
+		// may name a playbook of a sibling project, so the check below holds the playbook to the
+		// organization, not to the project.
+		if newPlaybookID != nil {
+			template.PlaybookID = *newPlaybookID
+			set("playbook_id", template.PlaybookID)
+		}
+		if newInventoryID != nil {
+			template.InventoryID = *newInventoryID
+			set("inventory_id", template.InventoryID)
+		}
+		if clearPool {
+			template.AgentPoolID = nil
+			set("agent_pool_id", nil)
+		} else if newPoolID != nil {
+			if !b.validateAgentPoolInOrg(c, *newPoolID, template.Project.OrganizationID) {
+				return nil, errUpdateAnswered
+			}
+			template.AgentPoolID = newPoolID
+			set("agent_pool_id", *newPoolID)
+		}
+
+		// What the update changes the template to name is held to the template's organization
+		// before anything is written. A relationship the request left out is not checked.
+		if !b.templateReferentsAccepted(c, template.ProjectID, newPlaybookID, newInventoryID, credentialIDs, "Failed to update job template") {
+			return nil, errUpdateAnswered
+		}
+		if !b.checkTemplateIdentityOffered(c, template, &beforeBinding, &beforePool) {
+			return nil, errUpdateAnswered
+		}
+
+		if credentialsProvided && h.credentialRepo != nil {
+			if err := b.templateRepo.ReplaceCredentials(template.ID, credentialIDs); err != nil {
+				var conflict *repository.CredentialSetConflictError
+				if errors.As(err, &conflict) {
+					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", conflict.Error())
+				} else {
+					logger.Warnf("Failed to replace the credentials of template %s: %v", template.ID, err)
+					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update the job template's credentials")
+				}
+				return nil, errUpdateAnswered
+			}
+		}
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, errUpdateAnswered):
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Job template not found")
+		return
+	case err != nil:
+		logger.Warnf("Failed to update job template %s: %v", id, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update job template")
 		return
 	}
 
-	// Replace the credential set when the caller sent one.
-	if credentialsProvided {
-		existing, listErr := h.templateRepo.ListCredentials(template.ID)
-		if listErr != nil {
-			logger.Warnf("Failed to list credentials for template %s: %v", template.ID, listErr)
-		} else {
-			for _, cred := range existing {
-				if err := h.templateRepo.DetachCredential(template.ID, cred.ID); err != nil {
-					logger.Warnf("Failed to detach credential %s from template %s: %v", cred.ID, template.ID, err)
-				}
-			}
-		}
-		h.applyTemplateCredentials(c, template, credentialIDs)
-	}
-
-	// Reload the template from database to get updated relationships
-	updatedTemplate, err := h.templateRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to reload updated job template")
-		return
-	}
-
-	logger.Debugf("UpdateTemplate: After reload - InventoryID: %s", updatedTemplate.InventoryID.String())
-
+	// The template as this transaction stored it, with its relationships, read back before commit
+	// (R-4 F-08); its recent runs are read from the jobs, which the edit does not change.
 	h.writeSavedTemplate(c, http.StatusOK, updatedTemplate)
 }
 
@@ -1640,7 +1711,12 @@ func (h *PlaybookHandler) playbooksResponse(ctx context.Context, playbooks []mod
 // what launches the template later. A nil playbook or inventory is one the request does not
 // change. A row of another organization gets the same 400 as one that does not exist.
 func (h *PlaybookHandler) templateReferentsAccepted(c *gin.Context, projectID uuid.UUID, playbookID, inventoryID *uuid.UUID, credentialIDs []uuid.UUID, failure string) bool {
-	err := h.jobService.CheckTemplateReferents(c.Request.Context(), projectID, playbookID, inventoryID, credentialIDs)
+	var err error
+	if h.tx != nil {
+		err = ansible.CheckTemplateReferentsOn(c.Request.Context(), h.tx, projectID, playbookID, inventoryID, credentialIDs)
+	} else {
+		err = h.jobService.CheckTemplateReferents(c.Request.Context(), projectID, playbookID, inventoryID, credentialIDs)
+	}
 	return referentsAccepted(c, err, failure)
 }
 

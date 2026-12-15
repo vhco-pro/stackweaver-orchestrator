@@ -189,6 +189,7 @@ func setupNeighbourScope(t *testing.T) *neighbourScopeFixture {
 	router.POST("/api/v2/ansible/jobs/:id/actions/relaunch", jobs.Relaunch)
 	router.POST("/api/v2/organizations/:name/ansible/job-templates", templates.CreateTemplateByOrganization)
 	router.PATCH("/api/v2/ansible/job-templates/:id", templates.UpdateTemplate)
+	router.PATCH("/api/v2/ansible/playbooks/:id", templates.UpdatePlaybook)
 	router.POST("/api/v2/ansible/job-templates/:id/credentials", templates.AttachTemplateCredential)
 	router.POST("/api/v2/ansible/inventories/:id/sources", sources.Create)
 	router.PATCH("/api/v2/ansible/inventory-sources/:source_id", sources.Update)

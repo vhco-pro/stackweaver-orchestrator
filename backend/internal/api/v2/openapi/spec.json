@@ -1638,6 +1638,9 @@
                     "source-vars": {
                       "type": "string"
                     },
+                    "sync-schedulable": {
+                      "type": "boolean"
+                    },
                     "updated-at": {
                       "type": "string",
                       "format": "date-time"
@@ -1764,6 +1767,9 @@
                   },
                   "source-vars": {
                     "type": "string"
+                  },
+                  "sync-schedulable": {
+                    "type": "boolean"
                   },
                   "updated-at": {
                     "type": "string",
@@ -13010,6 +13016,28 @@
           }
         }
       },
+      "patch-api-v2-ansible-groups-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-groups-id-error-404": {
         "type": "object",
         "properties": {
@@ -13759,7 +13787,8 @@
                     "additionalProperties": true
                   },
                   "description": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "name": {
                     "type": "string"
@@ -21937,7 +21966,8 @@
                     "additionalProperties": true
                   },
                   "description": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "name": {
                     "type": "string"
@@ -22414,6 +22444,10 @@
                   },
                   "start-date-time": {
                     "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "timezone": {
                     "type": "string"
@@ -31388,6 +31422,12 @@
                   }
                 }
               },
+              "schedule-create-attributes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "schedule-types": {
                 "type": "array",
                 "items": {
@@ -37083,6 +37123,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "group-own-ancestor": {
+                    "summary": "The parent named is the group itself or one of its descendants, which would make the group its own ancestor.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "a group cannot be its own ancestor",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-groups-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -43899,6 +43963,7 @@
                     "name": "golden-write-schedule",
                     "schedule-type": "job_template",
                     "start-date-time": "\u003ctimestamp\u003e",
+                    "status": "enabled",
                     "timezone": "Europe/Brussels"
                   },
                   "type": "schedules"
