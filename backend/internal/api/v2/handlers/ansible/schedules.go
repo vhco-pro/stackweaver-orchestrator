@@ -43,7 +43,13 @@ var scheduleTypes = []models.ScheduleType{
 type scheduleListMeta struct {
 	jsonapi.PaginationMeta
 	ScheduleTypes []models.ScheduleType `json:"schedule-types"`
+	// ScheduleCreateAttributes lists the optional create attributes this API accepts, so a client
+	// can tell it from an older API that ignores them (#1324).
+	ScheduleCreateAttributes []string `json:"schedule-create-attributes"`
 }
+
+// scheduleCreateAttributes are the optional create attributes the list meta advertises.
+var scheduleCreateAttributes = []string{"status"}
 
 // errTypeAndTargetFixed is the PATCH answer for a document that names the type or a target.
 const errTypeAndTargetFixed = "a schedule's type and target cannot change"
@@ -103,6 +109,9 @@ type CreateScheduleRequest struct {
 			StartDateTime     string                `json:"start-date-time"`
 			EndDateTime       string                `json:"end-date-time"`
 			Config            models.ScheduleConfig `json:"config"`
+			// Status is enabled (the default when absent) or disabled: a schedule created
+			// disabled is stored so in the same insert and never fires until enabled (#1324).
+			Status *string `json:"status"`
 		} `json:"attributes" binding:"required"`
 	} `json:"data" binding:"required"`
 }
@@ -277,6 +286,17 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 	// panicked: the auth middleware stores user_id as a uuid.UUID, not a string.
 	createdBy := &user.ID
 
+	status := models.ScheduleStatusEnabled
+	if attrs.Status != nil {
+		switch models.ScheduleStatus(*attrs.Status) {
+		case models.ScheduleStatusEnabled, models.ScheduleStatusDisabled:
+			status = models.ScheduleStatus(*attrs.Status)
+		default:
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "status must be enabled or disabled")
+			return
+		}
+	}
+
 	// Ensure Config is not nil (default to empty map)
 	config := attrs.Config
 	if config == nil {
@@ -291,6 +311,7 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 			PlaybookID: playbookID, WorkflowID: workflowID, InventoryID: inventoryID,
 		},
 		Config: config, CreatedBy: createdBy, StartDateTime: startDateTime, EndDateTime: endDateTime,
+		Status: status,
 	})
 	// The service validates the caller's input (cron expression, timezone, the referent) in the
 	// same call that writes the row. Input errors keep their sentence and answer 400; anything
@@ -557,7 +578,7 @@ func (h *ScheduleHandler) Enable(c *gin.Context) {
 	// disabled-template conflict to answer here: that is run-now's. A schedule enabled on a
 	// disabled template records a failed run at its next due time.
 	// An inventory_sync schedule whose inventory is no longer eligible is the caller's to fix.
-	err = h.schedulerService.EnableSchedule(id)
+	enabled, err := h.schedulerService.EnableSchedule(id)
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
@@ -567,7 +588,7 @@ func (h *ScheduleHandler) Enable(c *gin.Context) {
 		return
 	}
 
-	h.writeSchedule(c, id)
+	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(enabled))
 }
 
 // Disable disables a schedule
@@ -599,12 +620,13 @@ func (h *ScheduleHandler) Disable(c *gin.Context) {
 		return
 	}
 
-	if err := h.schedulerService.DisableSchedule(id); err != nil {
+	disabled, err := h.schedulerService.DisableSchedule(id)
+	if err != nil {
 		apierror.Internal(c, "Failed to disable schedule", err)
 		return
 	}
 
-	h.writeSchedule(c, id)
+	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(disabled))
 }
 
 // ListByOrganization lists schedules for an organization by name
@@ -657,6 +679,7 @@ func (h *ScheduleHandler) ListByOrganization(c *gin.Context) {
 	// cap the Schedules screen at 20 rows.
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatted, scheduleListMeta{
 		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total), ScheduleTypes: scheduleTypes,
+		ScheduleCreateAttributes: scheduleCreateAttributes,
 	})
 }
 
@@ -714,16 +737,4 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	// The schedule as the run left it: for an inventory_sync schedule the row its own transaction
 	// wrote, which a later run cannot change (#1112); for the other types the row read after the run.
 	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(ran))
-}
-
-// writeSchedule answers an action with the schedule it acted on, read again so that the answer
-// carries what the action changed (status, next-run-at, the last run): the state-toggle form
-// TFE's lock and unlock use (#858, D1).
-func (h *ScheduleHandler) writeSchedule(c *gin.Context, id uuid.UUID) {
-	schedule, err := h.schedulerService.GetSchedule(id)
-	if err != nil {
-		apierror.Internal(c, "Failed to read the schedule", err)
-		return
-	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(schedule))
 }

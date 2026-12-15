@@ -424,6 +424,9 @@ type ConstructedInputEntry struct {
 // is the shipped wire contract, not an oversight; renaming is a wire change and not this
 // task. The VCS members appear only when set, which omitempty reproduces.
 type InventoryAttributes struct {
+	// SyncSchedulable is whether an inventory_sync schedule may target the inventory
+	// (ansible.InventorySyncReady); always present, so false is never mistaken for an older API.
+	SyncSchedulable         bool                      `json:"sync-schedulable"`
 	Name                    string                    `json:"name"`
 	Description             string                    `json:"description"`
 	InventoryType           models.InventoryType      `json:"inventory-type"`

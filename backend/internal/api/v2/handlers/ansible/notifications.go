@@ -4,6 +4,7 @@ package ansible
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // NotificationHandler manages org-scoped notification templates and their
@@ -113,8 +115,9 @@ type NotificationTemplateRequest struct {
 	Data *struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name             string                 `json:"name"`
-			Description      string                 `json:"description"`
+			Name string `json:"name"`
+			// Description is a pointer so an update that omits it leaves it as it is.
+			Description      *string                `json:"description"`
 			NotificationType string                 `json:"notification-type"`
 			Config           map[string]interface{} `json:"config"`
 			// Secret is the channel's sensitive value (webhook basic-auth password /
@@ -179,7 +182,7 @@ func (h *NotificationHandler) Create(c *gin.Context) {
 	template := &models.AnsibleNotificationTemplate{
 		OrganizationID: org.ID,
 		Name:           req.Name,
-		Description:    req.Description,
+		Description:    derefString(req.Description),
 		Type:           nType,
 		Config:         datatypes.JSON(configJSON),
 	}
@@ -210,27 +213,38 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 		return
 	}
 	req := body.Data.Attributes
+	// Only what the request names is written, under the template's lock (#1330).
+	columns := map[string]any{}
 	if req.Name != "" {
-		template.Name = req.Name
+		columns["name"] = req.Name
 	}
-	template.Description = req.Description
+	if req.Description != nil {
+		columns["description"] = *req.Description
+	}
 	if req.Config != nil {
 		if configJSON, err := json.Marshal(req.Config); err == nil {
-			template.Config = datatypes.JSON(configJSON)
+			columns["config"] = datatypes.JSON(configJSON)
 		}
 	}
 	if req.Secret != nil && h.cryptoService != nil {
 		if *req.Secret == "" {
-			template.Secret = ""
+			columns["secret"] = ""
 		} else if encrypted, err := h.cryptoService.Encrypt(*req.Secret); err == nil {
-			template.Secret = encrypted
+			columns["secret"] = encrypted
 		}
 	}
-	if err := h.repo.Update(template); err != nil {
+	updated, err := h.repo.UpdateLocked(c.Request.Context(), template.ID, func(*gorm.DB, *models.AnsibleNotificationTemplate) (map[string]any, error) {
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Notification template not found")
+		return
+	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update notification template")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatNotificationTemplate(template))
+	jsonapi.WriteDocument(c, http.StatusOK, formatNotificationTemplate(updated))
 }
 
 // Delete a notification template (and its attachments).
@@ -507,4 +521,12 @@ func formatAttachment(a *models.AnsibleNotificationAttachment, templateName *str
 		Attributes:    attrs,
 		Relationships: rels,
 	}
+}
+
+// derefString is the value s points to, or "" for nil.
+func derefString(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

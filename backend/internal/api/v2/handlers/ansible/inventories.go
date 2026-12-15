@@ -979,6 +979,7 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 		LastSyncError:           inv.LastSyncError,
 		LastSyncHostsDiscovered: inv.LastSyncHostsDiscovered,
 		LastSyncLog:             inv.LastSyncLog,
+		SyncSchedulable:         ansible.InventorySyncReady(inv) == nil,
 		SourceVars:              inv.SourceVars,
 		ConstructedLimit:        inv.ConstructedLimit,
 		ConstructedCacheTimeout: inv.ConstructedCacheTimeout,

@@ -18,6 +18,7 @@
           "name": "golden-write-schedule",
           "schedule-type": "job_template",
           "start-date-time": "\u003ctimestamp\u003e",
+          "status": "enabled",
           "timezone": "Europe/Brussels"
         },
         "type": "schedules"
@@ -69,6 +70,10 @@
                 },
                 "start-date-time": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "nullable": true
                 },
                 "timezone": {
                   "type": "string"

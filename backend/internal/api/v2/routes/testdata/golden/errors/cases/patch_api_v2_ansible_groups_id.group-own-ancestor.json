@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/groups/:id",
+  "case": "group-own-ancestor",
+  "summary": "The parent named is the group itself or one of its descendants, which would make the group its own ancestor.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "a group cannot be its own ancestor",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

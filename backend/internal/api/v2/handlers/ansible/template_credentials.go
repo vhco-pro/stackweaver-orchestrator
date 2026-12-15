@@ -167,7 +167,8 @@ func (h *PlaybookHandler) AttachTemplateCredential(c *gin.Context) {
 		apierror.Internal(c, "Failed to attach credential", err)
 		return
 	}
-	if err := h.templateRepo.AttachCredential(template.ID, cred); err != nil {
+	// Under the template's lock, so the one-per-type check never reads a set an update is replacing.
+	if err := h.templateRepo.AttachCredentialLocked(c.Request.Context(), template.ID, cred); err != nil {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return
 	}

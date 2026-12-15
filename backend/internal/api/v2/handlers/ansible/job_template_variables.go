@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/variable"
+	"gorm.io/gorm"
 )
 
 type JobTemplateVariableHandlerV2 struct {
@@ -288,8 +290,8 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	variable, ok := h.templateVariable(c, templateID, variableID)
-	if !ok {
+	// The variable's template never changes, so this read only checks it belongs to the template.
+	if _, ok := h.templateVariable(c, templateID, variableID); !ok {
 		return
 	}
 
@@ -304,64 +306,87 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteWrongType(c, "vars", req.Data.Type)
 		return
 	}
+	attrs := req.Data.Attributes
 
-	// Update fields if provided
-	if req.Data.Attributes.Key != "" {
-		variable.Key = req.Data.Attributes.Key
-	}
-	if req.Data.Attributes.Value != "" {
-		// If sensitive, encrypt the new value
-		if variable.Sensitive {
-			encryptedValue, err := h.variableService.Encrypt(req.Data.Attributes.Value)
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to encrypt variable")
-				return
-			}
-			variable.Value = encryptedValue
-		} else {
-			variable.Value = req.Data.Attributes.Value
+	// The variable is written under its row lock with only the named columns, and the value's
+	// encryption follows the locked row's sensitivity and the requested one, so a value written
+	// while another request makes the variable sensitive is never stored in plain text (#1330).
+	updated, err := h.templateVariableRepo.UpdateLocked(c.Request.Context(), variableID, func(_ *gorm.DB, variable *models.AnsibleJobTemplateVariable) (map[string]any, error) {
+		columns := map[string]any{}
+		if attrs.Key != "" {
+			columns["key"] = attrs.Key
 		}
-	}
-	if req.Data.Attributes.Description != "" {
-		variable.Description = req.Data.Attributes.Description
-	}
-	if req.Data.Attributes.Category != "" {
-		variable.Category = req.Data.Attributes.Category
-	}
-	if req.Data.Attributes.HCL != nil {
-		variable.HCL = *req.Data.Attributes.HCL
-	}
-	if req.Data.Attributes.Sensitive != nil {
-		// If changing from non-sensitive to sensitive, encrypt the value
-		if *req.Data.Attributes.Sensitive && !variable.Sensitive {
-			encryptedValue, err := h.variableService.Encrypt(variable.Value)
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to encrypt variable")
-				return
-			}
-			variable.Value = encryptedValue
-			variable.Encrypted = true
-		} else if !*req.Data.Attributes.Sensitive && variable.Sensitive {
-			// If changing from sensitive to non-sensitive, decrypt the value
-			decryptedValue, err := h.variableService.GetDecryptedTemplateVariableValue(variable)
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to decrypt variable")
-				return
-			}
-			variable.Value = decryptedValue
-			variable.Encrypted = false
+		sensitive := variable.Sensitive
+		if attrs.Sensitive != nil {
+			sensitive = *attrs.Sensitive
 		}
-		variable.Sensitive = *req.Data.Attributes.Sensitive
-	}
-
-	// Save updated variable
-	if err := h.templateVariableRepo.Update(variable); err != nil {
+		switch {
+		case attrs.Value != "":
+			// A new value is stored as the final sensitivity says.
+			if sensitive {
+				encrypted, err := h.variableService.Encrypt(attrs.Value)
+				if err != nil {
+					return nil, errVariableEncrypt
+				}
+				columns["value"], columns["encrypted"] = encrypted, true
+			} else {
+				columns["value"], columns["encrypted"] = attrs.Value, false
+			}
+		case sensitive && !variable.Sensitive:
+			// Turned sensitive: the stored value is encrypted.
+			plain, err := h.variableService.GetDecryptedTemplateVariableValue(variable)
+			if err != nil {
+				return nil, errVariableDecrypt
+			}
+			encrypted, err := h.variableService.Encrypt(plain)
+			if err != nil {
+				return nil, errVariableEncrypt
+			}
+			columns["value"], columns["encrypted"] = encrypted, true
+		case !sensitive && variable.Sensitive:
+			// Turned not sensitive: the stored value is decrypted.
+			plain, err := h.variableService.GetDecryptedTemplateVariableValue(variable)
+			if err != nil {
+				return nil, errVariableDecrypt
+			}
+			columns["value"], columns["encrypted"] = plain, false
+		}
+		if sensitive != variable.Sensitive {
+			columns["sensitive"] = sensitive
+		}
+		if attrs.Description != "" {
+			columns["description"] = attrs.Description
+		}
+		if attrs.Category != "" {
+			columns["category"] = attrs.Category
+		}
+		if attrs.HCL != nil {
+			columns["hcl"] = *attrs.HCL
+		}
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, errVariableEncrypt):
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to encrypt variable")
+		return
+	case errors.Is(err, errVariableDecrypt):
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to decrypt variable")
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Variable not found")
+		return
+	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to update variable")
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.formatVariableResponse(variable, templateID))
+	jsonapi.WriteDocument(c, http.StatusOK, h.formatVariableResponse(updated, templateID))
 }
+
+var (
+	errVariableEncrypt = errors.New("encrypting the variable value")
+	errVariableDecrypt = errors.New("decrypting the variable value")
+)
 
 // Delete deletes a variable for a job template
 // DELETE /api/v2/ansible/job-templates/:id/vars/:variable_id

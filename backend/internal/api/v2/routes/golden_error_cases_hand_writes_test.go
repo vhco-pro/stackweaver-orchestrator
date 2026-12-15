@@ -22,6 +22,7 @@ import (
 const (
 	inventoryBusySummary = "A sync of the inventory, or another change, held its locks past the wait bound; nothing was saved."
 	duplicateNameSummary = "The inventory already has a host or group with that name."
+	groupCycleSummary    = "The parent named is the group itself or one of its descendants, which would make the group its own ancestor."
 )
 
 // handWriteInventory is a static inventory in the case's copy with a host that is a member of a
@@ -102,6 +103,19 @@ func init() {
 			document("ansible-groups", map[string]any{"name": inv.groupName}))
 	}
 	registerErrorCases(
+		// A group update refuses a parent that would close a loop (#1332): the other group hangs
+		// under the group, then the group is moved under it.
+		errorCase{
+			route: "PATCH /api/v2/ansible/groups/:id", name: "group-own-ancestor", summary: groupCycleSummary, status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				inv := newHandWriteInventory(t, w)
+				if err := w.db.Exec("UPDATE ansible_inventory_groups SET parent_id = ? WHERE id = ?", inv.group, inv.otherGroup).Error; err != nil {
+					t.Fatalf("hang the other group under the group: %v", err)
+				}
+				return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/groups/"+inv.group,
+					related(document("ansible-groups", map[string]any{}), "parent", "ansible-groups", inv.otherGroup))
+			},
+		},
 		duplicateCase("POST /api/v2/ansible/inventories/:id/hosts", createHost),
 		duplicateCase("POST /api/v2/ansible/inventories/:id/groups", createGroup),
 		duplicateCase("PATCH /api/v2/ansible/hosts/:id", renameHost),

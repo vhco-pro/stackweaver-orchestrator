@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // WorkflowHandler handles Ansible workflow template endpoints
@@ -502,52 +503,62 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// The two attributes that can be refused are checked before anything is assigned, so a
-	// refused document leaves the row exactly as it was.
+	// The two attributes that can be refused are checked before the lock is taken, so a refused
+	// document leaves the row exactly as it was.
 	attrs := req.Data.Attributes
 	if attrs.Name != nil && strings.TrimSpace(*attrs.Name) == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "name must not be empty")
 		return
 	}
+	columns := map[string]any{}
 	if attrs.ExtraVars != nil {
 		extraVars, err := extraVarsColumn(*attrs.ExtraVars)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 			return
 		}
-		workflow.ExtraVars = extraVars
+		columns["extra_vars"] = extraVars
 	}
 	if attrs.Name != nil {
-		workflow.Name = *attrs.Name
+		columns["name"] = *attrs.Name
 	}
 	if attrs.Description != nil {
-		workflow.Description = *attrs.Description
+		columns["description"] = *attrs.Description
 	}
 	if attrs.AllowSimultaneous != nil {
-		workflow.AllowSimultaneous = *attrs.AllowSimultaneous
+		columns["allow_simultaneous"] = *attrs.AllowSimultaneous
 	}
 	if attrs.AskVariablesOnLaunch != nil {
-		workflow.AskVariablesOnLaunch = *attrs.AskVariablesOnLaunch
+		columns["ask_variables_on_launch"] = *attrs.AskVariablesOnLaunch
 	}
 	if attrs.AskInventoryOnLaunch != nil {
-		workflow.AskInventoryOnLaunch = *attrs.AskInventoryOnLaunch
+		columns["ask_inventory_on_launch"] = *attrs.AskInventoryOnLaunch
 	}
 	if attrs.AskLimitOnLaunch != nil {
-		workflow.AskLimitOnLaunch = *attrs.AskLimitOnLaunch
+		columns["ask_limit_on_launch"] = *attrs.AskLimitOnLaunch
 	}
 	if attrs.Limit != nil {
-		workflow.Limit = *attrs.Limit
+		columns["limit"] = *attrs.Limit
 	}
 	if attrs.SurveyEnabled != nil {
-		workflow.SurveyEnabled = *attrs.SurveyEnabled
+		columns["survey_enabled"] = *attrs.SurveyEnabled
 	}
 
-	if err := h.workflowRepo.Update(workflow); err != nil {
+	// The workflow is written under its row lock with only the named columns, so a link a delete
+	// cleared while this request was in flight stays cleared (#1330).
+	updated, err := h.workflowRepo.UpdateLocked(c.Request.Context(), id, func(*gorm.DB, *models.AnsibleWorkflow) (map[string]any, error) {
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workflow not found")
+		return
+	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to update workflow")
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatWorkflowResponse(workflow))
+	jsonapi.WriteDocument(c, http.StatusOK, formatWorkflowResponse(updated))
 }
 
 // Delete deletes a workflow
@@ -845,67 +856,85 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 		return
 	}
 
-	// What can be refused is checked before anything is assigned, so a refused document leaves
-	// the row exactly as it was.
-	if rel := req.Data.Relationships.InventorySource; rel != nil {
-		switch {
-		case node.NodeType != models.WorkflowNodeTypeInventorySync:
-			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, errNodeSourceNotAllowed)
-			return
-		case rel.Data == nil:
-			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, errNodeSourceRequired)
-			return
-		}
-		sourceID, err := uuid.Parse(rel.Data.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "Invalid inventory source ID")
-			return
-		}
-		candidate := *node
-		candidate.InventorySourceID = &sourceID
-		if !referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, &candidate), "Failed to update node") {
-			return
-		}
-		node.InventorySourceID = &sourceID
-	}
+	rel := req.Data.Relationships.InventorySource
 	attrs := req.Data.Attributes
+	columns := map[string]any{}
 	if attrs.ExtraVars != nil {
 		extraVars, err := extraVarsColumn(*attrs.ExtraVars)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 			return
 		}
-		node.ExtraVars = extraVars
+		columns["extra_vars"] = extraVars
 	}
 	if attrs.PositionX != nil {
-		node.PositionX = *attrs.PositionX
+		columns["position_x"] = *attrs.PositionX
 	}
 	if attrs.PositionY != nil {
-		node.PositionY = *attrs.PositionY
+		columns["position_y"] = *attrs.PositionY
 	}
 	if attrs.Limit != nil {
-		node.Limit = *attrs.Limit
+		columns["limit"] = *attrs.Limit
 	}
 	if attrs.Tags != nil {
-		node.Tags = *attrs.Tags
+		columns["tags"] = *attrs.Tags
 	}
 	if attrs.SkipTags != nil {
-		node.SkipTags = *attrs.SkipTags
+		columns["skip_tags"] = *attrs.SkipTags
 	}
 	if attrs.Verbosity != nil {
-		node.Verbosity = *attrs.Verbosity
+		columns["verbosity"] = *attrs.Verbosity
 	}
 	if attrs.AllParentsMustConverge != nil {
-		node.AllParentsMustConverge = *attrs.AllParentsMustConverge
+		columns["all_parents_must_converge"] = *attrs.AllParentsMustConverge
 	}
 
-	if err := h.workflowRepo.UpdateNode(node); err != nil {
+	// The node is written under its row lock with only the named columns, and the inventory source
+	// is judged against the locked node, so a link a delete cleared while this request was in flight
+	// stays cleared (#1330).
+	updated, err := h.workflowRepo.UpdateNodeLocked(c.Request.Context(), id, func(tx *gorm.DB, locked *models.AnsibleWorkflowNode) (map[string]any, error) {
+		// What can be refused is checked before anything is written, in the order the endpoint has
+		// always answered it, so a refused document leaves the row exactly as it was.
+		if rel != nil {
+			switch {
+			case locked.NodeType != models.WorkflowNodeTypeInventorySync:
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, errNodeSourceNotAllowed)
+				return nil, errNodeUpdateAnswered
+			case rel.Data == nil:
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, errNodeSourceRequired)
+				return nil, errNodeUpdateAnswered
+			}
+			sourceID, err := uuid.Parse(rel.Data.ID)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "Invalid inventory source ID")
+				return nil, errNodeUpdateAnswered
+			}
+			candidate := *locked
+			candidate.InventorySourceID = &sourceID
+			if !referentsAccepted(c, ansible.CheckNodeReferentsOn(c.Request.Context(), tx, workflow.OrganizationID, &candidate), "Failed to update node") {
+				return nil, errNodeUpdateAnswered
+			}
+			columns["inventory_source_id"] = sourceID
+		}
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, errNodeUpdateAnswered):
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Node not found")
+		return
+	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to update node")
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatNodeResponse(node))
+	jsonapi.WriteDocument(c, http.StatusOK, formatNodeResponse(updated))
 }
+
+// errNodeUpdateAnswered marks a node update whose apply has already written the error response:
+// the transaction rolls back and the handler writes nothing more.
+var errNodeUpdateAnswered = errors.New("workflow node update answered")
 
 // DeleteNode deletes a node
 // DELETE /api/v2/ansible/workflow-nodes/:id
