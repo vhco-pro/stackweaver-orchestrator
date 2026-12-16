@@ -392,7 +392,8 @@ func TestWebhookCapture_PullRequestStatusFollowsAPendingCapture(t *testing.T) {
 		t.Fatalf("%d runs, want 1", len(first))
 	}
 	listed := func(runID string) bool {
-		runs, err := repository.NewRunRepository(f.db).ListPRRunsForStatusChecks(500)
+		repo := repository.NewRunRepository(f.db.Where("runs.workspace_id = ?", f.wsADO.ID))
+		runs, err := repo.ListPRRunsForStatusChecks(500)
 		if err != nil {
 			t.Fatal(err)
 		}

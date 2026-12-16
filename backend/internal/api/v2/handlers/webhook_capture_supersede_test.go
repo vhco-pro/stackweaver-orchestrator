@@ -273,7 +273,8 @@ func TestSecondPRAtTheSameCommitGetsItsOwnRun(t *testing.T) {
 			t.Errorf("run %s = %s, want pending", r.ID, got)
 		}
 	}
-	listed, err := f.handler.runRepo.ListPRRunsForStatusChecks(1000)
+	repo := repository.NewRunRepository(f.db.Where("runs.workspace_id = ?", f.wsApp.ID))
+	listed, err := repo.ListPRRunsForStatusChecks(1000)
 	if err != nil {
 		t.Fatal(err)
 	}
