@@ -197,7 +197,7 @@ func (h *TOTPHandler) ChangePassword(c *gin.Context) {
 }
 
 // ListMFADevices lists all MFA devices for the current user
-// GET /api/v1/settings/mfa-devices
+// GET /api/v2/settings/mfa-devices
 func (h *TOTPHandler) ListMFADevices(c *gin.Context) {
 	// Get user's Zitadel subject from context
 	userSubject, err := h.authService.GetUserSubject(c)

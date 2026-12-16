@@ -364,11 +364,6 @@ type WorkflowNodeJobRelationships struct {
 	WorkItem *jsonapi.Relationship `json:"work-item,omitempty"`
 }
 
-// TotalCountMeta is the bare {"total-count": N} meta block of the workflow-runs listing.
-type TotalCountMeta struct {
-	TotalCount int64 `json:"total-count"`
-}
-
 // GroupAttributes is the ansible-groups attribute block.
 type GroupAttributes struct {
 	Name        string                    `json:"name"`
