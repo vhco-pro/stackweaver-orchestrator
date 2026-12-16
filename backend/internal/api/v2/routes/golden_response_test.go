@@ -49,6 +49,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -153,44 +154,6 @@ var timeSensitiveRoutes = map[string]string{
 	"GET /api/v2/organizations/:name/runs":               "run status depends on elapsed time",
 	"GET /api/v2/organizations/:name/workspaces":         "carries each workspace's latest-run status",
 	"GET /api/v2/workspaces/:id/runs":                    "run status depends on elapsed time",
-}
-
-// upstreamOriginFields names, per route, the response members whose URL the API passes through
-// from the identity provider unchanged, so their scheme and host describe how the environment's
-// Zitadel is deployed rather than what Stackweaver answers.
-//
-// The discovery handler (AuthProxy.OIDCDiscovery) rewrites the endpoints the API fronts onto its
-// own base and leaves device authorization, introspection and revocation as Zitadel advertises
-// them, by design (custom-login-ui-plan.md, F17). Zitadel builds those from its external domain
-// and TLS mode, so the same code recorded https://localhost:8080 against a dev stack with
-// external TLS and http://localhost:8080 against one without, and the fixture failed on every
-// branch once the dev stack changed mode. The origin is replaced with a placeholder; the path,
-// and every member the API rewrites, stay pinned.
-var upstreamOriginFields = map[string][]string{
-	"GET /auth/oidc/discovery": {"device_authorization_endpoint", "introspection_endpoint", "revocation_endpoint"},
-}
-
-// blankUpstreamOrigins replaces the scheme and host of the named top-level members with
-// "<idp-origin>". A member that is absent, not a string or not an absolute URL is left as it is,
-// so a change in its presence or type still fails the comparison.
-func blankUpstreamOrigins(v any, fields []string) any {
-	doc, ok := v.(map[string]any)
-	if !ok {
-		return v
-	}
-	for _, field := range fields {
-		raw, ok := doc[field].(string)
-		if !ok {
-			continue
-		}
-		u, err := url.Parse(raw)
-		if err != nil || u.Scheme == "" || u.Host == "" {
-			continue
-		}
-		u.Scheme, u.Host = "", ""
-		doc[field] = "<idp-origin>" + u.String()
-	}
-	return doc
 }
 
 // goldenQueries pins the query string of routes whose time bounds are request parameters, so the
@@ -1211,7 +1174,7 @@ func (h *goldenHarness) captureError(t *testing.T, method, routePath string) gol
 	return goldenFixture{Method: method, Path: routePath, Status: status, Body: normalise(body)}
 }
 
-func (h *goldenHarness) capture(t *testing.T, method, routePath string) goldenFixture {
+func (h *goldenHarness) capture(t *testing.T, router http.Handler, method, routePath string) goldenFixture {
 	t.Helper()
 	target := h.buildPath(routePath)
 	if q, ok := goldenQueries[method+" "+routePath]; ok {
@@ -1221,7 +1184,7 @@ func (h *goldenHarness) capture(t *testing.T, method, routePath string) goldenFi
 	req.Header.Set("Authorization", "Bearer "+h.token)
 	req.Header.Set("Content-Type", "application/vnd.api+json")
 	asTheSPA(req)
-	status, raw := captureGoldenHTTP(t, h.router, req)
+	status, raw := captureGoldenHTTP(t, router, req)
 
 	var body any
 	if len(raw) > 0 {
@@ -1234,9 +1197,6 @@ func (h *goldenHarness) capture(t *testing.T, method, routePath string) goldenFi
 	normalised := normalise(body)
 	if _, timeSensitive := timeSensitiveRoutes[method+" "+routePath]; timeSensitive {
 		normalised = blankTimeVarying(normalised)
-	}
-	if fields, ok := upstreamOriginFields[method+" "+routePath]; ok {
-		normalised = blankUpstreamOrigins(normalised, fields)
 	}
 	return goldenFixture{
 		Method: method,
@@ -1281,6 +1241,55 @@ func skipIfAuthUpstreamUnreachable(t *testing.T, path string, got, want int) {
 	}
 }
 
+type goldenOIDCEndpoint struct {
+	upstreamPath string
+	filename     string
+}
+
+var goldenOIDCEndpoints = map[string]goldenOIDCEndpoint{
+	"GET /auth/oidc/discovery": {upstreamPath: "/.well-known/openid-configuration", filename: "discovery.json"},
+	"GET /auth/oidc/keys":      {upstreamPath: "/oauth/v2/keys", filename: "keys.json"},
+}
+
+// Each OIDC read gets its own upstream and router with the normal auth proxy routes.
+func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoint) (*gin.Engine, *atomic.Bool) {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(goldenDir, "oidc-upstream", endpoint.filename))
+	if err != nil {
+		t.Fatalf("read OIDC upstream fixture %s: %v", endpoint.filename, err)
+	}
+
+	requested := new(atomic.Bool)
+	upstream := http.NewServeMux()
+	upstream.HandleFunc("GET "+endpoint.upstreamPath, func(w http.ResponseWriter, r *http.Request) {
+		// ServeMux also dispatches HEAD to a GET handler.
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		requested.Store(true)
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := w.Write(body); err != nil {
+			t.Errorf("write OIDC upstream fixture %s: %v", endpoint.filename, err)
+		}
+	})
+	server := httptest.NewServer(upstream)
+	t.Cleanup(server.Close)
+	proxy := v2handlers.NewAuthProxy(v2handlers.AuthProxyConfig{
+		ZitadelIssuer:      "https://golden-idp.example.test",
+		ZitadelInternalURL: server.URL,
+		PublicAPIBaseURL:   "https://golden-api.example.test",
+	})
+	t.Cleanup(proxy.StopDecoyOrgIDsSweeper)
+	t.Cleanup(proxy.LoginNameLimiter.Stop)
+
+	// The OIDC proxy has no storage or Redis dependency.
+	t.Setenv("STORAGE_BACKEND", "disabled")
+	router, _ := routes.SetupRoutes(db, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, proxy)
+	return router, requested
+}
+
 func TestGoldenResponses(t *testing.T) {
 	h := setupGoldenHarness(t)
 
@@ -1301,12 +1310,29 @@ func TestGoldenResponses(t *testing.T) {
 		if !safeMethods[rt.Method] {
 			continue
 		}
-		if _, excluded := goldenExclusions[rt.Method+" "+rt.Path]; excluded {
+		route := rt.Method + " " + rt.Path
+		if _, excluded := goldenExclusions[route]; excluded {
 			continue
 		}
 		rt := rt
-		t.Run(rt.Method+" "+rt.Path, func(t *testing.T) {
-			got := h.capture(t, rt.Method, rt.Path)
+		t.Run(route, func(t *testing.T) {
+			router := h.router
+			endpoint, useOIDCFixture := goldenOIDCEndpoints[route]
+			var requested *atomic.Bool
+			if useOIDCFixture {
+				router, requested = buildGoldenOIDCRouter(t, h.db, endpoint)
+			}
+			got := h.capture(t, router, rt.Method, rt.Path)
+			if useOIDCFixture {
+				observed := requested.Load()
+				if !observed || got.Status != http.StatusOK {
+					t.Fatalf("OIDC upstream fixture %s: request observed = %t, response status = %d, want observed request and 200", endpoint.upstreamPath, observed, got.Status)
+				}
+				body, ok := got.Body.(map[string]any)
+				if !ok || len(body) == 0 {
+					t.Fatalf("OIDC upstream fixture %s: expected a nonempty JSON object in the response", endpoint.upstreamPath)
+				}
+			}
 			path := filepath.Join(goldenDir, fixtureName(rt.Method, rt.Path))
 
 			if *updateGolden {
@@ -1329,7 +1355,9 @@ func TestGoldenResponses(t *testing.T) {
 				t.Fatalf("parse fixture %s: %v", path, err)
 			}
 
-			skipIfAuthUpstreamUnreachable(t, rt.Path, got.Status, want.Status)
+			if !useOIDCFixture {
+				skipIfAuthUpstreamUnreachable(t, rt.Path, got.Status, want.Status)
+			}
 
 			if got.Status != want.Status {
 				t.Errorf("status changed: got %d, want %d", got.Status, want.Status)
