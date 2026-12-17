@@ -887,9 +887,9 @@ func updatePRStatusChecks(
 	}
 
 	// Get PR runs that need status check updates (speculative runs with active statuses)
-	runs, err := runRepo.ListPRRunsForStatusChecks(50)
+	runs, err := runRepo.ListPRStatusRuns(ctx, 50)
 	if err != nil {
-		return fmt.Errorf("failed to list PR runs: %w", err)
+		return fmt.Errorf("listing PR runs: %w", err)
 	}
 
 	if len(runs) == 0 {
@@ -898,11 +898,14 @@ func updatePRStatusChecks(
 
 	logger.Infof("[STATUS_CHECK] Found %d PR run(s) to check for status check updates", len(runs))
 
+	var lookupErrors []error
 	for i := range runs {
-		updatePRStatusCheck(ctx, &runs[i], runRepo, workspaceRepo, configVersionRepo, vcsConnectionRepo, statusService, adoStatusService, vcsRegistry)
+		if err := updatePRStatusCheck(ctx, &runs[i], runRepo, workspaceRepo, configVersionRepo, vcsConnectionRepo, statusService, adoStatusService, vcsRegistry); err != nil {
+			lookupErrors = append(lookupErrors, err)
+		}
 	}
 
-	return nil
+	return errors.Join(lookupErrors...)
 }
 
 // sync smoke test 1779753492

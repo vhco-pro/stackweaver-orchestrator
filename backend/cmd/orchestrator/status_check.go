@@ -20,7 +20,7 @@ import (
 // Dispatches to GitHub or Azure DevOps based on the VCS connection provider.
 func updatePRStatusCheck(
 	ctx context.Context,
-	run *models.Run,
+	statusRun *repository.PRStatusRun,
 	runRepo *repository.RunRepository,
 	workspaceRepo *repository.WorkspaceRepository,
 	configVersionRepo *repository.ConfigurationVersionRepository,
@@ -28,7 +28,8 @@ func updatePRStatusCheck(
 	statusService *vcs.GitHubStatusService,
 	adoStatusService *vcs.AzureDevOpsStatusService,
 	vcsRegistry *vcs.ProviderRegistry,
-) {
+) error {
+	run := &statusRun.Run
 	// Determine the target status check state first, and skip entirely if it has not changed
 	// since we last posted it (AUD-111). Without this the orchestrator re-POSTed the same commit
 	// status every 10s forever - GitHub creates a new status object per POST and hard-caps 1000
@@ -36,10 +37,15 @@ func updatePRStatusCheck(
 	// (overwhelmingly common) unchanged case (part of AUD-132).
 	state, description, ok := mapRunStatusToCheckState(run)
 	if !ok {
-		return
+		return nil
 	}
-	if string(state) == run.LastCommitStatusState {
-		return
+	dedupState := string(state)
+	if statusRun.PlanUnavailable {
+		state, description = vcs.StatusStateError, "Unable to check Terraform plan"
+		dedupState = "plan-unavailable"
+	}
+	if dedupState == run.LastCommitStatusState {
+		return nil
 	}
 
 	logger.Infof("[STATUS_CHECK] updatePRStatusCheck called for run %s, status=%s", run.ID, run.Status)
@@ -47,7 +53,7 @@ func updatePRStatusCheck(
 	// Only update status checks for speculative (PR) runs with commit hash
 	if run.ConfigurationVersionID == nil {
 		logger.Infof("[STATUS_CHECK] Run %s has no configuration version ID, skipping", run.ID)
-		return
+		return nil
 	}
 
 	// Loaded within the run's workspace: the commit a status is posted on must be one this
@@ -55,17 +61,17 @@ func updatePRStatusCheck(
 	configVersion, err := configVersionRepo.GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID)
 	if err != nil || configVersion == nil {
 		logger.Infof("[STATUS_CHECK] Failed to get config version for run %s: %v", run.ID, err)
-		return
+		return nil
 	}
 
 	// Only update status checks for speculative plans with commit hash (PR runs)
 	if !configVersion.Speculative {
 		logger.Infof("[STATUS_CHECK] Run %s config version is not speculative, skipping (speculative=%v)", run.ID, configVersion.Speculative)
-		return
+		return nil
 	}
 	if configVersion.CommitHash == "" {
 		logger.Infof("[STATUS_CHECK] Run %s config version has no commit hash, skipping", run.ID)
-		return
+		return nil
 	}
 
 	logger.Infof("[STATUS_CHECK] Run %s is a PR run (speculative=true, commit=%s), proceeding with status check update", run.ID, configVersion.CommitHash)
@@ -74,11 +80,11 @@ func updatePRStatusCheck(
 	workspace, err := workspaceRepo.GetByID(run.WorkspaceID)
 	if err != nil {
 		logger.Warnf("[STATUS_CHECK] Failed to get workspace %s for run %s: %v", run.WorkspaceID, run.ID, err)
-		return
+		return nil
 	}
 	if workspace.VCSConnectionID == nil {
 		logger.Infof("[STATUS_CHECK] Workspace %s has no VCS connection, skipping status check update", workspace.ID)
-		return
+		return nil
 	}
 
 	// Get the VCS connection, within the workspace's organization: the status is posted with the
@@ -87,18 +93,18 @@ func updatePRStatusCheck(
 	vcsConn, err := vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(*workspace.VCSConnectionID, workspace.ProjectID)
 	if err != nil || vcsConn == nil {
 		logger.Warnf("[STATUS_CHECK] Failed to get VCS connection %s for workspace %s: %v", *workspace.VCSConnectionID, workspace.ID, err)
-		return
+		return nil
 	}
 
 	// Extract owner and repo from workspace VCS repository
 	if workspace.VCSRepository == "" {
 		logger.Infof("[STATUS_CHECK] Workspace %s has no VCS repository set, skipping", workspace.ID)
-		return
+		return nil
 	}
 	parts := strings.SplitN(workspace.VCSRepository, "/", 2)
 	if len(parts) != 2 {
 		logger.Warnf("[STATUS_CHECK] Invalid VCS repository format '%s' for workspace %s, skipping", workspace.VCSRepository, workspace.ID)
-		return
+		return nil
 	}
 	owner := parts[0]
 	repo := parts[1]
@@ -117,7 +123,11 @@ func updatePRStatusCheck(
 	postState, postDescription := state, description
 	if workspace.Project.Organization.AggregatedCommitStatusEnabled {
 		statusContext = "terraform-plan"
-		if aggState, aggDescription, ok := aggregateCommitStatus(runRepo, configVersion.CommitHash, workspace.Project.OrganizationID); ok {
+		aggState, aggDescription, ok, err := aggregateCommitStatus(ctx, runRepo, configVersion.CommitHash, workspace.Project.OrganizationID)
+		if err != nil {
+			return err
+		}
+		if ok {
 			postState, postDescription = aggState, aggDescription
 		}
 	}
@@ -138,25 +148,29 @@ func updatePRStatusCheck(
 
 	// Record the posted state so we don't re-POST it next tick (AUD-111).
 	if posted {
-		if err := runRepo.SetLastCommitStatusState(run.ID, string(state)); err != nil {
+		if err := runRepo.SetLastCommitStatusState(run.ID, dedupState); err != nil {
 			logger.Warnf("[STATUS_CHECK] Failed to persist last status state for run %s: %v", run.ID, err)
 		}
 	}
+	return nil
 }
 
 // aggregateCommitStatus folds every speculative run for one commit in the org into a single
 // status (tfe_organization aggregated_commit_status_enabled): worst state wins, with a
 // passed/total description. Returns ok=false when nothing aggregatable was found (the caller then
 // falls back to the per-run state).
-func aggregateCommitStatus(runRepo *repository.RunRepository, commitHash string, orgID uuid.UUID) (vcs.StatusState, string, bool) {
-	runs, err := runRepo.ListSpeculativeRunsByCommitInOrg(commitHash, orgID)
+func aggregateCommitStatus(ctx context.Context, runRepo *repository.RunRepository, commitHash string, orgID uuid.UUID) (vcs.StatusState, string, bool, error) {
+	runs, err := runRepo.ListPRStatusRunsByCommitInOrg(ctx, commitHash, orgID)
 	if err != nil {
-		logger.Warnf("[STATUS_CHECK] Failed to aggregate commit status for %s: %v", commitHash, err)
-		return "", "", false
+		return "", "", false, fmt.Errorf("listing runs for aggregate commit status: %w", err)
 	}
-	var pending, passed, failed, cancelled int
+	var pending, passed, failed, cancelled, unavailable int
 	for i := range runs {
-		st, _, ok := mapRunStatusToCheckState(&runs[i])
+		if runs[i].PlanUnavailable {
+			unavailable++
+			continue
+		}
+		st, _, ok := mapRunStatusToCheckState(&runs[i].Run)
 		if !ok {
 			continue
 		}
@@ -171,19 +185,23 @@ func aggregateCommitStatus(runRepo *repository.RunRepository, commitHash string,
 			cancelled++
 		}
 	}
-	total := pending + passed + failed + cancelled
+	total := pending + passed + failed + cancelled + unavailable
 	if total == 0 {
-		return "", "", false
+		return "", "", false, nil
 	}
 	switch {
+	case failed > 0 && unavailable > 0:
+		return vcs.StatusStateFailure, fmt.Sprintf("%d of %d workspace plans failed, %d unavailable", failed, total, unavailable), true, nil
 	case failed > 0:
-		return vcs.StatusStateFailure, fmt.Sprintf("%d of %d workspace plans failed", failed, total), true
+		return vcs.StatusStateFailure, fmt.Sprintf("%d of %d workspace plans failed", failed, total), true, nil
+	case unavailable > 0:
+		return vcs.StatusStateError, fmt.Sprintf("Unable to check %d of %d workspace plans", unavailable, total), true, nil
 	case cancelled > 0:
-		return vcs.StatusStateError, fmt.Sprintf("%d of %d workspace plans were cancelled", cancelled, total), true
+		return vcs.StatusStateError, fmt.Sprintf("%d of %d workspace plans were cancelled", cancelled, total), true, nil
 	case pending > 0:
-		return vcs.StatusStatePending, fmt.Sprintf("%d of %d workspace plans completed", passed, total), true
+		return vcs.StatusStatePending, fmt.Sprintf("%d of %d workspace plans completed", passed, total), true, nil
 	default:
-		return vcs.StatusStateSuccess, fmt.Sprintf("All %d workspace plans passed", total), true
+		return vcs.StatusStateSuccess, fmt.Sprintf("All %d workspace plans passed", total), true, nil
 	}
 }
 
