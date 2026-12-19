@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -110,6 +111,8 @@ func setupPlaybookDetail(t *testing.T) *playbookDetailFixture {
 		}
 		c.Next()
 	})
+	// The /api/v2 group runs the RBAC lookup memo after authentication.
+	f.router.Use(middleware.RBACLookupMemo())
 	// The paths and parameter names of ansible_routes.go.
 	f.router.GET("/ansible/playbooks/:id", f.handler.GetPlaybook)
 	return f

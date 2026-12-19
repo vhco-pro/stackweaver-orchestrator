@@ -194,6 +194,8 @@ func SetupV2Routes(
 	v2 := r.Group("/api/v2")
 	v2.Use(middleware.RunnerReadResponse())
 	v2.Use(middleware.AuthMiddleware(authService))
+	// A read-only request's permission checks share their lookups for the request's lifetime.
+	v2.Use(middleware.RBACLookupMemo())
 	// Tenant-isolation wall: for api-key tokens, resolve the request's
 	// target organization and enforce that an org-bound token may only act
 	// within its bound org, and a user-bound token only within orgs the
