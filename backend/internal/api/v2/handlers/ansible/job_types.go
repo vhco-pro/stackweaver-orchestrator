@@ -452,7 +452,10 @@ type InventoryAttributes struct {
 
 // InventoryRelationships: the vcs_connection member keeps its snake_case spelling.
 type InventoryRelationships struct {
-	Organization  jsonapi.Relationship  `json:"organization"`
+	Organization jsonapi.Relationship `json:"organization"`
+	// Project is always present: the inventory's project, or null for one without a project, so a
+	// client can tell that from an API that does not report it (#1340).
+	Project       jsonapi.Relationship  `json:"project"`
 	VCSConnection *jsonapi.Relationship `json:"vcs_connection,omitempty"`
 }
 

@@ -160,6 +160,12 @@
             "id": "\u003cuuid\u003e",
             "type": "organizations"
           }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
         }
       },
       "type": "ansible-inventories"
