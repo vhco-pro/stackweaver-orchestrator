@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
@@ -360,6 +361,21 @@ func (h *JobHandler) GetQueue(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobsResponse(jobs), jsonapi.NewPaginationMeta(page, limit, total))
 }
 
+// launchJobType reads a launch's job-type attribute. An absent value is a run. Any value other than
+// run, check or syntax is refused: reading it as a run would change the hosts of a launch that
+// asked for a dry run (#1376).
+func launchJobType(sent string) (models.AnsibleJobType, error) {
+	switch sent {
+	case "", string(models.AnsibleJobTypeRun):
+		return models.AnsibleJobTypeRun, nil
+	case string(models.AnsibleJobTypeCheck):
+		return models.AnsibleJobTypeCheck, nil
+	case string(models.AnsibleJobTypeSyntax):
+		return models.AnsibleJobTypeSyntax, nil
+	}
+	return "", fmt.Errorf("job-type %q is not a job type a launch takes; use run, check or syntax", sent)
+}
+
 // LaunchByOrganization launches a new job (org-scoped, TFE-compatible pattern)
 // POST /api/v2/organizations/:name/ansible/jobs
 func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
@@ -389,6 +405,11 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 
 	var req LaunchJobRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	jobType, err := launchJobType(req.Data.Attributes.JobType)
+	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
@@ -441,17 +462,6 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 			return
 		}
 		credentialIDs = append(credentialIDs, cid)
-	}
-
-	// Parse job type
-	jobType := models.AnsibleJobTypeRun
-	switch req.Data.Attributes.JobType {
-	case "run":
-		jobType = models.AnsibleJobTypeRun
-	case "check":
-		jobType = models.AnsibleJobTypeCheck
-	case "syntax":
-		jobType = models.AnsibleJobTypeSyntax
 	}
 
 	createdBy := &user.ID

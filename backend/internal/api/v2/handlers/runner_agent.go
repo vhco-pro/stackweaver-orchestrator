@@ -1871,6 +1871,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			ContractVersion: runnercontract.Version,
 			Mirror:          h.mirror,
 			JobConfig: &AnsibleJobConfig{
+				JobType:        string(job.JobType),
 				Limit:          job.Limit,
 				Tags:           job.Tags,
 				SkipTags:       job.SkipTags,
