@@ -41,7 +41,7 @@ func TestPlaybookDetailSavedTemplateSurvivesAFailedRunsRead(t *testing.T) {
 	f.handler.jobRepo = repository.NewAnsibleJobRepository(broken)
 
 	// Create and update answer through writeSavedTemplate once the change is saved.
-	f.router.GET("/saved/:id", func(c *gin.Context) { f.handler.writeSavedTemplate(c, http.StatusOK, tpl) })
+	f.router.GET("/saved/:id", func(c *gin.Context) { f.handler.writeSavedTemplate(c, f.owner, http.StatusOK, tpl) })
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/saved/"+tpl.ID.String(), nil))
 	if w.Code != http.StatusOK {

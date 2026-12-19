@@ -179,35 +179,103 @@ func TestPlaybookDetailTemplateRecentRuns(t *testing.T) {
 	}
 }
 
-// TestPlaybookDetailRecentRunsCostOneQuery (AC-13): a template list page reads every template's
-// runs in one query, whatever the page holds, and that query can use the template index.
+// projectReader is a member of the organization whose team holds access on the fixture's project.
+func (f *playbookDetailFixture) projectReader(t *testing.T, name, level string) uuid.UUID {
+	t.Helper()
+	user := &models.User{ID: uuid.New(), ZitadelSubject: "pbdetail-" + name + "-" + f.sfx, Email: "pbdetail-" + name + "-" + f.sfx + "@test.local"}
+	f.create(t, user, func() { f.db.Delete(&models.User{}, "id = ?", user.ID) })
+	member := &models.OrganizationMember{ID: uuid.New(), OrganizationID: f.org.ID, UserID: user.ID}
+	f.create(t, member, func() { f.db.Delete(&models.OrganizationMember{}, "id = ?", member.ID) })
+	team := &models.Team{ID: uuid.New(), OrganizationID: f.org.ID, Name: name}
+	f.create(t, team, func() { f.db.Delete(&models.Team{}, "id = ?", team.ID) })
+	tm := &models.TeamMember{ID: uuid.New(), TeamID: team.ID, UserID: user.ID}
+	f.create(t, tm, func() { f.db.Delete(&models.TeamMember{}, "id = ?", tm.ID) })
+	access := &models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: f.project.ID, Access: &level}
+	f.create(t, access, func() { f.db.Delete(&models.TeamProjectAccess{}, "id = ?", access.ID) })
+	return user.ID
+}
+
+// rbacTables are the tables a permission check reads.
+var rbacTables = []string{
+	"projects", "organizations", "workspaces", "organization_members", "teams", "team_members",
+	"team_organization_accesses", "team_project_accesses", "team_workspace_accesses",
+}
+
+// TestPlaybookDetailRecentRunsCostOneQuery (AC-13 of the playbook detail redesign, AC-01 of
+// rbac-lookup-reuse): a template list page reads every template's runs in one query, whatever the
+// page holds; showing them costs that one statement and no repeated permission lookup; and that
+// query can use the template index.
 func TestPlaybookDetailRecentRunsCostOneQuery(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	f.templateRoutes()
 	at := time.Now().Add(-time.Hour)
-	count := func() int {
-		n := 0
+	jobReader := f.projectReader(t, "job-reader", "read")
+	templateReader := f.templateReader(t)
+	// tables lists the table of every statement one list request runs, through every GORM path
+	// that runs one: Query, Row (which Raw(...).Scan uses) and Raw.
+	tables := func(user uuid.UUID) []string {
+		var seen []string
 		name := "test:count-" + uuid.NewString()
-		inc := func(*gorm.DB) { n++ }
-		if err := f.db.Callback().Raw().After("gorm:raw").Register(name, inc); err != nil {
+		record := func(tx *gorm.DB) {
+			table := tx.Statement.Table
+			if table == "" && strings.Contains(tx.Statement.SQL.String(), "FROM ansible_jobs") {
+				table = "ansible_jobs"
+			}
+			seen = append(seen, table)
+		}
+		if err := f.db.Callback().Query().After("gorm:query").Register(name, record); err != nil {
 			t.Fatal(err)
 		}
-		if err := f.db.Callback().Query().After("gorm:query").Register(name, inc); err != nil {
+		if err := f.db.Callback().Row().After("gorm:row").Register(name, record); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Callback().Raw().After("gorm:raw").Register(name, record); err != nil {
 			t.Fatal(err)
 		}
 		defer func() {
-			_ = f.db.Callback().Raw().Remove(name)
 			_ = f.db.Callback().Query().Remove(name)
+			_ = f.db.Callback().Row().Remove(name)
+			_ = f.db.Callback().Raw().Remove(name)
 		}()
-		f.get(t, "/projects/"+f.project.ID.String()+"/ansible/job-templates")
+		if code, _ := f.get(t, "/projects/"+f.project.ID.String()+"/ansible/job-templates", user); code != http.StatusOK {
+			t.Fatalf("listing the templates answered %d", code)
+		}
+		return seen
+	}
+	count := func(seen []string, table string) int {
+		n := 0
+		for _, s := range seen {
+			if s == table {
+				n++
+			}
+		}
 		return n
+	}
+	judge := func(label string) {
+		withJobs, withoutJobs := tables(jobReader), tables(templateReader)
+		if len(withJobs)-len(withoutJobs) != 1 || count(withJobs, "ansible_jobs")-count(withoutJobs, "ansible_jobs") != 1 {
+			t.Errorf("%s: a job reader's list ran %d statements, a template-only reader's %d: showing the runs must cost one ansible_jobs statement\njob reader: %v\ntemplate reader: %v",
+				label, len(withJobs), len(withoutJobs), withJobs, withoutJobs)
+		}
+		for _, seen := range [][]string{withJobs, withoutJobs} {
+			for _, table := range rbacTables {
+				if n := count(seen, table); n > 1 {
+					t.Errorf("%s: one list request read %s %d times: %v", label, table, n, seen)
+				}
+			}
+			if n := count(seen, "users"); n != 1 {
+				t.Errorf("%s: one list request read users %d times, want once: %v", label, n, seen)
+			}
+		}
 	}
 	one := f.template(t, "one")
 	f.job(t, one, models.AnsibleJobStatusSuccessful, at, nil)
-	withOne := count()
+	judge("one template")
+	withOne := len(tables(jobReader))
 	two := f.template(t, "two")
 	f.job(t, two, models.AnsibleJobStatusFailed, at, nil)
-	if withTwo := count(); withTwo != withOne {
+	judge("two templates")
+	if withTwo := len(tables(jobReader)); withTwo != withOne {
 		t.Errorf("a list of two templates made %d queries, one template %d: the runs must cost one query per page", withTwo, withOne)
 	}
 

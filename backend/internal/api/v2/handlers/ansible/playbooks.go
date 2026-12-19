@@ -936,7 +936,7 @@ func (h *PlaybookHandler) ListTemplates(c *gin.Context) {
 		return
 	}
 
-	resources, err := h.templateResources(c, templates)
+	resources, err := h.templateResources(c, user.ID, templates)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job templates' runs")
 		return
@@ -990,7 +990,7 @@ func (h *PlaybookHandler) ListTemplatesByOrganization(c *gin.Context) {
 		return
 	}
 
-	resources, err := h.templateResources(c, templates)
+	resources, err := h.templateResources(c, user.ID, templates)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job templates' runs")
 		return
@@ -1037,7 +1037,7 @@ func (h *PlaybookHandler) GetTemplate(c *gin.Context) {
 		return
 	}
 
-	h.writeTemplate(c, http.StatusOK, template)
+	h.writeTemplate(c, user.ID, http.StatusOK, template)
 }
 
 // CreateTemplateByOrganization creates a new job template (org-scoped, TFE-compatible pattern)
@@ -1187,7 +1187,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 
 	h.applyTemplateCredentials(c, template, credentialIDs)
 
-	h.writeSavedTemplate(c, http.StatusCreated, template)
+	h.writeSavedTemplate(c, user.ID, http.StatusCreated, template)
 }
 
 // SetLevelRefs sets the checker of the run image and identity binding a template selects.
@@ -1553,7 +1553,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 
 	// The template as this transaction stored it, with its relationships, read back before commit
 	// (R-4 F-08); its recent runs are read from the jobs, which the edit does not change.
-	h.writeSavedTemplate(c, http.StatusOK, updatedTemplate)
+	h.writeSavedTemplate(c, user.ID, http.StatusOK, updatedTemplate)
 }
 
 // DeleteTemplate deletes a job template
@@ -1805,18 +1805,15 @@ const recentTemplateRuns = 8
 // are independent, so a template's runs are shown only to a caller who may read the jobs of its
 // project, checked once per project; for anyone else recent-runs is null. Every template's runs
 // come from one query.
-func (h *PlaybookHandler) templateResources(c *gin.Context, templates []models.AnsibleJobTemplate) ([]jsonapi.Resource[JobTemplateAttributes], error) {
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		return nil, fmt.Errorf("reading the caller: %w", err)
-	}
+func (h *PlaybookHandler) templateResources(c *gin.Context, userID uuid.UUID, templates []models.AnsibleJobTemplate) ([]jsonapi.Resource[JobTemplateAttributes], error) {
 	readsJobs := make(map[uuid.UUID]bool)
 	var visible []uuid.UUID
 	for i := range templates {
 		project := templates[i].ProjectID
 		ok, seen := readsJobs[project]
 		if !seen {
-			if ok, err = h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), user.ID,
+			var err error
+			if ok, err = h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), userID,
 				rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobRead, &project); err != nil {
 				return nil, fmt.Errorf("checking job read in project %s: %w", project, err)
 			}
@@ -1851,8 +1848,8 @@ func (h *PlaybookHandler) templateResources(c *gin.Context, templates []models.A
 }
 
 // writeTemplate answers with one job template and its recent runs.
-func (h *PlaybookHandler) writeTemplate(c *gin.Context, status int, template *models.AnsibleJobTemplate) {
-	resources, err := h.templateResources(c, []models.AnsibleJobTemplate{*template})
+func (h *PlaybookHandler) writeTemplate(c *gin.Context, userID uuid.UUID, status int, template *models.AnsibleJobTemplate) {
+	resources, err := h.templateResources(c, userID, []models.AnsibleJobTemplate{*template})
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job template's runs")
 		return
@@ -1864,8 +1861,8 @@ func (h *PlaybookHandler) writeTemplate(c *gin.Context, status int, template *mo
 // the run history or of the caller's job permission must not report it as failed: a client that
 // retried a reported create would create the template twice. The response then carries
 // recent-runs as null, and the error is logged.
-func (h *PlaybookHandler) writeSavedTemplate(c *gin.Context, status int, template *models.AnsibleJobTemplate) {
-	resources, err := h.templateResources(c, []models.AnsibleJobTemplate{*template})
+func (h *PlaybookHandler) writeSavedTemplate(c *gin.Context, userID uuid.UUID, status int, template *models.AnsibleJobTemplate) {
+	resources, err := h.templateResources(c, userID, []models.AnsibleJobTemplate{*template})
 	if err != nil {
 		logger.Warnf("job template %s saved; reading its recent runs for the response: %v", template.ID, err)
 		jsonapi.WriteDocument(c, status, formatJobTemplateResponse(template))

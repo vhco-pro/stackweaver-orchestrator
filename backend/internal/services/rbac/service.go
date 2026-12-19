@@ -4,13 +4,11 @@ package rbac
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -135,7 +133,7 @@ func (s *Service) CheckResourcePermission(
 		ctx = withoutSubject(ctx)
 	}
 
-	project, err := s.projectRepo.WithContext(ctx).GetByID(*projectID)
+	project, err := s.projectByID(ctx, *projectID)
 	if err != nil {
 		return false, fmt.Errorf("failed to get project: %w", err)
 	}
@@ -254,8 +252,7 @@ func (s *Service) teamReachesWorkspace(ctx context.Context, team *models.Team, p
 	}
 
 	// 3. project access on the workspace's parent project.
-	teams := s.teamRepo.WithContext(ctx)
-	projectAccess, err := projectGrant(teams, team.ID, projectID)
+	projectAccess, err := projectGrant(ctx, s.teamRepo, team.ID, projectID)
 	if err != nil {
 		return false, err
 	}
@@ -264,7 +261,7 @@ func (s *Service) teamReachesWorkspace(ctx context.Context, team *models.Team, p
 	}
 
 	// 4. a direct grant on the workspace.
-	workspaceAccess, err := workspaceGrant(teams, team.ID, workspaceID)
+	workspaceAccess, err := workspaceGrant(ctx, s.teamRepo, team.ID, workspaceID)
 	if err != nil {
 		return false, err
 	}
@@ -307,7 +304,7 @@ func (s *Service) ansibleTemplateAccessFor(ctx context.Context, team *models.Tea
 			perms[perm] = true
 		}
 	}
-	projectAccess, err := projectGrant(s.teamRepo.WithContext(ctx), team.ID, projectID)
+	projectAccess, err := projectGrant(ctx, s.teamRepo, team.ID, projectID)
 	if err != nil {
 		return TeamAnsibleTemplateAccess{}, err
 	}
@@ -931,7 +928,7 @@ func (s *Service) CheckWorkspaceAdminPermission(
 		}
 		ctx = withoutSubject(ctx)
 	}
-	project, err := s.projectRepo.WithContext(ctx).GetByID(projectID)
+	project, err := s.projectByID(ctx, projectID)
 	if err != nil {
 		return false, fmt.Errorf("getting project %s: %w", projectID, err)
 	}
@@ -943,16 +940,16 @@ func (s *Service) CheckWorkspaceAdminPermission(
 	if err != nil {
 		return false, fmt.Errorf("getting teams of user %s: %w", userID, err)
 	}
-	repo := s.teamRepo.WithContext(ctx)
+	repo := s.teamRepo
 	for _, team := range teams {
-		pa, err := projectGrant(repo, team.ID, projectID)
+		pa, err := projectGrant(ctx, repo, team.ID, projectID)
 		if err != nil {
 			return false, err
 		}
 		if pa != nil && pa.Access != nil && (*pa.Access == "admin" || *pa.Access == "maintain") {
 			return true, nil
 		}
-		wa, err := workspaceGrant(repo, team.ID, workspaceID)
+		wa, err := workspaceGrant(ctx, repo, team.ID, workspaceID)
 		if err != nil {
 			return false, err
 		}
@@ -1296,12 +1293,12 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userID, organizat
 		if team.OrganizationAccess != nil {
 			orgAccess = team.OrganizationAccess
 		} else {
-			orgAccess, err = s.teamRepo.WithContext(ctx).GetOrganizationAccess(team.ID)
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
-			}
+			orgAccess, err = s.organizationAccess(ctx, team.ID)
 			if err != nil {
 				return nil, err
+			}
+			if orgAccess == nil {
+				continue
 			}
 		}
 		if orgAccess != nil {
@@ -1365,12 +1362,12 @@ func (s *Service) checkOrgPermission(ctx context.Context, userID, organizationID
 		} else {
 			// Fallback: fetch if not preloaded (shouldn't happen, but be defensive)
 			var err error
-			orgAccess, err = s.teamRepo.WithContext(ctx).GetOrganizationAccess(team.ID)
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				continue
-			}
+			orgAccess, err = s.organizationAccess(ctx, team.ID)
 			if err != nil {
 				return false, err
+			}
+			if orgAccess == nil {
+				continue
 			}
 		}
 
