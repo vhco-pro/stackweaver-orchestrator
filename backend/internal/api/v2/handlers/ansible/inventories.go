@@ -999,6 +999,9 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 	relationships := InventoryRelationships{
 		Organization: jsonapi.ToOne(inv.OrganizationID.String(), "organizations"),
 	}
+	if inv.ProjectID != nil {
+		relationships.Project = jsonapi.ToOne(inv.ProjectID.String(), "projects")
+	}
 
 	// Add VCS connection relationship if present
 	if inv.VCSConnectionID != nil {

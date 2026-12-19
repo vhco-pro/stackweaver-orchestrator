@@ -85,6 +85,7 @@ func setupInventoryIdentity(t *testing.T) *inventoryIdentityFixture {
 	f.router.POST("/api/v2/organizations/:name/ansible/inventories", inventories.Create)
 	f.router.PATCH("/api/v2/ansible/inventories/:id", inventories.Update)
 	f.router.GET("/api/v2/ansible/inventories/:id", inventories.Get)
+	f.router.GET("/api/v2/organizations/:name/ansible/inventories", inventories.List)
 	f.router.GET("/api/v2/ansible/inventories/:id/effective-settings", effective.GetInventory)
 	return &inventoryIdentityFixture{neighbourScopeFixture: f, orgID: project.OrganizationID, vcs: vcsInv.ID, static: staticInv.ID, binding: binding, foreign: foreign, projectSelect: projectSelect}
 }
