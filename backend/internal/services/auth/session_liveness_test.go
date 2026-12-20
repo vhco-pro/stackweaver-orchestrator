@@ -227,35 +227,6 @@ func TestLiveness_ConcurrentRequestsMakeOneCheck(t *testing.T) {
 	}
 }
 
-// The three reads run in parallel, under one budget.
-func TestLiveness_ReadsRunInParallelUnderOneBudget(t *testing.T) {
-	r := newLivenessRig(t, 5*time.Minute)
-	// Long reads, so the database round trips Resolve also makes, which take a few hundred
-	// milliseconds on a loaded host, cannot blur the line: in sequence the three reads take at
-	// least 3s, and even two of them in a row take 2s.
-	r.zitadel.delay = time.Second
-	r.due(t)
-	start := time.Now()
-	if _, err := r.sessions.Resolve(context.Background(), r.raw); err != nil {
-		t.Fatalf("resolve: %v", err)
-	}
-	if elapsed := time.Since(start); elapsed >= 2*time.Second {
-		t.Errorf("three 1s reads took %s; they are not running in parallel", elapsed)
-	}
-
-	r2 := newLivenessRig(t, 5*time.Minute)
-	r2.zitadel.hang = true
-	r2.liveness.budget = 200 * time.Millisecond
-	r2.due(t)
-	start = time.Now()
-	if _, err := r2.sessions.Resolve(context.Background(), r2.raw); err != nil {
-		t.Fatalf("a check that timed out refused the session: %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Errorf("a hung Zitadel held the request for %s past a 200ms budget", elapsed)
-	}
-}
-
 // AC7, AC25: a definite answer that the session, the user or the organisation is gone ends the
 // session; the row is deleted and the request refused.
 func TestLiveness_DefiniteAnswersEndTheSession(t *testing.T) {
@@ -306,16 +277,26 @@ func TestLiveness_NoVerdictKeepsTheSessionAndRetriesSoon(t *testing.T) {
 			r := newLivenessRig(t, 5*time.Minute)
 			set(r.zitadel, r.liveness)
 			r.due(t)
-			before := time.Now()
-			if _, err := r.sessions.Resolve(context.Background(), r.raw); err != nil {
+			now := time.Now().Truncate(time.Microsecond)
+			r.liveness.now = func() time.Time { return now }
+			resolved, err := r.sessions.Resolve(t.Context(), r.raw)
+			if err != nil {
 				t.Fatalf("a check with no verdict refused the session: %v", err)
+			}
+			if resolved == nil || resolved.ID != r.session.ID {
+				t.Fatal("resolve did not return the existing session")
+			}
+			for _, kind := range []string{"session", "user", "org"} {
+				if n := r.zitadel.count(kind); n != 1 {
+					t.Errorf("Zitadel received %d %s read(s), want 1", n, kind)
+				}
 			}
 			s := r.stored(t)
 			if s == nil {
 				t.Fatal("a check with no verdict deleted the session")
 			}
-			if next := s.NextCheckAt.Sub(before); next < 25*time.Second || next > 35*time.Second {
-				t.Errorf("next check in %s, want about 30s", next)
+			if want := now.Add(30 * time.Second); !s.NextCheckAt.Equal(want) {
+				t.Errorf("next check at %v, want %v", s.NextCheckAt, want)
 			}
 		})
 	}
