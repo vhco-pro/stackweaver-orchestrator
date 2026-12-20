@@ -33,6 +33,7 @@ func runnerReadSingleAttemptClient(t *testing.T) *http.Client {
 }
 
 func TestRunnerReadDelivery_SlowHeadersOtherContent(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"plan", "artifacts"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
@@ -58,6 +59,7 @@ func TestRunnerReadDelivery_SlowHeadersOtherContent(t *testing.T) {
 }
 
 func TestRunnerReadDelivery_AbsentPolicyRetainsProductionTimeout(t *testing.T) {
+	t.Parallel()
 	fixture := newRunnerDeliveryFixture(t, "blob", []byte("protected required content"))
 	fixture.store.read = func(ctx context.Context, key string) ([]byte, error) {
 		timer := time.NewTimer(31 * time.Second)
@@ -131,6 +133,7 @@ func (s deliveryCacheSource) Fetch(ctx context.Context, org string, kind runnerc
 }
 
 func TestRunnerReadDelivery_StalledBodiesRecoverThroughNormalReaders(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"required", "job cache", "launcher cache"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()

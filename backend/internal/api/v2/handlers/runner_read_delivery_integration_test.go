@@ -278,6 +278,7 @@ func runnerDeliveryRelay(t *testing.T, upstream string, interval time.Duration, 
 }
 
 func TestRunnerReadDelivery_ProductionTimeoutLongBody(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"blob", "plan", "artifacts"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
@@ -298,6 +299,7 @@ func TestRunnerReadDelivery_ProductionTimeoutLongBody(t *testing.T) {
 }
 
 func TestRunnerReadDelivery_ProductionTimeoutSlowHeaders(t *testing.T) {
+	t.Parallel()
 	f, id, token, data, store := setupBlobRecoveryClaim(t, false)
 	store.read = func(ctx context.Context, key string) ([]byte, error) {
 		// Deliberately exceed the real server timeout: this is the storage latency under test,
