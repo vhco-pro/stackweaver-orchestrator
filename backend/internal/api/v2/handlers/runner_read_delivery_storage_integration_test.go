@@ -84,6 +84,7 @@ func (s *runnerDeliveryStalledStorage) Close() error {
 }
 
 func TestRunnerReadDelivery_StorageIdleAndParentCancellation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"idle", "parent cancellation"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -184,6 +185,7 @@ func runnerDeliverySnapshot(t *testing.T, payload []byte) *runnerDeliveryFixture
 }
 
 func TestRunnerReadDelivery_LongStreamingPaths(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"snapshot", "job cache", "launcher cache"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
