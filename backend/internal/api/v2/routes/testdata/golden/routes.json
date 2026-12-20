@@ -528,6 +528,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetJobTemplate-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/ansible/job-templates/:id/effective-variables",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*EffectiveVariablesHandler).Get-fm"
+    },
+    {
       "method": "POST",
       "path": "/api/v2/ansible/job-templates/:id/launch",
       "mutating": true,
@@ -1222,6 +1228,7 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).ListByOrganization-fm",
       "query": [
+        "filter[job-template-id]",
         "page[number]",
         "page[size]"
       ]
@@ -1883,6 +1890,7 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*JobHandler).ListByProject-fm",
       "query": [
+        "filter[job-template-id]",
         "filter[slice-group-id]",
         "page[number]",
         "page[size]"

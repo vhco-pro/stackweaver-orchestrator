@@ -1,0 +1,60 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ansible/job-templates/:id/effective-variables",
+  "status": 200,
+  "body": {
+    "meta": {
+      "effective-variables": {
+        "complete": true,
+        "entries": [
+          {
+            "name": "stackweaver_inventory_id",
+            "overridden-by": null,
+            "priority": false,
+            "sensitive": false,
+            "source": "platform",
+            "source-id": null,
+            "source-name": null,
+            "value": "\u003cuuid\u003e",
+            "wins": true
+          },
+          {
+            "name": "stackweaver_job_template_id",
+            "overridden-by": null,
+            "priority": false,
+            "sensitive": false,
+            "source": "platform",
+            "source-id": null,
+            "source-name": null,
+            "value": "\u003cuuid\u003e",
+            "wins": true
+          },
+          {
+            "name": "stackweaver_playbook_id",
+            "overridden-by": null,
+            "priority": false,
+            "sensitive": false,
+            "source": "platform",
+            "source-id": null,
+            "source-name": null,
+            "value": "\u003cuuid\u003e",
+            "wins": true
+          },
+          {
+            "name": "stackweaver_project_id",
+            "overridden-by": null,
+            "priority": false,
+            "sensitive": false,
+            "source": "platform",
+            "source-id": null,
+            "source-name": null,
+            "value": "\u003cuuid\u003e",
+            "wins": true
+          }
+        ],
+        "reason": null,
+        "withheld": false
+      }
+    }
+  }
+}

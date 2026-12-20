@@ -273,6 +273,7 @@ func SetupAnsibleRoutes(
 	// Initialize job template variable handler
 	// Note: Template variables use project-level permissions (similar to other Ansible resources)
 	templateVariableHandler := ansibleHandlers.NewJobTemplateVariableHandlerV2(templateVariableRepo, templateRepo, authService, rbacService, variableService)
+	effectiveVariablesHandler := ansibleHandlers.NewEffectiveVariablesHandler(templateRepo, variableSetRepo, variableService, authService, rbacService)
 	templateVariableHandler.SetRepositories(orgRepo, projectRepo)
 
 	// ==========================================
@@ -436,6 +437,8 @@ func SetupAnsibleRoutes(
 		// Variable sets that apply to this job template (inherited from project)
 		jobTemplates.GET("/:id/variable-sets", variableSetHandlerForAnsible.ListVariableSetsByJobTemplate)
 		// Template variables (individual variables for this job template)
+		// What a launch without overrides passes to Ansible, entry by entry
+		jobTemplates.GET("/:id/effective-variables", effectiveVariablesHandler.Get)
 		jobTemplates.GET("/:id/vars", templateVariableHandler.ListByJobTemplate)
 		jobTemplates.POST("/:id/vars", templateVariableHandler.Create)
 		jobTemplates.PATCH("/:id/vars/:variable_id", templateVariableHandler.Update)

@@ -249,10 +249,19 @@ func (h *JobHandler) ListByProject(c *gin.Context) {
 		return
 	}
 
+	// filter[job-template-id] narrows the list to one template's jobs, so a template page reads its
+	// recent jobs under the project's job read (#1312). The name stays literal at the c.Query call,
+	// where the golden harness records what a handler reads for the API reference.
+	var filter repository.JobListFilter
+	var ok bool
+	if filter.TemplateID, ok = optionalUUIDFilter(c, "filter[job-template-id]", c.Query("filter[job-template-id]")); !ok {
+		return
+	}
+
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	jobs, total, err := h.jobService.ListJobsByProject(projectID, perPage, offset)
+	jobs, total, err := h.jobService.ListJobsByProjectFiltered(projectID, filter, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list jobs")
 		return
@@ -960,36 +969,39 @@ func shownExtraVars(job *models.AnsibleJob) models.JobExtraVars {
 // formatJobResponse formats a job for JSON:API response
 func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 	attributes := JobAttributes{
-		Name:             job.Name,
-		JobType:          job.JobType,
-		PlaybookName:     job.PlaybookName,
-		SourceCommit:     job.SourceCommit,
-		Status:           job.Status,
-		ExtraVars:        shownExtraVars(job),
-		Limit:            job.Limit,
-		Tags:             job.Tags,
-		SkipTags:         job.SkipTags,
-		Verbosity:        job.Verbosity,
-		Forks:            job.Forks,
-		BecomeEnabled:    job.BecomeEnabled,
-		SliceNumber:      job.SliceNumber,
-		SliceCount:       job.SliceCount,
-		DiffMode:         job.DiffMode,
-		AnsibleVersion:   job.AnsibleVersion,
-		ExitCode:         job.ExitCode,
-		ErrorMessage:     job.ErrorMessage,
-		HostsTotal:       job.HostsTotal,
-		HostsOk:          job.HostsOk,
-		HostsChanged:     job.HostsChanged,
-		HostsFailed:      job.HostsFailed,
-		HostsUnreachable: job.HostsUnreachable,
-		HostsSkipped:     job.HostsSkipped,
-		HostsRescued:     job.HostsRescued,
-		HostsIgnored:     job.HostsIgnored,
-		HasWarnings:      job.HasWarnings,
-		WarningsCount:    job.WarningsCount,
-		CreatedAt:        jsonapi.FormatTime(job.CreatedAt),
-		UpdatedAt:        jsonapi.FormatTime(job.UpdatedAt),
+		Name:              job.Name,
+		JobType:           job.JobType,
+		PlaybookName:      job.PlaybookName,
+		SourceCommit:      job.SourceCommit,
+		SourceVCSProvider: job.SourceVCSProvider,
+		SourceRepository:  job.SourceRepository,
+		SourceVCSAccount:  job.SourceVCSAccount,
+		Status:            job.Status,
+		ExtraVars:         shownExtraVars(job),
+		Limit:             job.Limit,
+		Tags:              job.Tags,
+		SkipTags:          job.SkipTags,
+		Verbosity:         job.Verbosity,
+		Forks:             job.Forks,
+		BecomeEnabled:     job.BecomeEnabled,
+		SliceNumber:       job.SliceNumber,
+		SliceCount:        job.SliceCount,
+		DiffMode:          job.DiffMode,
+		AnsibleVersion:    job.AnsibleVersion,
+		ExitCode:          job.ExitCode,
+		ErrorMessage:      job.ErrorMessage,
+		HostsTotal:        job.HostsTotal,
+		HostsOk:           job.HostsOk,
+		HostsChanged:      job.HostsChanged,
+		HostsFailed:       job.HostsFailed,
+		HostsUnreachable:  job.HostsUnreachable,
+		HostsSkipped:      job.HostsSkipped,
+		HostsRescued:      job.HostsRescued,
+		HostsIgnored:      job.HostsIgnored,
+		HasWarnings:       job.HasWarnings,
+		WarningsCount:     job.WarningsCount,
+		CreatedAt:         jsonapi.FormatTime(job.CreatedAt),
+		UpdatedAt:         jsonapi.FormatTime(job.UpdatedAt),
 
 		InventorySyncWarnings: formatInventorySyncWarnings(job.InventorySyncWarnings),
 		Placement:             placement.FromModel(job.Attempt, job.Placement),

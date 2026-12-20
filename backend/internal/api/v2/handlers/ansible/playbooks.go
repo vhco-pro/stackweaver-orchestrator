@@ -1840,6 +1840,10 @@ func (h *PlaybookHandler) templateResources(c *gin.Context, userID uuid.UUID, te
 				v := jsonapi.FormatTime(*run.FinishedAt)
 				attrs.FinishedAt = &v
 			}
+			if run.FailedJobID != nil {
+				v := run.FailedJobID.String()
+				attrs.FailedJobID = &v
+			}
 			list = append(list, attrs)
 		}
 		result[i].Attributes.RecentRuns = &list
