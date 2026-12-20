@@ -242,23 +242,34 @@ func RequireRunnerToken() gin.HandlerFunc {
 }
 
 // JobData guards a route that hands out or accepts one job's data: its artifacts, its playbook
-// snapshot, its state, its plan, its completion (#933, D1, AC3). A runner that declared the
-// job-token capability at registration reaches them only through the job token its executor holds,
-// so a stolen runner token reads no job's credentials. A runner that did not declare it, an agent
-// built before the job token, keeps its runner token on these routes for the deprecation window
-// (D14).
+// snapshot, its state, its plan, its snapshot upload (#933, D1, AC3). Only the job token an
+// admitted attempt's executor holds reaches them; every launcher token is refused (#1276, D4), so
+// a stolen launcher token reads no job's credentials.
 func JobData() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if _, isJob := c.Get(JobPrincipalKey); isJob {
 			c.Next()
 			return
 		}
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "this route takes a job token")
+		c.Abort()
+	}
+}
+
+// RequireJobTokenLauncher refuses a runner that did not declare the job-token capability at
+// registration on the routes a launcher starts work through: heartbeat (so it is offered nothing),
+// start and token (#1276, D4). Such a launcher, of a release before job tokens, could only read job
+// data with its launcher token, which JobData refuses. The failed-start completion is not behind
+// it.
+func RequireJobTokenLauncher() gin.HandlerFunc {
+	return func(c *gin.Context) {
 		v, _ := c.Get(CallingRunnerKey)
 		if runner, ok := v.(*models.Runner); ok && runner.HasCapability(runnercontract.CapabilityJobToken) {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "this launcher reaches job data with a job token")
-			c.Abort()
+			c.Next()
 			return
 		}
-		c.Next()
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeLauncherUpgradeRequired, "Forbidden",
+			"this launcher does not use job tokens; upgrade it to the platform's release")
+		c.Abort()
 	}
 }

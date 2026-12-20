@@ -224,6 +224,11 @@ func TestJobTokenIdentity_PreUpgradeAttemptGetsNoIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
+	// The pool then stops allowing the project: an attempt that holds a token row was admitted, so it
+	// is not refused (#1276, D1; AC-03).
+	if err := f.db.Exec("DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id = ?", f.poolA).Error; err != nil {
+		t.Fatal(err)
+	}
 
 	code, tok := f.token(t, item.ID)
 	if code != http.StatusOK || tok.Identity != nil {
@@ -803,9 +808,11 @@ func TestJobTokenIdentity_FirstTokenChecksThePoolRestriction(t *testing.T) {
 			if clear {
 				f.selectOnProject(t, nil)
 			}
+			// The refusal is settled at admission, so the launcher is told the job is finished
+			// (#1276, D2).
 			rec := runnerDo(t, f.r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/token", nil)
-			if rec.Code != http.StatusConflict {
-				t.Fatalf("first token after the pool lost access = %d %s, want 409", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+				t.Fatalf("first token after the pool lost access = %d %s, want 403 %s", rec.Code, rec.Body.String(), runnercontract.ErrorCodeJobTerminal)
 			}
 			if got := f.reload(t, item.ID).Placement; got.IdentityAttempt != 0 || got.Identity != nil {
 				t.Errorf("a refused first token recorded %+v", got.Identity)
@@ -850,8 +857,8 @@ func TestJobTokenIdentity_ProjectChangedOutsideTheAPIIsCheckedAgainstItsNewProje
 		t.Fatal(err)
 	}
 	rec := runnerDo(t, f.r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/token", nil)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("first token after the project changed to one the pool does not allow = %d %s, want 409", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+		t.Fatalf("first token after the project changed to one the pool does not allow = %d %s, want 403 %s", rec.Code, rec.Body.String(), runnercontract.ErrorCodeJobTerminal)
 	}
 	if got := f.reload(t, item.ID).Placement; got.Identity != nil {
 		t.Errorf("a refused first token recorded %+v", got.Identity)

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -197,19 +198,26 @@ func TestRunnerReadErrors_PullCredential(t *testing.T) {
 		f.db.Where("id = ?", image.ID).Delete(&models.RunImage{})
 		f.db.Where("id = ?", credential.ID).Delete(&models.AnsibleCredential{})
 	})
+	// A run of runner a1 whose admitted attempt recorded the image (#1276, D4).
+	run := f.seedRun(t, f.runnerA1)
+	decision := `{"mechanism":"platform","run_image_id":"` + image.ID.String() + `"}`
+	if err := f.db.Exec(`UPDATE runs SET placement_identity_attempt = ?, placement_identity = ?::jsonb WHERE id = ?`, run.Attempt, decision, run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
 	h := &RunnerAgentHandler{db: f.db}
-	r := f.router(func(g *gin.RouterGroup) { g.GET("/images/:id/pull-credential", h.GetPullCredential) })
+	r := f.router(func(g *gin.RouterGroup) { g.GET("/jobs/:id/pull-credential", h.GetJobPullCredential) })
+	path := "/api/v2/runner/jobs/" + run.ID + "/pull-credential?attempt=" + strconv.Itoa(run.Attempt)
 	for _, table := range []string{"run_images", "ansible_credentials"} {
 		t.Run(table, func(t *testing.T) {
 			rec := runnerReadFailure(t, f.db, table, 1, errors.New("database read interrupted"), func() *httptest.ResponseRecorder {
-				return runnerGet(t, r, "a1", "/api/v2/runner/images/"+image.ID.String()+"/pull-credential")
+				return runnerGet(t, r, "a1", path)
 			})
 			if rec.Code != http.StatusInternalServerError {
 				t.Errorf("response = %d, want 500", rec.Code)
 			}
 		})
 	}
-	if rec := runnerGet(t, r, "b1", "/api/v2/runner/images/"+image.ID.String()+"/pull-credential"); rec.Code != http.StatusForbidden {
+	if rec := runnerGet(t, r, "b1", path); rec.Code != http.StatusForbidden {
 		t.Errorf("foreign tenant received %d", rec.Code)
 	}
 }
@@ -449,19 +457,6 @@ func TestRunnerReadErrors_PermanentWorkItemInput(t *testing.T) {
 	}
 }
 
-func TestRunnerReadErrors_PlaybookVCSLookup(t *testing.T) {
-	f := setupAgentPrepFixture(t)
-	pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeFresh})
-	job := f.seedJob(t, &pb.ID, f.runnerA1)
-	r := f.artifactsRouter(newSnapshotStore(), nil)
-	rec := runnerReadFailure(t, f.db, "vcs_connections", 2, errors.New("database read interrupted"), func() *httptest.ResponseRecorder {
-		return runnerGet(t, r, "a1", "/api/v2/runner/jobs/"+job.ID.String()+"/artifacts")
-	})
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("VCS read = %d, want 500", rec.Code)
-	}
-}
-
 func TestRunnerReadErrors_StartExecutionLookup(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	r, _ := f.attemptRouter()
@@ -476,22 +471,6 @@ func TestRunnerReadErrors_StartExecutionLookup(t *testing.T) {
 		t.Errorf("execution lookup = %d, want 500", rec.Code)
 	}
 	t.Cleanup(func() { f.db.Where("job_id = ?", job.ID).Delete(&models.RunnerJobExecution{}) })
-}
-
-func TestRunnerReadErrors_TofuVCSLookup(t *testing.T) {
-	f := setupAgentPrepFixture(t)
-	run := f.seedRun(t, f.runnerA1)
-	if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Updates(map[string]any{"vcs_connection_id": f.vcsConn, "vcs_repository": "fixture/configuration"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	h := &RunnerAgentHandler{db: f.db, vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil)}
-	r := f.router(func(g *gin.RouterGroup) { g.GET("/jobs/:id/artifacts", h.GetJobArtifacts) })
-	rec := runnerReadFailure(t, f.db, "vcs_connections", 1, errors.New("database read interrupted"), func() *httptest.ResponseRecorder {
-		return runnerGet(t, r, "a1", "/api/v2/runner/jobs/"+run.ID+"/artifacts")
-	})
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("VCS read = %d, want 500", rec.Code)
-	}
 }
 
 func TestRunnerReadErrors_TokenTemplateLookup(t *testing.T) {

@@ -432,6 +432,9 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 		}
 	}
 
+	if refuseLauncherWithoutJobTokens(c, req.Capabilities) {
+		return
+	}
 	if h.rejectPausedRegistration(c) {
 		return
 	}
@@ -472,6 +475,19 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 	})
 }
 
+// refuseLauncherWithoutJobTokens answers 422 launcher-upgrade-required to a registration whose
+// launcher does not declare the job-token capability, before anything is stored (#1276, D4): job
+// data is reachable only with a job token, so such a launcher, of a release before job tokens,
+// could run no work.
+func refuseLauncherWithoutJobTokens(c *gin.Context, capabilities []string) bool {
+	if slices.Contains(capabilities, runnercontract.CapabilityJobToken) {
+		return false
+	}
+	jsonapi.WriteCodedError(c, http.StatusUnprocessableEntity, runnercontract.ErrorCodeLauncherUpgradeRequired, "Unprocessable Entity",
+		"this launcher does not use job tokens; upgrade it to the platform's release")
+	return true
+}
+
 // registerHosted registers a hosted launcher (#933, D9, AC69): one runner row of kind hosted with
 // no organization and no pool, named uniquely among hosted runners, serving every hosted pool of
 // its placement group, with a hosted runner token. Only the hosted registration secret gets here;
@@ -481,6 +497,9 @@ func (h *RunnerAgentHandler) registerHosted(c *gin.Context, req RegisterRequest)
 	key, _ := raw.(*models.APIKey)
 	if !apikey.IsHostedRegistrationKey(key) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "only the hosted registration secret may register a hosted launcher")
+		return
+	}
+	if refuseLauncherWithoutJobTokens(c, req.Capabilities) {
 		return
 	}
 	if h.rejectPausedRegistration(c) {
@@ -1188,8 +1207,18 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		}
 		scoped := *h
 		scoped.db = tx
+		scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 		if _, err := scoped.startExpectedClaim(c.Request.Context(), id, runner.ID, expected); err != nil {
 			return err
+		}
+		// An admitted attempt's executor may hold its token, so the launcher key settles nothing;
+		// an unadmitted one is judged against its pool's policy as it stands now (#1276, D2).
+		message, err := scoped.startupFailureRefusal(id, req.Attempt)
+		if err != nil {
+			return err
+		}
+		if message != "" {
+			req.ErrorMessage = message
 		}
 		kind, err := failStartedClaim(tx, id, req)
 		if err != nil {
@@ -1203,6 +1232,10 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	})
 	if errors.Is(err, repository.ErrClaimConflict) {
 		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobTerminal, "Conflict", "the expected claim has settled or been superseded")
+		return
+	}
+	if errors.Is(err, errJobAdmitted) {
+		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobAdmitted, "Conflict", "the attempt was admitted; report its failure with its job token")
 		return
 	}
 	if err != nil {
@@ -1305,11 +1338,9 @@ func readStateUpload(c *gin.Context) ([]byte, bool) {
 // jobRegistryBlock replaces a job's private-registry credential under its current
 // claim lock. Only a committed replacement is returned to the executor.
 func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (*runnercontract.RegistryBlock, bool) {
-	principal, isJob := callingJob(c)
+	// Only a job token reaches the artifacts (JobData, #1276 D4), so the caller is the job principal.
+	principal, _ := callingJob(c)
 	orgID := run.Workspace.Project.OrganizationID
-	if !isJob {
-		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run), nil)
-	}
 	values, supplied := c.Request.Header[http.CanonicalHeaderKey(runnercontract.ArtifactSequenceHeader)]
 	var sequence int64
 	if supplied {
@@ -1588,56 +1619,6 @@ func isVCSBacked(playbook *models.AnsiblePlaybook) bool {
 	return playbook.VCSConnectionID != nil && playbook.VCSRepository != ""
 }
 
-// playbookSourceMode resolves a VCS-backed playbook's source mode exactly as the
-// platform runner does: an empty mode counts as cached.
-func playbookSourceMode(playbook *models.AnsiblePlaybook) string {
-	if playbook.SourceMode == models.PlaybookSourceModeFresh {
-		return models.PlaybookSourceModeFresh
-	}
-	return models.PlaybookSourceModeCached
-}
-
-// playbookVCSArtifact builds the clone instructions for a VCS-backed playbook: a fresh
-// token from the provider registry embedded in the clone URL. It returns nil when the
-// connection or a clone URL cannot be resolved.
-//
-// The connection is loaded within the playbook's organization. A playbook row that names another
-// organization's connection resolves to nothing, so a self-hosted runner is handed no clone URL
-// and no token for it.
-func (h *RunnerAgentHandler) playbookVCSArtifact(ctx context.Context, playbook *models.AnsiblePlaybook) (*VCSArtifact, error) {
-	if playbook.VCSConnectionID == nil {
-		return nil, nil //nolint:nilnil // no usable legacy clone source
-	}
-	scope := repository.NewOrganizationScope(h.db).WithContext(ctx)
-	vcsConn, err := ansible.PlaybookVCSConnection(scope, playbook.ProjectID, *playbook.VCSConnectionID)
-	if err != nil {
-		if !errors.Is(err, ansible.ErrInvalidInput) {
-			return nil, fmt.Errorf("loading the playbook VCS connection: %w", err)
-		}
-		return nil, nil //nolint:nilnil // no usable legacy clone source
-	}
-	if h.vcsRegistry == nil {
-		return nil, nil //nolint:nilnil // no usable legacy clone source
-	}
-	provider, err := h.vcsRegistry.GetProvider(vcsConn)
-	if err != nil {
-		return nil, nil //nolint:nilnil // no usable legacy clone source
-	}
-	accessToken, err := provider.GetFreshToken(ctx, vcsConn)
-	if err != nil {
-		return nil, fmt.Errorf("refreshing the playbook VCS token: %w", err)
-	}
-	repoURL := provider.BuildCloneURL(vcsConn, accessToken, playbook.VCSRepository)
-	if repoURL == "" {
-		return nil, nil //nolint:nilnil // no usable legacy clone source
-	}
-	branch := playbook.VCSBranch
-	if branch == "" {
-		branch = "main"
-	}
-	return &VCSArtifact{RepoURL: repoURL, Branch: branch, Repository: playbook.VCSRepository}, nil
-}
-
 // GetPlaybookSnapshot streams the cached snapshot of a job's playbook to the self-hosted
 // runner executing it. A runner reaches nothing but this API, so the object is proxied
 // from storage rather than handed out as a presigned storage URL.
@@ -1910,17 +1891,9 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			}
 			if err == nil {
 				response.PlaybookPath = playbook.PlaybookPath
-				_, executorWithJobToken := callingJob(c)
-				var sourceErr error
-				switch {
-				case !isVCSBacked(playbook) && job.PlaybookSnapshotUploadID == nil:
-				case job.PlaybookSnapshotUploadID != nil || executorWithJobToken ||
-					verifiedSnapshot ||
-					(snapshotCapable && playbookSourceMode(playbook) == models.PlaybookSourceModeCached):
-					if job.PlaybookSnapshotUploadID != nil && !snapshotCapable && !executorWithJobToken {
-						writeAssignedSnapshotError(c, errAssignedSnapshotUnavailable)
-						return
-					}
+				// Only a job token reaches the artifacts (JobData), so a VCS-backed playbook is always
+				// served from its assigned snapshot (#1276, D4).
+				if isVCSBacked(playbook) || job.PlaybookSnapshotUploadID != nil {
 					upload, err := h.assignedPlaybookSnapshot(c.Request.Context(), job, playbook)
 					if err != nil {
 						writeAssignedSnapshotError(c, err)
@@ -1934,16 +1907,6 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 						response.PlaybookSource.SHA256 = upload.SHA256
 						response.PlaybookSource.Validator = assignedSnapshotValidator(upload.ID)
 					}
-				default:
-					// Pre-upgrade jobs that explicitly use the runner-token clone path.
-					response.VCS, sourceErr = h.playbookVCSArtifact(c.Request.Context(), playbook)
-					if snapshotCapable {
-						response.PlaybookSource = &PlaybookSourceArtifact{Mode: models.PlaybookSourceModeFresh}
-					}
-				}
-				if sourceErr != nil {
-					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-					return
 				}
 			}
 		}
@@ -2109,11 +2072,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		}
 		if len(job.SecretExtraVars) > 0 {
 			// Only the job token of the job's current attempt, which authorizeRunnerForAnsibleJob has
-			// bound above, receives them: never a launcher's own token.
-			if _, ok := callingJob(c); !ok {
-				writeRunnerForbidden(c, "this job's sensitive variables are given only to its job token")
-				return
-			}
+			// bound above, reaches this route (JobData), so only it receives them.
 			if h.cryptoService == nil {
 				logger.Errorf("Job %s: its sensitive variables cannot be decrypted: no encryption key", job.ID)
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -2315,56 +2274,6 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		}
 	}
 	response.Cache = h.runCacheDescriptor(run.Workspace.Project.OrganizationID, &run, tfVersion, tarball)
-
-	// Get VCS info from workspace for cloning (fallback when no config version). The connection
-	// is loaded within the workspace's organization: a workspace row that names another
-	// organization's connection finds none, and the runner is handed no clone URL for it.
-	//
-	// An executor holding a job token is never handed a clone URL (#933, decision 18, AC68): its run
-	// starts from the configuration version a configuration_snapshot work item captured. Only an
-	// old agent, authenticating with its runner token, is served one, for the deprecation window.
-	_, executorWithJobToken := callingJob(c)
-	if !executorWithJobToken && run.ConfigurationVersionID == nil && run.Workspace.VCSConnectionID != nil && run.Workspace.VCSRepository != "" {
-		scope := repository.NewOrganizationScope(h.db).WithContext(c.Request.Context())
-		if vcsConn, err := scope.VCSConnectionForProject(*run.Workspace.VCSConnectionID, run.Workspace.ProjectID); err == nil {
-			ctx := c.Request.Context()
-			var repoURL string
-
-			// Use provider registry for token refresh and clone URL building
-			if h.vcsRegistry != nil {
-				provider, provErr := h.vcsRegistry.GetProvider(vcsConn)
-				if provErr == nil {
-					freshToken, tokenErr := provider.GetFreshToken(ctx, vcsConn)
-					if tokenErr != nil {
-						logger.Warnf("Failed to get fresh token for VCS connection %s: %v", vcsConn.ID, tokenErr)
-					}
-					repoURL = provider.BuildCloneURL(vcsConn, freshToken, run.Workspace.VCSRepository)
-				} else {
-					logger.Warnf("Failed to get VCS provider for connection %s: %v", vcsConn.ID, provErr)
-				}
-			} else {
-				logger.Warnf("VCS registry not available for run %s", runID)
-			}
-
-			if repoURL != "" {
-				// Log whether token auth is being used (without leaking the token)
-				hasAuth := strings.Contains(repoURL, "@")
-				logger.Infof("VCS clone URL for run %s: hasAuth=%v, repo=%s, branch=%s, provider=%s",
-					runID, hasAuth, run.Workspace.VCSRepository, run.Workspace.VCSBranch, vcsConn.Provider)
-				response.VCS = &AgentJobVCS{
-					RepoURL:    repoURL,
-					Branch:     run.Workspace.VCSBranch,
-					Repository: run.Workspace.VCSRepository,
-				}
-			} else {
-				logger.Warnf("VCS clone URL is empty for run %s: provider=%s",
-					runID, vcsConn.Provider)
-			}
-		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
-		}
-	}
 
 	// Get Terraform variables (category == "terraform")
 	if !guardedApply && h.variableService != nil {

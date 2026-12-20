@@ -48,6 +48,7 @@ func TestStateLock_HeldFromClaimToCompletion(t *testing.T) {
 	if err := f.db.Create(ws).Error; err != nil {
 		t.Fatal(err)
 	}
+	allowWorkspace(t, f.db, f.poolA, ws.ID)
 	t.Cleanup(func() {
 		f.db.Where("workspace_id = ?", ws.ID).Delete(&models.StateLock{})
 		f.db.Where("id = ?", ws.ID).Delete(&models.Workspace{})

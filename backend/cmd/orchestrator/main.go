@@ -910,14 +910,20 @@ func updatePRStatusChecks(
 
 // sync smoke test 1779753492
 
-// routeRun stamps a waiting run with the pool it executes on and wakes that pool's launchers.
+// routeRun stamps a waiting run with the pool it executes on and the setting that chose it
+// (#1276, D3), and wakes that pool's launchers.
 func routeRun(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.Run) error {
-	pool, hosted, err := repository.RunPool(db, run.WorkspaceID)
+	pool, hosted, source, err := repository.RunPoolSource(db, run.WorkspaceID)
 	if err != nil {
 		return err
 	}
-	if run.AgentPoolID == nil || *run.AgentPoolID != pool {
-		res := db.Model(&models.Run{}).Where("id = ? AND runner_id IS NULL", run.ID).Update("agent_pool_id", pool)
+	stored := ""
+	if run.AgentPoolSource != nil {
+		stored = *run.AgentPoolSource
+	}
+	if run.AgentPoolID == nil || *run.AgentPoolID != pool || stored != source {
+		res := db.Model(&models.Run{}).Where("id = ? AND runner_id IS NULL", run.ID).
+			Updates(map[string]any{"agent_pool_id": pool, "agent_pool_source": repository.PoolSourceValue(source)})
 		if res.Error != nil {
 			return fmt.Errorf("stamping run %s with pool %s: %w", run.ID, pool, res.Error)
 		}

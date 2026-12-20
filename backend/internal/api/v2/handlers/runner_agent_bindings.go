@@ -28,9 +28,9 @@ import (
 //   - an attempt with no decision that already holds a job token started before decisions were
 //     recorded: it gets no identity, no check and no recorded decision;
 //   - otherwise this is the first token: it resolves the binding, which refuses one the pool does
-//     not offer, and records the decision with the attempt, so both commit with the token or not
-//     at all.
-func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.JobType, jobID string, pool *uuid.UUID, attempt int, placement models.JobPlacement, target any) (*runnercontract.Identity, error) {
+//     not offer, and records the decision with the attempt and the run image the attempt was given
+//     (nil for the platform image, #1276 D1), so both commit with the token or not at all.
+func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.JobType, jobID string, pool *uuid.UUID, attempt int, placement models.JobPlacement, target any, image *runnercontract.JobImage) (*runnercontract.Identity, error) {
 	if placement.IdentityAttempt == attempt && placement.Identity != nil {
 		return tokenIdentity(placement.Identity), nil
 	}
@@ -56,6 +56,13 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 		decision, bindingID = bindingSnapshot(b), &b.ID
 	}
 	decision.Scope = scope
+	if image != nil {
+		id, err := uuid.Parse(image.ID)
+		if err != nil {
+			return nil, fmt.Errorf("parsing the run image %q of %s: %w", image.ID, jobID, err)
+		}
+		decision.RunImageID = &id
+	}
 	raw, err := json.Marshal(decision)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the identity decision: %w", err)
@@ -68,6 +75,21 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 		return nil, fmt.Errorf("recording the identity decision of %s: %w", jobID, err)
 	}
 	return tokenIdentity(decision), nil
+}
+
+// attemptAdmitted reports whether an attempt was admitted (#1276, D1): its first job token
+// committed, recording the attempt's decision, or it holds a token row without a decision, one
+// started before decisions were recorded. The caller holds the job row's lock and passes the
+// placement read under it; h's database and key service are bound to the caller's transaction.
+func (h *RunnerAgentHandler) attemptAdmitted(kind models.JobType, jobID string, attempt int, placement models.JobPlacement) (bool, error) {
+	if placement.IdentityAttempt == attempt && placement.Identity != nil {
+		return true, nil
+	}
+	held, err := h.apiKeyService.HasJobToken(kind, jobID, attempt)
+	if err != nil {
+		return false, fmt.Errorf("checking for a job token of %s attempt %d: %w", jobID, attempt, err)
+	}
+	return held, nil
 }
 
 // errIdentityNotApplicable refuses a job's first token because the claiming launcher cannot apply
@@ -119,9 +141,8 @@ func tokenIdentity(p *models.PlacementIdentity) *runnercontract.Identity {
 // jobBinding resolves the identity binding a job runs with by the level rule and checks that its
 // pool offers it (#933, D8, AC44). Nil is the platform identity; an error refuses the token,
 // because a job must not run with an identity its pool does not offer. For a VCS inventory file
-// sync it reads the inventory row once, checks that the customer pool the sync is queued on still
-// lets the inventory's current project use it, whatever the selection resolves to now, and returns
-// that validated scope (#1113, D2, owner decision Q12).
+// sync it reads the inventory row once and returns its scope; whether the customer pool the sync is
+// queued on still lets the inventory's project use it was decided at admission (#1276, D1).
 func (h *RunnerAgentHandler) jobBinding(kind models.JobType, jobID string, pool *uuid.UUID) (*models.IdentityBinding, *models.PlacementScope, error) {
 	var resolved *uuid.UUID
 	var org uuid.UUID
@@ -173,16 +194,9 @@ func (h *RunnerAgentHandler) jobBinding(kind models.JobType, jobID string, pool 
 			if err := h.db.Select("id", "organization_id", "project_id", "identity_binding_id").First(&inv, "id = ?", *item.InventoryID).Error; err != nil {
 				return nil, nil, err
 			}
+			// The customer pool's policy was checked at admission, under its share lock, before the
+			// binding is resolved (#1276, D1).
 			scope = &models.PlacementScope{ProjectID: inv.ProjectID}
-			if pool != nil {
-				var queued models.AgentPool
-				if err := h.db.Preload("AllowedProjects").First(&queued, "id = ?", *pool).Error; err != nil {
-					return nil, nil, fmt.Errorf("loading the pool of %s: %w", jobID, err)
-				}
-				if !queued.IsHosted() && !queued.AllowsInventory(inv.ProjectID) {
-					return nil, nil, fmt.Errorf("%w: agent pool %q no longer lets the inventory's project use it; request a sync again", repository.ErrBindingNotOffered, queued.Name)
-				}
-			}
 			project, org, err := ansible.InventoryScope(h.db, &inv)
 			if err != nil {
 				return nil, nil, err

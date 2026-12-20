@@ -125,6 +125,7 @@ func (f *agentPrepFixture) storedWorkspaceNaming(t *testing.T, connection uuid.U
 		f.db.Where("workspace_id = ?", workspace.ID).Delete(&models.ConfigurationVersion{})
 		f.db.Where("id = ?", workspace.ID).Delete(&models.Workspace{})
 	})
+	allowWorkspace(t, f.db, f.poolA, workspace.ID)
 	return workspace, run
 }
 
@@ -160,11 +161,12 @@ func TestRunnerRunArtifacts_WorkspaceVCSConnectionOfAnotherOrganization(t *testi
 		t.Errorf("the artifacts carry clone instructions for a workspace naming another organization's connection: %v", doc["vcs"])
 	}
 
+	// A job reads a captured configuration, never clone instructions, so its own connection is not
+	// served either (#1276, D4).
 	_, ownRun := f.storedWorkspaceNaming(t, f.vcsConn)
-	_, doc = artifacts(t, ownRun)
-	vcsInfo, _ := doc["vcs"].(map[string]any)
-	if repoURL, _ := vcsInfo["repo_url"].(string); !strings.HasSuffix(repoURL, "@gitlab.com/acme/infra.git") {
-		t.Errorf("vcs.repo_url = %q, want the clone URL of the organization's own connection", vcsInfo["repo_url"])
+	body, doc = artifacts(t, ownRun)
+	if _, ok := doc["vcs"]; ok || strings.Contains(body, "glpat-") {
+		t.Errorf("the artifacts carry clone instructions for the organization's own connection: %v", doc["vcs"])
 	}
 }
 

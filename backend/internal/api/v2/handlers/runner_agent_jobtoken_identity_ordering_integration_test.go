@@ -143,7 +143,9 @@ func TestJobTokenIdentity_ConcurrentFirstRequests(t *testing.T) {
 	}
 	second := make(chan *httptest.ResponseRecorder, 1)
 	go func() { second <- runnerDo(t, f.r, "a1", http.MethodPost, path, nil) }()
-	waitForLockWait(t, f.db, "work_items")
+	// The second request waits on the inventory's sync lock, which a work item's token request
+	// takes before the claim's row lock (#1276, D1).
+	waitForLockWait(t, f.db, "pg_advisory_xact_lock")
 	hold.Release()
 
 	for name, ch := range map[string]chan *httptest.ResponseRecorder{"first": first, "second": second} {
@@ -340,6 +342,7 @@ func TestJobTokenIdentity_RunApplyResolvesAgain(t *testing.T) {
 	if err := f.db.Create(ws).Error; err != nil {
 		t.Fatal(err)
 	}
+	allowWorkspace(t, f.db, f.poolA, ws.ID)
 	run := &models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply, AgentPoolID: &f.poolA}
 	if err := f.db.Create(run).Error; err != nil {
 		t.Fatal(err)

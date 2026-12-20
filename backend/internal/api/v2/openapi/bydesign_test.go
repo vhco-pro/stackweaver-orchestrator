@@ -42,7 +42,7 @@ var byDesign = map[string]string{
 	"GET /api/v2/runner/cache/{kind}/{sha256}":       "the runner control plane, a content-addressed binary body",
 	"PUT /api/v2/runner/cache/{kind}/{sha256}":       "the runner control plane, a content-addressed binary body",
 	"POST /api/v2/runner/cache/promotions/{id}/drop": "the runner control plane",
-	"GET /api/v2/runner/images/{id}/pull-credential": "the runner control plane",
+	"GET /api/v2/runner/jobs/{id}/pull-credential":   "the runner control plane",
 	"POST /api/v2/runner/jobs/{id}/start":            "the runner control plane",
 	"POST /api/v2/runner/jobs/{id}/admit-mutation":   "the runner control plane",
 	"POST /api/v2/runner/jobs/{id}/reattach":         "the runner control plane",

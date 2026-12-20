@@ -8491,28 +8491,6 @@
           }
         }
       },
-      "get-api-v2-runner-images-id-pull-credential-error-403": {
-        "type": "object",
-        "properties": {
-          "errors": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "detail": {
-                  "type": "string"
-                },
-                "status": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
       "get-api-v2-runner-jobs-id-artifacts-error-403": {
         "type": "object",
         "properties": {
@@ -8580,6 +8558,28 @@
         }
       },
       "get-api-v2-runner-jobs-id-playbook-snapshot-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-runner-jobs-id-pull-credential-error-403": {
         "type": "object",
         "properties": {
           "errors": {
@@ -50176,37 +50176,6 @@
         ]
       }
     },
-    "/api/v2/runner/images/{id}/pull-credential": {
-      "get": {
-        "operationId": "get-api-v2-runner-images-id-pull-credential",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-runner-images-id-pull-credential-error-403"
-                }
-              }
-            },
-            "description": "Forbidden"
-          }
-        },
-        "summary": "GET /api/v2/runner/images/:id/pull-credential",
-        "tags": [
-          "runner"
-        ]
-      }
-    },
     "/api/v2/runner/jobs/{id}/admit-mutation": {
       "post": {
         "description": "Not recorded: a successful call needs an artefact only a runner produces. The original reporter supplies signed preparation evidence from a qualified runner. The evidence binds its reserved recovery storage, runtime placement, saved plan and state input. No request was sent, so this operation's request body and success response are not described.",
@@ -50602,6 +50571,45 @@
         ]
       }
     },
+    "/api/v2/runner/jobs/{id}/pull-credential": {
+      "get": {
+        "operationId": "get-api-v2-runner-jobs-id-pull-credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-pull-credential-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/v2/runner/jobs/:id/pull-credential",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
     "/api/v2/runner/jobs/{id}/reattach": {
       "post": {
         "description": "Not recorded: a successful call needs an artefact only a runner produces. The original launcher authenticates and presents the supervisor's immutable runtime identity for the admitted attempt. No request was sent, so this operation's request body and success response are not described.",
@@ -50953,6 +50961,9 @@
                 "available_collections": [
                   "ansible.posix",
                   "community.general"
+                ],
+                "capabilities": [
+                  "job-token"
                 ],
                 "hostname": "runner-01.internal.example.com",
                 "labels": [

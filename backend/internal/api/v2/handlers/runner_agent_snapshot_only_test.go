@@ -114,24 +114,23 @@ func TestSnapshotOnly_NoCloneURLForAJobToken(t *testing.T) {
 	})
 }
 
-// An old agent authenticates with its runner token and announces no snapshot capability: it is
-// still handed the clone URL it needs.
-func TestSnapshotOnly_OldAgentStillServedACloneURL(t *testing.T) {
+// An old agent, with its runner token and no job-token capability, is refused the artifacts and
+// served no clone URL: the launcher-token window has ended (#1276, D4).
+func TestSnapshotOnly_OldAgentIsRefused(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	r, _ := f.snapshotOnlyRouter(newSnapshotStore())
 	pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeFresh})
 	job := f.seedJob(t, &pb.ID, f.runnerA1)
 	rec := runnerDoAnnouncing(t, r, "a1", "/api/v2/runner/jobs/"+job.ID.String()+"/artifacts", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "@gitlab.com/acme/playbooks.git") {
-		t.Errorf("an old agent was not served its clone URL: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "gitlab.com") {
+		t.Errorf("an old agent's artifacts: %d %s, want 403 without a clone URL", rec.Code, rec.Body.String())
 	}
 }
 
-// The OpenTofu side of the deprecation window: an old agent, with its runner token and no
-// job-token capability, is still served a minted clone URL for a VCS-backed run that has no
-// configuration version, while the executor of a launcher that holds a job token for the same run
-// is served none.
-func TestSnapshotOnly_OldAgentOpenTofuStillServedACloneURL(t *testing.T) {
+// The OpenTofu side: an old agent, with its runner token and no job-token capability, is refused
+// the artifacts of a VCS-backed run that has no configuration version (#1276, D4), and the executor
+// of a launcher that holds a job token for the same run is served no clone URL.
+func TestSnapshotOnly_OldAgentOpenTofuIsRefused(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	r, svc := f.snapshotOnlyRouter(newSnapshotStore())
 	_, run := f.storedWorkspaceNaming(t, f.vcsConn)
@@ -142,12 +141,8 @@ func TestSnapshotOnly_OldAgentOpenTofuStillServedACloneURL(t *testing.T) {
 
 	// a1 declares nothing: an agent built before the job token and the snapshot.
 	rec := runnerDoAnnouncing(t, r, "a1", path, "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("artifacts for an old agent: %d %s", rec.Code, rec.Body.String())
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, `"vcs"`) || !strings.Contains(body, "@gitlab.com/acme/infra.git") || !strings.Contains(body, "glpat-") {
-		t.Errorf("an old agent was not served the minted clone URL of the run's repository: %s", body)
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "glpat-") {
+		t.Fatalf("artifacts for an old agent: %d %s, want 403 without a token", rec.Code, rec.Body.String())
 	}
 
 	// The executor of a launcher, with the run's job token, is served no clone URL and no token.

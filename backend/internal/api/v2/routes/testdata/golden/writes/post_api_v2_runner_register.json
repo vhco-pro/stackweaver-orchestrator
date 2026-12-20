@@ -11,6 +11,9 @@
         "ansible.posix",
         "community.general"
       ],
+      "capabilities": [
+        "job-token"
+      ],
       "hostname": "runner-01.internal.example.com",
       "labels": [
         "region:eu-west-1",

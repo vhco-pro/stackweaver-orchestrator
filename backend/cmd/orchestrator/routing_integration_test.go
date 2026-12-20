@@ -52,24 +52,28 @@ func TestProcessPendingRuns_RoutesAndEnqueuesNothing(t *testing.T) {
 	hosted := models.NewHostedPool(org.ID)
 	customer := &models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "own", OrganizationScoped: true}
 	proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "route-" + sfx}
+	// A second project whose agent-mode default is the customer pool, for a workspace that inherits it.
+	defaults := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "route-default-" + sfx, DefaultExecutionMode: "agent", DefaultAgentPoolID: &customer.ID}
 	remote := &models.Workspace{ProjectID: proj.ID, Name: "route-remote-" + sfx, ExecutionMode: "remote"}
 	agent := &models.Workspace{ProjectID: proj.ID, Name: "route-agent-" + sfx, ExecutionMode: "agent", AgentPoolID: &customer.ID}
-	for _, obj := range []any{org, hosted, customer, proj, remote, agent} {
+	inherits := &models.Workspace{ProjectID: defaults.ID, Name: "route-inherit-" + sfx}
+	for _, obj := range []any{org, hosted, customer, proj, defaults, remote, agent, inherits} {
 		if err := db.Create(obj).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	runRemote := &models.Run{WorkspaceID: remote.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
 	runAgent := &models.Run{WorkspaceID: agent.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
-	for _, r := range []*models.Run{runRemote, runAgent} {
+	runInherit := &models.Run{WorkspaceID: inherits.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
+	for _, r := range []*models.Run{runRemote, runAgent, runInherit} {
 		if err := db.Create(r).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Cleanup(func() {
-		db.Where("id IN ?", []string{runRemote.ID, runAgent.ID}).Delete(&models.Run{})
-		db.Where("id IN ?", []string{remote.ID, agent.ID}).Delete(&models.Workspace{})
-		db.Where("id = ?", proj.ID).Delete(&models.Project{})
+		db.Where("id IN ?", []string{runRemote.ID, runAgent.ID, runInherit.ID}).Delete(&models.Run{})
+		db.Where("id IN ?", []string{remote.ID, agent.ID, inherits.ID}).Delete(&models.Workspace{})
+		db.Where("id IN ?", []uuid.UUID{proj.ID, defaults.ID}).Delete(&models.Project{})
 		db.Where("organization_id = ?", org.ID).Delete(&models.AgentPool{})
 		db.Where("id = ?", org.ID).Delete(&models.Organization{})
 	})
@@ -77,7 +81,7 @@ func TestProcessPendingRuns_RoutesAndEnqueuesNothing(t *testing.T) {
 	// The pending list is shared with whatever else the database holds; the runs of this test are
 	// among the first ten only if routed directly, so route them the way processPendingRuns does.
 	runRepo := repository.NewRunRepository(db)
-	for _, r := range []*models.Run{runRemote, runAgent} {
+	for _, r := range []*models.Run{runRemote, runAgent, runInherit} {
 		reloaded, err := runRepo.GetByID(r.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -89,13 +93,22 @@ func TestProcessPendingRuns_RoutesAndEnqueuesNothing(t *testing.T) {
 	if err := processPendingRuns(t.Context(), db, q, runRepo); err != nil {
 		t.Fatal(err)
 	}
-	for r, want := range map[*models.Run]uuid.UUID{runRemote: hosted.ID, runAgent: customer.ID} {
+	// The setting that chose a customer pool is recorded with it, none for the hosted pool (#1276, D3).
+	sources := map[*models.Run]string{runRemote: "", runAgent: models.AgentPoolSourceWorkspace, runInherit: models.AgentPoolSourceProjectDefault}
+	for r, want := range map[*models.Run]uuid.UUID{runRemote: hosted.ID, runAgent: customer.ID, runInherit: customer.ID} {
 		var stored models.Run
 		if err := db.First(&stored, "id = ?", r.ID).Error; err != nil {
 			t.Fatal(err)
 		}
 		if stored.AgentPoolID == nil || *stored.AgentPoolID != want {
 			t.Errorf("run %s routed to %v, want %s", r.ID, stored.AgentPoolID, want)
+		}
+		got := ""
+		if stored.AgentPoolSource != nil {
+			got = *stored.AgentPoolSource
+		}
+		if got != sources[r] {
+			t.Errorf("run %s source = %q, want %q", r.ID, got, sources[r])
 		}
 		if stored.DispatchedAt != nil {
 			t.Errorf("run %s was claimed for a queue dispatch", r.ID)

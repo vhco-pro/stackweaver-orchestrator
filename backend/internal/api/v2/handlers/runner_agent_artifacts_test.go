@@ -278,41 +278,6 @@ func TestRunnerJobArtifacts_CachedPlaybookWithSnapshot(t *testing.T) {
 	}
 }
 
-func TestRunnerJobArtifacts_FreshPlaybook(t *testing.T) {
-	f := setupAgentPrepFixture(t)
-	store := newSnapshotStore()
-	r := f.artifactsRouter(store)
-
-	// A fresh playbook may still have a snapshot from when it was cached; it is ignored.
-	capturedAt := time.Now().UTC()
-	pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeFresh, cachedAt: &capturedAt, commit: "abc1234"})
-	if err := store.Put(t.Context(), ansible.PlaybookSnapshotKey(pb.ID), []byte("stale snapshot")); err != nil {
-		t.Fatalf("storing snapshot: %v", err)
-	}
-	job := f.seedJob(t, &pb.ID, nil)
-
-	doc := getArtifacts(t, r, job.ID)
-
-	vcsInfo, ok := doc["vcs"].(map[string]any)
-	if !ok {
-		t.Fatalf("artifacts carry no vcs object for a fresh playbook: %v", doc)
-	}
-	repoURL, _ := vcsInfo["repo_url"].(string)
-	if !strings.HasPrefix(repoURL, "https://oauth2:glpat-") || !strings.HasSuffix(repoURL, "@gitlab.com/acme/playbooks.git") {
-		t.Errorf("vcs.repo_url = %q, want the token-embedded clone URL", repoURL)
-	}
-	if vcsInfo["branch"] != "release" || vcsInfo["repository"] != "acme/playbooks" {
-		t.Errorf("vcs = %v, want branch release of acme/playbooks", vcsInfo)
-	}
-	src := playbookSourceOf(t, doc)
-	if len(src) != 1 || src["mode"] != "fresh" {
-		t.Errorf("playbook_source = %v, want only mode fresh", src)
-	}
-	if n := f.snapshotSyncs(t, pb.ID); n != 0 {
-		t.Errorf("requested %d sync(s), want none for a fresh playbook", n)
-	}
-}
-
 func TestRunnerJobArtifacts_RefusesUnassignedCachedPlaybook(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
@@ -488,64 +453,6 @@ func TestRunnerPlaybookSnapshot_Refusals(t *testing.T) {
 	})
 }
 
-// An agent built before capability negotiation sends no X-Stackweaver-Runner-Capabilities
-// header. It can only clone, so it must get what it has always got: the clone URL, no
-// playbook_source, no project_id, and no side effect on the playbook. The same goes for
-// a header that lists other capabilities but not playbook-snapshot.
-func TestRunnerJobArtifacts_WithoutSnapshotCapabilityIsTheOldContract(t *testing.T) {
-	capturedAt := time.Now().UTC()
-	playbooks := []struct {
-		name         string
-		spec         playbookSpec
-		withSnapshot bool
-	}{
-		{"cached with a snapshot", playbookSpec{mode: models.PlaybookSourceModeCached, cachedAt: &capturedAt, commit: "abc1234", size: 8}, true},
-		{"cached without a snapshot", playbookSpec{mode: models.PlaybookSourceModeCached}, false},
-		{"fresh", playbookSpec{mode: models.PlaybookSourceModeFresh}, false},
-	}
-	for _, announced := range []string{"", "some-future-capability, another-one"} {
-		for _, pbCase := range playbooks {
-			t.Run("header="+announced+"/"+pbCase.name, func(t *testing.T) {
-				f := setupAgentPrepFixture(t)
-				store := newSnapshotStore()
-				r := f.artifactsRouter(store)
-				pb := f.seedPlaybook(t, pbCase.spec)
-				if pbCase.withSnapshot {
-					if err := store.Put(t.Context(), ansible.PlaybookSnapshotKey(pb.ID), []byte("snapshot")); err != nil {
-						t.Fatalf("storing snapshot: %v", err)
-					}
-				}
-				job := f.seedJob(t, &pb.ID, nil)
-
-				doc := getArtifactsAnnouncing(t, r, job.ID, announced)
-
-				vcsInfo, ok := doc["vcs"].(map[string]any)
-				if !ok {
-					t.Fatalf("artifacts carry no vcs object, want the clone URL an older agent needs: %v", doc)
-				}
-				repoURL, _ := vcsInfo["repo_url"].(string)
-				if !strings.HasSuffix(repoURL, "@gitlab.com/acme/playbooks.git") || vcsInfo["branch"] != "release" || vcsInfo["repository"] != "acme/playbooks" {
-					t.Errorf("vcs = %v, want the token-embedded clone URL, branch release, repository acme/playbooks", vcsInfo)
-				}
-				for _, key := range []string{"playbook_source", "project_id"} {
-					if value, present := doc[key]; present {
-						t.Errorf("artifacts carry %s = %v, want the key absent for an agent that did not announce playbook-snapshot", key, value)
-					}
-				}
-				if n := f.snapshotSyncs(t, pb.ID); n != 0 {
-					t.Errorf("requested %d sync(s), want none: an older agent clones regardless", n)
-				}
-				if got := f.reloadPlaybook(t, pb.ID).LastSyncStatus; got != "failed" {
-					t.Errorf("playbook last_sync_status = %q, want it left at the seeded %q", got, "failed")
-				}
-				if store.opened != 0 {
-					t.Errorf("the snapshot was probed %d time(s), want storage left alone", store.opened)
-				}
-			})
-		}
-	}
-}
-
 func TestRunnerCapabilities(t *testing.T) {
 	tests := []struct {
 		header string
@@ -648,4 +555,13 @@ func TestRunnerJobArtifacts_AnsibleCarriesEveryPerRunToken(t *testing.T) {
 	if mirror["provider_network_mirror"] != "https://mirror.example.test/providers/" || mirror["pip_index_url"] != "https://pip.example.test/simple" {
 		t.Errorf("mirror block = %v", doc["mirror"])
 	}
+}
+
+// playbookSourceMode resolves a VCS-backed playbook's source mode exactly as the
+// platform runner does: an empty mode counts as cached.
+func playbookSourceMode(playbook *models.AnsiblePlaybook) string {
+	if playbook.SourceMode == models.PlaybookSourceModeFresh {
+		return models.PlaybookSourceModeFresh
+	}
+	return models.PlaybookSourceModeCached
 }

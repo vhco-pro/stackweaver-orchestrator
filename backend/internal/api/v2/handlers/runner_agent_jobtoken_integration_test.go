@@ -64,7 +64,8 @@ func (f *agentPrepFixture) jobTokenRouterWith(cs *crypto.CryptoService) (*gin.En
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
-		authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts)
+		// The job-data middleware is the one routes.go puts on the route (#1276, D4).
+		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
 		authed.GET("/jobs/:id/status", h.GetJobStatus)
 		authed.POST("/jobs/:id/complete", h.JobComplete)
 	}), svc

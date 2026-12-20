@@ -116,9 +116,10 @@ func TestJobArtifacts_ALegacyLauncherTokenGetsNoSensitiveVariables(t *testing.T)
 	if err := f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("capabilities", gorm.Expr("'[]'::jsonb")).Error; err != nil {
 		t.Fatalf("clearing the launcher's capabilities: %v", err)
 	}
+	// A launcher token reaches no job data at all (#1276, D4), sensitive or not.
 	plain := f.seedJob(t, nil, f.runnerA1)
-	if rec := runnerDo(t, r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+plain.ID.String()+"/artifacts", nil); rec.Code != http.StatusOK {
-		t.Errorf("a plain job's artifacts with a legacy launcher token: status %d, want 200 (%s)", rec.Code, rec.Body.String())
+	if rec := runnerDo(t, r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+plain.ID.String()+"/artifacts", nil); rec.Code != http.StatusForbidden {
+		t.Errorf("a plain job's artifacts with a legacy launcher token: status %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}
 	job := f.seedSecretJob(t)
 	rec := runnerDo(t, r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+job.ID.String()+"/artifacts", nil)

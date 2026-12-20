@@ -184,13 +184,13 @@ func TestJITToken_RegistersOneLauncherOnceIntoItsPool(t *testing.T) {
 	})
 
 	// Naming another pool is refused and does not use the token up.
-	if rec := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.runnerA3.AgentPoolID.String(), "name": name, "tofu_version": "1.9.0"}); rec.Code != http.StatusForbidden {
+	if rec := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.runnerA3.AgentPoolID.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities}); rec.Code != http.StatusForbidden {
 		t.Errorf("a JIT token registering into another pool = %d, want 403", rec.Code)
 	}
-	if rec := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0"}); rec.Code != http.StatusCreated {
+	if rec := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities}); rec.Code != http.StatusCreated {
 		t.Fatalf("a JIT token registering = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if rec := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": name + "-again", "tofu_version": "1.9.0"}); rec.Code != http.StatusUnauthorized {
+	if rec := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": name + "-again", "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities}); rec.Code != http.StatusUnauthorized {
 		t.Errorf("a JIT token registering a second time = %d, want 401", rec.Code)
 	}
 	var used models.APIKey
@@ -240,7 +240,7 @@ func TestJITToken_RegistrationFailureRollsBackConsumption(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			request := map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0"}
+			request := map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities}
 			first := runnerDo(t, r, "jit", http.MethodPost, "/api/v2/runner/register", request)
 			if err := create.Remove(callback); err != nil {
 				t.Fatal(err)
@@ -291,7 +291,7 @@ func TestRunnerRegistrationUpgradePause(t *testing.T) {
 	pausedRouter := f.operatorRouter()
 	t.Setenv("RUNNER_UPGRADE_PAUSE_REGISTRATION", "")
 	path := "/api/v2/runner/register"
-	request := map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0"}
+	request := map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities}
 	refused := runnerDo(t, pausedRouter, "jit", http.MethodPost, path, request)
 	if refused.Code != http.StatusServiceUnavailable {
 		t.Fatalf("paused registration = %d, want 503", refused.Code)
@@ -304,7 +304,7 @@ func TestRunnerRegistrationUpgradePause(t *testing.T) {
 		t.Fatalf("pause created a runner, count = %d, error = %v", count, err)
 	}
 	f.keys["hosted-registration"] = &models.APIKey{ID: uuid.New(), Kind: models.APIKeyKindHosted, Scopes: models.StringArray{apikey.ScopeHostedRegister}}
-	refusedHosted := runnerDo(t, pausedRouter, "hosted-registration", http.MethodPost, path, map[string]any{"name": name, "hosted": true})
+	refusedHosted := runnerDo(t, pausedRouter, "hosted-registration", http.MethodPost, path, map[string]any{"name": name, "hosted": true, "capabilities": jobTokenCapabilities})
 	if refusedHosted.Code != http.StatusServiceUnavailable {
 		t.Fatalf("paused hosted registration = %d, want 503", refusedHosted.Code)
 	}
@@ -447,7 +447,7 @@ func TestJITToken_HeldToItsOwner(t *testing.T) {
 	t.Cleanup(func() { f.db.Where("id = ?", stale.ID).Delete(&models.APIKey{}) })
 	f.keys["stale"] = stale
 	name := "jit-stale-" + uuid.NewString()[:8]
-	rec := runnerDo(t, r, "stale", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0"})
+	rec := runnerDo(t, r, "stale", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities})
 	var n int64
 	f.db.Model(&models.Runner{}).Where("name = ?", name).Count(&n)
 	if n != 0 {

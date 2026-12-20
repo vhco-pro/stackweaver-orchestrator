@@ -1679,13 +1679,13 @@ func SetupV2Routes(
 		runnerAuthed.Use(middleware.RunnerAuth(runnerRepo, &middleware.LauncherTrust{Permissions: rbacService}), runnerRateLimit)
 		{
 			// A job token (#933, D1) reaches one job's data and nothing that acts for the runner.
-			runnerAuthed.POST("/heartbeat", middleware.RequireRunnerToken(), runnerAgentHandler.Heartbeat)
+			runnerAuthed.POST("/heartbeat", middleware.RequireRunnerToken(), middleware.RequireJobTokenLauncher(), runnerAgentHandler.Heartbeat)
 			runnerAuthed.GET("/queue-depth", middleware.RequireRunnerToken(), runnerAgentHandler.HostedQueueDepth)
 			runnerAuthed.POST("/deregister", middleware.RequireRunnerToken(), runnerAgentHandler.Deregister)
 			// The runner's own token asks for its drain, as SIGTERM would (#933, D11).
 			runnerAuthed.POST("/drain", middleware.RequireRunnerToken(), runnerAgentHandler.Drain)
-			runnerAuthed.POST("/jobs/:id/start", middleware.RequireRunnerToken(), runnerAgentHandler.JobStart)
-			runnerAuthed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), runnerAgentHandler.JobToken)
+			runnerAuthed.POST("/jobs/:id/start", middleware.RequireRunnerToken(), middleware.RequireJobTokenLauncher(), runnerAgentHandler.JobStart)
+			runnerAuthed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), middleware.RequireJobTokenLauncher(), runnerAgentHandler.JobToken)
 			runnerAuthed.POST("/jobs/:id/output", runnerAgentHandler.JobOutput)
 			// Playbook-preparation events (Galaxy install, source banner). The body is
 			// capped so a runner cannot push arbitrarily large stdout/stderr into the
@@ -1715,7 +1715,7 @@ func SetupV2Routes(
 			runnerAuthed.PUT("/cache/:kind/:sha256", middleware.RequireRunnerToken(), runnerAgentHandler.PutCacheEntry)
 			runnerAuthed.POST("/cache/promotions/:id/drop", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(64<<10), runnerAgentHandler.DropCachePromotion)
 			// A run image's registry credential, for the launcher's pull and never a job (#933, D6).
-			runnerAuthed.GET("/images/:id/pull-credential", middleware.RequireRunnerToken(), runnerAgentHandler.GetPullCredential)
+			runnerAuthed.GET("/jobs/:id/pull-credential", middleware.RequireRunnerToken(), runnerAgentHandler.GetJobPullCredential)
 		}
 	}
 

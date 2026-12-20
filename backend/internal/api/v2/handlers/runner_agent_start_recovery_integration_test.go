@@ -835,8 +835,14 @@ func TestRunnerStartRecovery_AbandonMatchingActiveClaimRevokesItsToken(t *testin
 			if err := json.Unmarshal(rec.Body.Bytes(), &token); err != nil {
 				t.Fatal(err)
 			}
-			if abandoned := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", f.startupFailure(cfg)); abandoned.Code != http.StatusOK {
-				t.Fatalf("matching active abandonment = HTTP %d, want 200", abandoned.Code)
+			// The attempt holds its job token, so it was admitted: the launcher key settles nothing and
+			// the launcher reports the failure again with the job token (#1276, D2).
+			refused := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", f.startupFailure(cfg))
+			if rcode, _ := runnercontract.DecodeError(refused.Body.Bytes()); refused.Code != http.StatusConflict || rcode != runnercontract.ErrorCodeJobAdmitted {
+				t.Fatalf("launcher-key abandonment of an admitted attempt = HTTP %d code %q, want 409 %s", refused.Code, rcode, runnercontract.ErrorCodeJobAdmitted)
+			}
+			if abandoned := f.do(t, token.Token, http.MethodPost, "/jobs/"+id+"/complete", f.startupFailure(cfg)); abandoned.Code != http.StatusOK {
+				t.Fatalf("matching active abandonment with the job token = HTTP %d (%s), want 200", abandoned.Code, abandoned.Body.String())
 			}
 			status := f.do(t, token.Token, http.MethodGet, "/jobs/"+id+"/status", nil)
 			code, _ := runnercontract.DecodeError(status.Body.Bytes())

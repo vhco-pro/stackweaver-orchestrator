@@ -105,7 +105,7 @@ func TestRegisterAuthz(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f.keys["k"] = key
 			runnerName := "regauthz-" + uuid.NewString()[:8]
-			rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0"})
+			rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities})
 			if rec.Code != http.StatusForbidden {
 				t.Errorf("register: status %d, want 403 (%s)", rec.Code, rec.Body.String())
 			}
@@ -125,7 +125,7 @@ func TestRegisterAuthz(t *testing.T) {
 		t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
 		f.keys["k"] = key
 		runnerName := "regauthz-ok-" + uuid.NewString()[:8]
-		rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0"})
+		rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities})
 		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
 			t.Fatalf("register: status %d, want success (%s)", rec.Code, rec.Body.String())
 		}
@@ -158,7 +158,7 @@ func TestRegisterAuthz(t *testing.T) {
 		t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
 		f.keys["k"] = key
 		runnerName := "regauthz-member-" + uuid.NewString()[:8]
-		rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0"})
+		rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities})
 		var n int64
 		f.db.Model(&models.Runner{}).Where("name = ?", runnerName).Count(&n)
 		if n != 0 {
@@ -184,7 +184,7 @@ func TestRegisterAuthz(t *testing.T) {
 		t.Cleanup(func() { f.db.Where("id = ?", key.ID).Delete(&models.APIKey{}) })
 		f.keys["k"] = key
 		runnerName := "regauthz-agent-" + uuid.NewString()[:8]
-		rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0"})
+		rec := runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": f.poolA.String(), "name": runnerName, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities})
 		if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
 			t.Fatalf("register: status %d, want success (%s)", rec.Code, rec.Body.String())
 		}

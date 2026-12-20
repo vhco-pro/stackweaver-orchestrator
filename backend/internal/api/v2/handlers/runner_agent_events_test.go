@@ -121,6 +121,28 @@ func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
 	}
 }
 
+// allowWorkspace lets workspace ws use pool, as an operator grant does, so a run of ws seeded on the
+// pool is admitted at its first job token (#1276, D1). The grant is removed when the test ends.
+func allowWorkspace(t *testing.T, db *gorm.DB, pool uuid.UUID, ws string) {
+	t.Helper()
+	if err := db.Exec("INSERT INTO agent_pool_allowed_workspaces (agent_pool_id, workspace_id) VALUES (?, ?) ON CONFLICT DO NOTHING", pool, ws).Error; err != nil {
+		t.Fatalf("granting workspace %s the pool: %v", ws, err)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM agent_pool_allowed_workspaces WHERE agent_pool_id = ? AND workspace_id = ?", pool, ws)
+	})
+}
+
+// organizationWidePool makes pool available to the whole organization, so an organization-scoped
+// inventory's sync placed on it is admitted (#1276, D1). It is narrowed again when the test ends.
+func organizationWidePool(t *testing.T, db *gorm.DB, pool uuid.UUID) {
+	t.Helper()
+	if err := db.Model(&models.AgentPool{}).Where("id = ?", pool).Update("organization_scoped", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Model(&models.AgentPool{}).Where("id = ?", pool).Update("organization_scoped", false) })
+}
+
 // seedJob inserts a job in organization A's pool A. playbookID may be nil (ad hoc
 // shape); assignee, when set, is the runner the job is reserved by.
 func (f *agentPrepFixture) seedJob(t *testing.T, playbookID *uuid.UUID, assignee *models.Runner) *models.AnsibleJob {
