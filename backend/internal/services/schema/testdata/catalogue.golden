@@ -1,5 +1,5 @@
-version: 14
-inputs: 5c4f89741fc2a18239961c4763ce497809db14d58163a083ae7b1bdd913dde5e
+version: 15
+inputs: 20da287bdfde1a131cc941397bde9993f4c4de93b73303edf9c71e5b2c55114f
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -904,6 +904,7 @@ column runners.status character varying(50) nullable=NO default 'offline'::chara
 column runners.tofu_version character varying(50) nullable=YES
 column runners.updated_at timestamp with time zone nullable=YES
 column runs.agent_pool_id uuid nullable=YES
+column runs.agent_pool_source character varying(32) nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.attempt bigint nullable=NO default 0
@@ -1274,6 +1275,7 @@ column webhook_events.repository character varying(500) nullable=YES
 column webhook_events.response_code bigint nullable=YES
 column webhook_events.status character varying(20) nullable=NO default 'success'::character varying
 column work_items.agent_pool_id uuid nullable=YES
+column work_items.agent_pool_source character varying(32) nullable=YES
 column work_items.attempt bigint nullable=NO default 0
 column work_items.claim_recovery boolean nullable=NO default false
 column work_items.commit character varying(100) nullable=YES
@@ -2928,6 +2930,7 @@ column runners.status character varying(50) nullable=NO default 'offline'::chara
 column runners.tofu_version character varying(50) nullable=YES
 column runners.updated_at timestamp with time zone nullable=YES
 column runs.agent_pool_id uuid nullable=YES
+column runs.agent_pool_source character varying(32) nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.attempt bigint nullable=NO default 0
@@ -3298,6 +3301,7 @@ column webhook_events.repository character varying(500) nullable=YES
 column webhook_events.response_code bigint nullable=YES
 column webhook_events.status character varying(20) nullable=NO default 'success'::character varying
 column work_items.agent_pool_id uuid nullable=YES
+column work_items.agent_pool_source character varying(32) nullable=YES
 column work_items.attempt bigint nullable=NO default 0
 column work_items.claim_recovery boolean nullable=NO default false
 column work_items.commit character varying(100) nullable=YES

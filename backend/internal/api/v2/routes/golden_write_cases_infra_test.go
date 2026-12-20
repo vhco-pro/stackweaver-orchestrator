@@ -231,6 +231,8 @@ func infraRegisterBody(poolID string) map[string]any {
 		"available_collections": []string{"ansible.posix", "community.general"},
 		"max_concurrent_jobs":   2,
 		"labels":                []string{"region:eu-west-1", "gpu"},
+		// Every launcher uses job tokens; one that does not is refused (#1276, D4).
+		"capabilities": []string{runnercontract.CapabilityJobToken},
 	}
 }
 
@@ -268,6 +270,21 @@ func infraStartedRun(t *testing.T, w *writeRun, r infraRunner) string {
 	w.mustSend(t, infraRunnerRequest(t, w, r.token, "/api/v2/runner/jobs/"+runID+"/start", map[string]any{"runner_id": r.id}))
 	return runID
 }
+
+// infraJobToken mints the job token of a claimed job as the runner, the credential the job-data
+// routes take (#1276, D4). expected is the claim identity the launcher sends, or nil.
+func infraJobToken(t *testing.T, w *writeRun, r infraRunner, jobID string, expected map[string]any) string {
+	t.Helper()
+	minted := w.mustSend(t, infraRunnerRequest(t, w, r.token, "/api/v2/runner/jobs/"+jobID+"/token", expected))
+	token, _ := minted["token"].(string)
+	if token == "" {
+		t.Fatalf("minting the job token of %s returned none", jobID)
+	}
+	return token
+}
+
+// infraPlanClaim is the claim identity of a started run's plan phase.
+var infraPlanClaim = map[string]any{"attempt": 1, "phase": "plan", "run_type": "plan"}
 
 // infraClaimedWorkItem is a playbook_snapshot work item of the seeded playbook, on the runner's pool
 // and claimed by it, which is what a snapshot upload requires.
@@ -672,13 +689,9 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
 				w.mustSend(t, configurationUpload(t, w))
-				jobPath := "/api/v2/runner/jobs/" + infraStartedRun(t, w, r)
-				minted := w.mustSend(t, infraRunnerRequest(t, w, r.token, jobPath+"/token",
-					map[string]any{"attempt": 1, "phase": "plan", "run_type": "plan"}))
-				token, _ := minted["token"].(string)
-				if token == "" {
-					t.Fatal("plan preparation returned no job token")
-				}
+				runID := infraStartedRun(t, w, r)
+				jobPath := "/api/v2/runner/jobs/" + runID
+				token := infraJobToken(t, w, r, runID, infraPlanClaim)
 				artifacts := w.rawRequest(http.MethodGet, jobPath+"/artifacts", "", nil)
 				artifacts.Header.Set("Authorization", "Bearer "+token)
 				artifacts.Header.Set(runnercontract.ArtifactSequenceHeader, "1")
@@ -700,8 +713,10 @@ func init() {
 			route: "POST /api/v2/runner/jobs/:id/snapshot",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
-				req := w.rawRequest(http.MethodPost, "/api/v2/runner/jobs/"+infraClaimedWorkItem(t, w, r)+"/snapshot", "application/gzip", []byte("\x1f\x8b golden write playbook snapshot"))
-				req.Header.Set("Authorization", "Bearer "+r.token)
+				itemID := infraClaimedWorkItem(t, w, r)
+				token := infraJobToken(t, w, r, itemID, nil)
+				req := w.rawRequest(http.MethodPost, "/api/v2/runner/jobs/"+itemID+"/snapshot", "application/gzip", []byte("\x1f\x8b golden write playbook snapshot"))
+				req.Header.Set("Authorization", "Bearer "+token)
 				req.Header.Set(runnercontract.HeaderSnapshotCommit, "4f1c2b9d8e7a6f5c4b3a29180716253443526170")
 				return req
 			},
@@ -751,13 +766,7 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
 				runID := infraStartedRun(t, w, r)
-				minted := w.mustSend(t, infraRunnerRequest(t, w, r.token, "/api/v2/runner/jobs/"+runID+"/token",
-					map[string]any{"attempt": 1, "phase": "plan", "run_type": "plan"}))
-				token, _ := minted["token"].(string)
-				if token == "" {
-					t.Fatal("minting the executor token returned none")
-				}
-				return infraRunnerRequest(t, w, token, "/api/v2/runner/jobs/"+runID+"/complete",
+				return infraRunnerRequest(t, w, infraJobToken(t, w, r, runID, infraPlanClaim), "/api/v2/runner/jobs/"+runID+"/complete",
 					map[string]any{
 						"runner_id":             r.id,
 						"attempt":               1,
@@ -781,7 +790,8 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
 				state := `{"version":4,"terraform_version":"1.9.0","serial":1,"lineage":"golden-write-lineage","outputs":{"endpoint":{"value":"https://service.example.com","type":"string"}},"resources":[]}`
-				return infraRunnerRequest(t, w, r.token, "/api/v2/runner/jobs/"+infraStartedRun(t, w, r)+"/state",
+				runID := infraStartedRun(t, w, r)
+				return infraRunnerRequest(t, w, infraJobToken(t, w, r, runID, infraPlanClaim), "/api/v2/runner/jobs/"+runID+"/state",
 					map[string]any{"runner_id": r.id, "state": base64.StdEncoding.EncodeToString([]byte(state))})
 			},
 		},

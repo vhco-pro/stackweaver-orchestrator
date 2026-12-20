@@ -109,6 +109,8 @@ func TestPoolNestedWaitsHandlers(t *testing.T) {
 			t.Fatalf("requesting the sync: %v", err)
 		}
 		f.onPool(t, item)
+		// The fixture's inventory belongs to no project, so only an organization-wide pool admits it.
+		organizationWidePool(t, f.db, f.poolA)
 		f.claim(t, "a1", item.ID, "poolwaits-sync")
 
 		// The runtime that builds the command runs on a pool of one connection.

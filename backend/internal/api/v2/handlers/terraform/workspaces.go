@@ -211,34 +211,20 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Wor
 	return false
 }
 
-// CheckPoolAccess evaluates pool scoping rules against a workspace.
-// Org-scoped pools allow all workspaces except those in ExcludedWorkspaces.
-// Non-org-scoped pools require the workspace to be in AllowedWorkspaces or its project in AllowedProjects.
+// CheckPoolAccess evaluates pool scoping rules against a workspace, by models.AgentPool.AllowsWorkspace,
+// the rule the first job token of a run shares (#1276, D1). Org-scoped pools allow all workspaces
+// except those in ExcludedWorkspaces. Non-org-scoped pools require the workspace to be in
+// AllowedWorkspaces or its project in AllowedProjects.
 func CheckPoolAccess(pool *models.AgentPool, workspaceID string, projectID *uuid.UUID) (bool, string) {
-	if pool.OrganizationScoped {
-		// Org-scoped: allowed unless explicitly excluded
-		for _, ws := range pool.ExcludedWorkspaces {
-			if ws.ID == workspaceID {
-				return false, "Workspace is excluded from this agent pool"
-			}
-		}
+	allowed, excluded := pool.AllowsWorkspace(workspaceID, projectID)
+	switch {
+	case allowed:
 		return true, ""
+	case excluded:
+		return false, "Workspace is excluded from this agent pool"
+	default:
+		return false, "Workspace is not allowed to use this agent pool"
 	}
-
-	// Not org-scoped: must be in allowed workspaces or allowed projects
-	for _, ws := range pool.AllowedWorkspaces {
-		if ws.ID == workspaceID {
-			return true, ""
-		}
-	}
-	if projectID != nil {
-		for _, p := range pool.AllowedProjects {
-			if p.ID == *projectID {
-				return true, ""
-			}
-		}
-	}
-	return false, "Workspace is not allowed to use this agent pool"
 }
 
 // A workspace names its VCS connection by identifier, and a run of the workspace clones with that

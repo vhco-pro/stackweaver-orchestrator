@@ -224,13 +224,17 @@ func TestBlob_RestoresFinalizedStateInlineAndDeferred(t *testing.T) {
 	}
 }
 
+// A job-token client without the blob capability gets the tarball inline (#1276, AC-05).
 func TestBlob_OlderAgentGetsTheTarballInline(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
-	r, _ := f.blobRouter(t, store)
+	r, svc := f.blobRouter(t, store)
 	tarball := bytes.Repeat([]byte("large configuration "), 50)
 	run := f.seedRunWithConfig(t, store, tarball)
-	arts, _ := artifactsAs(t, r, "a1", run.ID, runnercontract.CapabilityPlaybookSnapshot)
+	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
+		t.Fatalf("mint: %d", code)
+	}
+	arts, _ := artifactsAs(t, r, "job", run.ID, runnercontract.CapabilityPlaybookSnapshot)
 	if arts.ConfigTarball == "" || arts.ConfigTarballBlob != nil {
 		t.Fatalf("an agent without the blob capability got inline=%t blob=%+v, want the tarball inline", arts.ConfigTarball != "", arts.ConfigTarballBlob)
 	}

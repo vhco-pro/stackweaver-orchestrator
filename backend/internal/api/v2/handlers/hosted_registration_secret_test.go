@@ -91,7 +91,7 @@ func TestHostedSecret_RegistersOneHostedRunner(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 		return rec.Code, resp.RunnerID
 	}
-	body := map[string]any{"name": runnerName, "hosted": true, "hosted_group": "eu-west", "engines": []string{"tofu"}, "driver": "kubernetes", "max_concurrent_jobs": 8}
+	body := map[string]any{"name": runnerName, "hosted": true, "hosted_group": "eu-west", "engines": []string{"tofu"}, "driver": "kubernetes", "max_concurrent_jobs": 8, "capabilities": jobTokenCapabilities}
 
 	code, id := register("hosted", body)
 	if code != http.StatusCreated {

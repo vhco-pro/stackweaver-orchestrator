@@ -18,6 +18,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -48,23 +49,51 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 			return
 		}
 	}
-	var payload *runnercontract.JobToken
-	var cacheHint func(*RunnerAgentHandler) *runnercontract.CacheDescriptor
-	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-		scoped := *h
-		scoped.db = tx
-		scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
-		var accepted bool
-		payload, accepted = scoped.jobTokenForClaim(c, runner.ID, expected, &cacheHint)
-		if !accepted {
-			return errors.New("job token request refused")
+	var (
+		payload   *runnercontract.JobToken
+		cacheHint func(*RunnerAgentHandler) *runnercontract.CacheDescriptor
+		refusal   string
+		err       error
+	)
+	// The answer is held until the transaction's outcome is known and written once, after commit or
+	// after the last attempt; a transaction PostgreSQL aborted as a deadlock victim or a
+	// serialization failure runs again (#1276, D1).
+	answer := c.Writer
+	for try := 1; ; try++ {
+		held := newHeldAnswer(answer)
+		c.Writer = held
+		watch := &txErrorWatch{Interface: h.db.Logger}
+		payload, cacheHint, refusal = nil, nil, ""
+		err = h.db.WithContext(c.Request.Context()).Session(&gorm.Session{Logger: watch}).Transaction(func(tx *gorm.DB) error {
+			scoped := *h
+			scoped.db = tx
+			scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
+			var accepted bool
+			payload, accepted = scoped.jobTokenForClaim(c, runner.ID, expected, &cacheHint, &refusal)
+			if !accepted {
+				return errors.New("job token request refused")
+			}
+			return nil
+		})
+		c.Writer = answer
+		if err != nil && try < jobTokenAttempts && (retryableTx(err) || retryableTx(watch.seen)) {
+			continue
 		}
-		return nil
-	})
+		if err != nil && held.Written() {
+			held.flush()
+			return
+		}
+		break
+	}
 	if err != nil {
-		if !c.Writer.Written() {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		}
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	if refusal != "" {
+		// The refused attempt is settled and its launcher's load freed: wake its pool, then tell
+		// the launcher the job is finished (#1276, D2).
+		h.wakeCallersPool(c)
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", refusal)
 		return
 	}
 	// Cache hints are optional. Resolve them after the claim lock has been released.
@@ -76,7 +105,11 @@ func (h *RunnerAgentHandler) JobToken(c *gin.Context) {
 	c.JSON(http.StatusOK, payload)
 }
 
-func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID, expected runnercontract.JobTokenRequest, cacheHint *func(*RunnerAgentHandler) *runnercontract.CacheDescriptor) (*runnercontract.JobToken, bool) {
+// jobTokenForClaim runs in the token request's transaction. It answers a refusal through c and
+// returns false, which rolls the transaction back; it returns a token and true to commit; or it sets
+// refusal and returns true, committing the settlement of an attempt its pool no longer admits
+// (#1276, D1 and D2).
+func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID, expected runnercontract.JobTokenRequest, cacheHint *func(*RunnerAgentHandler) *runnercontract.CacheDescriptor, refusal *string) (*runnercontract.JobToken, bool) {
 	jobID := c.Param("id")
 	var (
 		orgID             uuid.UUID
@@ -108,6 +141,12 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	case isWorkItem(jobID):
 		if h.workItems == nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Work item not found")
+			return nil, false
+		}
+		// A refusal ends a sync through its terminal path, so the inventory's sync lock comes before
+		// the claim's lock, as for a failed start (#1276, D1; #1166, D1).
+		if err := ansible.LockWorkItemInventory(h.db, jobID); err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return nil, false
 		}
 		item, err := repository.NewWorkItemRepository(locked).GetByID(jobID)
@@ -246,7 +285,45 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			return nil, false
 		}
 	}
-	identity, err := h.attemptIdentity(&runner, kind, jobID, pool, attempt, placement, target)
+	// Admission (#1276, D1): an attempt without its first token is checked against its customer
+	// pool's policy, and a refused one is settled here; an admitted one replays without a check.
+	admitted, err := h.attemptAdmitted(kind, jobID, attempt, placement)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return nil, false
+	}
+	if !admitted {
+		message, err := h.admissionRefusal(kind, jobID, orgID, pool)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return nil, false
+		}
+		if message != "" {
+			if err := h.settleRefusal(jobID, runner.ID, message); err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return nil, false
+			}
+			*refusal = message
+			return nil, true
+		}
+	}
+	// The run image is fixed at admission (#1276, D1): the first token resolves it and its decision
+	// records it, and a later token of the attempt returns the recorded image.
+	var image *runnercontract.JobImage
+	if placement.IdentityAttempt == attempt && placement.Identity != nil {
+		image, err = h.recordedJobImage(placement, pool)
+	} else {
+		image, err = h.jobImage(kind, jobID, pool)
+	}
+	if err != nil {
+		if errors.Is(err, errImageNotAllowed) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		} else {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		}
+		return nil, false
+	}
+	identity, err := h.attemptIdentity(&runner, kind, jobID, pool, attempt, placement, target, image)
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrBindingNotOffered):
@@ -254,15 +331,6 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		case errors.Is(err, errIdentityNotApplicable):
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", strings.TrimPrefix(err.Error(), errIdentityNotApplicable.Error()+": "))
 		default:
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		}
-		return nil, false
-	}
-	image, err := h.jobImage(kind, jobID, pool)
-	if err != nil {
-		if errors.Is(err, errImageNotAllowed) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
-		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return nil, false

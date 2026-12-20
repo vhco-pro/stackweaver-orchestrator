@@ -120,7 +120,7 @@ func TestHostedPool_RefusesCustomerRegistration(t *testing.T) {
 	f.keys["reg"] = &models.APIKey{ID: uuid.New(), Kind: models.APIKeyKindOrg, Scopes: models.StringArray{"org:" + f.orgA.String() + ":runner:register"}, OrganizationID: &f.orgA, UserID: &owner.ID}
 	r := f.registerRouter(owner.ID)
 	name := "hostedreg-" + sfx
-	rec := runnerDo(t, r, "reg", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": hosted.ID.String(), "name": name, "tofu_version": "1.9.0"})
+	rec := runnerDo(t, r, "reg", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": hosted.ID.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("register into the hosted pool = %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}

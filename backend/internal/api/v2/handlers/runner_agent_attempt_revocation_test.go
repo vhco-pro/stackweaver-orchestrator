@@ -50,6 +50,7 @@ func (f *agentPrepFixture) seedRun(t *testing.T, assignee *models.Runner) *model
 	if err := f.db.Create(ws).Error; err != nil {
 		t.Fatalf("seeding workspace: %v", err)
 	}
+	allowWorkspace(t, f.db, f.poolA, ws.ID)
 	run := &models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPlanning, Operation: models.RunOperationPlanOnly, AgentPoolID: &f.poolA, RunnerID: &assignee.ID, Attempt: 1}
 	if err := f.db.Create(run).Error; err != nil {
 		t.Fatalf("seeding run: %v", err)

@@ -173,6 +173,8 @@ func TestWorkItemRunner_AnOrganizationInventorysSourceTakesItsOrganizationsImage
 		t.Errorf("work item image = %q level %q, want %q from the organization", item.Image, item.ImageLevel, want.Reference())
 	}
 	f.onPool(t, item)
+	// The inventory belongs to no project, so only an organization-wide pool admits its sync.
+	organizationWidePool(t, f.db, f.poolA)
 	tok := f.claim(t, "a1", item.ID, "wi")
 	if tok.Image == nil || tok.Image.Ref != want.Reference() || tok.Image.Level != string(settings.LevelOrganization) {
 		t.Errorf("image in the token = %+v, want %q from the organization", tok.Image, want.Reference())

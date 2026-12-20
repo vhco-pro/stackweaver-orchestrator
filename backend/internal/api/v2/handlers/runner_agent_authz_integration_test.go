@@ -100,12 +100,13 @@ func TestRunnerToken_RefusedOnJobDataOnceJobTokensAreDeclared(t *testing.T) {
 	}
 }
 
-func TestRunnerToken_OldAgentKeepsTheRunnerTokenPath(t *testing.T) {
+// A launcher built before job tokens reaches no job data with its launcher token (#1276, D4).
+func TestRunnerToken_OldAgentGetsNoJobData(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	r, _ := f.credentialRouter()
 	// a1 declares nothing: an agent built before the job token.
 	job := f.seedJob(t, nil, f.runnerA1)
-	if rec := runnerDo(t, r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+job.ID.String()+"/artifacts", nil); rec.Code != http.StatusOK {
-		t.Errorf("artifacts for an agent without the job-token capability: status %d, want 200 (%s)", rec.Code, rec.Body.String())
+	if rec := runnerDo(t, r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+job.ID.String()+"/artifacts", nil); rec.Code != http.StatusForbidden {
+		t.Errorf("artifacts for an agent without the job-token capability: status %d, want 403 (%s)", rec.Code, rec.Body.String())
 	}
 }

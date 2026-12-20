@@ -45,7 +45,7 @@ func TestEngines_OfferOnlyTheDeclaredEngines(t *testing.T) {
 		name := "engines-" + uuid.NewString()[:8]
 		// Both tool versions are reported: the engines decide, not the versions.
 		rec := runnerDo(t, r, "reg", http.MethodPost, "/api/v2/runner/register", map[string]any{
-			"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0", "ansible_version": "2.16.0", "engines": engines,
+			"agent_pool_id": f.poolA.String(), "name": name, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities, "ansible_version": "2.16.0", "engines": engines,
 		})
 		if rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
 			t.Fatalf("register %v: %d (%s)", engines, rec.Code, rec.Body.String())

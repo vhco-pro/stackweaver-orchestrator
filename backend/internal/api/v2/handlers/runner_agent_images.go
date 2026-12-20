@@ -6,18 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SetAllowedRegistries sets images.allowed_registries, which a job's run image is checked against at
@@ -111,54 +114,168 @@ func (h *RunnerAgentHandler) jobImage(kind models.JobType, jobID string, pool *u
 	return out, nil
 }
 
-// GetPullCredential serves a run image's registry credential to a launcher that serves the
-// image's organization: a customer launcher of it, or a hosted launcher holding its work. It
-// serves registry credentials only, never a job's.
+// recordedJobImage is the run image an admitted attempt's decision recorded, rebuilt from its
+// run_images row without resolving the level rule again or writing anything (#1276, D1): nil for the
+// platform image or an image deleted since. The level is the one the placement record kept.
+func (h *RunnerAgentHandler) recordedJobImage(placement models.JobPlacement, pool *uuid.UUID) (*runnercontract.JobImage, error) {
+	if placement.Identity == nil || placement.Identity.RunImageID == nil {
+		return nil, nil //nolint:nilnil // the platform image
+	}
+	var img models.RunImage
+	if err := h.db.First(&img, "id = ?", *placement.Identity.RunImageID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil //nolint:nilnil // a deleted image defers to the platform image
+		}
+		return nil, err
+	}
+	if !settings.RegistryAllowed(img.Image, h.allowedRegistries) {
+		return nil, fmt.Errorf("the run image %s (%s) comes from a registry images.allowed_registries does not list (%s): %w", img.Name, img.Image, strings.Join(h.allowedRegistries, ", "), errImageNotAllowed)
+	}
+	out := &runnercontract.JobImage{
+		ID: img.ID.String(), Ref: img.Reference(), Digest: img.Digest, Level: placement.ImageLevel,
+		Kind: img.Kind, PullCredential: img.RegistryCredentialID != nil,
+	}
+	if pool != nil {
+		ps, err := repository.NewPullSecretRepository(h.db).ForRegistry(*pool, imageRegistryHost(img.Image))
+		if err != nil {
+			return nil, err
+		}
+		if ps != nil {
+			out.PullSecret = ps.SecretName
+		}
+	}
+	return out, nil
+}
+
+// pullCredentialClaim is what the pull-credential route reads of a job under its row lock.
+type pullCredentialClaim struct {
+	kind      models.JobType
+	orgID     uuid.UUID
+	runnerID  *uuid.UUID
+	attempt   int
+	active    bool
+	placement models.JobPlacement
+}
+
+// lockPullCredentialClaim reads jobID FOR SHARE in tx with what the pull-credential route checks.
+func lockPullCredentialClaim(tx *gorm.DB, jobID string, orgID uuid.UUID) (pullCredentialClaim, error) {
+	locked := tx.Clauses(clause.Locking{Strength: "SHARE"})
+	out := pullCredentialClaim{orgID: orgID}
+	switch {
+	case isWorkItem(jobID):
+		var item models.WorkItem
+		if err := locked.Select("id", "runner_id", "attempt", "status", "placement_identity_attempt", "placement_identity").First(&item, "id = ?", jobID).Error; err != nil {
+			return out, err
+		}
+		out.kind, out.runnerID, out.attempt, out.placement = models.JobTypeWorkItem, item.RunnerID, item.Attempt, item.Placement
+		out.active = item.Status == models.WorkItemStatusRunning
+	case strings.HasPrefix(jobID, "run-"):
+		var run models.Run
+		if err := locked.Select("id", "runner_id", "attempt", "status", "claimed_phase", "placement_identity_attempt", "placement_identity").First(&run, "id = ?", jobID).Error; err != nil {
+			return out, err
+		}
+		out.kind, out.runnerID, out.attempt, out.placement = models.JobTypeTofuRun, run.RunnerID, run.Attempt, run.Placement
+		out.active = run.Status == models.RunStatusPlanning || run.Status == models.RunStatusApplying
+		if run.ClaimedPhase != "" {
+			out.active = (run.ClaimedPhase == "plan" && run.Status == models.RunStatusPlanning) || (run.ClaimedPhase == "apply" && run.Status == models.RunStatusApplying)
+		}
+	default:
+		id, err := uuid.Parse(jobID)
+		if err != nil {
+			return out, gorm.ErrRecordNotFound
+		}
+		var job models.AnsibleJob
+		if err := locked.Select("id", "runner_id", "attempt", "status", "placement_identity_attempt", "placement_identity").First(&job, "id = ?", id).Error; err != nil {
+			return out, err
+		}
+		out.kind, out.runnerID, out.attempt, out.placement = models.JobTypeAnsibleJob, job.RunnerID, job.Attempt, job.Placement
+		out.active = job.Status == models.AnsibleJobStatusRunning
+	}
+	return out, nil
+}
+
+// errPullCredentialAnswered marks a pull-credential refusal already written to the response.
+var errPullCredentialAnswered = errors.New("pull credential refused")
+
+// GetJobPullCredential serves the registry credential of the run image a job's admitted attempt was
+// given (#1276, D4) to the launcher holding that attempt's claim, authenticated with its launcher
+// key, never a job token. In one transaction it locks the job row FOR SHARE and checks, in order:
+// the caller is the job's runner and, for a customer launcher, of the job's organization (403); the
+// attempt query is the job's current active attempt (403 job-terminal); the attempt was admitted
+// (409 job-terminal); its decision recorded an image with a registry credential (404). It writes
+// nothing and never resolves the image again.
 //
-// GET /api/v2/runner/images/:id/pull-credential
-func (h *RunnerAgentHandler) GetPullCredential(c *gin.Context) {
+// GET /api/v2/runner/jobs/:id/pull-credential?attempt=<n>
+func (h *RunnerAgentHandler) GetJobPullCredential(c *gin.Context) {
 	runner, ok := callingRunner(c)
 	if !ok {
 		writeRunnerForbidden(c, "launcher identity required")
 		return
 	}
-	id, err := uuid.Parse(c.Param("id"))
+	jobID := c.Param("id")
+	attempt, err := strconv.Atoi(c.Query("attempt"))
+	if err != nil || attempt <= 0 {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "attempt must be the claim's attempt number")
+		return
+	}
+	jobOrg, err := h.jobOrganizationID(jobID)
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Run image not found")
+		writeRunnerJobReadError(c, err)
 		return
 	}
 	var img models.RunImage
-	if err := h.db.First(&img, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Run image not found")
-		} else {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		}
-		return
-	}
-	if runner.IsHosted() {
-		holds, err := h.hostedRunnerHolds(runner.ID, img.OrganizationID)
-		if err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
-		}
-		if !holds {
-			writeRunnerForbidden(c, "this hosted launcher holds no work of the image's organization")
-			return
-		}
-	} else if runner.OrgID() != img.OrganizationID {
-		writeRunnerForbidden(c, "the run image belongs to a different organization")
-		return
-	}
-	if img.RegistryCredentialID == nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "the run image is pulled without a credential")
-		return
-	}
 	var cred models.AnsibleCredential
-	if err := h.db.First(&cred, "id = ? AND organization_id = ? AND type = ?", *img.RegistryCredentialID, img.OrganizationID, models.CredentialTypeRegistry).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "the run image's registry credential is gone")
-		} else {
+	err = h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		claim, err := lockPullCredentialClaim(tx, jobID, jobOrg)
+		if err != nil {
+			writeRunnerJobReadError(c, err)
+			return errPullCredentialAnswered
+		}
+		if claim.runnerID == nil || *claim.runnerID != runner.ID || (!runner.IsHosted() && runner.OrgID() != claim.orgID) {
+			writeRunnerForbidden(c, "this launcher does not hold the job's claim")
+			return errPullCredentialAnswered
+		}
+		if !claim.active || claim.attempt != attempt {
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the attempt is not the job's current active claim")
+			return errPullCredentialAnswered
+		}
+		scoped := *h
+		scoped.db = tx
+		scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
+		admitted, err := scoped.attemptAdmitted(claim.kind, jobID, attempt, claim.placement)
+		if err != nil {
+			return err
+		}
+		if !admitted {
+			jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobTerminal, "Conflict", "the attempt has not been admitted; its first job token comes first")
+			return errPullCredentialAnswered
+		}
+		if claim.placement.Identity == nil || claim.placement.Identity.RunImageID == nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "the attempt runs its engine's default job image")
+			return errPullCredentialAnswered
+		}
+		if err := tx.First(&img, "id = ? AND organization_id = ?", *claim.placement.Identity.RunImageID, claim.orgID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "the attempt's run image is gone")
+				return errPullCredentialAnswered
+			}
+			return err
+		}
+		if img.RegistryCredentialID == nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "the run image is pulled without a credential")
+			return errPullCredentialAnswered
+		}
+		if err := tx.First(&cred, "id = ? AND organization_id = ? AND type = ?", *img.RegistryCredentialID, img.OrganizationID, models.CredentialTypeRegistry).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "the run image's registry credential is gone")
+				return errPullCredentialAnswered
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, errPullCredentialAnswered) && !c.Writer.Written() {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return

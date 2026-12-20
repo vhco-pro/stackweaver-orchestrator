@@ -365,8 +365,9 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/runner/cache/:kind/:sha256": agnostic(),
 	// A promotion is settled only by the runner it was handed to (#933, D7).
 	"/api/v2/runner/cache/promotions/:id/drop": agnostic(),
-	// A pull credential is served only to a launcher of the image's organization (#933, D6).
-	"/api/v2/runner/images/:id/pull-credential": agnostic(),
+	// A pull credential is served only to the launcher holding the job's admitted current attempt,
+	// for the image recorded at admission (#1276, D4).
+	"/api/v2/runner/jobs/:id/pull-credential": agnostic(),
 	// Playbook preparation for self-hosted Ansible agents: the job-event channel and the
 	// cached-snapshot download. Same reasoning as artifacts/output above: RunnerAuth
 	// admits only a runner-scoped token and the handler binds the job to that runner.

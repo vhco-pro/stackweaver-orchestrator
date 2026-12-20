@@ -1,10 +1,11 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-// Integration tests for the pull-credential route (#933, D6, D8, AC3): a run image's registry
-// credential is served, decrypted, to a launcher of the image's organization and to a hosted
-// launcher while it holds that organization's work, and to nobody else: not a job token, not
-// another organization's launcher, not an idle hosted launcher. An image pulled without a
-// credential, or whose credential is gone, answers 404.
+// Integration tests for the per-job pull-credential route (#1276, D4; AC-05): a run image's
+// registry credential is served, decrypted, only to the launcher holding the job's admitted current
+// attempt, for the image its first job token recorded, even after the image setting changes; and to
+// nobody else: not a launcher key before admission, not an executor's job token, not for a stale
+// attempt, not another organization's launcher. A request writes nothing. An attempt whose decision
+// recorded no image, or whose image has no credential, answers 404.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Rows are created under unique
 // names and removed by primary key. Run with:
@@ -18,7 +19,9 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -61,7 +64,7 @@ func setupPullCredentialFixture(t *testing.T) *pullCredentialFixture {
 	}
 	r := f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
-		authed.GET("/images/:id/pull-credential", middleware.RequireRunnerToken(), h.GetPullCredential)
+		authed.GET("/jobs/:id/pull-credential", middleware.RequireRunnerToken(), h.GetJobPullCredential)
 	})
 	return &pullCredentialFixture{agentPrepFixture: f, r: r, svc: svc, cs: cs, hosted: hosted}
 }
@@ -71,12 +74,6 @@ func setupPullCredentialFixture(t *testing.T) *pullCredentialFixture {
 func (f *pullCredentialFixture) seedImage(t *testing.T, withCredential bool, password string) (*models.RunImage, *models.AnsibleCredential) {
 	t.Helper()
 	return f.seedImageAs(t, uuid.New(), withCredential, password)
-}
-
-// seedImageWithID is seedImage with a credential, under a chosen id.
-func (f *pullCredentialFixture) seedImageWithID(t *testing.T, id uuid.UUID, password string) (*models.RunImage, *models.AnsibleCredential) {
-	t.Helper()
-	return f.seedImageAs(t, id, true, password)
 }
 
 func (f *pullCredentialFixture) seedImageAs(t *testing.T, id uuid.UUID, withCredential bool, password string) (*models.RunImage, *models.AnsibleCredential) {
@@ -103,9 +100,10 @@ func (f *pullCredentialFixture) seedImageAs(t *testing.T, id uuid.UUID, withCred
 	return img, cred
 }
 
-func (f *pullCredentialFixture) pull(t *testing.T, key string, img *models.RunImage) (int, runnercontract.PullCredential) {
+// pull asks for the pull credential of jobID's attempt with key.
+func (f *pullCredentialFixture) pull(t *testing.T, key, jobID string, attempt int) (int, runnercontract.PullCredential) {
 	t.Helper()
-	rec := runnerDo(t, f.r, key, http.MethodGet, "/api/v2/runner/images/"+img.ID.String()+"/pull-credential", nil)
+	rec := runnerDo(t, f.r, key, http.MethodGet, "/api/v2/runner/jobs/"+jobID+"/pull-credential?attempt="+strconv.Itoa(attempt), nil)
 	var pc runnercontract.PullCredential
 	if rec.Code == http.StatusOK {
 		if err := json.Unmarshal(rec.Body.Bytes(), &pc); err != nil {
@@ -115,92 +113,166 @@ func (f *pullCredentialFixture) pull(t *testing.T, key string, img *models.RunIm
 	return rec.Code, pc
 }
 
-func TestPullCredential_TheImagesOrganizationsRunnerGetsTheDecryptedPassword(t *testing.T) {
+// imageRun seeds a run of organization A claimed by assignee, whose workspace runs img.
+func (f *pullCredentialFixture) imageRun(t *testing.T, assignee *models.Runner, img *models.RunImage) *models.Run {
+	t.Helper()
+	run := f.seedRun(t, assignee)
+	if img != nil {
+		if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Update("run_image_id", img.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return run
+}
+
+// admit mints the first job token of run's attempt as assignee's launcher, which records the
+// attempt's decision and run image.
+func (f *pullCredentialFixture) admit(t *testing.T, key, runID, name string) {
+	t.Helper()
+	if code, _ := f.mintJobToken(t, f.r, f.svc, key, runID, name); code != http.StatusOK {
+		t.Fatalf("minting the first job token of %s: %d", runID, code)
+	}
+}
+
+// rowState is what a pull-credential request must not change: the run row and the row counts.
+type rowState struct {
+	updated            time.Time
+	keys, runs, images int64
+}
+
+func (f *pullCredentialFixture) rows(t *testing.T, runID string) rowState {
+	t.Helper()
+	var run models.Run
+	if err := f.db.Select("id", "updated_at").First(&run, "id = ?", runID).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := rowState{updated: run.UpdatedAt}
+	f.db.Model(&models.APIKey{}).Count(&s.keys)
+	f.db.Model(&models.Run{}).Count(&s.runs)
+	f.db.Model(&models.RunImage{}).Count(&s.images)
+	return s
+}
+
+func TestPullCredential_TheAdmittedLauncherGetsTheRecordedImagesCredential(t *testing.T) {
 	f := setupPullCredentialFixture(t)
 	img, _ := f.seedImage(t, true, "s3cret-registry-password")
-	// A launcher that declared the job-token capability still pulls with its runner token.
-	f.declareCapabilities(t, f.runnerA1, runnercontract.CapabilityJobToken)
+	run := f.imageRun(t, f.runnerA1, img)
+	f.admit(t, "a1", run.ID, "job")
 
-	code, pc := f.pull(t, "a1", img)
+	before := f.rows(t, run.ID)
+	code, pc := f.pull(t, "a1", run.ID, run.Attempt)
 	if code != http.StatusOK {
-		t.Fatalf("pull credential for organization A's runner: status %d, want 200", code)
+		t.Fatalf("pull credential for the admitted launcher: status %d, want 200", code)
 	}
 	if pc.Registry != "registry.example.com" || pc.Username != "robot" || pc.Password != "s3cret-registry-password" {
 		t.Errorf("pull credential = %+v, want registry.example.com robot and the decrypted password", pc)
+	}
+	if after := f.rows(t, run.ID); after != before {
+		t.Errorf("the request wrote: rows %+v, want %+v", after, before)
+	}
+
+	// The image setting changes after admission: the attempt keeps the image it was given.
+	other, _ := f.seedImage(t, true, "other-password")
+	if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Update("run_image_id", other.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, pc := f.pull(t, "a1", run.ID, run.Attempt); code != http.StatusOK || pc.Password != "s3cret-registry-password" {
+		t.Errorf("after the image setting changed: status %d %+v, want the recorded image's credential", code, pc)
+	}
+}
+
+func TestPullCredential_RefusedWithoutAnAdmittedCurrentAttempt(t *testing.T) {
+	f := setupPullCredentialFixture(t)
+	img, _ := f.seedImage(t, true, "s3cret")
+	run := f.imageRun(t, f.runnerA1, img)
+	// The claim's second attempt, so the previous attempt number is a real one.
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Update("attempt", 2).Error; err != nil {
+		t.Fatal(err)
+	}
+	run.Attempt = 2
+
+	// The launcher key before admission.
+	rec := runnerDo(t, f.r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+run.ID+"/pull-credential?attempt="+strconv.Itoa(run.Attempt), nil)
+	if rec.Code != http.StatusConflict || errorCode(t, rec.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+		t.Errorf("before admission: %d %s, want 409 job-terminal", rec.Code, rec.Body.String())
+	}
+
+	f.admit(t, "a1", run.ID, "job")
+	// The attempt's job token: the route takes a launcher key.
+	if code, pc := f.pull(t, "job", run.ID, run.Attempt); code != http.StatusForbidden && code != http.StatusUnauthorized {
+		t.Errorf("with the executor's job token: status %d (%+v), want 401 or 403", code, pc)
+	}
+	// A previous attempt number.
+	rec = runnerDo(t, f.r, "a1", http.MethodGet, "/api/v2/runner/jobs/"+run.ID+"/pull-credential?attempt="+strconv.Itoa(run.Attempt-1), nil)
+	if rec.Code != http.StatusForbidden || errorCode(t, rec.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+		t.Errorf("a stale attempt: %d %s, want 403 job-terminal", rec.Code, rec.Body.String())
+	}
+	// Another organization's launcher, and another launcher of the pool that holds no claim.
+	for _, key := range []string{"b1", "a2"} {
+		if code, pc := f.pull(t, key, run.ID, run.Attempt); code != http.StatusForbidden {
+			t.Errorf("launcher %s: status %d (%+v), want 403", key, code, pc)
+		}
 	}
 }
 
 func TestPullCredential_RefusedToAJobToken(t *testing.T) {
 	f := setupPullCredentialFixture(t)
 	img, _ := f.seedImage(t, true, "s3cret")
-	run := f.seedRun(t, f.runnerA1)
-	if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", run.ID, "job"); code != http.StatusOK {
-		t.Fatalf("mint: %d", code)
-	}
-	if code, pc := f.pull(t, "job", img); code != http.StatusForbidden {
+	run := f.imageRun(t, f.runnerA1, img)
+	f.admit(t, "a1", run.ID, "job")
+	if code, pc := f.pull(t, "job", run.ID, run.Attempt); code != http.StatusForbidden {
 		t.Errorf("pull credential with a job token: status %d (%+v), want 403", code, pc)
 	}
-
-	// An image whose id is the job's own id gets past RunnerAuth's same-job check, so only the
-	// route's runner-token guard stands between the job token and the credential.
-	job := f.seedJob(t, nil, f.runnerA1)
-	if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", job.ID.String(), "ansible-job"); code != http.StatusOK {
-		t.Fatalf("mint for the Ansible job: %d", code)
-	}
-	sameID, _ := f.seedImageWithID(t, job.ID, "s3cret-same-id")
-	if code, pc := f.pull(t, "ansible-job", sameID); code != http.StatusForbidden {
-		t.Errorf("pull credential with a job token whose job id is the image id: status %d (%+v), want 403", code, pc)
-	}
 }
 
-func TestPullCredential_RefusedToAnotherOrganizationsRunner(t *testing.T) {
-	f := setupPullCredentialFixture(t)
-	img, _ := f.seedImage(t, true, "s3cret")
-	if code, pc := f.pull(t, "b1", img); code != http.StatusForbidden {
-		t.Errorf("pull credential for organization B's runner: status %d (%+v), want 403", code, pc)
-	}
-}
-
-func TestPullCredential_HostedRunnerOnlyWhileItHoldsTheOrganizationsWork(t *testing.T) {
+func TestPullCredential_HostedLauncherHoldingTheClaim(t *testing.T) {
 	f := setupPullCredentialFixture(t)
 	img, _ := f.seedImage(t, true, "s3cret-hosted")
-
-	if code, pc := f.pull(t, "hosted", img); code != http.StatusForbidden {
-		t.Fatalf("pull credential for a hosted runner holding no work of organization A: status %d (%+v), want 403", code, pc)
+	run := f.imageRun(t, f.hosted, img)
+	// The run waits on organization A's hosted pool, which the hosted launcher serves.
+	var hostedPool models.AgentPool
+	if err := f.db.First(&hostedPool, "organization_id = ? AND kind = ?", f.orgA, models.AgentPoolKindHosted).Error; err != nil {
+		t.Fatal(err)
 	}
-
-	run := f.seedRun(t, f.hosted) // organization A's run, reserved by the hosted runner
-	code, pc := f.pull(t, "hosted", img)
-	if code != http.StatusOK || pc.Password != "s3cret-hosted" {
-		t.Fatalf("pull credential for a hosted runner holding organization A's run: status %d %+v, want 200 with the password", code, pc)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Update("agent_pool_id", hostedPool.ID).Error; err != nil {
+		t.Fatal(err)
 	}
-
-	// Once that run is finished the hosted runner holds nothing of the organization again.
+	f.admit(t, "hosted", run.ID, "hosted-job")
+	if code, pc := f.pull(t, "hosted", run.ID, run.Attempt); code != http.StatusOK || pc.Password != "s3cret-hosted" {
+		t.Fatalf("pull credential for the hosted launcher holding the run: status %d %+v, want 200 with the password", code, pc)
+	}
+	// Once the run is finished its attempt is no longer current.
 	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Update("status", models.RunStatusApplied).Error; err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := f.pull(t, "hosted", img); code != http.StatusForbidden {
-		t.Errorf("pull credential after the hosted runner's run finished: status %d, want 403", code)
+	if code, _ := f.pull(t, "hosted", run.ID, run.Attempt); code != http.StatusForbidden {
+		t.Errorf("after the run finished: status %d, want 403", code)
 	}
 }
 
-func TestPullCredential_NoCredentialOrADeletedOneIsNotFound(t *testing.T) {
+func TestPullCredential_NoRecordedImageOrCredentialIsNotFound(t *testing.T) {
 	f := setupPullCredentialFixture(t)
 
+	platform := f.imageRun(t, f.runnerA1, nil)
+	f.admit(t, "a1", platform.ID, "platform-job")
+	if code, _ := f.pull(t, "a1", platform.ID, platform.Attempt); code != http.StatusNotFound {
+		t.Errorf("an attempt on the platform image: status %d, want 404", code)
+	}
+
 	bare, _ := f.seedImage(t, false, "")
-	if code, _ := f.pull(t, "a1", bare); code != http.StatusNotFound {
-		t.Errorf("pull credential of an image pulled without one: status %d, want 404", code)
+	bareRun := f.imageRun(t, f.runnerA1, bare)
+	f.admit(t, "a1", bareRun.ID, "bare-job")
+	if code, _ := f.pull(t, "a1", bareRun.ID, bareRun.Attempt); code != http.StatusNotFound {
+		t.Errorf("an image pulled without a credential: status %d, want 404", code)
 	}
 
 	img, cred := f.seedImage(t, true, "s3cret")
+	goneRun := f.imageRun(t, f.runnerA1, img)
+	f.admit(t, "a1", goneRun.ID, "gone-job")
 	if err := f.db.Where("id = ?", cred.ID).Delete(&models.AnsibleCredential{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := f.pull(t, "a1", img); code != http.StatusNotFound {
-		t.Errorf("pull credential whose credential was deleted: status %d, want 404", code)
-	}
-
-	if rec := runnerDo(t, f.r, "a1", http.MethodGet, "/api/v2/runner/images/"+uuid.NewString()+"/pull-credential", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("pull credential of an unknown image: status %d, want 404", rec.Code)
+	if code, _ := f.pull(t, "a1", goneRun.ID, goneRun.Attempt); code != http.StatusNotFound {
+		t.Errorf("an image whose credential was deleted: status %d, want 404", code)
 	}
 }

@@ -2078,12 +2078,6 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).Heartbeat-fm"
     },
     {
-      "method": "GET",
-      "path": "/api/v2/runner/images/:id/pull-credential",
-      "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).GetPullCredential-fm"
-    },
-    {
       "method": "POST",
       "path": "/api/v2/runner/jobs/:id/admit-mutation",
       "mutating": true,
@@ -2136,6 +2130,15 @@
       "path": "/api/v2/runner/jobs/:id/playbook-snapshot",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).GetPlaybookSnapshot-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/runner/jobs/:id/pull-credential",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).GetJobPullCredential-fm",
+      "query": [
+        "attempt"
+      ]
     },
     {
       "method": "POST",
