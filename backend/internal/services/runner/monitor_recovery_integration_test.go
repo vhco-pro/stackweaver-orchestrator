@@ -6,6 +6,7 @@ package runner
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -288,6 +290,16 @@ func TestMonitorRecovery_OrdinaryTickJitterDoesNotRestartGrace(t *testing.T) {
 	}
 }
 
+// monitorBeginPool observes transaction creation before GORM issues any SQL in it.
+type monitorBeginPool struct {
+	*sql.DB
+	begin func(context.Context, *sql.TxOptions) (*sql.Tx, error)
+}
+
+func (p monitorBeginPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+	return p.begin(ctx, opts)
+}
+
 func TestMonitorRecovery_BlockedHealthObservationIsBounded(t *testing.T) {
 	f := newMonitorRecoveryFixture(t)
 	f.monitor.healthySince = f.now.Add(-RecoveryGrace)
@@ -301,16 +313,169 @@ func TestMonitorRecovery_BlockedHealthObservationIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = connection.Close() }()
+	var deadline, entered time.Time
+	var probeErr, beginErr, beginContextErr, settlementErr error
+	var settlementCtx context.Context
+	var settlementStarted bool
+	if err := f.db.Callback().Raw().Before("gorm:raw").Register("monitor:test_probe_deadline", func(tx *gorm.DB) {
+		if tx.Statement.SQL.String() == "SELECT 1" {
+			entered = time.Now()
+			deadline, _ = tx.Statement.Context.Deadline()
+		}
+		if tx.Statement.SQL.String() == "SET LOCAL statement_timeout = '5s'" {
+			settlementStarted = true
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Callback().Raw().After("gorm:raw").Register("monitor:test_probe_result", func(tx *gorm.DB) {
+		if tx.Statement.SQL.String() == "SELECT 1" {
+			probeErr = tx.Error
+		}
+		if settlementCtx != nil && tx.Statement.Context == settlementCtx && tx.Error != nil {
+			settlementErr = tx.Error
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	started := time.Now()
-	f.monitor.markStaleRunners(t.Context())
-	if elapsed := time.Since(started); elapsed < monitorBudget || elapsed > monitorBudget+2*time.Second {
-		t.Errorf("blocked health observation elapsed %s, want five-second bound", elapsed)
+	f.monitor.markStaleRunners(ctx)
+	if entered.IsZero() || deadline.Before(started.Add(monitorBudget)) || deadline.After(entered.Add(monitorBudget)) {
+		t.Errorf("health probe deadline = %v, want probe start plus %v", deadline, monitorBudget)
+	}
+	if !errors.Is(probeErr, context.DeadlineExceeded) {
+		t.Errorf("blocked health probe returned %v, want DeadlineExceeded", probeErr)
+	}
+	if !f.monitor.uncertain {
+		t.Error("blocked health probe did not mark the monitor uncertain")
 	}
 	if err := connection.Close(); err != nil {
 		t.Fatal(err)
 	}
 	f.assertStatus(t, models.RunnerStatusBusy)
-	f.finishRecovery(t)
+
+	f.tick(t, 30*time.Second)
+	if f.monitor.uncertain || !f.monitor.healthySince.Equal(f.now) {
+		t.Fatalf("the first healthy observation did not restart recovery grace: recovery grace started at %v, want %v", f.monitor.healthySince, f.now)
+	}
+	f.assertStatus(t, models.RunnerStatusBusy)
+
+	// Spend the first budget after the real update. On the next attempt,
+	// hold the sole connection while database/sql tries to begin the transaction.
+	lateUpdate, forcedBegin, beginTimeoutProved := false, false, false
+	originalPool := f.db.Statement.ConnPool
+	defer func() { f.db.Statement.ConnPool = originalPool }()
+	f.db.Statement.ConnPool = monitorBeginPool{
+		DB: pool,
+		begin: func(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
+			settlementCtx = ctx
+			deadline, bounded := ctx.Deadline()
+			if !bounded || time.Until(deadline) > monitorBudget {
+				t.Fatal("settlement has no five-second context bound")
+			}
+			force := lateUpdate && !forcedBegin
+			if force {
+				forcedBegin = true
+				held, err := pool.Conn(ctx)
+				if err != nil {
+					t.Fatalf("reserve the sole connection before BeginTx: %v", err)
+				}
+				defer func() {
+					if err := held.Close(); err != nil {
+						t.Errorf("release the BeginTx blocker: %v", err)
+					}
+				}()
+			}
+			tx, err := pool.BeginTx(ctx, opts)
+			beginErr, beginContextErr = err, ctx.Err()
+			if force {
+				beginTimeoutProved = tx == nil &&
+					errors.Is(beginErr, context.DeadlineExceeded) &&
+					errors.Is(beginContextErr, context.DeadlineExceeded)
+				if !beginTimeoutProved {
+					t.Errorf("blocked BeginTx returned transaction present=%t, error=%v, context error=%v, want DeadlineExceeded",
+						tx != nil, beginErr, beginContextErr)
+				}
+			}
+			return tx, err
+		},
+	}
+	if err := f.db.Callback().Update().After("gorm:update").Register("monitor:test_late_settlement", func(tx *gorm.DB) {
+		if tx.Statement.Table != "runners" {
+			return
+		}
+		if tx.Error != nil {
+			settlementErr = tx.Error
+		} else if !lateUpdate && tx.RowsAffected > 0 {
+			f.now = f.now.Add(monitorBudget)
+			lateUpdate = true
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Allow the late update, the blocked BeginTx, one additional observed
+	// expiry, and one opportunity to settle.
+	const maxCycles = 4
+	for cycle := 1; cycle <= maxCycles; cycle++ {
+		graceStart := f.monitor.healthySince
+		graceEnds := graceStart.Add(RecoveryGrace)
+		for f.now.Add(30 * time.Second).Before(graceEnds) {
+			f.tick(t, 30*time.Second)
+			if f.monitor.uncertain || !f.monitor.lastHealthy.Equal(f.now) || !f.monitor.healthySince.Equal(graceStart) || settlementCtx != nil {
+				t.Fatalf("cycle %d: recovery grace changed or settlement started early", cycle)
+			}
+			f.assertStatus(t, models.RunnerStatusBusy)
+		}
+
+		wasLate := lateUpdate
+		f.tick(t, graceEnds.Sub(f.now))
+		if settlementCtx == nil {
+			t.Fatalf("cycle %d: settlement was not observed after grace (health probe: %v)", cycle, probeErr)
+		}
+		beginTimedOut := errors.Is(beginErr, context.DeadlineExceeded) &&
+			errors.Is(beginContextErr, context.DeadlineExceeded)
+		if beginErr != nil && !beginTimedOut {
+			t.Fatalf("cycle %d: transaction creation failed without a deadline: %v", cycle, beginErr)
+		}
+		if settlementStarted != (beginErr == nil) {
+			t.Fatalf("cycle %d: settlement SQL started=%t after BeginTx returned %v", cycle, settlementStarted, beginErr)
+		}
+		var pgErr *pgconn.PgError
+		statementTimedOut := errors.Is(settlementErr, context.DeadlineExceeded) ||
+			(errors.As(settlementErr, &pgErr) && pgErr.Code == "57014" && strings.Contains(pgErr.Message, "statement timeout"))
+		if settlementErr != nil && !statementTimedOut {
+			t.Fatalf("cycle %d: settlement failed without a deadline: %v", cycle, settlementErr)
+		}
+		timedOut := (!wasLate && lateUpdate) || beginTimedOut || statementTimedOut ||
+			(f.monitor.uncertain && errors.Is(settlementCtx.Err(), context.DeadlineExceeded))
+		if !timedOut {
+			if f.monitor.uncertain || !lateUpdate || !beginTimeoutProved {
+				t.Fatalf("cycle %d: settled before proving both timeouts or without a healthy result", cycle)
+			}
+			f.assertStatus(t, models.RunnerStatusOffline)
+			return
+		}
+		if !f.monitor.uncertain {
+			t.Fatalf("cycle %d: late settlement did not return the monitor to uncertainty", cycle)
+		}
+		f.assertStatus(t, models.RunnerStatusBusy)
+		if cycle == maxCycles {
+			break
+		}
+
+		settlementCtx, beginErr, beginContextErr, settlementErr = nil, nil, nil, nil
+		settlementStarted = false
+		f.tick(t, 30*time.Second)
+		if f.monitor.uncertain || !f.monitor.healthySince.Equal(f.now) || settlementCtx != nil {
+			t.Fatalf("cycle %d: recovery grace started at %v, want %v after settlement timeout", cycle, f.monitor.healthySince, f.now)
+		}
+		f.assertStatus(t, models.RunnerStatusBusy)
+	}
+	t.Fatalf("settlement did not succeed within %d recovery cycles", maxCycles)
 }
 
 func TestMonitorRecovery_BlockedMutationCannotResumeAfterRecovery(t *testing.T) {
