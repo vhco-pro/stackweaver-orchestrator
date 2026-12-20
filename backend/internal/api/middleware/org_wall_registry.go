@@ -428,14 +428,15 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/ansible/playbooks/:id/snapshot-file":   resource("id", rAnsiblePlaybook),
 
 	// --- ansible: job templates ---
-	"/api/v2/organizations/:name/ansible/job-templates":    orgByName(),
-	"/api/v2/projects/:id/ansible/job-templates":           resource("id", rProject),
-	"/api/v2/ansible/job-templates/:id":                    resource("id", rAnsibleJobTemplate),
-	"/api/v2/ansible/job-templates/:id/effective-settings": resource("id", rAnsibleJobTemplate),
-	"/api/v2/ansible/job-templates/:id/launch":             resource("id", rAnsibleJobTemplate),
-	"/api/v2/ansible/job-templates/:id/variable-sets":      resource("id", rAnsibleJobTemplate),
-	"/api/v2/ansible/job-templates/:id/vars":               resource("id", rAnsibleJobTemplate),
-	"/api/v2/ansible/job-templates/:id/vars/:variable_id":  resource("variable_id", rAnsibleJobTemplateVar),
+	"/api/v2/organizations/:name/ansible/job-templates":     orgByName(),
+	"/api/v2/projects/:id/ansible/job-templates":            resource("id", rProject),
+	"/api/v2/ansible/job-templates/:id":                     resource("id", rAnsibleJobTemplate),
+	"/api/v2/ansible/job-templates/:id/effective-settings":  resource("id", rAnsibleJobTemplate),
+	"/api/v2/ansible/job-templates/:id/effective-variables": resource("id", rAnsibleJobTemplate),
+	"/api/v2/ansible/job-templates/:id/launch":              resource("id", rAnsibleJobTemplate),
+	"/api/v2/ansible/job-templates/:id/variable-sets":       resource("id", rAnsibleJobTemplate),
+	"/api/v2/ansible/job-templates/:id/vars":                resource("id", rAnsibleJobTemplate),
+	"/api/v2/ansible/job-templates/:id/vars/:variable_id":   resource("variable_id", rAnsibleJobTemplateVar),
 
 	// --- ansible: jobs ---
 	"/api/v2/organizations/:name/ansible/jobs":       orgByName(),

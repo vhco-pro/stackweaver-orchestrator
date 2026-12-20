@@ -1,5 +1,5 @@
-version: 13
-inputs: f5b0c41e91768d13236a3b028e92308af7fb309507b71d23fff6c4b6c237d70c
+version: 14
+inputs: 5c4f89741fc2a18239961c4763ce497809db14d58163a083ae7b1bdd913dde5e
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -269,6 +269,9 @@ column ansible_jobs.slice_count bigint nullable=YES default 0
 column ansible_jobs.slice_group_id uuid nullable=YES
 column ansible_jobs.slice_number bigint nullable=YES default 0
 column ansible_jobs.source_commit character varying(100) nullable=NO default ''::character varying
+column ansible_jobs.source_repository character varying(500) nullable=NO default ''::character varying
+column ansible_jobs.source_vcs_account character varying(255) nullable=NO default ''::character varying
+column ansible_jobs.source_vcs_provider character varying(50) nullable=NO default ''::character varying
 column ansible_jobs.started_at timestamp with time zone nullable=YES
 column ansible_jobs.status character varying(50) nullable=NO default 'pending'::character varying
 column ansible_jobs.tags character varying(500) nullable=YES
@@ -2278,6 +2281,9 @@ column ansible_jobs.slice_count bigint nullable=YES default 0
 column ansible_jobs.slice_group_id uuid nullable=YES
 column ansible_jobs.slice_number bigint nullable=YES default 0
 column ansible_jobs.source_commit character varying(100) nullable=NO default ''::character varying
+column ansible_jobs.source_repository character varying(500) nullable=NO default ''::character varying
+column ansible_jobs.source_vcs_account character varying(255) nullable=NO default ''::character varying
+column ansible_jobs.source_vcs_provider character varying(50) nullable=NO default ''::character varying
 column ansible_jobs.started_at timestamp with time zone nullable=YES
 column ansible_jobs.status character varying(50) nullable=NO default 'pending'::character varying
 column ansible_jobs.tags character varying(500) nullable=YES

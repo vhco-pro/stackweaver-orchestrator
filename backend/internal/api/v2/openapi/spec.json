@@ -1928,6 +1928,11 @@
                             "type": "string",
                             "format": "date-time"
                           },
+                          "failed-job-id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "nullable": true
+                          },
                           "finished-at": {
                             "type": "string",
                             "format": "date-time"
@@ -2147,6 +2152,11 @@
                         "created-at": {
                           "type": "string",
                           "format": "date-time"
+                        },
+                        "failed-job-id": {
+                          "type": "string",
+                          "format": "uuid",
+                          "nullable": true
                         },
                         "finished-at": {
                           "type": "string",
@@ -2447,6 +2457,15 @@
                     "source-commit": {
                       "type": "string"
                     },
+                    "source-repository": {
+                      "type": "string"
+                    },
+                    "source-vcs-account": {
+                      "type": "string"
+                    },
+                    "source-vcs-provider": {
+                      "type": "string"
+                    },
                     "started-at": {
                       "type": "string",
                       "format": "date-time"
@@ -2724,6 +2743,15 @@
                     "type": "string"
                   },
                   "source-commit": {
+                    "type": "string"
+                  },
+                  "source-repository": {
+                    "type": "string"
+                  },
+                  "source-vcs-account": {
+                    "type": "string"
+                  },
+                  "source-vcs-provider": {
                     "type": "string"
                   },
                   "started-at": {
@@ -7258,6 +7286,66 @@
                   },
                   "total-pages": {
                     "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-ansible-job-templates-id-effective-variables-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "effective-variables": {
+                "type": "object",
+                "properties": {
+                  "complete": {
+                    "type": "boolean"
+                  },
+                  "entries": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "overridden-by": {
+                          "nullable": true
+                        },
+                        "priority": {
+                          "type": "boolean"
+                        },
+                        "sensitive": {
+                          "type": "boolean"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "source-id": {
+                          "nullable": true
+                        },
+                        "source-name": {
+                          "nullable": true
+                        },
+                        "value": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "wins": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  "reason": {
+                    "nullable": true
+                  },
+                  "withheld": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -18499,6 +18587,15 @@
                   "source-commit": {
                     "type": "string"
                   },
+                  "source-repository": {
+                    "type": "string"
+                  },
+                  "source-vcs-account": {
+                    "type": "string"
+                  },
+                  "source-vcs-provider": {
+                    "type": "string"
+                  },
                   "started-at": {
                     "nullable": true
                   },
@@ -19257,6 +19354,15 @@
                   "source-commit": {
                     "type": "string"
                   },
+                  "source-repository": {
+                    "type": "string"
+                  },
+                  "source-vcs-account": {
+                    "type": "string"
+                  },
+                  "source-vcs-provider": {
+                    "type": "string"
+                  },
                   "started-at": {
                     "nullable": true
                   },
@@ -19624,6 +19730,15 @@
                   "source-commit": {
                     "type": "string"
                   },
+                  "source-repository": {
+                    "type": "string"
+                  },
+                  "source-vcs-account": {
+                    "type": "string"
+                  },
+                  "source-vcs-provider": {
+                    "type": "string"
+                  },
                   "started-at": {
                     "nullable": true
                   },
@@ -19926,6 +20041,15 @@
                     "type": "integer"
                   },
                   "source-commit": {
+                    "type": "string"
+                  },
+                  "source-repository": {
+                    "type": "string"
+                  },
+                  "source-vcs-account": {
+                    "type": "string"
+                  },
+                  "source-vcs-provider": {
                     "type": "string"
                   },
                   "started-at": {
@@ -21739,6 +21863,15 @@
                     "type": "integer"
                   },
                   "source-commit": {
+                    "type": "string"
+                  },
+                  "source-repository": {
+                    "type": "string"
+                  },
+                  "source-vcs-account": {
+                    "type": "string"
+                  },
+                  "source-vcs-provider": {
                     "type": "string"
                   },
                   "started-at": {
@@ -39130,6 +39263,37 @@
         ]
       }
     },
+    "/api/v2/ansible/job-templates/{id}/effective-variables": {
+      "get": {
+        "operationId": "get-api-v2-ansible-job-templates-id-effective-variables",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-ansible-job-templates-id-effective-variables-meta"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/ansible/job-templates/:id/effective-variables",
+        "tags": [
+          "ansible/job-templates"
+        ]
+      }
+    },
     "/api/v2/ansible/job-templates/{id}/launch": {
       "post": {
         "operationId": "post-api-v2-ansible-job-templates-id-launch",
@@ -43932,6 +44096,15 @@
             }
           },
           {
+            "description": "Keeps the jobs launched from this job template. A template of another organization matches nothing.",
+            "in": "query",
+            "name": "filter[job-template-id]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Which page to return, 1-based.",
             "in": "query",
             "name": "page[number]",
@@ -48685,6 +48858,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keeps the jobs launched from this job template. A template of another organization matches nothing.",
+            "in": "query",
+            "name": "filter[job-template-id]",
+            "required": false,
             "schema": {
               "type": "string"
             }

@@ -115,7 +115,7 @@ func TestPlaybookDetailTemplateRecentRuns(t *testing.T) {
 	earlier := f.job(t, sliced, models.AnsibleJobStatusSuccessful, base, nil)
 	group := uuid.New()
 	first := f.job(t, sliced, models.AnsibleJobStatusSuccessful, base.Add(time.Minute), &group)
-	f.job(t, sliced, models.AnsibleJobStatusFailed, base.Add(time.Minute+time.Second), &group)
+	failedSlice := f.job(t, sliced, models.AnsibleJobStatusFailed, base.Add(time.Minute+time.Second), &group)
 	f.job(t, sliced, models.AnsibleJobStatusSuccessful, base.Add(time.Minute+2*time.Second), &group)
 	_, body = f.get(t, "/organizations/"+f.org.Name+"/ansible/job-templates?page[size]=100")
 	var slicedRes map[string]any
@@ -129,6 +129,13 @@ func TestPlaybookDetailTemplateRecentRuns(t *testing.T) {
 	if len(runs) != 2 || runs[0]["id"] != first.String() || runs[0]["status"] != "failed" || runs[0]["job-count"] != float64(3) ||
 		runs[1]["id"] != earlier.String() || runs[1]["status"] != "successful" {
 		t.Errorf("a sliced launch after an ordinary job gave %v", runs)
+	}
+	// A failed run names its failed slice, so the page can show it beyond the ten newest jobs (#1312).
+	if runs[0]["failed-job-id"] != failedSlice.String() {
+		t.Errorf("the failed run's failed-job-id = %v, want the failed slice %s", runs[0]["failed-job-id"], failedSlice)
+	}
+	if v, ok := runs[1]["failed-job-id"]; ok && v != nil {
+		t.Errorf("a successful run carries failed-job-id %v", v)
 	}
 
 	slicedRuns := func() []map[string]any {

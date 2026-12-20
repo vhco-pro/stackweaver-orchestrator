@@ -23,6 +23,7 @@
         "recent-runs": [
           {
             "created-at": "\u003ctimestamp\u003e",
+            "failed-job-id": "\u003cuuid\u003e",
             "finished-at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "job-count": 1,
@@ -30,6 +31,7 @@
           },
           {
             "created-at": "\u003ctimestamp\u003e",
+            "failed-job-id": "\u003cuuid\u003e",
             "finished-at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "job-count": 1,
@@ -37,6 +39,7 @@
           },
           {
             "created-at": "\u003ctimestamp\u003e",
+            "failed-job-id": null,
             "finished-at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "job-count": 1,
@@ -44,6 +47,7 @@
           },
           {
             "created-at": "\u003ctimestamp\u003e",
+            "failed-job-id": null,
             "finished-at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "job-count": 1,

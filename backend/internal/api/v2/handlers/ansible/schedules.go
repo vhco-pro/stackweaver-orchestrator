@@ -661,10 +661,24 @@ func (h *ScheduleHandler) ListByOrganization(c *gin.Context) {
 	// and applied this handler's own default of 20 instead. Parsed inline to match the sibling
 	// Ansible handlers (groups.go, jobs.go) - the shared paginate() helper is unexported and
 	// lives in the terraform package, so this one cannot reach it.
+	// filter[job-template-id] narrows the list to one template's schedules, so the template page
+	// reads them from every page. The name stays literal at the c.Query call, where the golden
+	// harness records what a handler reads for the API reference.
+	templateID, ok := optionalUUIDFilter(c, "filter[job-template-id]", c.Query("filter[job-template-id]"))
+	if !ok {
+		return
+	}
+
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	schedules, total, err := h.schedulerService.ListSchedules(orgID, perPage, offset)
+	var schedules []models.AnsibleSchedule
+	var total int64
+	if templateID != nil {
+		schedules, total, err = h.schedulerService.ListSchedulesForTemplate(orgID, *templateID, perPage, offset)
+	} else {
+		schedules, total, err = h.schedulerService.ListSchedules(orgID, perPage, offset)
+	}
 	if err != nil {
 		apierror.Internal(c, "Failed to list schedules", err)
 		return

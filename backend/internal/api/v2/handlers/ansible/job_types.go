@@ -21,37 +21,42 @@ type JobAttributes struct {
 	PlaybookName string `json:"playbook-name"`
 	// SourceCommit is the commit of the playbook snapshot the job ran; empty for ad hoc jobs and
 	// jobs that ran before it was recorded.
-	SourceCommit     string                  `json:"source-commit"`
-	Status           models.AnsibleJobStatus `json:"status"`
-	ExtraVars        models.JobExtraVars     `json:"extra-vars"`
-	Limit            string                  `json:"limit"`
-	Tags             string                  `json:"tags"`
-	SkipTags         string                  `json:"skip-tags"`
-	Verbosity        int                     `json:"verbosity"`
-	Forks            int                     `json:"forks"`
-	BecomeEnabled    bool                    `json:"become-enabled"`
-	SliceNumber      int                     `json:"slice-number"`
-	SliceCount       int                     `json:"slice-count"`
-	SliceGroupID     *string                 `json:"slice-group-id"`
-	RunnerID         *string                 `json:"runner-id"`
-	DiffMode         bool                    `json:"diff-mode"`
-	AnsibleVersion   string                  `json:"ansible-version"`
-	ExitCode         *int                    `json:"exit-code"`
-	ErrorMessage     string                  `json:"error-message"`
-	StartedAt        *string                 `json:"started-at"`
-	FinishedAt       *string                 `json:"finished-at"`
-	HostsTotal       int                     `json:"hosts-total"`
-	HostsOk          int                     `json:"hosts-ok"`
-	HostsChanged     int                     `json:"hosts-changed"`
-	HostsFailed      int                     `json:"hosts-failed"`
-	HostsUnreachable int                     `json:"hosts-unreachable"`
-	HostsSkipped     int                     `json:"hosts-skipped"`
-	HostsRescued     int                     `json:"hosts-rescued"`
-	HostsIgnored     int                     `json:"hosts-ignored"`
-	HasWarnings      bool                    `json:"has-warnings"`
-	WarningsCount    int                     `json:"warnings-count"`
-	CreatedAt        string                  `json:"created-at"`
-	UpdatedAt        string                  `json:"updated-at"`
+	SourceCommit string `json:"source-commit"`
+	// SourceVCSProvider, SourceRepository and SourceVCSAccount name the provider, repository and
+	// connection account the source commit came from, recorded with it; empty when it is.
+	SourceVCSProvider string                  `json:"source-vcs-provider"`
+	SourceRepository  string                  `json:"source-repository"`
+	SourceVCSAccount  string                  `json:"source-vcs-account"`
+	Status            models.AnsibleJobStatus `json:"status"`
+	ExtraVars         models.JobExtraVars     `json:"extra-vars"`
+	Limit             string                  `json:"limit"`
+	Tags              string                  `json:"tags"`
+	SkipTags          string                  `json:"skip-tags"`
+	Verbosity         int                     `json:"verbosity"`
+	Forks             int                     `json:"forks"`
+	BecomeEnabled     bool                    `json:"become-enabled"`
+	SliceNumber       int                     `json:"slice-number"`
+	SliceCount        int                     `json:"slice-count"`
+	SliceGroupID      *string                 `json:"slice-group-id"`
+	RunnerID          *string                 `json:"runner-id"`
+	DiffMode          bool                    `json:"diff-mode"`
+	AnsibleVersion    string                  `json:"ansible-version"`
+	ExitCode          *int                    `json:"exit-code"`
+	ErrorMessage      string                  `json:"error-message"`
+	StartedAt         *string                 `json:"started-at"`
+	FinishedAt        *string                 `json:"finished-at"`
+	HostsTotal        int                     `json:"hosts-total"`
+	HostsOk           int                     `json:"hosts-ok"`
+	HostsChanged      int                     `json:"hosts-changed"`
+	HostsFailed       int                     `json:"hosts-failed"`
+	HostsUnreachable  int                     `json:"hosts-unreachable"`
+	HostsSkipped      int                     `json:"hosts-skipped"`
+	HostsRescued      int                     `json:"hosts-rescued"`
+	HostsIgnored      int                     `json:"hosts-ignored"`
+	HasWarnings       bool                    `json:"has-warnings"`
+	WarningsCount     int                     `json:"warnings-count"`
+	CreatedAt         string                  `json:"created-at"`
+	UpdatedAt         string                  `json:"updated-at"`
 
 	// InventorySyncWarnings lists each update-on-launch source whose sync did not refresh the
 	// job's inventory before it ran; empty when every source refreshed or none needed to.
@@ -281,6 +286,8 @@ type TemplateRunAttributes struct {
 	CreatedAt  string  `json:"created-at"`
 	FinishedAt *string `json:"finished-at"`
 	JobCount   int     `json:"job-count"`
+	// FailedJobID is a failed run's newest failed job (its failed slice); null otherwise.
+	FailedJobID *string `json:"failed-job-id"`
 }
 
 // JobTemplateRelationships: the fixed trio plus optional credentials and agent pool.
