@@ -144,6 +144,11 @@ func parallelOn(t *testing.T, width, n int, fn func(i int) error) {
 // the runner control plane carved out, API-key authentication, then on /api/v2/runner RunnerAuth
 // and the per-principal limiter, each at its deployment default.
 func productionChain(db *gorm.DB, svc *apikey.Service) *gin.Engine {
+	return productionChainWith(db, svc, func(string) string { return "" })
+}
+
+// productionChainWith is productionChain with the per-principal budgets read from getenv.
+func productionChainWith(db *gorm.DB, svc *apikey.Service, getenv func(string) string) *gin.Engine {
 	// The API initializes logging before it accepts concurrent requests.
 	logger.Get()
 	gin.SetMode(gin.TestMode)
@@ -156,7 +161,7 @@ func productionChain(db *gorm.DB, svc *apikey.Service) *gin.Engine {
 	v2.Use(AuthMiddleware(authSvc))
 	v2.GET("/organizations", func(c *gin.Context) { c.Status(http.StatusOK) })
 	runner := v2.Group("/runner")
-	runner.Use(RunnerAuth(repository.NewRunnerRepository(db), nil), RunnerPrincipalRateLimit(RunnerRateBudgetsFrom(func(string) string { return "" })))
+	runner.Use(RunnerAuth(repository.NewRunnerRepository(db), nil), RunnerPrincipalRateLimit(RunnerRateBudgetsFrom(getenv)))
 	runner.POST("/heartbeat", RequireRunnerToken(), func(c *gin.Context) { c.Status(http.StatusOK) })
 	runner.POST("/jobs/:id/output", func(c *gin.Context) { c.Status(http.StatusOK) })
 	return r
@@ -216,11 +221,20 @@ func TestRunnerRateLimit_ThreeHundredLaunchersBehindOneAddress(t *testing.T) {
 	}
 
 	// One executor far over its budget is throttled; its runner's other executor, its launcher and
-	// every other launcher are not. The burst arrives concurrently, as a runaway executor's would,
-	// so it outpaces the refill even though each request is authenticated against the database.
+	// every other launcher are not. Every request is authenticated first, and the requests of one
+	// token queue on that token's last-used row, so they reach the limiter only as fast as this
+	// host verifies them: about 20 a second on sw-dev, the default job refill rate. This part runs
+	// at a job refill of one a second, so the burst outpaces the refill on any host; the defaults
+	// were held to above.
+	slowRefill := productionChainWith(db, svc, func(name string) string {
+		if name == "JOB_RATE_LIMIT_RPS" {
+			return "1"
+		}
+		return ""
+	})
 	var throttled atomic.Int64
 	parallelOn(t, 48, 400, func(int) error {
-		if send(r, http.MethodPost, "/api/v2/runner/jobs/"+f.noisyJob+"/output", f.noisyToken) == http.StatusTooManyRequests {
+		if send(slowRefill, http.MethodPost, "/api/v2/runner/jobs/"+f.noisyJob+"/output", f.noisyToken) == http.StatusTooManyRequests {
 			throttled.Add(1)
 		}
 		return nil
@@ -229,13 +243,13 @@ func TestRunnerRateLimit_ThreeHundredLaunchersBehindOneAddress(t *testing.T) {
 		t.Error("an executor that sent 400 outputs at once was never throttled")
 	}
 	t.Logf("the noisy executor was throttled on %d of 400 outputs", throttled.Load())
-	if code := send(r, http.MethodPost, "/api/v2/runner/jobs/"+f.jobIDs[0]+"/output", f.jobTokens[0]); code == http.StatusTooManyRequests {
+	if code := send(slowRefill, http.MethodPost, "/api/v2/runner/jobs/"+f.jobIDs[0]+"/output", f.jobTokens[0]); code == http.StatusTooManyRequests {
 		t.Error("the noisy executor's neighbour on the same runner was throttled")
 	}
-	if code := send(r, http.MethodPost, "/api/v2/runner/heartbeat", f.tokens[0]); code != http.StatusOK {
+	if code := send(slowRefill, http.MethodPost, "/api/v2/runner/heartbeat", f.tokens[0]); code != http.StatusOK {
 		t.Errorf("the noisy executor's launcher heartbeat = %d, want 200", code)
 	}
-	if code := send(r, http.MethodPost, "/api/v2/runner/heartbeat", f.tokens[launchers-1]); code != http.StatusOK {
+	if code := send(slowRefill, http.MethodPost, "/api/v2/runner/heartbeat", f.tokens[launchers-1]); code != http.StatusOK {
 		t.Errorf("another launcher's heartbeat = %d, want 200", code)
 	}
 
