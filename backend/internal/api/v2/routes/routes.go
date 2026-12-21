@@ -1381,7 +1381,6 @@ func SetupV2Routes(
 	providerPublishingHandler := handlers.NewRegistryProviderPublishingHandler(
 		providerRepo,
 		providerVersionRepo,
-		providerPlatformRepo,
 		orgRepo,
 		gpgKeyRepo,
 		authService,

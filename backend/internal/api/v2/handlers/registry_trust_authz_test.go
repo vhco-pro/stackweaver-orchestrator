@@ -87,7 +87,7 @@ func setupRegistryTrustAuthz(t *testing.T) *registryTrustFixture {
 	provH := NewRegistryProviderResourceHandler(repository.NewProviderRepository(db), orgRepo, authService, rbacService, nil)
 	pubH := NewRegistryProviderPublishingHandler(
 		repository.NewProviderRepository(db), repository.NewProviderVersionRepository(db),
-		repository.NewProviderPlatformRepository(db), orgRepo, repository.NewGPGKeyRepository(db),
+		orgRepo, repository.NewGPGKeyRepository(db),
 		authService, rbacService, nil,
 	)
 

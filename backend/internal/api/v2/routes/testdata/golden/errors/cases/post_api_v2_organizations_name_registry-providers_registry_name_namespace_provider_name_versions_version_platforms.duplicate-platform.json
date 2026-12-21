@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms",
+  "case": "duplicate-platform",
+  "summary": "The provider version already has a platform with this OS and architecture.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "platform linux/amd64 already exists for this version",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

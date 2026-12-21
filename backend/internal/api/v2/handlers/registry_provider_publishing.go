@@ -3,8 +3,10 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -14,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -22,19 +25,16 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage"
+	"gorm.io/gorm"
 )
 
-// AUD-107: os/arch (from PostForm) and the upload filename (from the multipart
-// header) are concatenated into object-storage keys, so they must be constrained to
-// safe single path segments or an attacker can escape the providers/<org>/… prefix
-// (e.g. arch=../../other-org) and overwrite or plant objects in another namespace.
+// Keep the platform and filename validation used by the provider install protocol.
 var (
 	platformSegmentRE  = regexp.MustCompile(`^[a-z0-9_]+$`)      // os / arch
 	providerFilenameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`) // upload filename
 )
 
-// safeStorageFilename returns the filename reduced to a safe single path segment
-// (no directory separators, no `..` traversal), or ok=false if it is unsafe. AUD-107.
+// safeStorageFilename accepts only a safe single filename segment. AUD-107.
 func safeStorageFilename(name string) (string, bool) {
 	base := filepath.Base(name)
 	if base != name || base == "." || base == ".." || strings.Contains(base, "..") || !providerFilenameRE.MatchString(base) {
@@ -52,21 +52,19 @@ func safeStorageFilename(name string) (string, bool) {
 // the binary, SHA256SUMS and SHA256SUMS.sig. The server never holds a private key - it stores and
 // serves these artifacts and advertises the public key to Terraform at install time.
 type RegistryProviderPublishingHandler struct {
-	providerRepo         *repository.ProviderRepository
-	providerVersionRepo  *repository.ProviderVersionRepository
-	providerPlatformRepo *repository.ProviderPlatformRepository
-	orgRepo              *repository.OrganizationRepository
-	gpgKeyRepo           *repository.GPGKeyRepository
-	authService          *auth.Service
-	rbacService          *rbac.Service
-	gpgService           *registry.GPGService
-	storage              storage.Client
+	providerRepo        *repository.ProviderRepository
+	providerVersionRepo *repository.ProviderVersionRepository
+	orgRepo             *repository.OrganizationRepository
+	gpgKeyRepo          *repository.GPGKeyRepository
+	authService         *auth.Service
+	rbacService         *rbac.Service
+	gpgService          *registry.GPGService
+	storage             storage.Client
 }
 
 func NewRegistryProviderPublishingHandler(
 	providerRepo *repository.ProviderRepository,
 	providerVersionRepo *repository.ProviderVersionRepository,
-	providerPlatformRepo *repository.ProviderPlatformRepository,
 	orgRepo *repository.OrganizationRepository,
 	gpgKeyRepo *repository.GPGKeyRepository,
 	authService *auth.Service,
@@ -74,22 +72,18 @@ func NewRegistryProviderPublishingHandler(
 	storageClient storage.Client,
 ) *RegistryProviderPublishingHandler {
 	return &RegistryProviderPublishingHandler{
-		providerRepo:         providerRepo,
-		providerVersionRepo:  providerVersionRepo,
-		providerPlatformRepo: providerPlatformRepo,
-		orgRepo:              orgRepo,
-		gpgKeyRepo:           gpgKeyRepo,
-		authService:          authService,
-		rbacService:          rbacService,
-		gpgService:           registry.NewGPGService(),
-		storage:              storageClient,
+		providerRepo:        providerRepo,
+		providerVersionRepo: providerVersionRepo,
+		orgRepo:             orgRepo,
+		gpgKeyRepo:          gpgKeyRepo,
+		authService:         authService,
+		rbacService:         rbacService,
+		gpgService:          registry.NewGPGService(),
+		storage:             storageClient,
 	}
 }
 
-// storagePrefix is the object-storage prefix for a provider version's artifacts.
-func storagePrefix(org, provider, version string) string {
-	return fmt.Sprintf("providers/%s/%s/%s", org, provider, version)
-}
+var errProviderPlatformExists = errors.New("provider platform already exists")
 
 // PublishProviderPlatform handles
 // POST /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms
@@ -140,8 +134,7 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "os and arch are required")
 		return
 	}
-	// AUD-107: os/arch become path segments in the storage key - reject anything
-	// but a lowercase alphanumeric/underscore token so they cannot escape the prefix.
+	// OS and architecture are path segments in the public download URL.
 	if !platformSegmentRE.MatchString(os) || !platformSegmentRE.MatchString(arch) {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "os and arch must match [a-z0-9_]+")
 		return
@@ -163,16 +156,13 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		protocols = "5.0"
 	}
 
-	prefix := storagePrefix(org.Name, provider.Name, version)
-
 	// --- gather the three uploads --------------------------------------------
 	file, err := c.FormFile("file")
 	if err != nil {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "file is required")
 		return
 	}
-	// AUD-107: the multipart filename becomes the final path segment of the storage
-	// key - reduce it to a safe base name so it cannot inject separators or traversal.
+	// The filename is advertised to clients and appears in the signed checksum file.
 	filename, ok := safeStorageFilename(file.Filename)
 	if !ok {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "invalid provider filename")
@@ -221,60 +211,74 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		return
 	}
 
-	// --- store (signature verified) ------------------------------------------
-	if _, err := h.storeUpload(c, file, fmt.Sprintf("%s/%s_%s/%s", prefix, os, arch, filename), false); err != nil {
-		return // storeUpload already wrote the error
-	}
-	shasumsPath := prefix + "/SHA256SUMS"
-	if _, err := h.storeUpload(c, shasumsFile, shasumsPath, false); err != nil {
-		return
-	}
-	shasumsSigPath := prefix + "/SHA256SUMS.sig"
-	if _, err := h.storeUpload(c, sigFile, shasumsSigPath, false); err != nil {
-		return
-	}
-
-	// --- version (get-or-create) + signing metadata --------------------------
-	providerVersion, err := h.providerVersionRepo.GetByProviderAndVersion(provider.ID, version)
-	if err != nil {
-		providerVersion = &models.ProviderVersion{ProviderID: provider.ID, Version: version}
-		providerVersion.Protocols = protocols
-		providerVersion.KeyID = keyID
-		providerVersion.ShasumsPath = shasumsPath
-		providerVersion.ShasumsSigPath = shasumsSigPath
-		if err := h.providerVersionRepo.Create(providerVersion); err != nil {
-			regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-			return
-		}
-	} else {
-		providerVersion.Protocols = protocols
-		providerVersion.KeyID = keyID
-		providerVersion.ShasumsPath = shasumsPath
-		providerVersion.ShasumsSigPath = shasumsSigPath
-		if err := h.providerVersionRepo.Update(providerVersion); err != nil {
-			regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-			return
-		}
-	}
-
-	// --- platform ------------------------------------------------------------
-	if existing, err := h.providerPlatformRepo.GetByVersionAndPlatform(providerVersion.ID, os, arch); err == nil && existing != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("platform %s/%s already exists for this version", os, arch))
-		return
-	}
-
 	platform := &models.ProviderPlatform{
-		ProviderVersionID: providerVersion.ID,
-		OS:                os,
-		Arch:              arch,
-		Filename:          filename,
-		Shasum:            shasum,
-		BinaryPath:        fmt.Sprintf("%s/%s_%s/%s", prefix, os, arch, filename),
-		BinarySize:        file.Size,
-		GPGKeyID:          keyID,
+		OS:         os,
+		Arch:       arch,
+		Filename:   filename,
+		Shasum:     shasum,
+		BinarySize: file.Size,
+		GPGKeyID:   keyID,
 	}
-	if err := h.providerPlatformRepo.Create(platform); err != nil {
-		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+	ctx := c.Request.Context()
+	err = h.providerVersionRepo.WithPublishLockContext(ctx, provider.ID, version, func(tx *gorm.DB) error {
+		versions := repository.NewProviderVersionRepository(tx)
+		platforms := repository.NewProviderPlatformRepository(tx)
+		providerVersion, err := versions.GetByProviderAndVersion(provider.ID, version)
+		newVersion := errors.Is(err, gorm.ErrRecordNotFound)
+		switch {
+		case newVersion:
+			providerVersion = &models.ProviderVersion{ProviderID: provider.ID, Version: version}
+		case err != nil:
+			return err
+		default:
+			_, err := platforms.GetByVersionAndPlatform(providerVersion.ID, os, arch)
+			if err == nil {
+				return errProviderPlatformExists
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+
+		// Each attempt writes new keys. A failed write or uncertain commit cannot overwrite
+		// referenced artifacts. The provider's existing deletion sweep still covers these keys.
+		prefix := fmt.Sprintf("providers/%s/%s/%s", org.Name, provider.Name, uuid.NewString())
+		platform.BinaryPath = prefix + "/binary.zip"
+		providerVersion.ShasumsPath = prefix + "/SHA256SUMS"
+		providerVersion.ShasumsSigPath = prefix + "/SHA256SUMS.sig"
+		for _, upload := range []struct {
+			file *multipart.FileHeader
+			key  string
+		}{
+			{file, platform.BinaryPath},
+			{shasumsFile, providerVersion.ShasumsPath},
+			{sigFile, providerVersion.ShasumsSigPath},
+		} {
+			if err := h.storeUpload(ctx, upload.file, upload.key); err != nil {
+				return err
+			}
+		}
+
+		providerVersion.Protocols = protocols
+		providerVersion.KeyID = keyID
+		if newVersion {
+			err = versions.Create(providerVersion)
+		} else {
+			err = versions.Update(providerVersion)
+		}
+		if err != nil {
+			return err
+		}
+		platform.ProviderVersionID = providerVersion.ID
+		return platforms.Create(platform)
+	})
+	if errors.Is(err, errProviderPlatformExists) {
+		regProvErr(c, http.StatusConflict, jsonapi.TitleConflict, fmt.Sprintf("platform %s/%s already exists for this version", os, arch))
+		return
+	}
+	if err != nil {
+		logger.Warnf("publishing provider %s version %s platform %s/%s: %v", provider.ID, version, os, arch, err)
+		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "failed to publish provider platform")
 		return
 	}
 
@@ -291,8 +295,6 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	})
 }
 
-// storeUpload streams a multipart file into object storage at key. When wantSha is true it also
-// returns the file's SHA256 (hex). On any failure it writes the JSON error and returns an error.
 // readUpload reads a small uploaded file (SHA256SUMS or its detached signature) fully
 // into memory for signature verification.
 func readUpload(fh *multipart.FileHeader) ([]byte, error) {
@@ -344,35 +346,19 @@ func shasumsListsBinary(shasums []byte, sha, filename string) bool {
 	return false
 }
 
-func (h *RegistryProviderPublishingHandler) storeUpload(c *gin.Context, fh *multipart.FileHeader, key string, wantSha bool) (string, error) {
+func (h *RegistryProviderPublishingHandler) storeUpload(ctx context.Context, fh *multipart.FileHeader, key string) error {
 	src, err := fh.Open()
 	if err != nil {
-		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-		return "", err
+		return fmt.Errorf("opening upload %s: %w", key, err)
 	}
 	defer func() {
-		if cerr := src.Close(); cerr != nil {
-			logger.Warnf("Failed to close upload %s: %v", key, cerr)
+		if err := src.Close(); err != nil {
+			logger.Warnf("closing upload %s: %v", key, err)
 		}
 	}()
 
-	var sha string
-	if wantSha {
-		hasher := sha256.New()
-		if _, err := io.Copy(hasher, src); err != nil {
-			regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "failed to hash upload")
-			return "", err
-		}
-		sha = hex.EncodeToString(hasher.Sum(nil))
-		if _, err := src.Seek(0, io.SeekStart); err != nil {
-			regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "failed to rewind upload")
-			return "", err
-		}
+	if err := h.storage.PutStream(ctx, key, src, fh.Size); err != nil {
+		return fmt.Errorf("storing upload %s: %w", key, err)
 	}
-
-	if err := h.storage.PutStream(c.Request.Context(), key, src, fh.Size); err != nil {
-		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "failed to upload to storage")
-		return "", err
-	}
-	return sha, nil
+	return nil
 }
