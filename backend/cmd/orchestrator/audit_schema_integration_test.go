@@ -47,7 +47,10 @@ func setUpDatabase(t *testing.T, f *audittest.Fixture, legacy, integrity bool) (
 func startWait(t *testing.T, ctx context.Context, db *gorm.DB) <-chan error {
 	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- waitForSchema(ctx, schemaCheck(ctx, db), 100*time.Millisecond, t.Logf) }()
+	go func() {
+		defer close(done)
+		done <- waitForSchema(ctx, schemaCheck(ctx, db), 100*time.Millisecond, t.Logf)
+	}()
 	return done
 }
 
@@ -68,8 +71,20 @@ func TestAuditSchemaWait(t *testing.T) {
 		f := audittest.New(t)
 		_, db := setUpDatabase(t, f, true, false)
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		stillWaiting(t, startWait(t, ctx, db))
+		done := startWait(t, ctx, db)
+		defer func() {
+			// Join before t.Context is canceled and the fixture starts cleanup.
+			cancel()
+			select {
+			case err, ok := <-done:
+				if ok && err != context.Canceled {
+					t.Errorf("the cancelled wait: want context canceled, got %v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("the cancelled wait did not return within 2 seconds")
+			}
+		}()
+		stillWaiting(t, done)
 	})
 
 	t.Run("a disabled trigger keeps it waiting until it is re-enabled", func(t *testing.T) {

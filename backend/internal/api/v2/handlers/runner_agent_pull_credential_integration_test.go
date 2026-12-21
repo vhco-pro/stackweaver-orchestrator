@@ -28,6 +28,8 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -43,7 +45,11 @@ type pullCredentialFixture struct {
 
 func setupPullCredentialFixture(t *testing.T) *pullCredentialFixture {
 	t.Helper()
-	f := setupAgentPrepFixture(t)
+	return setupPullCredentialFixtureWith(t, setupAgentPrepFixture(t))
+}
+
+func setupPullCredentialFixtureWith(t *testing.T, f *agentPrepFixture) *pullCredentialFixture {
+	t.Helper()
 	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +160,12 @@ func (f *pullCredentialFixture) rows(t *testing.T, runID string) rowState {
 }
 
 func TestPullCredential_TheAdmittedLauncherGetsTheRecordedImagesCredential(t *testing.T) {
-	f := setupPullCredentialFixture(t)
+	// The no-write check counts whole tables, so give this test its own database.
+	db := dbtest.Throwaway(t, "sw_pull_counter_", nil)
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	f := setupPullCredentialFixtureWith(t, setupAgentPrepFixtureWith(t, db))
 	img, _ := f.seedImage(t, true, "s3cret-registry-password")
 	run := f.imageRun(t, f.runnerA1, img)
 	f.admit(t, "a1", run.ID, "job")
