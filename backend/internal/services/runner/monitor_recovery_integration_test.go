@@ -79,6 +79,11 @@ func newMonitorRecoveryFixture(t *testing.T) *monitorRecoveryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return seedMonitorRecoveryFixture(t, db)
+}
+
+func seedMonitorRecoveryFixture(t *testing.T, db *gorm.DB) *monitorRecoveryFixture {
+	t.Helper()
 	if err := testschema.Ensure(db); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +246,9 @@ func TestMonitorRecovery_ReplicaStartupKeepsItsOwnGrace(t *testing.T) {
 }
 
 func TestMonitorRecovery_ReplicasRecoverAtTheirOwnFirstHealthyObservation(t *testing.T) {
-	f := newMonitorRecoveryFixture(t)
+	// Both replicas share the fixture, and settlement can sweep every eligible runner in it.
+	db := dbtest.Throwaway(t, "sw_monitor_replica_recovery_", &gorm.Config{})
+	f := seedMonitorRecoveryFixture(t, db)
 	f.monitor.healthySince = f.now.Add(-RecoveryGrace)
 	replica := NewMonitorService(repository.NewRunnerRepository(f.db))
 	replica.now = func() time.Time { return f.now }
@@ -301,7 +308,10 @@ func (p monitorBeginPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sq
 }
 
 func TestMonitorRecovery_BlockedHealthObservationIsBounded(t *testing.T) {
-	f := newMonitorRecoveryFixture(t)
+	// Settlement sweeps all eligible runners and reservations in its database.
+	// Keep other packages' rows outside the statement this proof times.
+	db := dbtest.Throwaway(t, "sw_monitor_budget_", &gorm.Config{})
+	f := seedMonitorRecoveryFixture(t, db)
 	f.monitor.healthySince = f.now.Add(-RecoveryGrace)
 	pool, err := f.db.DB()
 	if err != nil {
