@@ -13,9 +13,29 @@
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
         "last-run-at": "\u003ctimestamp\u003e",
+        "last-run-followed": false,
         "last-run-status": "pending",
+        "latest-failure": null,
         "name": "nightly-patch-baseline",
-        "run-count": 1,
+        "recent-run-counts": {
+          "canceled": 0,
+          "failed": 0,
+          "pending": 1,
+          "running": 0,
+          "successful": 0
+        },
+        "recent-runs": [
+          {
+            "created-at": "\u003ctimestamp\u003e",
+            "finished-at": null,
+            "id": "\u003cuuid\u003e",
+            "kind": "job",
+            "scheduled-for": null,
+            "status": "pending"
+          }
+        ],
+        "recent-runs-truncated": false,
+        "run-count": 6,
         "schedule-type": "job_template",
         "status": "disabled",
         "timezone": "UTC",
@@ -58,9 +78,20 @@
             "inventory-id": "\u003cuuid\u003e",
             "last-run-at": "\u003ctimestamp\u003e",
             "last-run-error": "the inventory has no repository to sync from",
+            "last-run-followed": false,
             "last-run-status": "failed",
+            "latest-failure": null,
             "name": "golden-write-inventory-sync",
             "next-run-at": "\u003ctimestamp\u003e",
+            "recent-run-counts": {
+              "canceled": 0,
+              "failed": 0,
+              "pending": 0,
+              "running": 0,
+              "successful": 0
+            },
+            "recent-runs": [],
+            "recent-runs-truncated": false,
             "run-count": 1,
             "schedule-type": "inventory_sync",
             "status": "enabled",

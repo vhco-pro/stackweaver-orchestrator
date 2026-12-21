@@ -298,8 +298,9 @@ func (h *JobHandler) ListByOrganization(c *gin.Context) {
 		return
 	}
 
-	// filter[job-template-id] and filter[playbook-id] narrow the list to one template's or one
-	// playbook's jobs, so a template or playbook page reads its recent jobs from every page (#914).
+	// filter[job-template-id], filter[playbook-id] and filter[schedule-id] narrow the list to one
+	// template's, playbook's or schedule's jobs, so its page reads its recent jobs from every page
+	// (#914; the Schedules spec, S2).
 	// The names stay literal at each c.Query call, where the golden harness records what a
 	// handler reads for the API reference.
 	var filter repository.JobListFilter
@@ -308,6 +309,9 @@ func (h *JobHandler) ListByOrganization(c *gin.Context) {
 		return
 	}
 	if filter.PlaybookID, ok = optionalUUIDFilter(c, "filter[playbook-id]", c.Query("filter[playbook-id]")); !ok {
+		return
+	}
+	if filter.ScheduleID, ok = optionalUUIDFilter(c, "filter[schedule-id]", c.Query("filter[schedule-id]")); !ok {
 		return
 	}
 
@@ -1000,6 +1004,7 @@ func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 		HostsIgnored:      job.HostsIgnored,
 		HasWarnings:       job.HasWarnings,
 		WarningsCount:     job.WarningsCount,
+		ScheduledFor:      scheduledSlotOf(job),
 		CreatedAt:         jsonapi.FormatTime(job.CreatedAt),
 		UpdatedAt:         jsonapi.FormatTime(job.UpdatedAt),
 
@@ -1045,6 +1050,10 @@ func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 	if job.TemplateID != nil {
 		r := jsonapi.ToOne(job.TemplateID.String(), "ansible-job-templates")
 		relationships.Template = &r
+	}
+	if job.ScheduleID != nil {
+		r := jsonapi.ToOne(job.ScheduleID.String(), "schedules")
+		relationships.Schedule = &r
 	}
 	// The job's own credential set, as snapshotted at launch. Preloaded by the
 	// job repository; an empty set simply omits the relationship.

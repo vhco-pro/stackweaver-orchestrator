@@ -59,6 +59,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/routes"
 	v2handlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
+	ansibleHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -131,7 +132,11 @@ var goldenExclusions = map[string]string{
 // So the numbers are normalised away for these routes while every key, nesting level, type and
 // null is still pinned - which is the property a representational refactor can actually break.
 // Removing this list entirely would need the handlers to take an injectable clock, which is a
-// change to production code for a test's benefit and is not obviously worth it.
+// change to production code for a test's benefit and is not obviously worth it. The three
+// upcoming-runs routes (the single read, the list form and the preview) are the recorded exception:
+// which clock changes they answer is counted from now and no parameter can pin it, so without a
+// pinned clock the API reference could not describe their clock-change entries or a moved run.
+// They read a clock the harness pins (seedUpcomingRecording); production reads the wall clock.
 //
 // Blanking numbers alone turned out to be incomplete for the same reason, one layer down. The
 // dashboard series can label entries with a calendar date, which is a string, so blankNumbers
@@ -166,6 +171,45 @@ var goldenQueries = map[string]string{
 	"GET /api/v2/admin/users":                              "filter%5Badmin%5D=true",
 	"GET /api/v2/organizations/:name/analytics":            "until=" + goldenSeedInstant,
 	"GET /api/v2/organizations/:name/analytics/executions": "until=" + goldenSeedInstant,
+	// The upcoming-runs list form answers the schedules it is asked for, and the preview needs
+	// the timing to preview; a ":param" in a query is resolved like a path parameter. The three
+	// upcoming routes count from a clock the harness pins (seedUpcomingRecording), and the single
+	// read and the list form read its recording schedules (goldenParamOverrides, goldenVariants).
+	// The preview starts on the Brussels spring change of 2027, so it has a moved run with its slot
+	// and the clock changes from the pinned now to that run.
+	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": "filter%5Bschedule-id%5D=:schedule_id",
+	"GET /api/v2/organizations/:name/ansible/schedules/preview":       "cron-expression=30+2+%2A+%2A+%2A&timezone=Europe%2FBrussels&start-date-time=2027-03-27T00%3A00%3A00Z&count=3",
+}
+
+// goldenQueryParam is a path parameter named in a golden query string.
+var goldenQueryParam = regexp.MustCompile(`:([a-z_]+)`)
+
+// goldenParamOverrides resolves a route's parameters to named parameters other than their own, in
+// its path and its golden query: the upcoming-runs reads record a recording schedule rather than
+// the first seeded one (seedUpcomingRecording).
+var goldenParamOverrides = map[string]map[string]string{
+	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {"schedule_id": "recording_moved_schedule_id"},
+	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {"schedule_id": "recording_moved_schedule_id"},
+}
+
+// goldenVariants records a route again with other parameter overrides, for members the main
+// recording's row cannot show. Each variant's body is kept in the fixture beside the main body and
+// compared like it; the OpenAPI generator merges them into the operation's schema. One row cannot
+// be both: a stored zone that no longer loads reads as UTC, which has no clock changes, and the
+// list form answers one id per request here, because normalise writes every id key as <uuid>.
+var goldenVariants = map[string][]map[string]string{
+	// The schedule resource's optional members appear only on schedules in particular states
+	// (seedScheduleStates): a window, a failed run in the last 24 hours, a playbook sync with its
+	// work item, a workflow, a VCS inventory sync with its refusal, and an inventory source.
+	"GET /api/v2/ansible/schedules/:schedule_id": {
+		{"schedule_id": "recording_history_schedule_id"},
+		{"schedule_id": "recording_playbook_schedule_id"},
+		{"schedule_id": "recording_workflow_schedule_id"},
+		{"schedule_id": "recording_vcs_inventory_schedule_id"},
+		{"schedule_id": "recording_inventory_source_schedule_id"},
+	},
+	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {{"schedule_id": "recording_removed_schedule_id"}},
+	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {{"schedule_id": "recording_removed_schedule_id"}},
 }
 
 // goldenErrorOverride changes how TestGoldenErrorEnvelope records one mutating route.
@@ -323,6 +367,142 @@ func seedGolden(t *testing.T, dbName string) {
 	}
 }
 
+// The schedules seedUpcomingRecording adds. Their names sort after every seeded schedule name,
+// so :schedule_id still resolves to a seeded one.
+const (
+	upcomingMovedSchedule   = "zz-upcoming-moved"
+	upcomingRemovedSchedule = "zz-upcoming-removed"
+)
+
+// seedUpcomingRecording pins the clock the upcoming-runs routes count from and adds the two
+// schedules their recordings read, which together show every member the routes serve and the seed
+// does not:
+//
+//   - zz-upcoming-moved runs at 02:30 in Europe/Brussels with a due cursor on the 2026 spring
+//     change, so its first run is due and moved with its slot, and its clock changes list the
+//     next change after the pinned now;
+//   - zz-upcoming-removed has a stored zone that no longer loads, so it reads as UTC with
+//     stored-timezone, and a due cursor of its own.
+//
+// The pinned clock is the one exception to the rule in timeSensitiveRoutes that handlers keep the
+// wall clock: which clock changes these routes answer is counted from now, so no query parameter
+// can pin them, and a recording in a zone that has clock changes would differ every half year.
+func seedUpcomingRecording(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	// The clock is pinned a few hours after the 2026 spring change, so a due cursor on that
+	// change's moved run is the only run before now and the recordings stay short.
+	pinned := time.Date(2026, time.March, 29, 12, 0, 0, 0, time.UTC)
+	t.Cleanup(ansibleHandlers.SetUpcomingClock(func() time.Time { return pinned }))
+
+	var first models.AnsibleSchedule
+	if err := db.Order("name, id").First(&first).Error; err != nil {
+		t.Fatalf("no seeded schedule to base the upcoming-runs recordings on: %v", err)
+	}
+	moved := time.Date(2026, time.March, 29, 1, 0, 0, 0, time.UTC) // 03:00 CEST, the 02:30 slot moved
+	removedDue := pinned.Add(-10 * time.Hour)
+	for _, s := range []models.AnsibleSchedule{
+		{Name: upcomingMovedSchedule, CronExpression: "30 2 * * *", Timezone: "Europe/Brussels", NextRunAt: &moved},
+		{Name: upcomingRemovedSchedule, CronExpression: "0 6 * * *", Timezone: "Europe/Removed", NextRunAt: &removedDue},
+	} {
+		s.OrganizationID, s.Type, s.JobTemplateID, s.Status = first.OrganizationID, first.Type, first.JobTemplateID, models.ScheduleStatusDisabled
+		s.Description = "A schedule the upcoming-runs recordings read."
+		if err := db.Create(&s).Error; err != nil {
+			t.Fatalf("seed %s: %v", s.Name, err)
+		}
+	}
+}
+
+// The schedules seedScheduleStates adds; their names sort after every seeded schedule name.
+const (
+	historySchedule      = "zz-state-history"
+	playbookSchedule     = "zz-state-playbook"
+	workflowSchedule     = "zz-state-workflow"
+	vcsInventorySchedule = "zz-state-vcs-inventory"
+)
+
+// seedScheduleStates adds schedules in the states that show the schedule resource's optional
+// members, which the seeded schedules (disabled, UTC, run long before now) do not: an active
+// window and a creator, a failed job in the last 24 hours (recent-runs, latest-failure and the
+// last job), a playbook sync whose failed work item it requested, a workflow, and a VCS inventory
+// sync that recorded why it requested nothing. Its runs are dated from the wall clock, because the
+// handler reads the last 24 hours from it; their timestamps are normalised away.
+func seedScheduleStates(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var first models.AnsibleSchedule
+	if err := db.Order("name, id").First(&first).Error; err != nil {
+		t.Fatalf("no seeded schedule to base the schedule recordings on: %v", err)
+	}
+	var template models.AnsibleJobTemplate
+	if err := db.Where("id = ?", first.JobTemplateID).Take(&template).Error; err != nil {
+		t.Fatalf("no seeded job template: %v", err)
+	}
+	var workflow models.AnsibleWorkflow
+	if err := db.Where("organization_id = ?", first.OrganizationID).Order("name, id").First(&workflow).Error; err != nil {
+		t.Fatalf("no seeded workflow: %v", err)
+	}
+	var user models.User
+	if err := db.Order("email").First(&user).Error; err != nil {
+		t.Fatalf("no seeded user: %v", err)
+	}
+	ran := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	finished := ran.Add(2 * time.Minute)
+	start, end := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC), time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)
+	create := func(v any, what string) {
+		if err := db.Create(v).Error; err != nil {
+			t.Fatalf("seed %s: %v", what, err)
+		}
+	}
+
+	history := models.AnsibleSchedule{
+		OrganizationID: first.OrganizationID, Name: historySchedule, Type: models.ScheduleTypeJobTemplate,
+		JobTemplateID: &template.ID, CronExpression: "0 * * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
+		StartDateTime: &start, EndDateTime: &end, CreatedBy: &user.ID,
+	}
+	create(&history, historySchedule)
+	job := models.AnsibleJob{
+		ID: uuid.New(), ProjectID: template.ProjectID, InventoryID: template.InventoryID, PlaybookID: &template.PlaybookID,
+		TemplateID: &template.ID, Name: historySchedule + "-run", JobType: models.AnsibleJobTypeRun,
+		Status: models.AnsibleJobStatusFailed, ScheduleID: &history.ID, ScheduledFor: &ran,
+		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran,
+	}
+	create(&job, "the history schedule's job")
+	if err := db.Model(&history).Updates(map[string]any{
+		"last_run_at": ran, "last_job_id": job.ID, "last_run_status": "failed", "run_count": 1,
+	}).Error; err != nil {
+		t.Fatalf("record the history schedule's run: %v", err)
+	}
+
+	playbook := models.AnsibleSchedule{
+		OrganizationID: first.OrganizationID, Name: playbookSchedule, Type: models.ScheduleTypePlaybookSync,
+		PlaybookID: &template.PlaybookID, CronExpression: "0 4 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
+	}
+	create(&playbook, playbookSchedule)
+	item := models.WorkItem{
+		OrganizationID: first.OrganizationID, ProjectID: &template.ProjectID, Kind: models.WorkItemPlaybookSnapshot,
+		PlaybookID: &template.PlaybookID, TriggeredBy: "schedule", Status: models.WorkItemStatusFailed, Attempt: 1,
+		ImageLevel: "platform", TimeoutSeconds: 3600, QueuedAt: &ran, StartedAt: &ran, FinishedAt: &finished,
+		// Created now, after the seeded work item, which :id resolves to by created_at.
+		ScheduleID: &playbook.ID, ScheduledFor: &ran, CreatedAt: time.Now().UTC(),
+	}
+	create(&item, "the playbook schedule's work item")
+	if err := db.Model(&playbook).Updates(map[string]any{
+		"last_run_at": ran, "last_work_item_id": item.ID, "last_run_status": "failed", "run_count": 1,
+	}).Error; err != nil {
+		t.Fatalf("record the playbook schedule's run: %v", err)
+	}
+
+	create(&models.AnsibleSchedule{
+		OrganizationID: first.OrganizationID, Name: workflowSchedule, Type: models.ScheduleTypeWorkflow,
+		WorkflowID: &workflow.ID, CronExpression: "0 5 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
+	}, workflowSchedule)
+	create(&models.AnsibleSchedule{
+		OrganizationID: first.OrganizationID, Name: vcsInventorySchedule, Type: models.ScheduleTypeInventorySync,
+		InventoryID: &template.InventoryID, CronExpression: "0 6 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
+		LastRunAt: &ran, LastRunStatus: "failed", RunCount: 1,
+		LastRunError: "the inventory's file has not synced successfully yet",
+	}, vcsInventorySchedule)
+}
+
 // --- fixture identity -------------------------------------------------------
 
 // goldenFixture is what gets committed: the status and the normalised body. Headers are
@@ -333,6 +513,8 @@ type goldenFixture struct {
 	Path   string `json:"path"`
 	Status int    `json:"status"`
 	Body   any    `json:"body"`
+	// Variants are the normalised bodies of the route's goldenVariants, in their order.
+	Variants []any `json:"variants,omitempty"`
 }
 
 var (
@@ -354,7 +536,7 @@ var (
 // normalise replaces values that differ between runs with stable placeholders, recursing
 // through the parsed value tree rather than editing raw JSON.
 //
-// This targets values only: keys, types, nulls and structure are all preserved, which is
+// This targets values, and keys that are ids: other keys, types, nulls and structure are all preserved, which is
 // exactly what the typed-response migration must not change. A field that changed from a
 // UUID string to null, or from a string to a number, still fails the comparison because the
 // placeholder is a string and the shape around it is untouched.
@@ -363,6 +545,11 @@ func normalise(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
+			// An object keyed by id (the upcoming-runs list form answers one entry per schedule
+			// id) keeps its shape with the key as a placeholder; a fixed key stays as it is.
+			if uuidRe.MatchString(k) && uuidRe.FindString(k) == k {
+				k = "<uuid>"
+			}
 			out[k] = normalise(val)
 		}
 		return out
@@ -644,6 +831,9 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 			t.Fatalf("seed tofu version %s: %v", ver, err)
 		}
 	}
+
+	seedUpcomingRecording(t, db)
+	seedScheduleStates(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database
 	// by apikey.Service with no Zitadel involvement, so the harness can exercise the same
@@ -997,6 +1187,20 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 	if v, ok := firstID(db, "ansible_schedules"); ok {
 		p["schedule_id"] = v
 	}
+	for param, name := range map[string]string{
+		"recording_moved_schedule_id":            upcomingMovedSchedule,
+		"recording_removed_schedule_id":          upcomingRemovedSchedule,
+		"recording_history_schedule_id":          historySchedule,
+		"recording_playbook_schedule_id":         playbookSchedule,
+		"recording_workflow_schedule_id":         workflowSchedule,
+		"recording_vcs_inventory_schedule_id":    vcsInventorySchedule,
+		"recording_inventory_source_schedule_id": "nightly-source-refresh",
+	} {
+		var id string
+		if err := db.Raw(`SELECT id::text FROM ansible_schedules WHERE name = ?`, name).Scan(&id).Error; err == nil && id != "" {
+			p[param] = id
+		}
+	}
 	// :variable_id under a varset means a variable-set variable, not a workspace variable.
 	// Resolving it from the workspace `variables` table made every varset relationship route
 	// answer 404 even though the variable sets themselves resolved fine.
@@ -1176,8 +1380,36 @@ func (h *goldenHarness) captureError(t *testing.T, method, routePath string) gol
 
 func (h *goldenHarness) capture(t *testing.T, router http.Handler, method, routePath string) goldenFixture {
 	t.Helper()
-	target := h.buildPath(routePath)
+	key := method + " " + routePath
+	got := h.captureWith(t, router, method, routePath, goldenParamOverrides[key])
+	for _, variant := range goldenVariants[key] {
+		got.Variants = append(got.Variants, h.captureWith(t, router, method, routePath, variant).Body)
+	}
+	return got
+}
+
+// captureWith records one request to the route, resolving each parameter named in overrides to
+// the named parameter it maps to, in the path and in the golden query.
+func (h *goldenHarness) captureWith(t *testing.T, router http.Handler, method, routePath string, overrides map[string]string) goldenFixture {
+	t.Helper()
+	resolve := func(p string) string {
+		segs := strings.Split(p, "/")
+		for i, seg := range segs {
+			if named, ok := overrides[strings.TrimPrefix(seg, ":")]; ok && strings.HasPrefix(seg, ":") {
+				v, found := h.named[named]
+				if !found {
+					t.Fatalf("%s %s: no seeded %s for :%s", method, routePath, named, strings.TrimPrefix(seg, ":"))
+				}
+				segs[i] = v
+			}
+		}
+		return h.buildPath(strings.Join(segs, "/"))
+	}
+	target := resolve(routePath)
 	if q, ok := goldenQueries[method+" "+routePath]; ok {
+		q = goldenQueryParam.ReplaceAllStringFunc(q, func(param string) string {
+			return strings.TrimPrefix(resolve("/"+param), "/")
+		})
 		target += "?" + q
 	}
 	req := httptest.NewRequest(method, target, nil)
@@ -1367,6 +1599,11 @@ func TestGoldenResponses(t *testing.T) {
 				gotJSON, _ := json.MarshalIndent(got.Body, "", "  ")
 				wantJSON, _ := json.MarshalIndent(want.Body, "", "  ")
 				t.Errorf("response body changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
+			}
+			if !reflect.DeepEqual(got.Variants, want.Variants) {
+				gotJSON, _ := json.MarshalIndent(got.Variants, "", "  ")
+				wantJSON, _ := json.MarshalIndent(want.Variants, "", "  ")
+				t.Errorf("variant bodies changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
 			}
 		})
 		captured++

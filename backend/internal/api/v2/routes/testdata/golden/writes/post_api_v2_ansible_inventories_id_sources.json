@@ -19,7 +19,6 @@
           "name": "aws-eu-central-1",
           "overwrite": true,
           "source-type": "aws",
-          "sync-schedule": "0 */6 * * *",
           "update-cache-timeout": 300,
           "update-on-launch": true
         },
@@ -93,9 +92,6 @@
                 "source-type": {
                   "type": "string"
                 },
-                "sync-schedule": {
-                  "type": "string"
-                },
                 "sync-timeout": {
                   "type": "integer",
                   "nullable": true
@@ -157,7 +153,6 @@
         "run-image-id": null,
         "source-type": "aws",
         "status": "never_synced",
-        "sync-schedule": "0 */6 * * *",
         "sync-timeout": 0,
         "update-cache-timeout": 300,
         "update-on-launch": true,

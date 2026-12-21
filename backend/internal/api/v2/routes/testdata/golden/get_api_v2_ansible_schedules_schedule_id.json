@@ -9,7 +9,21 @@
         "created-at": "\u003ctimestamp\u003e",
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
+        "last-run-at": "\u003ctimestamp\u003e",
+        "last-run-followed": false,
+        "last-run-status": "successful",
+        "latest-failure": null,
         "name": "nightly-patch-baseline",
+        "recent-run-counts": {
+          "canceled": 0,
+          "failed": 0,
+          "pending": 0,
+          "running": 0,
+          "successful": 0
+        },
+        "recent-runs": [],
+        "recent-runs-truncated": false,
+        "run-count": 5,
         "schedule-type": "job_template",
         "status": "disabled",
         "timezone": "UTC",
@@ -23,6 +37,12 @@
             "type": "ansible-job-templates"
           }
         },
+        "last-job": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "ansible-jobs"
+          }
+        },
         "organization": {
           "data": {
             "id": "\u003cuuid\u003e",
@@ -32,5 +52,283 @@
       },
       "type": "schedules"
     }
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "config": {},
+          "created-at": "\u003ctimestamp\u003e",
+          "cron-expression": "0 * * * *",
+          "description": "",
+          "end-date-time": "\u003ctimestamp\u003e",
+          "last-run-at": "\u003ctimestamp\u003e",
+          "last-run-followed": false,
+          "last-run-status": "failed",
+          "latest-failure": {
+            "created-at": "\u003ctimestamp\u003e",
+            "id": "\u003cuuid\u003e",
+            "kind": "job"
+          },
+          "name": "zz-state-history",
+          "recent-run-counts": {
+            "canceled": 0,
+            "failed": 1,
+            "pending": 0,
+            "running": 0,
+            "successful": 0
+          },
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "kind": "job",
+              "scheduled-for": "\u003ctimestamp\u003e",
+              "status": "failed"
+            }
+          ],
+          "recent-runs-truncated": false,
+          "run-count": 1,
+          "schedule-type": "job_template",
+          "start-date-time": "\u003ctimestamp\u003e",
+          "status": "disabled",
+          "timezone": "UTC",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "created-by": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "users"
+            }
+          },
+          "job-template": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-job-templates"
+            }
+          },
+          "last-job": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-jobs"
+            }
+          },
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          }
+        },
+        "type": "schedules"
+      }
+    },
+    {
+      "data": {
+        "attributes": {
+          "config": {},
+          "created-at": "\u003ctimestamp\u003e",
+          "cron-expression": "0 4 * * *",
+          "description": "",
+          "last-run-at": "\u003ctimestamp\u003e",
+          "last-run-followed": false,
+          "last-run-status": "failed",
+          "latest-failure": {
+            "created-at": "\u003ctimestamp\u003e",
+            "id": "\u003cid\u003e",
+            "kind": "playbook-sync"
+          },
+          "name": "zz-state-playbook",
+          "recent-run-counts": {
+            "canceled": 0,
+            "failed": 1,
+            "pending": 0,
+            "running": 0,
+            "successful": 0
+          },
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cid\u003e",
+              "kind": "playbook-sync",
+              "scheduled-for": "\u003ctimestamp\u003e",
+              "status": "failed"
+            }
+          ],
+          "recent-runs-truncated": false,
+          "run-count": 1,
+          "schedule-type": "playbook_sync",
+          "status": "disabled",
+          "timezone": "UTC",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "last-work-item": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "work-items"
+            }
+          },
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          },
+          "playbook": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-playbooks"
+            }
+          }
+        },
+        "type": "schedules"
+      }
+    },
+    {
+      "data": {
+        "attributes": {
+          "config": {},
+          "created-at": "\u003ctimestamp\u003e",
+          "cron-expression": "0 5 * * *",
+          "description": "",
+          "last-run-followed": false,
+          "latest-failure": null,
+          "name": "zz-state-workflow",
+          "recent-run-counts": {
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "running": 0,
+            "successful": 0
+          },
+          "recent-runs": [],
+          "recent-runs-truncated": false,
+          "schedule-type": "workflow",
+          "status": "disabled",
+          "timezone": "UTC",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          },
+          "workflow": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-workflows"
+            }
+          }
+        },
+        "type": "schedules"
+      }
+    },
+    {
+      "data": {
+        "attributes": {
+          "config": {},
+          "created-at": "\u003ctimestamp\u003e",
+          "cron-expression": "0 6 * * *",
+          "description": "",
+          "inventory-id": "\u003cuuid\u003e",
+          "last-run-at": "\u003ctimestamp\u003e",
+          "last-run-error": "the inventory's file has not synced successfully yet",
+          "last-run-followed": false,
+          "last-run-status": "failed",
+          "latest-failure": null,
+          "name": "zz-state-vcs-inventory",
+          "recent-run-counts": {
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "running": 0,
+            "successful": 0
+          },
+          "recent-runs": [],
+          "recent-runs-truncated": false,
+          "run-count": 1,
+          "schedule-type": "inventory_sync",
+          "status": "disabled",
+          "timezone": "UTC",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "inventory": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-inventories"
+            }
+          },
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          }
+        },
+        "type": "schedules"
+      }
+    },
+    {
+      "data": {
+        "attributes": {
+          "config": {},
+          "created-at": "\u003ctimestamp\u003e",
+          "cron-expression": "0 3 * * *",
+          "description": "Demo schedule syncing the AWS source.",
+          "last-run-at": "\u003ctimestamp\u003e",
+          "last-run-followed": true,
+          "last-run-status": "successful",
+          "latest-failure": null,
+          "name": "nightly-source-refresh",
+          "recent-run-counts": {
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "running": 0,
+            "successful": 0
+          },
+          "recent-runs": [],
+          "recent-runs-truncated": false,
+          "run-count": 1,
+          "schedule-type": "inventory_source",
+          "status": "disabled",
+          "timezone": "UTC",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "inventory-source": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-inventory-sources"
+            }
+          },
+          "last-work-item": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "work-items"
+            }
+          },
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          }
+        },
+        "type": "schedules"
+      }
+    }
+  ]
 }

@@ -12,8 +12,22 @@
         "created-at": "\u003ctimestamp\u003e",
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
+        "last-run-at": "\u003ctimestamp\u003e",
+        "last-run-followed": false,
+        "last-run-status": "successful",
+        "latest-failure": null,
         "name": "nightly-patch-baseline",
         "next-run-at": "\u003ctimestamp\u003e",
+        "recent-run-counts": {
+          "canceled": 0,
+          "failed": 0,
+          "pending": 0,
+          "running": 0,
+          "successful": 0
+        },
+        "recent-runs": [],
+        "recent-runs-truncated": false,
+        "run-count": 5,
         "schedule-type": "job_template",
         "status": "enabled",
         "timezone": "UTC",
@@ -25,6 +39,12 @@
           "data": {
             "id": "\u003cuuid\u003e",
             "type": "ansible-job-templates"
+          }
+        },
+        "last-job": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "ansible-jobs"
           }
         },
         "organization": {

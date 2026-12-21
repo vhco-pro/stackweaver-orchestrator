@@ -1,0 +1,114 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ansible/schedules/:schedule_id/upcoming-runs",
+  "status": 200,
+  "body": {
+    "meta": {
+      "upcoming-runs": {
+        "clock-changes": [
+          {
+            "abbreviation-after": "CEST",
+            "abbreviation-before": "CET",
+            "at": "\u003ctimestamp\u003e",
+            "kind": "skipped",
+            "local-from": "02:00",
+            "local-to": "03:00",
+            "offset-after-seconds": 7200,
+            "offset-before-seconds": 3600
+          },
+          {
+            "abbreviation-after": "CET",
+            "abbreviation-before": "CEST",
+            "at": "\u003ctimestamp\u003e",
+            "kind": "repeated",
+            "local-from": "02:00",
+            "local-to": "03:00",
+            "offset-after-seconds": 3600,
+            "offset-before-seconds": 7200
+          }
+        ],
+        "rule": "wall-clock",
+        "runs": [
+          {
+            "adjustment": "moved",
+            "at": "\u003ctimestamp\u003e",
+            "due": true,
+            "slot": "02:30",
+            "utc-offset-seconds": 7200,
+            "zone-abbreviation": "CEST"
+          },
+          {
+            "adjustment": null,
+            "at": "\u003ctimestamp\u003e",
+            "utc-offset-seconds": 7200,
+            "zone-abbreviation": "CEST"
+          },
+          {
+            "adjustment": null,
+            "at": "\u003ctimestamp\u003e",
+            "utc-offset-seconds": 7200,
+            "zone-abbreviation": "CEST"
+          },
+          {
+            "adjustment": null,
+            "at": "\u003ctimestamp\u003e",
+            "utc-offset-seconds": 7200,
+            "zone-abbreviation": "CEST"
+          },
+          {
+            "adjustment": null,
+            "at": "\u003ctimestamp\u003e",
+            "utc-offset-seconds": 7200,
+            "zone-abbreviation": "CEST"
+          }
+        ],
+        "timezone": "Europe/Brussels"
+      }
+    }
+  },
+  "variants": [
+    {
+      "meta": {
+        "upcoming-runs": {
+          "clock-changes": [],
+          "rule": "wall-clock",
+          "runs": [
+            {
+              "adjustment": null,
+              "at": "\u003ctimestamp\u003e",
+              "due": true,
+              "utc-offset-seconds": 0,
+              "zone-abbreviation": "UTC"
+            },
+            {
+              "adjustment": null,
+              "at": "\u003ctimestamp\u003e",
+              "utc-offset-seconds": 0,
+              "zone-abbreviation": "UTC"
+            },
+            {
+              "adjustment": null,
+              "at": "\u003ctimestamp\u003e",
+              "utc-offset-seconds": 0,
+              "zone-abbreviation": "UTC"
+            },
+            {
+              "adjustment": null,
+              "at": "\u003ctimestamp\u003e",
+              "utc-offset-seconds": 0,
+              "zone-abbreviation": "UTC"
+            },
+            {
+              "adjustment": null,
+              "at": "\u003ctimestamp\u003e",
+              "utc-offset-seconds": 0,
+              "zone-abbreviation": "UTC"
+            }
+          ],
+          "stored-timezone": "Europe/Removed",
+          "timezone": "UTC"
+        }
+      }
+    }
+  ]
+}

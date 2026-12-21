@@ -16,7 +16,6 @@
           "group-by-availability-zone": true,
           "overwrite-vars": true,
           "run-image-id": "\u003cuuid\u003e",
-          "sync-schedule": "30 2 * * *",
           "update-cache-timeout": 600,
           "verbosity": 1
         },
@@ -97,10 +96,6 @@
                   "type": "string",
                   "nullable": true
                 },
-                "sync-schedule": {
-                  "type": "string",
-                  "nullable": true
-                },
                 "sync-timeout": {
                   "type": "integer",
                   "nullable": true
@@ -159,7 +154,6 @@
         "run-image-id": "\u003cuuid\u003e",
         "source-type": "aws",
         "status": "never_synced",
-        "sync-schedule": "30 2 * * *",
         "sync-timeout": 0,
         "update-cache-timeout": 600,
         "update-on-launch": true,

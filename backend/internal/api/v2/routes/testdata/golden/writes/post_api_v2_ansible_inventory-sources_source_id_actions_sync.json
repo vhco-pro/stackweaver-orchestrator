@@ -31,7 +31,6 @@
         "run-image-id": null,
         "source-type": "aws",
         "status": "syncing",
-        "sync-schedule": "",
         "sync-timeout": 0,
         "update-cache-timeout": 0,
         "update-on-launch": true,
