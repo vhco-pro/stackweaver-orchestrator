@@ -93,7 +93,7 @@ func setupWorkspacePools(t *testing.T) *workspacePoolFixture {
 	teamRepo := repository.NewTeamRepository(db)
 	h := NewWorkspaceHandlerV2(
 		repository.NewWorkspaceRepository(db), projectRepo, orgRepo, repository.NewVCSConnectionRepository(db), teamRepo,
-		repository.NewAgentPoolRepository(db), nil, auth.NewService(repository.NewUserRepository(db)), nil,
+		repository.NewAgentPoolRepository(db), repository.NewRunRepository(db), auth.NewService(repository.NewUserRepository(db)), nil,
 		rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), nil, db,
 	)
 	f.router = gin.New()

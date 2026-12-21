@@ -412,6 +412,51 @@ func seedUpcomingRecording(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// seedPlanAndAssessment gives the two value-free run reads of #1387 something to answer: a plan-only
+// run with a stored plan and a scheduled drift check (an assessment) that found drift. Both runs sit
+// on the last workspace by name and are created after the seeded runs, so the runs family, the
+// first workspace's run list and every other run fixture stay as they were. The plan is stored in
+// the run's plan_output column, which is what GET /plans/:id/changes and the assessment result
+// read; nothing comes from object storage, so the payloads are the ones a real deployment serves.
+// The routes reach these runs through prefixed parameters (resolvePrefixParams), so the plans
+// family itself stays unseeded and GET /plans/:id keeps its not-found recording.
+func seedPlanAndAssessment(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var workspace models.Workspace
+	if err := db.Order("name DESC, id DESC").First(&workspace).Error; err != nil {
+		t.Fatalf("no seeded workspace for the plan and assessment recordings: %v", err)
+	}
+	plan := models.PlanOutput{
+		"format_version": "1.2",
+		"resource_changes": []any{
+			map[string]any{
+				"address": "terraform_data.example", "name": "example", "type": "terraform_data", "mode": "managed",
+				"provider_name": "terraform.io/builtin/terraform",
+				"change":        map[string]any{"actions": []any{"create"}},
+			},
+		},
+		"output_changes": map[string]any{"example": map[string]any{"actions": []any{"create"}}},
+		"AddCount":       1, "ChangeCount": 0, "DestroyCount": 0, "OutputChangeCount": 1,
+	}
+	finished := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	for _, run := range []*models.Run{
+		{Message: goldenPlanRunMessage},
+		{Message: goldenAssessmentRunMessage, Assessment: true},
+	} {
+		run.WorkspaceID, run.Operation, run.Status = workspace.ID, models.RunOperationPlanOnly, models.RunStatusPlannedAndFinished
+		run.PlanOutput, run.CompletedAt = plan, &finished
+		if err := db.Create(run).Error; err != nil {
+			t.Fatalf("seed %s: %v", run.Message, err)
+		}
+	}
+}
+
+// The messages of the runs seedPlanAndAssessment adds, which resolvePrefixParams looks them up by.
+const (
+	goldenPlanRunMessage       = "Golden recording: a stored plan"
+	goldenAssessmentRunMessage = "Golden recording: a drift check that found drift"
+)
+
 // The schedules seedScheduleStates adds; their names sort after every seeded schedule name.
 const (
 	historySchedule      = "zz-state-history"
@@ -834,6 +879,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 
 	seedUpcomingRecording(t, db)
 	seedScheduleStates(t, db)
+	seedPlanAndAssessment(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database
 	// by apikey.Service with no Zitadel involvement, so the harness can exercise the same
@@ -1157,7 +1203,26 @@ func resolvePrefixParams(t *testing.T, db *gorm.DB) map[string]map[string]string
 		out["/api/v2/workspaces/:id/vars"] = map[string]string{"id": wv.WsID, "variable_id": wv.VarID}
 	}
 
+	// The value-free plan change list and the assessment result of the runs seedPlanAndAssessment
+	// adds (#1387). Keyed by the full route, so GET /plans/:id stays at its not-found path.
+	for route, message := range map[string]string{
+		"/api/v2/plans/:id/changes":      goldenPlanRunMessage,
+		"/api/v2/assessment-results/:id": goldenAssessmentRunMessage,
+	} {
+		if id, ok := runIDByMessage(db, message); ok {
+			out[route] = map[string]string{"id": id}
+		}
+	}
+
 	return out
+}
+
+func runIDByMessage(db *gorm.DB, message string) (string, bool) {
+	var id string
+	if err := db.Raw(`SELECT id FROM runs WHERE message = ? ORDER BY id LIMIT 1`, message).Scan(&id).Error; err != nil || id == "" {
+		return "", false
+	}
+	return id, true
 }
 
 // namedParams covers parameters whose own name determines the value, independent of family.

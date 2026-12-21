@@ -4397,6 +4397,69 @@
           }
         }
       },
+      "assessment-results-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "drifted": {
+                    "type": "boolean"
+                  },
+                  "error-msg": {
+                    "nullable": true
+                  },
+                  "succeeded": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {
+                "type": "object",
+                "properties": {
+                  "self": {
+                    "type": "string"
+                  }
+                }
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "run": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "audit-verifications-response": {
         "type": "object",
         "properties": {
@@ -17714,6 +17777,14 @@
                       }
                     }
                   },
+                  "current-assessment-result": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -18062,6 +18133,113 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "plan-changes-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "add-count": {
+                    "type": "integer"
+                  },
+                  "change-count": {
+                    "type": "integer"
+                  },
+                  "destroy-count": {
+                    "type": "integer"
+                  },
+                  "output-change-count": {
+                    "type": "integer"
+                  },
+                  "output-changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "actions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "resource-changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "actions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "address": {
+                          "type": "string"
+                        },
+                        "mode": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "provider-name": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer"
+                  },
+                  "total-pages": {
+                    "type": "integer"
+                  }
+                }
               }
             }
           }
@@ -35759,6 +35937,10 @@
                     "identity-binding-id": {
                       "nullable": true
                     },
+                    "last-assessment-result-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
                     "latest-change-at": {
                       "type": "string",
                       "format": "date-time"
@@ -35886,6 +36068,23 @@
                       "properties": {
                         "data": {
                           "nullable": true
+                        }
+                      }
+                    },
+                    "current-assessment-result": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -36242,6 +36441,14 @@
                 "type": "object",
                 "properties": {
                   "agent-pool": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "current-assessment-result": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -42216,6 +42423,37 @@
         "summary": "GET /api/v2/applies/:id",
         "tags": [
           "applies"
+        ]
+      }
+    },
+    "/api/v2/assessment-results/{id}": {
+      "get": {
+        "operationId": "get-api-v2-assessment-results-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/assessment-results-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/assessment-results/:id",
+        "tags": [
+          "assessment-results"
         ]
       }
     },
@@ -49584,6 +49822,55 @@
           }
         },
         "summary": "GET /api/v2/plans/:id",
+        "tags": [
+          "plans"
+        ]
+      }
+    },
+    "/api/v2/plans/{id}/changes": {
+      "get": {
+        "operationId": "get-api-v2-plans-id-changes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which page to return, 1-based.",
+            "in": "query",
+            "name": "page[number]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default.",
+            "in": "query",
+            "name": "page[size]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/plan-changes-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/plans/:id/changes",
         "tags": [
           "plans"
         ]

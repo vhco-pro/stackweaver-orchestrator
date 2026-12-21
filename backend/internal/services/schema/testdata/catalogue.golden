@@ -1,5 +1,5 @@
-version: 16
-inputs: f6539bdc521425810b076bb349c905ef0ae3c5573b7c2b13581d195aa6f92a26
+version: 17
+inputs: 993d62cb3fcad2253498ca5d779952f9c9beb513e8a20725bdc12c9fb8ad418a
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -908,6 +908,7 @@ column runs.agent_pool_id uuid nullable=YES
 column runs.agent_pool_source character varying(32) nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
+column runs.assessment boolean nullable=NO default false
 column runs.attempt bigint nullable=NO default 0
 column runs.auto_apply boolean nullable=YES default false
 column runs.auto_apply_after_plan boolean nullable=YES default false
@@ -2940,6 +2941,7 @@ column runs.agent_pool_id uuid nullable=YES
 column runs.agent_pool_source character varying(32) nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
+column runs.assessment boolean nullable=NO default false
 column runs.attempt bigint nullable=NO default 0
 column runs.auto_apply boolean nullable=YES default false
 column runs.auto_apply_after_plan boolean nullable=YES default false

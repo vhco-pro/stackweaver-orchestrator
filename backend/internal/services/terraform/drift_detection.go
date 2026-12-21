@@ -240,6 +240,7 @@ func (s *DriftDetectionService) executeDriftCheck(ctx context.Context, workspace
 		CreatedBy:              nil, // System-triggered
 		Status:                 models.RunStatusPending,
 		Operation:              models.RunOperationPlanOnly, // Plan-only run for drift detection
+		Assessment:             true,                        // read back as the workspace's assessment result (#1387)
 	}
 
 	if err := s.runRepo.Create(run); err != nil {

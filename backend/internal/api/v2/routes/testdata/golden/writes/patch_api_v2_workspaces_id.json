@@ -307,6 +307,9 @@
             "type": "agent-pools"
           }
         },
+        "current-assessment-result": {
+          "data": null
+        },
         "organization": {
           "data": {
             "id": "demo",

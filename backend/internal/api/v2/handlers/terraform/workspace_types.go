@@ -87,24 +87,27 @@ type WorkspaceAttributes struct {
 	Description             string            `json:"description"`
 	VCSRepo                 *WorkspaceVCSRepo `json:"vcs-repo"`
 
-	Actions                    WorkspaceActions `json:"actions"`
-	AutoApplyRunTrigger        bool             `json:"auto-apply-run-trigger"`
-	AssessmentsEnabled         bool             `json:"assessments-enabled"`
-	ForceDelete                bool             `json:"force-delete"`
-	Environment                string           `json:"environment"`
-	FileTriggersEnabled        bool             `json:"file-triggers-enabled"`
-	GlobalRemoteState          bool             `json:"global-remote-state"`
-	ResourceCount              int              `json:"resource-count"`
-	SourceName                 string           `json:"source-name,omitempty"`
-	SourceURL                  string           `json:"source-url,omitempty"`
-	Source                     string           `json:"source"`
-	StructuredRunOutputEnabled bool             `json:"structured-run-output-enabled"`
-	TriggerPrefixes            []string         `json:"trigger-prefixes"`
-	TriggerPatterns            []string         `json:"trigger-patterns"`
-	TagNames                   []string         `json:"tag-names"`
-	LatestChangeAt             string           `json:"latest-change-at"`
-	LockedReason               *string          `json:"locked-reason"`
-	Operations                 bool             `json:"operations"`
+	Actions             WorkspaceActions `json:"actions"`
+	AutoApplyRunTrigger bool             `json:"auto-apply-run-trigger"`
+	AssessmentsEnabled  bool             `json:"assessments-enabled"`
+	// LastAssessmentResultAt is when the current assessment result finished (#1387). Reads set it;
+	// a write response, and a workspace never assessed, omit it.
+	LastAssessmentResultAt     *string  `json:"last-assessment-result-at,omitempty"`
+	ForceDelete                bool     `json:"force-delete"`
+	Environment                string   `json:"environment"`
+	FileTriggersEnabled        bool     `json:"file-triggers-enabled"`
+	GlobalRemoteState          bool     `json:"global-remote-state"`
+	ResourceCount              int      `json:"resource-count"`
+	SourceName                 string   `json:"source-name,omitempty"`
+	SourceURL                  string   `json:"source-url,omitempty"`
+	Source                     string   `json:"source"`
+	StructuredRunOutputEnabled bool     `json:"structured-run-output-enabled"`
+	TriggerPrefixes            []string `json:"trigger-prefixes"`
+	TriggerPatterns            []string `json:"trigger-patterns"`
+	TagNames                   []string `json:"tag-names"`
+	LatestChangeAt             string   `json:"latest-change-at"`
+	LockedReason               *string  `json:"locked-reason"`
+	Operations                 bool     `json:"operations"`
 
 	Permissions       WorkspacePermissions       `json:"permissions"`
 	RunTimeout        int                        `json:"run-timeout,omitempty"`
@@ -133,6 +136,9 @@ type WorkspaceRelationships struct {
 	CurrentRun           *jsonapi.Relationship     `json:"current-run,omitempty"`
 	TagBindings          *jsonapi.ManyRelationship `json:"tag-bindings,omitempty"`
 	EffectiveTagBindings *jsonapi.ManyRelationship `json:"effective-tag-bindings,omitempty"`
+	// CurrentAssessmentResult is the latest finished assessment, {"data": null} without one; reads set
+	// it (#1387).
+	CurrentAssessmentResult *jsonapi.Relationship `json:"current-assessment-result,omitempty"`
 }
 
 // WorkspaceResource is a workspace with mutable relationships, so list handlers can decorate.

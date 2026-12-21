@@ -59,6 +59,7 @@ func TestStateVersionContract_IndependentIsolationAfterRegistrationLoss(t *testi
 	h := &WorkspaceHandlerV2{
 		db: f.db, workspaceRepo: repository.NewWorkspaceRepository(f.db),
 		authService: auth.NewService(repository.NewUserRepository(f.db)), rbacService: rbac.NewServiceWithTeams(orgs, teams, projects),
+		runRepo: repository.NewRunRepository(f.db),
 	}
 	h.SetRunnerIsolationAuthority(testIsolationAuthority(func(org, pool uuid.UUID, driver, authority string) ed25519.PublicKey {
 		if org != hold.OrganizationID || pool != hold.AgentPoolID || driver != hold.PlacementKind {

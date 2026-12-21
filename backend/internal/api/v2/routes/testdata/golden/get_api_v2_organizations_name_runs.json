@@ -1057,10 +1057,10 @@
           "canceled-at": null,
           "completed-at": "\u003ctimestamp\u003e",
           "created-at": "\u003ctimestamp\u003e",
-          "has-changes": false,
-          "is-destroy": true,
-          "message": "",
-          "operation": "destroy",
+          "has-changes": true,
+          "is-destroy": false,
+          "message": "Golden recording: a drift check that found drift",
+          "operation": "plan-only",
           "permissions": {
             "can-apply": true,
             "can-cancel": true,
@@ -1068,17 +1068,16 @@
             "can-force-cancel": true,
             "can-force-execute": true
           },
-          "plan-only": false,
+          "plan-only": true,
           "position-in-queue": "\u003cnumber\u003e",
           "refresh": true,
           "refresh-only": false,
           "source": "tfe-api",
-          "started-at": "\u003ctimestamp\u003e",
-          "status": "applied",
+          "status": "planned_and_finished",
           "status-timestamps": {
-            "applied-at": "\u003ctimestamp\u003e",
             "plan-queueable-at": "\u003ctimestamp\u003e",
-            "planning-at": "\u003ctimestamp\u003e"
+            "planned-and-finished-at": "\u003ctimestamp\u003e",
+            "planned-at": "\u003ctimestamp\u003e"
           },
           "updated-at": "\u003ctimestamp\u003e"
         },
@@ -1118,10 +1117,10 @@
           "canceled-at": null,
           "completed-at": "\u003ctimestamp\u003e",
           "created-at": "\u003ctimestamp\u003e",
-          "has-changes": false,
-          "is-destroy": true,
-          "message": "",
-          "operation": "destroy",
+          "has-changes": true,
+          "is-destroy": false,
+          "message": "Golden recording: a stored plan",
+          "operation": "plan-only",
           "permissions": {
             "can-apply": true,
             "can-cancel": true,
@@ -1129,17 +1128,16 @@
             "can-force-cancel": true,
             "can-force-execute": true
           },
-          "plan-only": false,
+          "plan-only": true,
           "position-in-queue": "\u003cnumber\u003e",
           "refresh": true,
           "refresh-only": false,
           "source": "tfe-api",
-          "started-at": "\u003ctimestamp\u003e",
-          "status": "applied",
+          "status": "planned_and_finished",
           "status-timestamps": {
-            "applied-at": "\u003ctimestamp\u003e",
             "plan-queueable-at": "\u003ctimestamp\u003e",
-            "planning-at": "\u003ctimestamp\u003e"
+            "planned-and-finished-at": "\u003ctimestamp\u003e",
+            "planned-at": "\u003ctimestamp\u003e"
           },
           "updated-at": "\u003ctimestamp\u003e"
         },

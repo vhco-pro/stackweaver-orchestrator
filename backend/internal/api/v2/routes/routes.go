@@ -792,6 +792,10 @@ func SetupV2Routes(
 	// TFE supports both /api/v2/runs/:id/plan AND /api/v2/plans/:id
 	// For plan operations, plan ID = run ID
 	v2.GET("/plans/:id", runHandler.GetPlan)
+	// Value-free change list (#1387): addresses and actions only, for any run reader.
+	v2.GET("/plans/:id/changes", runHandler.GetPlanChanges)
+	// A finished scheduled drift check under TFE's assessment-result names (#1387).
+	v2.GET("/assessment-results/:id", workspaceHandler.GetAssessmentResult)
 
 	// Plan JSON output + configuration archive download: dual-auth routes on the ROOT router.
 	// External run-task services fetch them with the webhook's `access_token` (a stateless

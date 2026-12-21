@@ -588,11 +588,25 @@ func wsTagBindingIncluded(bindings []models.TagBinding, resourceType string) []j
 func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace *models.Workspace) jsonapi.Document {
 	data := h.workspaceResponse(c, workspace)
 	resp := jsonapi.Document{Data: data}
+	var included []any
+	// On a lookup error the relationship stays absent rather than claim no assessment exists.
+	if assessments, err := h.runRepo.LatestAssessmentsByWorkspaceIDs([]string{workspace.ID}); err == nil {
+		current := assessments[workspace.ID]
+		decorateAssessment(data, current)
+		if current != nil && assessmentIncludeRequested(c) {
+			included = append(included, assessmentResource(current))
+		}
+	}
 	if wsEffectiveTagBindingsRequested(c) {
 		eff, _ := repository.NewTagBindingRepository(h.db).EffectiveForWorkspace(workspace.ID)
 		data.Relationships.EffectiveTagBindings = wsTagBindingLinkage(eff, "effective-tag-bindings")
 		data.Relationships.TagBindings = wsTagBindingLinkage(eff, "tag-bindings")
-		resp.Included = wsTagBindingIncluded(eff, "effective-tag-bindings")
+		for _, r := range wsTagBindingIncluded(eff, "effective-tag-bindings") {
+			included = append(included, r)
+		}
+	}
+	if len(included) > 0 {
+		resp.Included = included
 	}
 	return resp
 }
@@ -1010,6 +1024,13 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 		latestRuns = map[string]*repository.LatestRunSummary{}
 	}
 
+	assessments, err := h.runRepo.LatestAssessmentsByWorkspaceIDs(workspaceIDs)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read assessment results")
+		return
+	}
+	includeAssessments := assessmentIncludeRequested(c)
+
 	var included []any
 	permissions := h.permissionResolver(c).withOrganization(org.ID, workspaces)
 	versions := h.versionRenderer()
@@ -1033,6 +1054,12 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 			for _, r := range inc {
 				included = append(included, r)
 			}
+		}
+
+		current := assessments[workspaces[i].ID]
+		decorateAssessment(wsData, current)
+		if current != nil && includeAssessments {
+			included = append(included, assessmentResource(current))
 		}
 
 		workspacesData[i] = wsData

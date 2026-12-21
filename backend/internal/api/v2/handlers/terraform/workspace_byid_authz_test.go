@@ -103,8 +103,8 @@ func setupWorkspaceByIDAuthzFixture(t *testing.T) *wsAuthzFixture {
 		orgRepo,
 		repository.NewVCSConnectionRepository(db),
 		repository.NewTeamRepository(db),
-		nil, // poolRepo - unused on the gated paths
-		nil, // runRepo - unused on the gated paths
+		nil,                             // poolRepo - unused on the gated paths
+		repository.NewRunRepository(db), // runRepo - a workspace read names its current assessment result
 		authService,
 		nil, // activityService - by-ID handlers don't log
 		rbacService,

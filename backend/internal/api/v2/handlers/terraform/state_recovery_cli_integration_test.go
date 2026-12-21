@@ -69,6 +69,7 @@ func TestStateVersionContract_StockOpenTofuCannotCrossRecoveryFence(t *testing.T
 		ws := &WorkspaceHandlerV2{
 			db: db, workspaceRepo: workspaces, projectRepo: projects, orgRepo: organizations, teamRepo: teams,
 			authService: auth.NewService(repository.NewUserRepository(db)), rbacService: rbac.NewServiceWithTeams(organizations, teams, projects),
+			runRepo: repository.NewRunRepository(db),
 		}
 		r.GET("/organizations/:name/workspaces/:workspace_name", ws.GetByOrganizationAndName)
 		r.GET("/workspaces/:id", ws.GetByID)

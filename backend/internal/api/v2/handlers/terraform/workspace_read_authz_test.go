@@ -106,7 +106,7 @@ func setupWorkspaceReadAuthz(t *testing.T) *wsReadFixture {
 	h := NewWorkspaceHandlerV2(
 		repository.NewWorkspaceRepository(db), repository.NewProjectRepository(db), orgRepo,
 		repository.NewVCSConnectionRepository(db), repository.NewTeamRepository(db),
-		nil, nil, authService, nil, rbacService, nil, db,
+		nil, repository.NewRunRepository(db), authService, nil, rbacService, nil, db,
 	)
 
 	gin.SetMode(gin.TestMode)

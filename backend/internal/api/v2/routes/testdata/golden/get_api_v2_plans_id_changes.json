@@ -1,0 +1,47 @@
+{
+  "method": "GET",
+  "path": "/api/v2/plans/:id/changes",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "add-count": 1,
+        "change-count": 0,
+        "destroy-count": 0,
+        "output-change-count": 1,
+        "output-changes": [
+          {
+            "actions": [
+              "create"
+            ],
+            "name": "example"
+          }
+        ],
+        "resource-changes": [
+          {
+            "actions": [
+              "create"
+            ],
+            "address": "terraform_data.example",
+            "mode": "managed",
+            "name": "example",
+            "provider-name": "terraform.io/builtin/terraform",
+            "type": "terraform_data"
+          }
+        ]
+      },
+      "id": "\u003cid\u003e",
+      "type": "plan-changes"
+    },
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 100,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

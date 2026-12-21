@@ -118,6 +118,7 @@ func testStateRecoveryStockOpenTofu(t *testing.T, firstState, changed, interrupt
 	ws := &WorkspaceHandlerV2{
 		db: f.db, workspaceRepo: workspaces, projectRepo: projects, orgRepo: organizations, teamRepo: teams,
 		authService: authn, rbacService: rbacSvc, stateRecoveryService: stateSvc,
+		runRepo: repository.NewRunRepository(f.db),
 	}
 	sv := NewStateVersionHandlerV2(versions, workspaces, projects, authn, rbacSvc, stateSvc, f.store,
 		repository.NewStateVersionOutputRepository(f.db), repository.NewStateVersionResourceRepository(f.db))
