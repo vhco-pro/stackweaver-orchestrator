@@ -807,9 +807,10 @@ func init() {
 // file name and the provider it is published to are constants here and not resolved from the
 // seed: change any of them and a new key and signature have to be generated together.
 const (
-	infraProviderName    = "internal-dns" // a seeded private provider
-	infraProviderVersion = "1.0.0"
-	infraProviderArchive = "terraform-provider-internal-dns_1.0.0_linux_amd64.zip"
+	infraProviderPlatformRoute = "POST /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms"
+	infraProviderName          = "internal-dns" // a seeded private provider
+	infraProviderVersion       = "1.0.0"
+	infraProviderArchive       = "terraform-provider-internal-dns_1.0.0_linux_amd64.zip"
 	// The smallest valid zip: an end-of-central-directory record and nothing else.
 	infraProviderZip     = "PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 	infraProviderShasums = "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85  " + infraProviderArchive + "\n"
@@ -824,8 +825,33 @@ r5qNAMaqjBM1slXoljOXd3HSU7bdsV3hfhO/RA8=
 `
 )
 
+func infraProviderPlatformRequest(t *testing.T, w *writeRun) *http.Request {
+	t.Helper()
+	// A private provider's namespace is its organization's name.
+	target := "/api/v2/organizations/" + w.org() + "/registry-providers/private/" + w.org() + "/" + infraProviderName +
+		"/versions/" + infraProviderVersion + "/platforms"
+	return infraMultipartRequest(t, w, target,
+		map[string]string{"os": "linux", "arch": "amd64", "key_id": infraGPGKeyID, "protocols": "5.0,6.0"},
+		infraFile{"file", infraProviderArchive, []byte(infraProviderZip)},
+		infraFile{"shasums", "SHA256SUMS", []byte(infraProviderShasums)},
+		infraFile{"shasums_sig", "SHA256SUMS.sig", []byte(infraProviderSig)})
+}
+
 // The registry, notification configurations, workload-identity configurations and VCS connections.
 func init() {
+	registerErrorCases(errorCase{
+		route: infraProviderPlatformRoute, name: "duplicate-platform",
+		summary: "The provider version already has a platform with this OS and architecture.",
+		status:  http.StatusConflict,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			infraCreateGPGKey(t, w)
+			first := w.send(infraProviderPlatformRequest(t, w))
+			if first.Code != http.StatusCreated {
+				t.Fatalf("initial provider platform publication returned HTTP %d, want 201", first.Code)
+			}
+			return infraProviderPlatformRequest(t, w)
+		},
+	})
 	registerWriteCases(
 		// --- registry: providers ---------------------------------------------------------------
 		writeCase{
@@ -836,18 +862,10 @@ func init() {
 			},
 		},
 		writeCase{
-			// Storage-backed, and it needs the key the signature was made with registered first.
-			// The path is spelled out: a private provider's namespace is its organization's name.
-			route: "POST /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms",
+			route: infraProviderPlatformRoute,
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				infraCreateGPGKey(t, w)
-				target := "/api/v2/organizations/" + w.org() + "/registry-providers/private/" + w.org() + "/" + infraProviderName +
-					"/versions/" + infraProviderVersion + "/platforms"
-				return infraMultipartRequest(t, w, target,
-					map[string]string{"os": "linux", "arch": "amd64", "key_id": infraGPGKeyID, "protocols": "5.0,6.0"},
-					infraFile{"file", infraProviderArchive, []byte(infraProviderZip)},
-					infraFile{"shasums", "SHA256SUMS", []byte(infraProviderShasums)},
-					infraFile{"shasums_sig", "SHA256SUMS.sig", []byte(infraProviderSig)})
+				return infraProviderPlatformRequest(t, w)
 			},
 		},
 		writeCase{

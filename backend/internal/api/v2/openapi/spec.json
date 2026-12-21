@@ -23689,6 +23689,28 @@
           }
         }
       },
+      "post-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version-platforms-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version-platforms-request": {
         "type": "object",
         "properties": {
@@ -46769,6 +46791,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "duplicate-platform": {
+                    "summary": "The provider version already has a platform with this OS and architecture.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "platform linux/amd64 already exists for this version",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions-version-platforms-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms",
