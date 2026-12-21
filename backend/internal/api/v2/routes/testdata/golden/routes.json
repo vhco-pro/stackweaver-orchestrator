@@ -830,6 +830,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetApply-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/assessment-results/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetAssessmentResult-fm"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/authentication-tokens/:id",
       "mutating": true,
@@ -1856,6 +1862,16 @@
       "path": "/api/v2/plans/:id",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPlan-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/plans/:id/changes",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPlanChanges-fm",
+      "query": [
+        "page[number]",
+        "page[size]"
+      ]
     },
     {
       "method": "GET",

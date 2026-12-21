@@ -63,6 +63,9 @@
         "agent-pool": {
           "data": null
         },
+        "current-assessment-result": {
+          "data": null
+        },
         "organization": {
           "data": {
             "id": "demo",

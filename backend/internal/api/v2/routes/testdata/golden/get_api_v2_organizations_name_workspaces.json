@@ -24,6 +24,94 @@
           "force-delete": false,
           "global-remote-state": false,
           "identity-binding-id": null,
+          "last-assessment-result-at": "\u003ctimestamp\u003e",
+          "latest-change-at": "\u003ctimestamp\u003e",
+          "locked": false,
+          "locked-reason": null,
+          "name": "staging-cluster",
+          "operations": true,
+          "permissions": {
+            "can-destroy": true,
+            "can-force-delete": true,
+            "can-force-unlock": true,
+            "can-lock": true,
+            "can-queue-destroy": true,
+            "can-queue-run": true,
+            "can-read-settings": true,
+            "can-unlock": true,
+            "can-update": true,
+            "can-update-variable": true
+          },
+          "queue-all-runs": true,
+          "resource-count": "\u003cnumber\u003e",
+          "run-image-id": null,
+          "setting-overwrites": {
+            "agent-pool": false,
+            "execution-mode": false
+          },
+          "source": "tfe-api",
+          "speculative-enabled": true,
+          "structured-run-output-enabled": true,
+          "tag-names": [],
+          "terraform-version": "1.13.1",
+          "trigger-patterns": [],
+          "trigger-prefixes": [],
+          "updated-at": "\u003ctimestamp\u003e",
+          "vcs-repo": null,
+          "working-directory": ""
+        },
+        "id": "\u003cid\u003e",
+        "relationships": {
+          "agent-pool": {
+            "data": null
+          },
+          "current-assessment-result": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "assessment-results"
+            }
+          },
+          "current-run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
+          },
+          "organization": {
+            "data": {
+              "id": "demo",
+              "type": "organizations"
+            }
+          },
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          }
+        },
+        "type": "workspaces"
+      },
+      {
+        "attributes": {
+          "actions": {
+            "is-destroyable": true
+          },
+          "agent-pool-id": null,
+          "allow-destroy-plan": true,
+          "assessments-enabled": false,
+          "auto-apply": false,
+          "auto-apply-run-trigger": false,
+          "auto-queue-runs": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "description": "",
+          "environment": "default",
+          "execution-mode": "remote",
+          "execution-overwritten": false,
+          "file-triggers-enabled": true,
+          "force-delete": false,
+          "global-remote-state": false,
+          "identity-binding-id": null,
           "latest-change-at": "\u003ctimestamp\u003e",
           "locked": false,
           "locked-reason": null,
@@ -62,6 +150,9 @@
         "id": "\u003cid\u003e",
         "relationships": {
           "agent-pool": {
+            "data": null
+          },
+          "current-assessment-result": {
             "data": null
           },
           "current-run": {
@@ -145,6 +236,9 @@
           "agent-pool": {
             "data": null
           },
+          "current-assessment-result": {
+            "data": null
+          },
           "current-run": {
             "data": {
               "id": "\u003cid\u003e",
@@ -224,6 +318,9 @@
         "id": "\u003cid\u003e",
         "relationships": {
           "agent-pool": {
+            "data": null
+          },
+          "current-assessment-result": {
             "data": null
           },
           "current-run": {
@@ -307,6 +404,9 @@
           "agent-pool": {
             "data": null
           },
+          "current-assessment-result": {
+            "data": null
+          },
           "current-run": {
             "data": {
               "id": "\u003cid\u003e",
@@ -388,85 +488,7 @@
           "agent-pool": {
             "data": null
           },
-          "current-run": {
-            "data": {
-              "id": "\u003cid\u003e",
-              "type": "runs"
-            }
-          },
-          "organization": {
-            "data": {
-              "id": "demo",
-              "type": "organizations"
-            }
-          },
-          "project": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "projects"
-            }
-          }
-        },
-        "type": "workspaces"
-      },
-      {
-        "attributes": {
-          "actions": {
-            "is-destroyable": true
-          },
-          "agent-pool-id": null,
-          "allow-destroy-plan": true,
-          "assessments-enabled": false,
-          "auto-apply": false,
-          "auto-apply-run-trigger": false,
-          "auto-queue-runs": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "description": "",
-          "environment": "default",
-          "execution-mode": "remote",
-          "execution-overwritten": false,
-          "file-triggers-enabled": true,
-          "force-delete": false,
-          "global-remote-state": false,
-          "identity-binding-id": null,
-          "latest-change-at": "\u003ctimestamp\u003e",
-          "locked": false,
-          "locked-reason": null,
-          "name": "staging-cluster",
-          "operations": true,
-          "permissions": {
-            "can-destroy": true,
-            "can-force-delete": true,
-            "can-force-unlock": true,
-            "can-lock": true,
-            "can-queue-destroy": true,
-            "can-queue-run": true,
-            "can-read-settings": true,
-            "can-unlock": true,
-            "can-update": true,
-            "can-update-variable": true
-          },
-          "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
-          "run-image-id": null,
-          "setting-overwrites": {
-            "agent-pool": false,
-            "execution-mode": false
-          },
-          "source": "tfe-api",
-          "speculative-enabled": true,
-          "structured-run-output-enabled": true,
-          "tag-names": [],
-          "terraform-version": "1.13.1",
-          "trigger-patterns": [],
-          "trigger-prefixes": [],
-          "updated-at": "\u003ctimestamp\u003e",
-          "vcs-repo": null,
-          "working-directory": ""
-        },
-        "id": "\u003cid\u003e",
-        "relationships": {
-          "agent-pool": {
+          "current-assessment-result": {
             "data": null
           },
           "current-run": {
@@ -603,7 +625,7 @@
           "is-destroy": false,
           "operation": "plan-and-apply",
           "plan-only": false,
-          "status": "canceled",
+          "status": "errored",
           "updated-at": "\u003ctimestamp\u003e"
         },
         "id": "\u003cid\u003e",
@@ -624,11 +646,11 @@
           },
           "completed-at": "\u003ctimestamp\u003e",
           "created-at": "\u003ctimestamp\u003e",
-          "has-changes": false,
+          "has-changes": true,
           "is-destroy": false,
-          "operation": "plan-and-apply",
-          "plan-only": false,
-          "status": "errored",
+          "operation": "plan-only",
+          "plan-only": true,
+          "status": "planned_and_finished",
           "updated-at": "\u003ctimestamp\u003e"
         },
         "id": "\u003cid\u003e",

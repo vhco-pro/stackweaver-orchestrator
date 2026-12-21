@@ -95,3 +95,21 @@ func TestExecuteDriftCheck_ConfigurationVersion(t *testing.T) {
 		})
 	}
 }
+
+// TestExecuteDriftCheck_MarksAssessment pins #1387 (AC-07): the drift check's run is an assessment,
+// which is how the API tells it from a user-queued plan-only run.
+func TestExecuteDriftCheck_MarksAssessment(t *testing.T) {
+	runs := &fakeDriftRuns{}
+	s := &DriftDetectionService{runRepo: runs, configVersionRepo: &fakeDriftConfigVersions{
+		cv: &models.ConfigurationVersion{ID: "cv-1", Status: models.ConfigurationVersionStatusUploaded},
+	}}
+	if err := s.executeDriftCheck(t.Context(), &models.Workspace{ID: "ws-1", Name: "ws"}); err != nil {
+		t.Fatalf("executeDriftCheck() error = %v", err)
+	}
+	if len(runs.created) != 1 {
+		t.Fatalf("expected 1 drift run, got %d", len(runs.created))
+	}
+	if !runs.created[0].Assessment {
+		t.Fatal("the drift check's run is not marked as an assessment")
+	}
+}

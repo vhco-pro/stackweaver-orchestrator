@@ -112,7 +112,7 @@ func setupWorkspaceBooleans(t *testing.T) *workspaceBooleansFixture {
 		repository.NewVCSConnectionRepository(db),
 		teamRepo,
 		nil,                             // poolRepo - only reached for execution-mode "agent"
-		repository.NewRunRepository(db), // the list reads each workspace's latest run
+		repository.NewRunRepository(db), // the list reads each workspace's latest run and assessment
 		auth.NewService(repository.NewUserRepository(db)),
 		nil, // activityService - logging is skipped when nil
 		rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo),

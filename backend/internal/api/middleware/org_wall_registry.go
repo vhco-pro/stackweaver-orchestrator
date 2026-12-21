@@ -276,6 +276,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/runs/:id/actions/force-cancel":  resource("id", rRun),
 	"/api/v2/runs/:id/actions/force-execute": resource("id", rRun),
 	"/api/v2/plans/:id":                      resource("id", rRun),
+	"/api/v2/plans/:id/changes":              resource("id", rRun),
+	"/api/v2/assessment-results/:id":         resource("id", rRun),
 	"/api/v2/applies/:id":                    resource("id", rRun),
 	"/api/v2/organizations/:name/runs":       orgByName(),
 	"/api/v2/organizations/:name/runs/queue": orgByName(),
