@@ -49,3 +49,40 @@ func TestOrgWall_OrganizationIdentityBindingsByScope(t *testing.T) {
 		}
 	}
 }
+
+// The Schedules redesign's read routes (upcoming runs, their organization list form and the
+// preview of unsaved timing) are classified, so an API key scoped to the organization reaches them
+// and one scoped to another is refused (the Schedules spec, AC-05).
+func TestOrgWall_ScheduleUpcomingRoutesByScope(t *testing.T) {
+	routes := []struct{ route, reqPath, class string }{
+		{"/api/v2/ansible/schedules/:schedule_id/upcoming-runs", "/api/v2/ansible/schedules/" + uuid.NewString() + "/upcoming-runs", "resource:schedule_id"},
+		{"/api/v2/organizations/:name/ansible/schedules/upcoming-runs", "/api/v2/organizations/acme/ansible/schedules/upcoming-runs", "org-by-name"},
+		{"/api/v2/organizations/:name/ansible/schedules/preview", "/api/v2/organizations/acme/ansible/schedules/preview", "org-by-name"},
+	}
+	org, other := uuid.New(), uuid.New()
+	for _, r := range routes {
+		if got := WallClass(r.route); got != r.class {
+			t.Errorf("WallClass(%s) = %q, want %q", r.route, got, r.class)
+		}
+		for _, c := range []struct {
+			name  string
+			token uuid.UUID
+			want  int
+		}{
+			{"same organization", org, http.StatusOK},
+			{"another organization", other, http.StatusForbidden},
+		} {
+			code := runWall(t, wallTestCase{
+				route:      r.route,
+				reqPath:    r.reqPath,
+				tokenKind:  models.APIKeyKindOrg,
+				tokenOrgID: &c.token,
+				apiKey:     orgKey(c.token, "read"),
+				resolver:   &fakeResolver{org: org},
+			})
+			if code != c.want {
+				t.Errorf("%s, %s: got %d, want %d", r.route, c.name, code, c.want)
+			}
+		}
+	}
+}

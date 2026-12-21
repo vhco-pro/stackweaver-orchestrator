@@ -205,7 +205,6 @@ func TestInventorySourceCreate_FlagsAreStoredAsSentInOneWrite(t *testing.T) {
 			"group-by-tag":               "Environment",
 			"hostname-var":               "private_ip",
 			"instance-filters":           `[{"name":"tag:Role","values":["web"]}]`,
-			"sync-schedule":              "0 */6 * * *",
 		})
 		for where, attrs := range map[string]map[string]any{"create response": created, "read back": read} {
 			for attr, want := range map[string]any{
@@ -218,7 +217,6 @@ func TestInventorySourceCreate_FlagsAreStoredAsSentInOneWrite(t *testing.T) {
 				"group-by-tag":               "Environment",
 				"hostname-var":               "private_ip",
 				"instance-filters":           `[{"name":"tag:Role","values":["web"]}]`,
-				"sync-schedule":              "0 */6 * * *",
 			} {
 				if got := attrs[attr]; got != want {
 					t.Errorf("%s: %s = %v, want %v", where, attr, got, want)

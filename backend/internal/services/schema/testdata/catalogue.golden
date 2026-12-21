@@ -1,5 +1,5 @@
-version: 15
-inputs: 20da287bdfde1a131cc941397bde9993f4c4de93b73303edf9c71e5b2c55114f
+version: 16
+inputs: f6539bdc521425810b076bb349c905ef0ae3c5573b7c2b13581d195aa6f92a26
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -129,7 +129,6 @@ column ansible_inventory_sources.overwrite boolean nullable=YES default false
 column ansible_inventory_sources.overwrite_vars boolean nullable=YES default false
 column ansible_inventory_sources.run_image_id uuid nullable=YES
 column ansible_inventory_sources.status character varying(50) nullable=YES default 'never_synced'::character varying
-column ansible_inventory_sources.sync_schedule character varying(100) nullable=YES
 column ansible_inventory_sources.timeout_seconds bigint nullable=NO default 0
 column ansible_inventory_sources.type character varying(50) nullable=NO
 column ansible_inventory_sources.update_cache_timeout bigint nullable=YES default 0
@@ -263,6 +262,8 @@ column ansible_jobs.playbook_snapshot_upload_id uuid nullable=YES
 column ansible_jobs.project_id uuid nullable=NO
 column ansible_jobs.queued_at timestamp with time zone nullable=YES
 column ansible_jobs.runner_id uuid nullable=YES
+column ansible_jobs.schedule_id uuid nullable=YES
+column ansible_jobs.scheduled_for timestamp with time zone nullable=YES
 column ansible_jobs.secret_extra_vars jsonb nullable=YES
 column ansible_jobs.skip_tags character varying(500) nullable=YES
 column ansible_jobs.slice_count bigint nullable=YES default 0
@@ -1309,6 +1310,8 @@ column work_items.queued_at timestamp with time zone nullable=YES
 column work_items.requested_ref character varying(255) nullable=YES
 column work_items.run_id character varying(64) nullable=YES
 column work_items.runner_id uuid nullable=YES
+column work_items.schedule_id uuid nullable=YES
+column work_items.scheduled_for timestamp with time zone nullable=YES
 column work_items.started_at timestamp with time zone nullable=YES
 column work_items.status character varying(20) nullable=NO default 'pending'::character varying
 column work_items.sync_run_id uuid nullable=YES
@@ -1436,6 +1439,7 @@ index CREATE INDEX idx_ansible_jobs_playbook_id ON public.ansible_jobs USING btr
 index CREATE INDEX idx_ansible_jobs_project_id ON public.ansible_jobs USING btree (project_id)
 index CREATE INDEX idx_ansible_jobs_queued_at ON public.ansible_jobs USING btree (queued_at)
 index CREATE INDEX idx_ansible_jobs_runner_id ON public.ansible_jobs USING btree (runner_id)
+index CREATE INDEX idx_ansible_jobs_schedule_created ON public.ansible_jobs USING btree (schedule_id, created_at DESC)
 index CREATE INDEX idx_ansible_jobs_slice_group_id ON public.ansible_jobs USING btree (slice_group_id)
 index CREATE INDEX idx_ansible_jobs_status ON public.ansible_jobs USING btree (status)
 index CREATE INDEX idx_ansible_jobs_template_created ON public.ansible_jobs USING btree (template_id, created_at DESC)
@@ -1708,6 +1712,7 @@ index CREATE INDEX idx_work_items_playbook_id ON public.work_items USING btree (
 index CREATE INDEX idx_work_items_project_id ON public.work_items USING btree (project_id)
 index CREATE INDEX idx_work_items_run_id ON public.work_items USING btree (run_id)
 index CREATE INDEX idx_work_items_runner_id ON public.work_items USING btree (runner_id)
+index CREATE INDEX idx_work_items_schedule_created ON public.work_items USING btree (schedule_id, created_at DESC)
 index CREATE INDEX idx_work_items_status ON public.work_items USING btree (status)
 index CREATE UNIQUE INDEX work_items_pkey ON public.work_items USING btree (id)
 index CREATE UNIQUE INDEX idx_workspace_task ON public.workspace_tasks USING btree (workspace_id, task_id)
@@ -2277,6 +2282,8 @@ column ansible_jobs.playbook_snapshot_upload_id uuid nullable=YES
 column ansible_jobs.project_id uuid nullable=NO
 column ansible_jobs.queued_at timestamp with time zone nullable=YES
 column ansible_jobs.runner_id uuid nullable=YES
+column ansible_jobs.schedule_id uuid nullable=YES
+column ansible_jobs.scheduled_for timestamp with time zone nullable=YES
 column ansible_jobs.secret_extra_vars jsonb nullable=YES
 column ansible_jobs.skip_tags character varying(500) nullable=YES
 column ansible_jobs.slice_count bigint nullable=YES default 0
@@ -3335,6 +3342,8 @@ column work_items.queued_at timestamp with time zone nullable=YES
 column work_items.requested_ref character varying(255) nullable=YES
 column work_items.run_id character varying(64) nullable=YES
 column work_items.runner_id uuid nullable=YES
+column work_items.schedule_id uuid nullable=YES
+column work_items.scheduled_for timestamp with time zone nullable=YES
 column work_items.started_at timestamp with time zone nullable=YES
 column work_items.status character varying(20) nullable=NO default 'pending'::character varying
 column work_items.sync_run_id uuid nullable=YES
@@ -3462,6 +3471,7 @@ index CREATE INDEX idx_ansible_jobs_playbook_id ON public.ansible_jobs USING btr
 index CREATE INDEX idx_ansible_jobs_project_id ON public.ansible_jobs USING btree (project_id)
 index CREATE INDEX idx_ansible_jobs_queued_at ON public.ansible_jobs USING btree (queued_at)
 index CREATE INDEX idx_ansible_jobs_runner_id ON public.ansible_jobs USING btree (runner_id)
+index CREATE INDEX idx_ansible_jobs_schedule_created ON public.ansible_jobs USING btree (schedule_id, created_at DESC)
 index CREATE INDEX idx_ansible_jobs_slice_group_id ON public.ansible_jobs USING btree (slice_group_id)
 index CREATE INDEX idx_ansible_jobs_status ON public.ansible_jobs USING btree (status)
 index CREATE INDEX idx_ansible_jobs_template_created ON public.ansible_jobs USING btree (template_id, created_at DESC)
@@ -3739,6 +3749,7 @@ index CREATE INDEX idx_work_items_playbook_id ON public.work_items USING btree (
 index CREATE INDEX idx_work_items_project_id ON public.work_items USING btree (project_id)
 index CREATE INDEX idx_work_items_run_id ON public.work_items USING btree (run_id)
 index CREATE INDEX idx_work_items_runner_id ON public.work_items USING btree (runner_id)
+index CREATE INDEX idx_work_items_schedule_created ON public.work_items USING btree (schedule_id, created_at DESC)
 index CREATE INDEX idx_work_items_status ON public.work_items USING btree (status)
 index CREATE UNIQUE INDEX work_items_pkey ON public.work_items USING btree (id)
 index CREATE UNIQUE INDEX idx_workspace_task ON public.workspace_tasks USING btree (workspace_id, task_id)

@@ -3,6 +3,8 @@
 package ansible
 
 import (
+	"encoding/json"
+
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/core/models"
@@ -55,8 +57,11 @@ type JobAttributes struct {
 	HostsIgnored      int                     `json:"hosts-ignored"`
 	HasWarnings       bool                    `json:"has-warnings"`
 	WarningsCount     int                     `json:"warnings-count"`
-	CreatedAt         string                  `json:"created-at"`
-	UpdatedAt         string                  `json:"updated-at"`
+	// ScheduledFor is the slot the schedule that started the job dispatched it for, null for Run
+	// now; a job no schedule started is served without it (the Schedules spec, S2 and AC-06).
+	ScheduledFor *ScheduledSlot `json:"scheduled-for,omitempty"`
+	CreatedAt    string         `json:"created-at"`
+	UpdatedAt    string         `json:"updated-at"`
 
 	// InventorySyncWarnings lists each update-on-launch source whose sync did not refresh the
 	// job's inventory before it ran; empty when every source refreshed or none needed to.
@@ -76,6 +81,21 @@ type JobAttributes struct {
 // JobInventorySyncWarning is one entry of a job's inventory-sync-warnings: the source, when its
 // sync failed and why, and when it last synced successfully (null when it never has). The job
 // ran against the hosts of that last successful sync.
+// ScheduledSlot is a scheduled job's scheduled-for value: the slot, or null for Run now. A
+// pointer to it is nil for a job no schedule started, so the attribute is left out.
+type ScheduledSlot struct{ At *string }
+
+// MarshalJSON writes the slot, or null.
+func (s ScheduledSlot) MarshalJSON() ([]byte, error) { return json.Marshal(s.At) }
+
+// scheduledSlotOf is the job's scheduled-for: nil when no schedule started it.
+func scheduledSlotOf(job *models.AnsibleJob) *ScheduledSlot {
+	if job.ScheduleID == nil {
+		return nil
+	}
+	return &ScheduledSlot{At: jsonapi.FormatTimePtr(job.ScheduledFor)}
+}
+
 type JobInventorySyncWarning struct {
 	SourceID             string  `json:"source-id"`
 	SourceName           string  `json:"source-name"`
@@ -94,6 +114,9 @@ type JobRelationships struct {
 	CreatedBy   *jsonapi.Relationship     `json:"created-by,omitempty"`
 	AgentPool   *jsonapi.Relationship     `json:"agent-pool,omitempty"`
 	Runner      *jsonapi.Relationship     `json:"runner,omitempty"`
+	// Schedule is the schedule that started the job, by cron or Run now; omitted otherwise. A
+	// deleted schedule leaves its id here.
+	Schedule *jsonapi.Relationship `json:"schedule,omitempty"`
 }
 
 // EventAttributes is a full ansible-job-events resource. EventData is the runner's own payload,
@@ -322,6 +345,42 @@ type ScheduleAttributes struct {
 	RunCount     int    `json:"run-count,omitempty"`
 	// InventoryID is the VCS inventory an inventory_sync schedule syncs (#1112).
 	InventoryID string `json:"inventory-id,omitempty"`
+	// RecentRuns, RecentRunsTruncated, RecentRunCounts and LatestFailure are the runs the schedule
+	// created in the last 24 hours (the Schedules spec, S2): the newest 100, whether more exist, the
+	// counts over every run and the newest failure. A workflow schedule has none.
+	RecentRuns          []ScheduleRunJSON     `json:"recent-runs"`
+	RecentRunsTruncated bool                  `json:"recent-runs-truncated"`
+	RecentRunCounts     ScheduleRunCountsJSON `json:"recent-run-counts"`
+	LatestFailure       *ScheduleFailureJSON  `json:"latest-failure"`
+	// LastRunFollowed is whether the last work item is one the schedule did not create: a sync it
+	// followed, whatever its age.
+	LastRunFollowed bool `json:"last-run-followed"`
+}
+
+// ScheduleRunJSON is one run in a schedule's recent-runs.
+type ScheduleRunJSON struct {
+	Kind         string  `json:"kind"`
+	ID           string  `json:"id"`
+	Status       string  `json:"status"`
+	CreatedAt    string  `json:"created-at"`
+	ScheduledFor *string `json:"scheduled-for"`
+	FinishedAt   *string `json:"finished-at"`
+}
+
+// ScheduleRunCountsJSON counts a schedule's recent runs by status.
+type ScheduleRunCountsJSON struct {
+	Pending    int `json:"pending"`
+	Running    int `json:"running"`
+	Successful int `json:"successful"`
+	Failed     int `json:"failed"`
+	Canceled   int `json:"canceled"`
+}
+
+// ScheduleFailureJSON is a schedule's newest failed run in the window.
+type ScheduleFailureJSON struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	CreatedAt string `json:"created-at"`
 }
 
 // ScheduleRelationships: organization always; the target and tracking relations only when set.
@@ -330,6 +389,7 @@ type ScheduleRelationships struct {
 	JobTemplate     *jsonapi.Relationship `json:"job-template,omitempty"`
 	InventorySource *jsonapi.Relationship `json:"inventory-source,omitempty"`
 	Playbook        *jsonapi.Relationship `json:"playbook,omitempty"`
+	Workflow        *jsonapi.Relationship `json:"workflow,omitempty"`
 	Inventory       *jsonapi.Relationship `json:"inventory,omitempty"`
 	LastJob         *jsonapi.Relationship `json:"last-job,omitempty"`
 	// LastWorkItem is the sync work item the last run of an inventory_source schedule requested.
@@ -506,7 +566,6 @@ type InventorySourceAttributes struct {
 	GroupByTag              string  `json:"group-by-tag"`
 	HostnameVar             string  `json:"hostname-var"`
 	InstanceFilters         string  `json:"instance-filters"`
-	SyncSchedule            string  `json:"sync-schedule"`
 	Status                  string  `json:"status"`
 	LastSyncAt              *string `json:"last-sync-at"`
 	LastSyncError           string  `json:"last-sync-error"`

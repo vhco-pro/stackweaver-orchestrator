@@ -27,6 +27,97 @@
           "inventory-sync-warnings": [],
           "job-type": "run",
           "limit": "",
+          "name": "zz-state-history-run",
+          "placement": {
+            "attempt": "\u003cnumber\u003e",
+            "driver": "",
+            "identity-binding-id": null,
+            "image": "",
+            "image-digest": "",
+            "image-level": "",
+            "node": "",
+            "placement-id": "",
+            "queue-cap": null,
+            "queue-in-flight": null,
+            "queue-position": null,
+            "queue-reason": ""
+          },
+          "playbook-name": "",
+          "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
+          "skip-tags": "",
+          "slice-count": "\u003cnumber\u003e",
+          "slice-group-id": null,
+          "slice-number": "\u003cnumber\u003e",
+          "source-commit": "",
+          "source-repository": "",
+          "source-vcs-account": "",
+          "source-vcs-provider": "",
+          "started-at": "\u003ctimestamp\u003e",
+          "status": "failed",
+          "tags": "",
+          "updated-at": "\u003ctimestamp\u003e",
+          "verbosity": "\u003cnumber\u003e",
+          "warnings-count": "\u003cnumber\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "inventory": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-inventories"
+            }
+          },
+          "playbook": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-playbooks"
+            }
+          },
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
+            }
+          },
+          "template": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-job-templates"
+            }
+          }
+        },
+        "type": "ansible-jobs"
+      },
+      {
+        "attributes": {
+          "ansible-version": "",
+          "become-enabled": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "diff-mode": false,
+          "error-message": "",
+          "exit-code": null,
+          "extra-vars": {},
+          "finished-at": "\u003ctimestamp\u003e",
+          "forks": "\u003cnumber\u003e",
+          "has-warnings": false,
+          "hosts-changed": "\u003cnumber\u003e",
+          "hosts-failed": "\u003cnumber\u003e",
+          "hosts-ignored": "\u003cnumber\u003e",
+          "hosts-ok": "\u003cnumber\u003e",
+          "hosts-rescued": "\u003cnumber\u003e",
+          "hosts-skipped": "\u003cnumber\u003e",
+          "hosts-total": "\u003cnumber\u003e",
+          "hosts-unreachable": "\u003cnumber\u003e",
+          "inventory-sync-warnings": [],
+          "job-type": "run",
+          "limit": "",
           "name": "deploy-web-tier - 2026-08-25 09:48",
           "placement": {
             "attempt": "\u003cnumber\u003e",
@@ -128,6 +219,7 @@
           },
           "playbook-name": "patch-baseline",
           "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
           "skip-tags": "",
           "slice-count": "\u003cnumber\u003e",
           "slice-group-id": null,
@@ -161,6 +253,12 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
             }
           },
           "template": {
@@ -212,6 +310,7 @@
           },
           "playbook-name": "patch-baseline",
           "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
           "skip-tags": "",
           "slice-count": "\u003cnumber\u003e",
           "slice-group-id": null,
@@ -245,6 +344,12 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
             }
           },
           "template": {
@@ -464,6 +569,7 @@
           },
           "playbook-name": "patch-baseline",
           "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
           "skip-tags": "",
           "slice-count": "\u003cnumber\u003e",
           "slice-group-id": null,
@@ -497,6 +603,12 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
             }
           },
           "template": {
@@ -548,6 +660,7 @@
           },
           "playbook-name": "patch-baseline",
           "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
           "skip-tags": "",
           "slice-count": "\u003cnumber\u003e",
           "slice-group-id": null,
@@ -581,6 +694,12 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
             }
           },
           "template": {
@@ -783,90 +902,6 @@
           "inventory-sync-warnings": [],
           "job-type": "run",
           "limit": "",
-          "name": "baseline-compliance - 2026-08-23 08:10",
-          "placement": {
-            "attempt": "\u003cnumber\u003e",
-            "driver": "",
-            "identity-binding-id": null,
-            "image": "",
-            "image-digest": "",
-            "image-level": "",
-            "node": "",
-            "placement-id": "",
-            "queue-cap": null,
-            "queue-in-flight": null,
-            "queue-position": null,
-            "queue-reason": ""
-          },
-          "playbook-name": "site",
-          "runner-id": null,
-          "skip-tags": "",
-          "slice-count": "\u003cnumber\u003e",
-          "slice-group-id": null,
-          "slice-number": "\u003cnumber\u003e",
-          "source-commit": "",
-          "source-repository": "",
-          "source-vcs-account": "",
-          "source-vcs-provider": "",
-          "started-at": "\u003ctimestamp\u003e",
-          "status": "successful",
-          "tags": "",
-          "updated-at": "\u003ctimestamp\u003e",
-          "verbosity": "\u003cnumber\u003e",
-          "warnings-count": "\u003cnumber\u003e"
-        },
-        "id": "\u003cuuid\u003e",
-        "relationships": {
-          "inventory": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-inventories"
-            }
-          },
-          "playbook": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-playbooks"
-            }
-          },
-          "project": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "projects"
-            }
-          },
-          "template": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-job-templates"
-            }
-          }
-        },
-        "type": "ansible-jobs"
-      },
-      {
-        "attributes": {
-          "ansible-version": "",
-          "become-enabled": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "diff-mode": false,
-          "error-message": "",
-          "exit-code": null,
-          "extra-vars": {},
-          "finished-at": "\u003ctimestamp\u003e",
-          "forks": "\u003cnumber\u003e",
-          "has-warnings": false,
-          "hosts-changed": "\u003cnumber\u003e",
-          "hosts-failed": "\u003cnumber\u003e",
-          "hosts-ignored": "\u003cnumber\u003e",
-          "hosts-ok": "\u003cnumber\u003e",
-          "hosts-rescued": "\u003cnumber\u003e",
-          "hosts-skipped": "\u003cnumber\u003e",
-          "hosts-total": "\u003cnumber\u003e",
-          "hosts-unreachable": "\u003cnumber\u003e",
-          "inventory-sync-warnings": [],
-          "job-type": "run",
-          "limit": "",
           "name": "baseline-compliance - 2026-08-23 17:43",
           "placement": {
             "attempt": "\u003cnumber\u003e",
@@ -884,6 +919,7 @@
           },
           "playbook-name": "site",
           "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
           "skip-tags": "",
           "slice-count": "\u003cnumber\u003e",
           "slice-group-id": null,
@@ -917,6 +953,12 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
             }
           },
           "template": {
@@ -1640,6 +1682,7 @@
           },
           "playbook-name": "site",
           "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
           "skip-tags": "",
           "slice-count": "\u003cnumber\u003e",
           "slice-group-id": null,
@@ -1673,6 +1716,12 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
             }
           },
           "template": {

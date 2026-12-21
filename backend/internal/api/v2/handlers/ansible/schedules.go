@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -39,10 +40,18 @@ var scheduleTypes = []models.ScheduleType{
 	models.ScheduleTypeWorkflow, models.ScheduleTypeInventorySync,
 }
 
-// scheduleListMeta is the schedule list's meta: the page and the accepted schedule types.
+// schedulePatchAttributes are the attributes a schedule PATCH accepts, listed in the schedule
+// list's meta so a client edits only what this API writes (the Schedules spec, Runtime detection).
+var schedulePatchAttributes = []string{
+	"name", "description", "cron-expression", "timezone", "config", "start-date-time", "end-date-time",
+}
+
+// scheduleListMeta is the schedule list's meta: the page, the accepted schedule types and the
+// attributes a PATCH accepts.
 type scheduleListMeta struct {
 	jsonapi.PaginationMeta
-	ScheduleTypes []models.ScheduleType `json:"schedule-types"`
+	ScheduleTypes   []models.ScheduleType `json:"schedule-types"`
+	PatchAttributes []string              `json:"schedule-patch-attributes"`
 	// ScheduleCreateAttributes lists the optional create attributes this API accepts, so a client
 	// can tell it from an older API that ignores them (#1324).
 	ScheduleCreateAttributes []string `json:"schedule-create-attributes"`
@@ -131,8 +140,26 @@ type UpdateScheduleRequest struct {
 			CronExpression *string                `json:"cron-expression"`
 			Timezone       *string                `json:"timezone"`
 			Config         *models.ScheduleConfig `json:"config"`
+			// An omitted date is left as it is, null clears it, an RFC 3339 string sets it.
+			StartDateTime jsonapi.Nullable[string] `json:"start-date-time"`
+			EndDateTime   jsonapi.Nullable[string] `json:"end-date-time"`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
+}
+
+// optionalTime reads a nullable PATCH date: an absent key leaves it, null clears it.
+func optionalTime(name string, attr jsonapi.Nullable[string]) (ansible.OptionalTime, error) {
+	if !attr.Present {
+		return ansible.OptionalTime{}, nil
+	}
+	if attr.Null {
+		return ansible.OptionalTime{Set: true}, nil
+	}
+	t, err := time.Parse(time.RFC3339, attr.Value)
+	if err != nil {
+		return ansible.OptionalTime{}, fmt.Errorf("%s must be an RFC 3339 time or null", name)
+	}
+	return ansible.OptionalTime{Set: true, Value: &t}, nil
 }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
@@ -325,7 +352,7 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatScheduleResponse(schedule))
+	h.writeScheduleDocument(c, http.StatusCreated, schedule)
 }
 
 // deref is the string p points at, or "" for nil.
@@ -390,6 +417,10 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule) jsonapi.Resource[S
 		r := jsonapi.ToOne(schedule.PlaybookID.String(), "ansible-playbooks")
 		relationships.Playbook = &r
 	}
+	if schedule.WorkflowID != nil {
+		r := jsonapi.ToOne(schedule.WorkflowID.String(), "ansible-workflows")
+		relationships.Workflow = &r
+	}
 	if schedule.InventoryID != nil {
 		r := jsonapi.ToOne(schedule.InventoryID.String(), "ansible-inventories")
 		relationships.Inventory = &r
@@ -445,7 +476,7 @@ func (h *ScheduleHandler) Get(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(schedule))
+	h.writeScheduleDocument(c, http.StatusOK, schedule)
 }
 
 // Update updates a schedule
@@ -495,7 +526,20 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 	}
 	attrs := req.Data.Attributes
 
-	schedule, err := h.schedulerService.UpdateSchedule(id, attrs.Name, attrs.Description, attrs.CronExpression, attrs.Timezone, attrs.Config)
+	start, err := optionalTime("start-date-time", attrs.StartDateTime)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	end, err := optionalTime("end-date-time", attrs.EndDateTime)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	schedule, err := h.schedulerService.UpdateScheduleFields(id, ansible.ScheduleUpdate{
+		Name: attrs.Name, Description: attrs.Description, CronExpression: attrs.CronExpression, Timezone: attrs.Timezone,
+		Config: attrs.Config, StartDateTime: start, EndDateTime: end,
+	})
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
@@ -505,7 +549,7 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(schedule))
+	h.writeScheduleDocument(c, http.StatusOK, schedule)
 }
 
 // Delete deletes a schedule
@@ -588,7 +632,7 @@ func (h *ScheduleHandler) Enable(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(enabled))
+	h.writeScheduleDocument(c, http.StatusOK, enabled)
 }
 
 // Disable disables a schedule
@@ -626,7 +670,7 @@ func (h *ScheduleHandler) Disable(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(disabled))
+	h.writeScheduleDocument(c, http.StatusOK, disabled)
 }
 
 // ListByOrganization lists schedules for an organization by name
@@ -672,27 +716,29 @@ func (h *ScheduleHandler) ListByOrganization(c *gin.Context) {
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	var schedules []models.AnsibleSchedule
-	var total int64
-	if templateID != nil {
-		schedules, total, err = h.schedulerService.ListSchedulesForTemplate(orgID, *templateID, perPage, offset)
-	} else {
-		schedules, total, err = h.schedulerService.ListSchedules(orgID, perPage, offset)
+	// filter[inventory-source-id] narrows the list to one source's schedules (the Schedules spec);
+	// the name stays literal at the c.Query call for the golden harness's parameter record.
+	filter := repository.ScheduleListFilter{JobTemplateID: templateID}
+	if filter.InventorySourceID, ok = optionalUUIDFilter(c, "filter[inventory-source-id]", c.Query("filter[inventory-source-id]")); !ok {
+		return
 	}
+	schedules, total, err := h.schedulerService.ListSchedulesFiltered(orgID, filter, perPage, offset)
 	if err != nil {
 		apierror.Internal(c, "Failed to list schedules", err)
 		return
 	}
 
-	formatted := make([]jsonapi.Resource[ScheduleAttributes], 0, len(schedules))
-	for i := range schedules {
-		formatted = append(formatted, formatScheduleResponse(&schedules[i]))
+	formatted, err := h.scheduleResources(schedules)
+	if err != nil {
+		apierror.Internal(c, "Failed to read the schedules' recent runs", err)
+		return
 	}
 	// The JSON:API envelope with meta.pagination: fetchAllPages reads
 	// meta.pagination.total-pages and falls back to "one page" when it is absent, which would
 	// cap the Schedules screen at 20 rows.
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatted, scheduleListMeta{
 		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total), ScheduleTypes: scheduleTypes,
+		PatchAttributes:          schedulePatchAttributes,
 		ScheduleCreateAttributes: scheduleCreateAttributes,
 	})
 }
@@ -750,5 +796,68 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 
 	// The schedule as the run left it: for an inventory_sync schedule the row its own transaction
 	// wrote, which a later run cannot change (#1112); for the other types the row read after the run.
-	jsonapi.WriteDocument(c, http.StatusOK, formatScheduleResponse(ran))
+	h.writeScheduleDocument(c, http.StatusOK, ran)
+}
+
+// recentRunsWindow is how far back a schedule's recent runs reach.
+const recentRunsWindow = 24 * time.Hour
+
+// recentRunsLimit is the most recent runs a schedule resource lists.
+const recentRunsLimit = 100
+
+// scheduleResources formats schedules with their recent runs, read in one pass for all of them.
+func (h *ScheduleHandler) scheduleResources(schedules []models.AnsibleSchedule) ([]jsonapi.Resource[ScheduleAttributes], error) {
+	ids := make([]uuid.UUID, len(schedules))
+	for i := range schedules {
+		ids[i] = schedules[i].ID
+	}
+	recent, err := h.schedulerService.RecentRuns(ids, time.Now().Add(-recentRunsWindow), recentRunsLimit)
+	if err != nil {
+		return nil, err
+	}
+	followed, err := h.schedulerService.LastRunsFollowed(schedules)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]jsonapi.Resource[ScheduleAttributes], 0, len(schedules))
+	for i := range schedules {
+		resource := formatScheduleResponse(&schedules[i])
+		applyRecentRuns(&resource.Attributes, recent[schedules[i].ID])
+		resource.Attributes.LastRunFollowed = followed[schedules[i].ID]
+		out = append(out, resource)
+	}
+	return out, nil
+}
+
+// writeScheduleDocument answers with one schedule resource, its recent runs included.
+func (h *ScheduleHandler) writeScheduleDocument(c *gin.Context, code int, schedule *models.AnsibleSchedule) {
+	resources, err := h.scheduleResources([]models.AnsibleSchedule{*schedule})
+	if err != nil {
+		apierror.Internal(c, "Failed to read the schedule's recent runs", err)
+		return
+	}
+	jsonapi.WriteDocument(c, code, resources[0])
+}
+
+// applyRecentRuns fills a schedule's run attributes; nil leaves an empty list, zero counts and no
+// failure.
+func applyRecentRuns(attrs *ScheduleAttributes, recent *repository.ScheduleRecentRuns) {
+	attrs.RecentRuns = []ScheduleRunJSON{}
+	if recent == nil {
+		return
+	}
+	for _, run := range recent.Runs {
+		attrs.RecentRuns = append(attrs.RecentRuns, ScheduleRunJSON{
+			Kind: run.Kind, ID: run.ID, Status: run.Status, CreatedAt: jsonapi.FormatTime(run.CreatedAt),
+			ScheduledFor: jsonapi.FormatTimePtr(run.ScheduledFor), FinishedAt: jsonapi.FormatTimePtr(run.FinishedAt),
+		})
+	}
+	attrs.RecentRunsTruncated = recent.Truncated
+	attrs.RecentRunCounts = ScheduleRunCountsJSON{
+		Pending: recent.Counts.Pending, Running: recent.Counts.Running, Successful: recent.Counts.Successful,
+		Failed: recent.Counts.Failed, Canceled: recent.Counts.Canceled,
+	}
+	if f := recent.LatestFailure; f != nil {
+		attrs.LatestFailure = &ScheduleFailureJSON{Kind: f.Kind, ID: f.ID, CreatedAt: jsonapi.FormatTime(f.CreatedAt)}
+	}
 }

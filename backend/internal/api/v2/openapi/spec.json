@@ -2347,6 +2347,8 @@
                       "additionalProperties": true
                     },
                     "finished-at": {
+                      "type": "string",
+                      "format": "date-time",
                       "nullable": true
                     },
                     "forks": {
@@ -2441,6 +2443,10 @@
                     },
                     "runner-id": {
                       "nullable": true
+                    },
+                    "scheduled-for": {
+                      "type": "string",
+                      "format": "date-time"
                     },
                     "skip-tags": {
                       "type": "string"
@@ -2546,6 +2552,23 @@
                         }
                       }
                     },
+                    "schedule": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "template": {
                       "type": "object",
                       "properties": {
@@ -2581,6 +2604,7 @@
                     "type": "string"
                   },
                   "next-page": {
+                    "type": "string",
                     "nullable": true
                   },
                   "page-size": {
@@ -2730,6 +2754,10 @@
                   "runner-id": {
                     "nullable": true
                   },
+                  "scheduled-for": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
                   "skip-tags": {
                     "type": "string"
                   },
@@ -2818,6 +2846,23 @@
                     }
                   },
                   "project": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "schedule": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -6702,7 +6747,8 @@
                 }
               },
               "id": {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               "type": {
                 "type": "string"
@@ -7543,6 +7589,91 @@
           }
         }
       },
+      "get-api-v2-ansible-schedules-schedule_id-upcoming-runs-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "upcoming-runs": {
+                "type": "object",
+                "properties": {
+                  "clock-changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "abbreviation-after": {
+                          "type": "string"
+                        },
+                        "abbreviation-before": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "local-from": {
+                          "type": "string"
+                        },
+                        "local-to": {
+                          "type": "string"
+                        },
+                        "offset-after-seconds": {
+                          "type": "integer"
+                        },
+                        "offset-before-seconds": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "runs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "adjustment": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "due": {
+                          "type": "boolean"
+                        },
+                        "slot": {
+                          "type": "string"
+                        },
+                        "utc-offset-seconds": {
+                          "type": "integer"
+                        },
+                        "zone-abbreviation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "stored-timezone": {
+                    "type": "string"
+                  },
+                  "timezone": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-ansible-workflows-id-edges-555fc9": {
         "type": "object",
         "properties": {
@@ -7845,6 +7976,176 @@
                   },
                   "total-pages": {
                     "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-organizations-name-ansible-schedules-preview-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "upcoming-runs": {
+                "type": "object",
+                "properties": {
+                  "clock-changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "abbreviation-after": {
+                          "type": "string"
+                        },
+                        "abbreviation-before": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "local-from": {
+                          "type": "string"
+                        },
+                        "local-to": {
+                          "type": "string"
+                        },
+                        "offset-after-seconds": {
+                          "type": "integer"
+                        },
+                        "offset-before-seconds": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "runs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "adjustment": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "slot": {
+                          "type": "string"
+                        },
+                        "utc-offset-seconds": {
+                          "type": "integer"
+                        },
+                        "zone-abbreviation": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "timezone": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-organizations-name-ansible-schedules-upcoming-runs-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "upcoming-runs": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "clock-changes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "abbreviation-after": {
+                            "type": "string"
+                          },
+                          "abbreviation-before": {
+                            "type": "string"
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "local-from": {
+                            "type": "string"
+                          },
+                          "local-to": {
+                            "type": "string"
+                          },
+                          "offset-after-seconds": {
+                            "type": "integer"
+                          },
+                          "offset-before-seconds": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "adjustment": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "due": {
+                            "type": "boolean"
+                          },
+                          "slot": {
+                            "type": "string"
+                          },
+                          "utc-offset-seconds": {
+                            "type": "integer"
+                          },
+                          "zone-abbreviation": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "stored-timezone": {
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "type": "string"
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    }
                   }
                 }
               }
@@ -11238,9 +11539,6 @@
                     "status": {
                       "type": "string"
                     },
-                    "sync-schedule": {
-                      "type": "string"
-                    },
                     "sync-timeout": {
                       "type": "integer"
                     },
@@ -11405,9 +11703,6 @@
                     "type": "string"
                   },
                   "status": {
-                    "type": "string"
-                  },
-                  "sync-schedule": {
                     "type": "string"
                   },
                   "sync-timeout": {
@@ -11949,7 +12244,15 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "additionalProperties": true
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
                           }
                         }
                       }
@@ -11987,6 +12290,9 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "description": {
+                      "type": "string"
+                    },
                     "email": {
                       "type": "string"
                     },
@@ -11994,6 +12300,9 @@
                       "type": "string"
                     },
                     "username": {
+                      "type": "string"
+                    },
+                    "visibility": {
                       "type": "string"
                     }
                   }
@@ -12222,10 +12531,19 @@
                     "identity-binding-id": {
                       "nullable": true
                     },
+                    "is-disabled": {
+                      "type": "boolean"
+                    },
                     "max-ttl-enabled": {
                       "type": "boolean"
                     },
+                    "member-count": {
+                      "type": "integer"
+                    },
                     "name": {
+                      "type": "string"
+                    },
+                    "notification-email": {
                       "type": "string"
                     },
                     "owners-team-saml-role-id": {
@@ -12362,6 +12680,9 @@
                     },
                     "user-tokens-enabled": {
                       "type": "boolean"
+                    },
+                    "workspace-count": {
+                      "type": "integer"
                     }
                   }
                 },
@@ -12482,10 +12803,19 @@
                     "format": "uuid",
                     "nullable": true
                   },
+                  "is-disabled": {
+                    "type": "boolean"
+                  },
                   "max-ttl-enabled": {
                     "type": "boolean"
                   },
+                  "member-count": {
+                    "type": "integer"
+                  },
                   "name": {
+                    "type": "string"
+                  },
+                  "notification-email": {
                     "type": "string"
                   },
                   "owners-team-saml-role-id": {
@@ -12624,6 +12954,9 @@
                   },
                   "user-tokens-enabled": {
                     "type": "boolean"
+                  },
+                  "workspace-count": {
+                    "type": "integer"
                   }
                 }
               },
@@ -13577,10 +13910,6 @@
                     "type": "string",
                     "nullable": true
                   },
-                  "sync-schedule": {
-                    "type": "string",
-                    "nullable": true
-                  },
                   "sync-timeout": {
                     "type": "integer",
                     "nullable": true
@@ -14068,7 +14397,15 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "end-date-time": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "name": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "start-date-time": {
                     "type": "string",
                     "nullable": true
                   },
@@ -19005,9 +19342,6 @@
                   "source-type": {
                     "type": "string"
                   },
-                  "sync-schedule": {
-                    "type": "string"
-                  },
                   "sync-timeout": {
                     "type": "integer",
                     "nullable": true
@@ -20296,8 +20630,14 @@
                   "last-run-error": {
                     "type": "string"
                   },
+                  "last-run-followed": {
+                    "type": "boolean"
+                  },
                   "last-run-status": {
                     "type": "string"
+                  },
+                  "latest-failure": {
+                    "nullable": true
                   },
                   "name": {
                     "type": "string"
@@ -20305,6 +20645,57 @@
                   "next-run-at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "recent-run-counts": {
+                    "type": "object",
+                    "properties": {
+                      "canceled": {
+                        "type": "integer"
+                      },
+                      "failed": {
+                        "type": "integer"
+                      },
+                      "pending": {
+                        "type": "integer"
+                      },
+                      "running": {
+                        "type": "integer"
+                      },
+                      "successful": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "recent-runs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "created-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "finished-at": {
+                          "nullable": true
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "scheduled-for": {
+                          "nullable": true
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "recent-runs-truncated": {
+                    "type": "boolean"
                   },
                   "run-count": {
                     "type": "integer"
@@ -22433,12 +22824,48 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "last-run-followed": {
+                    "type": "boolean"
+                  },
+                  "latest-failure": {
+                    "nullable": true
+                  },
                   "name": {
                     "type": "string"
                   },
                   "next-run-at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "recent-run-counts": {
+                    "type": "object",
+                    "properties": {
+                      "canceled": {
+                        "type": "integer"
+                      },
+                      "failed": {
+                        "type": "integer"
+                      },
+                      "pending": {
+                        "type": "integer"
+                      },
+                      "running": {
+                        "type": "integer"
+                      },
+                      "successful": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "recent-runs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "recent-runs-truncated": {
+                    "type": "boolean"
                   },
                   "schedule-type": {
                     "type": "string"
@@ -31051,6 +31478,9 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "error-message": {
+                      "type": "string"
+                    },
                     "has-changes": {
                       "type": "boolean"
                     },
@@ -31113,6 +31543,10 @@
                           "format": "date-time"
                         },
                         "canceled-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "errored-at": {
                           "type": "string",
                           "format": "date-time"
                         },
@@ -31212,6 +31646,7 @@
                     "type": "string"
                   },
                   "next-page": {
+                    "type": "string",
                     "nullable": true
                   },
                   "page-size": {
@@ -31453,21 +31888,113 @@
                     "description": {
                       "type": "string"
                     },
+                    "end-date-time": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "inventory-id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
                     "last-run-at": {
                       "type": "string",
                       "format": "date-time"
                     },
+                    "last-run-error": {
+                      "type": "string"
+                    },
+                    "last-run-followed": {
+                      "type": "boolean"
+                    },
                     "last-run-status": {
                       "type": "string"
                     },
+                    "latest-failure": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "created-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "name": {
                       "type": "string"
+                    },
+                    "next-run-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "recent-run-counts": {
+                      "type": "object",
+                      "properties": {
+                        "canceled": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "type": "integer"
+                        },
+                        "running": {
+                          "type": "integer"
+                        },
+                        "successful": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "recent-runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "created-at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "finished-at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "scheduled-for": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "status": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "recent-runs-truncated": {
+                      "type": "boolean"
                     },
                     "run-count": {
                       "type": "integer"
                     },
                     "schedule-type": {
                       "type": "string"
+                    },
+                    "start-date-time": {
+                      "type": "string",
+                      "format": "date-time"
                     },
                     "status": {
                       "type": "string"
@@ -31488,6 +32015,40 @@
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "created-by": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "inventory": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "inventory-source": {
                       "type": "object",
                       "properties": {
@@ -31522,6 +32083,23 @@
                         }
                       }
                     },
+                    "last-job": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "last-work-item": {
                       "type": "object",
                       "properties": {
@@ -31539,6 +32117,40 @@
                       }
                     },
                     "organization": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "playbook": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "workflow": {
                       "type": "object",
                       "properties": {
                         "data": {
@@ -31595,6 +32207,12 @@
                   "type": "string"
                 }
               },
+              "schedule-patch-attributes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "schedule-types": {
                 "type": "array",
                 "items": {
@@ -31637,6 +32255,44 @@
                   "description": {
                     "type": "string"
                   },
+                  "end-date-time": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "inventory-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "last-run-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "last-run-error": {
+                    "type": "string"
+                  },
+                  "last-run-followed": {
+                    "type": "boolean"
+                  },
+                  "last-run-status": {
+                    "type": "string"
+                  },
+                  "latest-failure": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "created-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -31644,8 +32300,68 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "recent-run-counts": {
+                    "type": "object",
+                    "properties": {
+                      "canceled": {
+                        "type": "integer"
+                      },
+                      "failed": {
+                        "type": "integer"
+                      },
+                      "pending": {
+                        "type": "integer"
+                      },
+                      "running": {
+                        "type": "integer"
+                      },
+                      "successful": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "recent-runs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "created-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "finished-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "scheduled-for": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "recent-runs-truncated": {
+                    "type": "boolean"
+                  },
+                  "run-count": {
+                    "type": "integer"
+                  },
                   "schedule-type": {
                     "type": "string"
+                  },
+                  "start-date-time": {
+                    "type": "string",
+                    "format": "date-time"
                   },
                   "status": {
                     "type": "string"
@@ -31666,6 +32382,57 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "created-by": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inventory-source": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "job-template": {
                     "type": "object",
                     "properties": {
@@ -31683,7 +32450,74 @@
                       }
                     }
                   },
+                  "last-job": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "last-work-item": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "playbook": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workflow": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -33268,6 +34102,7 @@
                     "type": "integer"
                   },
                   "next-page": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "page-size": {
@@ -33601,6 +34436,10 @@
                     "category": {
                       "type": "string"
                     },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -33636,6 +34475,30 @@
                   "type": "object",
                   "properties": {
                     "configurable": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "links": {
+                          "type": "object",
+                          "properties": {
+                            "related": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "varset": {
                       "type": "object",
                       "properties": {
                         "data": {
@@ -33708,6 +34571,10 @@
                 "properties": {
                   "category": {
                     "type": "string"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
                   },
                   "description": {
                     "type": "string"
@@ -33840,6 +34707,14 @@
                 },
                 "id": {
                   "type": "string"
+                },
+                "links": {
+                  "type": "object",
+                  "properties": {
+                    "self": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "relationships": {
                   "type": "object",
@@ -34292,6 +35167,23 @@
                       }
                     },
                     "organization": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "playbook": {
                       "type": "object",
                       "properties": {
                         "data": {
@@ -38518,7 +39410,6 @@
                     "name": "aws-eu-central-1",
                     "overwrite": true,
                     "source-type": "aws",
-                    "sync-schedule": "0 */6 * * *",
                     "update-cache-timeout": 300,
                     "update-on-launch": true
                   },
@@ -38724,7 +39615,6 @@
                     "group-by-availability-zone": true,
                     "overwrite-vars": true,
                     "run-image-id": "\u003cuuid\u003e",
-                    "sync-schedule": "30 2 * * *",
                     "update-cache-timeout": 600,
                     "verbosity": 1
                   },
@@ -40550,6 +41440,45 @@
           }
         },
         "summary": "POST /api/v2/ansible/schedules/:schedule_id/actions/run-now",
+        "tags": [
+          "ansible/schedules"
+        ]
+      }
+    },
+    "/api/v2/ansible/schedules/{schedule_id}/upcoming-runs": {
+      "get": {
+        "operationId": "get-api-v2-ansible-schedules-schedule_id-upcoming-runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-ansible-schedules-schedule_id-upcoming-runs-meta"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs",
         "tags": [
           "ansible/schedules"
         ]
@@ -43419,6 +44348,14 @@
             }
           },
           {
+            "in": "query",
+            "name": "filter[schedule-id]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Which page to return, 1-based.",
             "in": "query",
             "name": "page[number]",
@@ -44096,6 +45033,14 @@
             }
           },
           {
+            "in": "query",
+            "name": "filter[inventory-source-id]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Keeps the jobs launched from this job template. A template of another organization matches nothing.",
             "in": "query",
             "name": "filter[job-template-id]",
@@ -44207,6 +45152,124 @@
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/schedules",
+        "tags": [
+          "ansible/schedules"
+        ]
+      }
+    },
+    "/api/v2/organizations/{name}/ansible/schedules/preview": {
+      "get": {
+        "operationId": "get-api-v2-organizations-name-ansible-schedules-preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cron-expression",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end-date-time",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "start-date-time",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "timezone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-organizations-name-ansible-schedules-preview-meta"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/organizations/:name/ansible/schedules/preview",
+        "tags": [
+          "ansible/schedules"
+        ]
+      }
+    },
+    "/api/v2/organizations/{name}/ansible/schedules/upcoming-runs": {
+      "get": {
+        "operationId": "get-api-v2-organizations-name-ansible-schedules-upcoming-runs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filter[schedule-id]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-organizations-name-ansible-schedules-upcoming-runs-meta"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "summary": "GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs",
         "tags": [
           "ansible/schedules"
         ]

@@ -42,7 +42,15 @@
                   "type": "string",
                   "nullable": true
                 },
+                "end-date-time": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "start-date-time": {
                   "type": "string",
                   "nullable": true
                 },
@@ -77,8 +85,22 @@
         "created-at": "\u003ctimestamp\u003e",
         "cron-expression": "15 1 * * *",
         "description": "Updated by the golden write harness",
+        "last-run-at": "\u003ctimestamp\u003e",
+        "last-run-followed": false,
+        "last-run-status": "successful",
+        "latest-failure": null,
         "name": "nightly-patch-baseline",
         "next-run-at": "\u003ctimestamp\u003e",
+        "recent-run-counts": {
+          "canceled": 0,
+          "failed": 0,
+          "pending": 0,
+          "running": 0,
+          "successful": 0
+        },
+        "recent-runs": [],
+        "recent-runs-truncated": false,
+        "run-count": 5,
         "schedule-type": "job_template",
         "status": "disabled",
         "timezone": "Europe/Brussels",
@@ -90,6 +112,12 @@
           "data": {
             "id": "\u003cuuid\u003e",
             "type": "ansible-job-templates"
+          }
+        },
+        "last-job": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "ansible-jobs"
           }
         },
         "organization": {

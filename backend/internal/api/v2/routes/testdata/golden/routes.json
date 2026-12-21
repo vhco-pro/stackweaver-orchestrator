@@ -721,6 +721,15 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).RunNow-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/ansible/schedules/:schedule_id/upcoming-runs",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).UpcomingRuns-fm",
+      "query": [
+        "count"
+      ]
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/ansible/workflow-edges/:id",
       "mutating": true,
@@ -1150,6 +1159,7 @@
       "query": [
         "filter[job-template-id]",
         "filter[playbook-id]",
+        "filter[schedule-id]",
         "page[number]",
         "page[size]"
       ]
@@ -1228,6 +1238,7 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).ListByOrganization-fm",
       "query": [
+        "filter[inventory-source-id]",
         "filter[job-template-id]",
         "page[number]",
         "page[size]"
@@ -1238,6 +1249,29 @@
       "path": "/api/v2/organizations/:name/ansible/schedules",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).Create-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/ansible/schedules/preview",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).Preview-fm",
+      "query": [
+        "count",
+        "cron-expression",
+        "end-date-time",
+        "start-date-time",
+        "timezone"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/ansible/schedules/upcoming-runs",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).ListUpcomingRuns-fm",
+      "query": [
+        "filter[schedule-id]",
+        "until"
+      ]
     },
     {
       "method": "GET",

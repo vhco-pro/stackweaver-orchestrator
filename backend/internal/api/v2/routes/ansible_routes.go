@@ -524,6 +524,9 @@ func SetupAnsibleRoutes(
 	{
 		orgSchedules.GET("", scheduleHandler.ListByOrganization)
 		orgSchedules.POST("", scheduleHandler.Create)
+		// The upcoming runs of many schedules, and a preview of unsaved timing (read-only).
+		orgSchedules.GET("/upcoming-runs", scheduleHandler.ListUpcomingRuns)
+		orgSchedules.GET("/preview", scheduleHandler.Preview)
 	}
 
 	// Schedule by ID endpoints
@@ -531,6 +534,7 @@ func SetupAnsibleRoutes(
 	schedules := v2.Group("/ansible/schedules")
 	{
 		schedules.GET("/:schedule_id", scheduleHandler.Get)
+		schedules.GET("/:schedule_id/upcoming-runs", scheduleHandler.UpcomingRuns)
 		schedules.PATCH("/:schedule_id", scheduleHandler.Update)
 		schedules.DELETE("/:schedule_id", scheduleHandler.Delete)
 		// Schedule actions

@@ -3,7 +3,10 @@
 package ansible
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -124,7 +127,6 @@ type CreateInventorySourceRequest struct {
 			SourceType         models.InventorySourceType   `json:"source-type" binding:"required,oneof=aws azure gcp vmware custom"`
 			CredentialID       *string                      `json:"credential-id"`
 			Config             models.InventorySourceConfig `json:"config"`
-			SyncSchedule       string                       `json:"sync-schedule"`
 			UpdateOnLaunch     *bool                        `json:"update-on-launch"`
 			UpdateCacheTimeout *int                         `json:"update-cache-timeout"`
 			Overwrite          *bool                        `json:"overwrite"`
@@ -155,7 +157,6 @@ type UpdateInventorySourceRequest struct {
 			CredentialID       *string                       `json:"credential-id"`
 			Config             *models.InventorySourceConfig `json:"config"`
 			Enabled            *bool                         `json:"enabled"`
-			SyncSchedule       *string                       `json:"sync-schedule"`
 			UpdateOnLaunch     *bool                         `json:"update-on-launch"`
 			UpdateCacheTimeout *int                          `json:"update-cache-timeout"`
 			Overwrite          *bool                         `json:"overwrite"`
@@ -193,6 +194,9 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if refuseSyncSchedule(c) {
+		return
+	}
 	var req CreateInventorySourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -224,9 +228,6 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		GroupByInstanceID:  attrs.GroupByInstanceID,
 		GroupByRegion:      attrs.GroupByRegion,
 		GroupByAZ:          attrs.GroupByAZ,
-	}
-	if attrs.SyncSchedule != "" {
-		syncOpts.SyncSchedule = &attrs.SyncSchedule
 	}
 	if attrs.GroupByTag != "" {
 		syncOpts.GroupByTag = &attrs.GroupByTag
@@ -341,6 +342,9 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if refuseSyncSchedule(c) {
+		return
+	}
 	var req UpdateInventorySourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -362,7 +366,6 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 		InstanceFilters:    attrs.InstanceFilters,
 		UpdateOnLaunch:     attrs.UpdateOnLaunch,
 		UpdateCacheTimeout: attrs.UpdateCacheTimeout,
-		SyncSchedule:       attrs.SyncSchedule,
 		Overwrite:          attrs.Overwrite,
 		OverwriteVars:      attrs.OverwriteVars,
 		Verbosity:          attrs.Verbosity,
@@ -499,7 +502,6 @@ func formatInventorySourceResponse(source *models.AnsibleInventorySource) jsonap
 			GroupByTag:              source.GroupByTag,
 			HostnameVar:             source.HostnameVar,
 			InstanceFilters:         source.InstanceFilters,
-			SyncSchedule:            source.SyncSchedule,
 			Status:                  string(source.Status),
 			LastSyncAt:              jsonapi.FormatTimePtr(source.LastSyncAt),
 			LastSyncError:           source.LastSyncError,
@@ -520,4 +522,34 @@ func formatInventorySourcesResponse(sources []models.AnsibleInventorySource) []j
 		result[i] = formatInventorySourceResponse(&sources[i])
 	}
 	return result
+}
+
+// refuseSyncSchedule answers 400 for a non-empty sync-schedule: the attribute never started a sync
+// and is no longer part of the resource; scheduled syncs are schedules of type inventory_source
+// (the Schedules spec). An empty string or null is accepted and ignored, so a configuration that
+// cleared it still applies. The body is read raw and put back for the binding that follows.
+func refuseSyncSchedule(c *gin.Context) bool {
+	body, err := c.GetRawData()
+	if err != nil {
+		return false
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	var doc struct {
+		Data struct {
+			Attributes map[string]json.RawMessage `json:"attributes"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return false
+	}
+	raw, ok := doc.Data.Attributes["sync-schedule"]
+	if !ok {
+		return false
+	}
+	var value string
+	if string(raw) == "null" || (json.Unmarshal(raw, &value) == nil && value == "") {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "sync-schedule is not accepted: create a schedule of type inventory_source for this source")
+	return true
 }

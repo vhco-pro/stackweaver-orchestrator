@@ -451,11 +451,14 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/ansible/jobs/:id/collections":           resource("id", rAnsibleJob),
 
 	// --- ansible: schedules ---
-	"/api/v2/organizations/:name/ansible/schedules":          orgByName(),
-	"/api/v2/ansible/schedules/:schedule_id":                 resource("schedule_id", rAnsibleSchedule),
-	"/api/v2/ansible/schedules/:schedule_id/actions/enable":  resource("schedule_id", rAnsibleSchedule),
-	"/api/v2/ansible/schedules/:schedule_id/actions/disable": resource("schedule_id", rAnsibleSchedule),
-	"/api/v2/ansible/schedules/:schedule_id/actions/run-now": resource("schedule_id", rAnsibleSchedule),
+	"/api/v2/organizations/:name/ansible/schedules":               orgByName(),
+	"/api/v2/organizations/:name/ansible/schedules/upcoming-runs": orgByName(),
+	"/api/v2/organizations/:name/ansible/schedules/preview":       orgByName(),
+	"/api/v2/ansible/schedules/:schedule_id":                      resource("schedule_id", rAnsibleSchedule),
+	"/api/v2/ansible/schedules/:schedule_id/upcoming-runs":        resource("schedule_id", rAnsibleSchedule),
+	"/api/v2/ansible/schedules/:schedule_id/actions/enable":       resource("schedule_id", rAnsibleSchedule),
+	"/api/v2/ansible/schedules/:schedule_id/actions/disable":      resource("schedule_id", rAnsibleSchedule),
+	"/api/v2/ansible/schedules/:schedule_id/actions/run-now":      resource("schedule_id", rAnsibleSchedule),
 
 	// --- ansible: collections (global) ---
 	"/api/v2/ansible/collections/pre-installed": agnostic(),

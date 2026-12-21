@@ -43,6 +43,7 @@
         },
         "playbook-name": "site",
         "runner-id": null,
+        "scheduled-for": "\u003ctimestamp\u003e",
         "skip-tags": "",
         "slice-count": "\u003cnumber\u003e",
         "slice-group-id": null,
@@ -76,6 +77,12 @@
           "data": {
             "id": "\u003cuuid\u003e",
             "type": "projects"
+          }
+        },
+        "schedule": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "schedules"
           }
         },
         "template": {
