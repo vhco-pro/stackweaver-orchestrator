@@ -775,10 +775,14 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 			errorMessage = fmt.Sprintf("Run exceeded timeout of %d seconds and was automatically cancelled", timeout)
 		}
 
-		// MarkAsFailed is guarded (AUD-132) - it no-ops if the run already reached a terminal
-		// state between the sweep query and now, so it cannot ping-pong a finished run to failed.
-		if err := runRepo.MarkAsFailed(run.ID, errorMessage); err != nil {
+		// MarkAsFailed is guarded (AUD-132) - it no-ops if the run left the status it was listed
+		// in, so it can neither ping-pong a finished run to failed nor fail one that just started.
+		failed, err := runRepo.MarkAsFailed(run.ID, run.Status, errorMessage)
+		if err != nil {
 			logger.Errorf("Failed to mark run %s as failed: %v", run.ID, err)
+			continue
+		}
+		if !failed {
 			continue
 		}
 

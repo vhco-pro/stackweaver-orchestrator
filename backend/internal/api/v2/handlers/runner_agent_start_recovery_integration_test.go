@@ -586,7 +586,7 @@ func TestRunnerStartRecovery_LegacyReservationCannotMintAnActiveToken(t *testing
 		t.Fatal(err)
 	}
 	runs := repository.NewRunRepository(f.db)
-	if err := runs.ClearDispatch(id); err != nil {
+	if err := f.db.Model(&models.Run{}).Where("id = ?", id).Updates(map[string]any{"dispatched_at": nil, "runner_id": nil}).Error; err != nil {
 		t.Fatal(err)
 	}
 	reserved, err := runs.ReserveForRunner(f.runnerA1.ID, f.poolA, 1)

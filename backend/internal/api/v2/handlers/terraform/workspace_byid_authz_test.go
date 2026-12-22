@@ -39,6 +39,7 @@ import (
 )
 
 type wsAuthzFixture struct {
+	db          *gorm.DB
 	router      *gin.Engine
 	workspaceID string
 	owner       *models.User // org A owners team
@@ -126,7 +127,7 @@ func setupWorkspaceByIDAuthzFixture(t *testing.T) *wsAuthzFixture {
 	router.POST("/workspaces/:id/actions/safe-delete", h.SafeDeleteByID)
 	router.PATCH("/workspaces/:id", h.UpdateByID)
 
-	return &wsAuthzFixture{router: router, workspaceID: wsA.ID, owner: owner, outsider: outsider}
+	return &wsAuthzFixture{db: db, router: router, workspaceID: wsA.ID, owner: owner, outsider: outsider}
 }
 
 func wsAuthzReq(t *testing.T, f *wsAuthzFixture, method, path, body string, asUser uuid.UUID) int {

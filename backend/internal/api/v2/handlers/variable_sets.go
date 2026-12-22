@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -659,20 +660,31 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 
 	attrs := req.Data.Attributes
 
+	// Only the named columns are written, under the set's row lock, so this edit never puts back a
+	// setting another one changed after the read above: `global` most of all, which decides whether
+	// the set's variables reach every workspace.
+	columns := map[string]any{}
 	if attrs.Name != nil {
-		variableSet.Name = *attrs.Name
+		columns["name"] = *attrs.Name
 	}
 	if attrs.Description != nil {
-		variableSet.Description = *attrs.Description
+		columns["description"] = *attrs.Description
 	}
 	if attrs.Global != nil {
-		variableSet.Global = *attrs.Global // AUD-150: global is its own field, independent of ownership
+		columns["global"] = *attrs.Global // AUD-150: global is its own field, independent of ownership
 	}
 	if attrs.Priority != nil {
-		variableSet.Priority = *attrs.Priority
+		columns["priority"] = *attrs.Priority
 	}
-
-	if err := h.variableSetRepo.Update(variableSet); err != nil {
+	variableSet, err = h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSetID, func(*gorm.DB, *models.VariableSet) (map[string]any, error) {
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
+		return
+	case err != nil:
+		logger.Errorf("Failed to update variable set %s: %v", variableSetID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update variable set")
 		return
 	}
@@ -1504,63 +1516,86 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 
 	attrs := req.Data.Attributes
 
-	if attrs.Key != nil {
-		variable.Key = *attrs.Key
-	}
-	if attrs.Description != nil {
-		variable.Description = *attrs.Description
-	}
-	if attrs.Category != nil {
-		if *attrs.Category != "terraform" && *attrs.Category != "env" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "category must be 'terraform' or 'env'")
-			return
-		}
-		variable.Category = *attrs.Category
-	}
-	if attrs.HCL != nil {
-		variable.HCL = *attrs.HCL
-	}
-	// #674: reject the HCL-plus-empty combination against the state this request would leave
-	// behind, not just against an incoming empty value - setting hcl on a variable that is
-	// already empty reaches it just as well. Unlike the workspace handler, this one takes the
-	// value as a pointer, so an explicit "" is a real request to clear it and is checked
-	// directly; a nil (or masked, AUD-105) value leaves the stored one in place.
-	if variable.HCL {
-		resultingValue := h.storedPlaintext(variable)
-		if attrs.Value != nil && *attrs.Value != maskedValue {
-			resultingValue = *attrs.Value
-		}
-		if varsvc.IncompleteHCLValue(variable.HCL, resultingValue) {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
-				"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Supply a value in the same request, or leave hcl unset.")
-			return
-		}
-	}
-	// Resolve the final sensitivity before touching the value so it is encrypted correctly.
-	if attrs.Sensitive != nil {
-		variable.Sensitive = *attrs.Sensitive
+	if attrs.Category != nil && *attrs.Category != "terraform" && *attrs.Category != "env" {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "category must be 'terraform' or 'env'")
+		return
 	}
 	// AUD-105: a nil value means "unchanged"; a value equal to the masked placeholder means
 	// the client round-tripped a masked read (the SPA and the TFE provider resubmit the whole
 	// resource when editing an unrelated field) - writing it would silently overwrite the real
-	// secret with bullets and break every consuming run. Only overwrite when a genuine new
-	// value is supplied, and (AUD-104) encrypt it at rest when sensitive. Leaving the value
-	// untouched preserves the existing stored ciphertext/plaintext and its Encrypted flag.
-	if attrs.Value != nil && *attrs.Value != maskedValue {
-		variable.Value = *attrs.Value
-		if err := h.encryptVarsetValue(variable); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encrypt variable value")
-			return
-		}
+	// secret with bullets and break every consuming run.
+	newValue := attrs.Value
+	if newValue != nil && *newValue == maskedValue {
+		newValue = nil
 	}
 
-	if err := h.variableSetVariableRepo.Update(variable); err != nil {
+	// The variable is written under its row lock with only the named columns, and the value's
+	// encryption follows the locked row, so an edit never puts back a value another edit rotated or
+	// made sensitive after this request read the variable.
+	updated, err := h.variableSetVariableRepo.UpdateLocked(c.Request.Context(), variableID, func(_ *gorm.DB, locked *models.VariableSetVariable) (map[string]any, error) {
+		columns := map[string]any{}
+		if attrs.Key != nil {
+			columns["key"] = *attrs.Key
+		}
+		if attrs.Description != nil {
+			columns["description"] = *attrs.Description
+		}
+		if attrs.Category != nil {
+			columns["category"] = *attrs.Category
+		}
+		hcl := locked.HCL
+		if attrs.HCL != nil {
+			hcl = *attrs.HCL
+			columns["hcl"] = hcl
+		}
+		// #674: reject the HCL-plus-empty combination against the state this request would leave
+		// behind, not just against an incoming empty value - setting hcl on a variable that is
+		// already empty reaches it just as well.
+		resultingValue := h.storedPlaintext(locked)
+		if newValue != nil {
+			resultingValue = *newValue
+		}
+		if varsvc.IncompleteHCLValue(hcl, resultingValue) {
+			return nil, errIncompleteHCLValue
+		}
+		sensitive := locked.Sensitive
+		if attrs.Sensitive != nil {
+			sensitive = *attrs.Sensitive
+			columns["sensitive"] = sensitive
+		}
+		// AUD-104: a sensitive value is encrypted at rest, also when the edit only turns sensitive
+		// on. Turning it off leaves the stored value encrypted, as it always has here.
+		value, encrypted, changed, err := h.variableService.EditedValue(locked.Value, locked.Encrypted, newValue, sensitive, sensitive && !locked.Sensitive)
+		if err != nil {
+			return nil, fmt.Errorf("storing the variable value: %w", err)
+		}
+		if changed {
+			columns["value"], columns["encrypted"] = value, encrypted
+		}
+		return columns, nil
+	})
+	switch {
+	case errors.Is(err, errIncompleteHCLValue):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+			"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Supply a value in the same request, or leave hcl unset.")
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable not found")
+		return
+	case repository.IsUniqueViolation(err):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "A variable with this key already exists in this variable set. Variable keys must be unique within a variable set.")
+		return
+	case err != nil:
+		logger.Errorf("Failed to update variable set variable %s: %v", variableID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update variable")
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, varsetVarResource(variable, variableSet.ID, false))
+	jsonapi.WriteDocument(c, http.StatusOK, varsetVarResource(updated, variableSet.ID, false))
 }
+
+// errIncompleteHCLValue refuses an edit that would leave an HCL variable without a value.
+var errIncompleteHCLValue = errors.New("an HCL variable cannot have an empty value")
 
 // DeleteVariableSetVariable handles DELETE /api/v2/varsets/:id/relationships/vars/:variable_id
 // TFE spec: DELETE /api/v2/varsets/:varset_id/relationships/vars/:var_id
