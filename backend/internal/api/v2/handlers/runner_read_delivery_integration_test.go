@@ -282,7 +282,13 @@ func TestRunnerReadDelivery_ProductionTimeoutLongBody(t *testing.T) {
 	for _, kind := range []string{"blob", "plan", "artifacts"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
-			fixture := newRunnerDeliveryFixture(t, kind, bytes.Repeat([]byte("x"), 2<<20))
+			// The relay passes 32 KiB every five seconds, so 2 MiB on the wire takes about 320 s,
+			// just past the five minute window. Artifacts carry the payload as base64, a third larger.
+			size := 2 << 20
+			if kind == "artifacts" {
+				size = 3 << 19
+			}
+			fixture := newRunnerDeliveryFixture(t, kind, bytes.Repeat([]byte("x"), size))
 			server := runnerReadDeliveryServer(t, runnerReadDeliveryRouter(fixture.claim, true))
 			relay := pacedRunnerRelay(t, server.URL)
 			ctx, cancel := context.WithTimeout(t.Context(), 9*time.Minute)

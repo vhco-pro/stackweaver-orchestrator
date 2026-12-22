@@ -89,6 +89,7 @@ func TestRunnerReadDelivery_AbsentPolicyRetainsProductionTimeout(t *testing.T) {
 }
 
 func TestRunnerReadDelivery_UnrelatedStatusRetainsProductionTimeout(t *testing.T) {
+	t.Parallel()
 	fixture := newRunnerDeliveryFixture(t, "blob", []byte("content"))
 	var delayed atomic.Bool
 	name := "delivery-status-" + fixture.id

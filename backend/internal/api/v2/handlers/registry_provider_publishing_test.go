@@ -94,7 +94,7 @@ func setupTestOrgForProvider(t *testing.T, db *gorm.DB) *models.Organization {
 }
 
 func setupTestUserForProvider(t *testing.T, db *gorm.DB) *models.User {
-	user := &models.User{ID: uuid.New(), Email: fmt.Sprintf("test-%s@example.com", uuid.New().String()[:8])}
+	user := &models.User{ID: uuid.New(), ZitadelSubject: "test-" + uuid.NewString(), Email: fmt.Sprintf("test-%s@example.com", uuid.New().String()[:8])}
 	if err := db.Create(user).Error; err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}

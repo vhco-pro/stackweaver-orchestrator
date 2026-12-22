@@ -353,11 +353,36 @@ func analyticsGet(t *testing.T, f *analyticsFixture, org, query string, asUser u
 	return rec.Code, body.Data.Attributes
 }
 
-// TestAnalyticsAuthz is the tenant-isolation assertion: an outsider must not read another org's
-// delivery metrics, and an anonymous caller gets 401.
-func TestAnalyticsAuthz(t *testing.T) {
+// TestAnalytics runs every check that only reads the seeded rows against one fixture, because each
+// fixture copies a whole database. A check that writes keeps a fixture of its own, as
+// TestAnalyticsExecutionsReportTruncation does.
+func TestAnalytics(t *testing.T) {
 	f := setupAnalyticsFixture(t)
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T, *analyticsFixture)
+	}{
+		{"Authz", testAnalyticsAuthz},
+		{"RunTotals", testAnalyticsRunTotals},
+		{"RunDurations", testAnalyticsRunDurations},
+		{"JobTotals", testAnalyticsJobTotals},
+		{"SuccessRateIsNullWhenNothingDecided", testAnalyticsSuccessRateIsNullWhenNothingDecided},
+		{"DailySeriesIsDense", testAnalyticsDailySeriesIsDense},
+		{"BreakdownsAndResources", testAnalyticsBreakdownsAndResources},
+		{"WindowValidation", testAnalyticsWindowValidation},
+		{"ExecutionsReconcileWithTheChart", testAnalyticsExecutionsReconcileWithTheChart},
+		{"ExecutionsPlatformFilter", testAnalyticsExecutionsPlatformFilter},
+		{"ExecutionsAuthzAndValidation", testAnalyticsExecutionsAuthzAndValidation},
+		{"ExecutionsRespectTheWindow", testAnalyticsExecutionsRespectTheWindow},
+		{"PreviousPeriodIsDisjoint", testAnalyticsPreviousPeriodIsDisjoint},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, f) })
+	}
+}
 
+// testAnalyticsAuthz is the tenant-isolation assertion: an outsider must not read another org's
+// delivery metrics, and an anonymous caller gets 401.
+func testAnalyticsAuthz(t *testing.T, f *analyticsFixture) {
 	if code, _ := analyticsGet(t, f, f.orgName, "", f.outsider.ID); code != http.StatusForbidden {
 		t.Fatalf("outsider GET analytics = %d, want 403", code)
 	}
@@ -375,10 +400,9 @@ func TestAnalyticsAuthz(t *testing.T) {
 	}
 }
 
-// TestAnalyticsRunTotals pins the Terraform status breakdown, including the plan-only distinction
+// testAnalyticsRunTotals pins the Terraform status breakdown, including the plan-only distinction
 // that decides whether a `planned` run counts as finished work or as waiting work.
-func TestAnalyticsRunTotals(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsRunTotals(t *testing.T, f *analyticsFixture) {
 	code, attrs := analyticsGet(t, f, f.orgName, "", f.member.ID)
 	if code != http.StatusOK {
 		t.Fatalf("GET analytics = %d, want 200", code)
@@ -415,10 +439,9 @@ func TestAnalyticsRunTotals(t *testing.T) {
 	}
 }
 
-// TestAnalyticsRunDurations checks the duration stats are computed over successful, fully-timed runs
+// testAnalyticsRunDurations checks the duration stats are computed over successful, fully-timed runs
 // only - a failed run's 5 seconds and an unfinished run's missing timestamps must not move them.
-func TestAnalyticsRunDurations(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsRunDurations(t *testing.T, f *analyticsFixture) {
 	_, attrs := analyticsGet(t, f, f.orgName, "", f.member.ID)
 
 	if attrs.Runs.Samples != 3 {
@@ -433,9 +456,8 @@ func TestAnalyticsRunDurations(t *testing.T) {
 	}
 }
 
-// TestAnalyticsJobTotals pins the Ansible breakdown, notably that `error` counts as a failure.
-func TestAnalyticsJobTotals(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+// testAnalyticsJobTotals pins the Ansible breakdown, notably that `error` counts as a failure.
+func testAnalyticsJobTotals(t *testing.T, f *analyticsFixture) {
 	_, attrs := analyticsGet(t, f, f.orgName, "", f.member.ID)
 
 	got := attrs.AnsibleJobs
@@ -459,12 +481,11 @@ func TestAnalyticsJobTotals(t *testing.T) {
 	}
 }
 
-// TestAnalyticsSuccessRateIsNullWhenNothingDecided is the regression guard for the bug this endpoint
+// testAnalyticsSuccessRateIsNullWhenNothingDecided is the regression guard for the bug this endpoint
 // was built to kill: the old page divided succeeded by (succeeded+failed) while guarding only on
 // "are there any jobs at all", so an org whose work was all still running rendered "NaN%". An
 // undecided period has no success rate, and the API says so with null rather than a made-up 0.
-func TestAnalyticsSuccessRateIsNullWhenNothingDecided(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsSuccessRateIsNullWhenNothingDecided(t *testing.T, f *analyticsFixture) {
 	code, attrs := analyticsGet(t, f, f.emptyOrg, "", f.member.ID)
 	if code != http.StatusOK {
 		t.Fatalf("GET analytics for empty org = %d, want 200", code)
@@ -480,11 +501,10 @@ func TestAnalyticsSuccessRateIsNullWhenNothingDecided(t *testing.T) {
 	}
 }
 
-// TestAnalyticsDailySeriesIsDense asserts the day buckets are zero-filled across the whole window,
+// testAnalyticsDailySeriesIsDense asserts the day buckets are zero-filled across the whole window,
 // so the chart's x-axis stays continuous instead of collapsing to the days that happened to have
 // activity, and that the seeded day carries the expected counts.
-func TestAnalyticsDailySeriesIsDense(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsDailySeriesIsDense(t *testing.T, f *analyticsFixture) {
 	_, attrs := analyticsGet(t, f, f.orgName, "", f.member.ID)
 
 	// A 30-day window touches 31 UTC days inclusive.
@@ -513,11 +533,10 @@ func TestAnalyticsDailySeriesIsDense(t *testing.T) {
 	}
 }
 
-// TestAnalyticsBreakdownsAndResources covers the tables and counts on the Terraform, Ansible, and
+// testAnalyticsBreakdownsAndResources covers the tables and counts on the Terraform, Ansible, and
 // Activity tabs, including that by-action and by-resource-type are genuinely different breakdowns
 // (the old page plotted the same field in both charts).
-func TestAnalyticsBreakdownsAndResources(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsBreakdownsAndResources(t *testing.T, f *analyticsFixture) {
 	_, attrs := analyticsGet(t, f, f.orgName, "", f.member.ID)
 
 	if len(attrs.TopWorkspaces) != 1 {
@@ -573,10 +592,9 @@ func TestAnalyticsBreakdownsAndResources(t *testing.T) {
 	}
 }
 
-// TestAnalyticsWindowValidation checks the request bounds: a malformed or inverted window is a 400,
+// testAnalyticsWindowValidation checks the request bounds: a malformed or inverted window is a 400,
 // and an over-long one is refused rather than turned into a full-table scan.
-func TestAnalyticsWindowValidation(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsWindowValidation(t *testing.T, f *analyticsFixture) {
 	now := time.Now().UTC()
 
 	cases := []struct {
@@ -653,12 +671,10 @@ func executionsGet(t *testing.T, f *analyticsFixture, org, query string, asUser 
 	return rec.Code, body.Data.Attributes
 }
 
-// TestAnalyticsExecutionsReconcileWithTheChart is the contract that makes the drill-down
+// testAnalyticsExecutionsReconcileWithTheChart is the contract that makes the drill-down
 // trustworthy: the rows behind a bar must be exactly the rows the bar counted. If these ever
 // diverge, a reader clicking a bar showing four failures would be shown some other number of them.
-func TestAnalyticsExecutionsReconcileWithTheChart(t *testing.T) {
-	f := setupAnalyticsFixture(t)
-
+func testAnalyticsExecutionsReconcileWithTheChart(t *testing.T, f *analyticsFixture) {
 	code, all := executionsGet(t, f, f.orgName, "", f.member.ID)
 	if code != http.StatusOK {
 		t.Fatalf("GET executions = %d, want 200", code)
@@ -695,10 +711,8 @@ func TestAnalyticsExecutionsReconcileWithTheChart(t *testing.T) {
 	}
 }
 
-// TestAnalyticsExecutionsPlatformFilter covers clicking into one platform's own chart.
-func TestAnalyticsExecutionsPlatformFilter(t *testing.T) {
-	f := setupAnalyticsFixture(t)
-
+// testAnalyticsExecutionsPlatformFilter covers clicking into one platform's own chart.
+func testAnalyticsExecutionsPlatformFilter(t *testing.T, f *analyticsFixture) {
 	_, terraform := executionsGet(t, f, f.orgName, "?platform=terraform", f.member.ID)
 	if terraform.Count != 9 {
 		t.Errorf("terraform executions = %d, want 9", terraform.Count)
@@ -718,11 +732,9 @@ func TestAnalyticsExecutionsPlatformFilter(t *testing.T) {
 	}
 }
 
-// TestAnalyticsExecutionsAuthzAndValidation keeps the drill-down behind the same wall as the
+// testAnalyticsExecutionsAuthzAndValidation keeps the drill-down behind the same wall as the
 // aggregate, and rejects filter values it does not understand instead of widening the query.
-func TestAnalyticsExecutionsAuthzAndValidation(t *testing.T) {
-	f := setupAnalyticsFixture(t)
-
+func testAnalyticsExecutionsAuthzAndValidation(t *testing.T, f *analyticsFixture) {
 	if code, _ := executionsGet(t, f, f.orgName, "", f.outsider.ID); code != http.StatusForbidden {
 		t.Errorf("outsider GET executions = %d, want 403", code)
 	}
@@ -737,11 +749,9 @@ func TestAnalyticsExecutionsAuthzAndValidation(t *testing.T) {
 	}
 }
 
-// TestAnalyticsExecutionsRespectTheWindow confirms the drill-down is bounded by the same window as
+// testAnalyticsExecutionsRespectTheWindow confirms the drill-down is bounded by the same window as
 // the bar that opened it, so clicking one day never lists another day's work.
-func TestAnalyticsExecutionsRespectTheWindow(t *testing.T) {
-	f := setupAnalyticsFixture(t)
-
+func testAnalyticsExecutionsRespectTheWindow(t *testing.T, f *analyticsFixture) {
 	// The seeded day lists everything...
 	query := "?since=" + f.dayStart.Format(time.RFC3339) +
 		"&until=" + f.dayStart.AddDate(0, 0, 1).Format(time.RFC3339)
@@ -806,11 +816,10 @@ func TestAnalyticsExecutionsReportTruncation(t *testing.T) {
 	}
 }
 
-// TestAnalyticsPreviousPeriodIsDisjoint confirms the comparison window sits immediately before the
+// testAnalyticsPreviousPeriodIsDisjoint confirms the comparison window sits immediately before the
 // requested one and does not double-count the current period's rows - the KPI deltas are meaningless
 // if the two windows overlap.
-func TestAnalyticsPreviousPeriodIsDisjoint(t *testing.T) {
-	f := setupAnalyticsFixture(t)
+func testAnalyticsPreviousPeriodIsDisjoint(t *testing.T, f *analyticsFixture) {
 	// Ask for the whole UTC day *after* the seeded one. The requested window then holds nothing and
 	// its previous period is exactly the seeded day. Both bounds are derived from the seeded day
 	// rather than from "now", because a window anchored to the current clock time only straddles the

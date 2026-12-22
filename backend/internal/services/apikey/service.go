@@ -48,7 +48,7 @@ func GenerateAPIKey() (string, error) {
 
 // HashKey hashes an API key using bcrypt
 func HashKey(key string) (string, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(key), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(key), hashCost)
 	if err != nil {
 		return "", fmt.Errorf("failed to hash API key: %w", err)
 	}

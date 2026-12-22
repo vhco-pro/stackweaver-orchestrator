@@ -66,7 +66,7 @@ func TestAdminOrganizations(t *testing.T) {
 	}
 
 	t.Run("lists every organization to an administrator who is a member of none", func(t *testing.T) {
-		code, doc := list(browserAs(f.admin), "?q="+url.QueryEscape("platadm-")+"&page%5Bsize%5D=100")
+		code, doc := list(browserAs(f.admin), "?q="+url.QueryEscape(f.sfx)+"&page%5Bsize%5D=100")
 		if code != http.StatusOK {
 			t.Fatalf("status %d", code)
 		}

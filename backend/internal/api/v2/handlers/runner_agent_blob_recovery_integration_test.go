@@ -303,8 +303,10 @@ func TestRequiredInputs_VariableQueriesUseRequestContext(t *testing.T) {
 }
 
 func TestBlobRecovery_SlowStorageBeforeHeaders(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"artifacts", "blob"} {
 		t.Run(route, func(t *testing.T) {
+			t.Parallel()
 			f, id, token, data, store := setupBlobRecoveryClaim(t, false)
 			store.read = func(ctx context.Context, key string) ([]byte, error) {
 				timer := time.NewTimer(30 * time.Second)

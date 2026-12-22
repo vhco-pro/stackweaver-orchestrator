@@ -234,7 +234,7 @@ func waitForPoolLockWaiters(t *testing.T, f *poolPolicyFixture, want int64) {
 	t.Helper()
 	for i := 0; i < 750; i++ {
 		var n int64
-		f.db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%agent_pools%'`).Scan(&n)
+		f.db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE application_name = current_setting('application_name') AND wait_event_type = 'Lock' AND query ILIKE '%agent_pools%'`).Scan(&n)
 		if n >= want {
 			return
 		}
