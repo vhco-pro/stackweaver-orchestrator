@@ -278,9 +278,10 @@ type baseRouterConfig struct {
 // newBaseRouter builds the engine with its global middleware in order (request log, recovery, CORS,
 // the per-address limiter, security headers) and the root probe endpoints.
 func newBaseRouter(cfg baseRouterConfig) *gin.Engine {
+	gin.DebugPrintFunc = debugLog
 	r := gin.New()
 	// The request log skips the probe paths, which the kubelet and Compose call every few seconds.
-	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Output: cfg.LogOutput, SkipPaths: probePaths}), gin.Recovery())
+	r.Use(keepRoute, requestLog(cfg.LogOutput), recovery(cfg.LogOutput))
 
 	// Round 25c Finding C-3 (CRITICAL): lock down trusted proxies.
 	// Gin's default trusts all proxies, so any peer can spoof the

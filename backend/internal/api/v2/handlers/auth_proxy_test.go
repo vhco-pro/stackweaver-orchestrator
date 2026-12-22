@@ -11,11 +11,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/logger"
 )
 
 // newTestRequest creates an http.Request with context.Background() for test use.
@@ -3150,4 +3153,121 @@ func TestHealthAuthProxy_ReportsNotificationMode(t *testing.T) {
 			t.Errorf("notification_mode = %v, want %q (body %s)", got, mode, w.Body.String())
 		}
 	}
+}
+
+// The address of a request to the identity provider and its answer can carry a credential, and
+// callers log the error of a request that failed, so the error says what failed in fixed words.
+func TestAuthProxy_AFailedRequestsErrorIsAFixedCategory(t *testing.T) {
+	answersNothing := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+	defer answersNothing.Close()
+	stopsHalfway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("part"))
+	}))
+	defer stopsHalfway.Close()
+	badRedirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://bad host/?code=the-state")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer badRedirect.Close()
+	badTrailer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X\r\n\r\n0\r\nhttp-the-state\r\n\r\n")
+		_ = buf.Flush()
+		_ = conn.Close()
+	}))
+	defer badTrailer.Close()
+	for _, tc := range []struct{ name, url, want string }{
+		{"a malformed redirect", badRedirect.URL, "sending the request: request failed"},
+		{"a malformed trailer", badTrailer.URL, "reading the response: unclassified error"},
+		{"no answer", answersNothing.URL, "sending the request: answer cut short"},
+		{"half an answer", stopsHalfway.URL, "reading the response: answer cut short"},
+		{"no valid address", "http://bad host", "creating the request: request failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: tc.url})
+			_, _, _, err := proxy.proxyRequest(t.Context(), http.MethodGet, "/oauth/v2/authorize?state=the-state", nil, "")
+			if err == nil {
+				t.Fatal("the request did not fail")
+			}
+			if err.Error() != tc.want {
+				t.Errorf("error = %q, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The token and key endpoints are asked by clients of their own, whose errors are logged too.
+func TestSignIn_AMalformedAnswerStaysOutOfTheLog(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://bad host/?code=the-code")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer upstream.Close()
+	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: upstream.URL})
+	if _, _, err := proxy.exchangeCode(t.Context(), "code", "verifier"); err == nil || err.Error() != "exchanging the code: request failed" {
+		t.Errorf("token exchange: %v", err)
+	}
+	if _, err := proxy.getBackchannelVerifier().getKeys(t.Context(), true); err == nil || err.Error() != "sending the request: request failed" {
+		t.Errorf("reading the keys: %v", err)
+	}
+}
+
+// Where a sign-out leads can carry a credential, such as a signed link as its destination, so a
+// refused or unreadable one is logged without its address.
+func TestSignOut_ARefusedRedirectIsLoggedWithoutItsAddress(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for name, location := range map[string]string{
+		"another host": "https://elsewhere.example/the-path-token?token=the-query-token",
+		"malformed":    "http://bad host/the-path-token?token=the-query-token",
+	} {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Location", location)
+			w.WriteHeader(http.StatusFound)
+		}))
+		defer upstream.Close()
+		proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: upstream.URL, BFFClientID: "bff"})
+		for route, signOut := range map[string]func(*gin.Context){
+			"end_session":      proxy.EndSession,
+			"browser sign-out": func(c *gin.Context) { proxy.signOutRedirect(c) },
+		} {
+			t.Run(route+", "+name, func(t *testing.T) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/auth/end_session", http.NoBody)
+				log := serverLog(t, func() { signOut(c) })
+				if !strings.Contains(log, "redirect") && !strings.Contains(log, "end session") && !strings.Contains(log, "end_session") {
+					t.Errorf("the failure is not in the log: %q", log)
+				}
+				for _, secret := range []string{"the-path-token", "the-query-token"} {
+					if strings.Contains(log, secret) {
+						t.Errorf("the log carries %q", secret)
+					}
+				}
+			})
+		}
+	}
+}
+
+// serverLog returns what fn writes to the server log, which goes to os.Stdout as it is when the
+// logger is initialized.
+func serverLog(t *testing.T, fn func()) string {
+	t.Helper()
+	out, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	defer func() { os.Stdout = stdout; logger.Init(""); _ = out.Close() }()
+	os.Stdout = out
+	logger.Init("")
+	fn()
+	written, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(written)
 }

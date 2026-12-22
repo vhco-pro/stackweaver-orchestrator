@@ -6,7 +6,8 @@ import (
 	"crypto/hkdf"
 	cryptorand "crypto/rand"
 	"crypto/sha256"
-	"fmt"
+
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 )
 
 // HKDF labels for the keys the auth proxy derives from ENCRYPTION_KEY. Each use has its own
@@ -38,7 +39,7 @@ func deriveProxyKey(encryptionKey []byte, label string) []byte {
 	key, err := hkdf.Key(sha256.New, encryptionKey, nil, label, 32)
 	if err != nil {
 		// hkdf.Key fails only for an output longer than 255 hash blocks; 32 bytes cannot.
-		panic(fmt.Sprintf("auth proxy: deriving %s: %v", label, err))
+		panic(failure.Wrap("auth proxy: deriving a key", err))
 	}
 	return key
 }
@@ -46,7 +47,7 @@ func deriveProxyKey(encryptionKey []byte, label string) []byte {
 func randomProxyKey() []byte {
 	key := make([]byte, 32)
 	if _, err := cryptorand.Read(key); err != nil {
-		panic(fmt.Sprintf("auth proxy: generating a random key: %v", err))
+		panic(failure.Wrap("auth proxy: generating a random key", err))
 	}
 	return key
 }

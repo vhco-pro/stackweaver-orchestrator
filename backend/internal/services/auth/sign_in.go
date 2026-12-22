@@ -4,10 +4,9 @@ package auth
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -23,7 +22,7 @@ type BrowserIdentity struct {
 }
 
 // errNoVerifier means Zitadel verification is not initialized, so a sign-in cannot be checked.
-var errNoVerifier = errors.New("zitadel verification is not initialized")
+var errNoVerifier = failure.New("zitadel verification is not initialized")
 
 // ssoGroups reads the normalized sso_groups claim the complement-token action puts in the access
 // token.
@@ -54,7 +53,7 @@ func (s *Service) ProvisionBrowserUser(ctx context.Context, id BrowserIdentity, 
 	}
 	_, claimsMap, err := s.verifier.VerifyToken(ctx, accessToken)
 	if err != nil {
-		return nil, fmt.Errorf("verifying the sign-in access token: %w", err)
+		return nil, failure.Wrap("verifying the sign-in access token", err)
 	}
 
 	name := id.Name
@@ -63,14 +62,14 @@ func (s *Service) ProvisionBrowserUser(ctx context.Context, id BrowserIdentity, 
 	}
 	user, err := s.userRepo.GetOrCreateByZitadelSubject(id.Subject, id.Email, name)
 	if err != nil {
-		return nil, fmt.Errorf("getting or creating the user for %q: %w", id.Subject, err)
+		return nil, failure.Wrap("getting or creating the user", err)
 	}
 
 	// The seeder sees exactly what this sign-in established. A seeder failure does not block
 	// sign-in, as a team sync failure does not.
 	if s.adminSeeder != nil {
 		if err := s.adminSeeder.ApplyDeclared(ctx, user, id); err != nil {
-			logger.Errorf("auth: applying the declared platform administrators to user %s: %v", user.ID, err)
+			logger.Errorf("auth: applying the declared platform administrators to user %s: %s", user.ID, failure.Class(err))
 		}
 	}
 
@@ -78,7 +77,7 @@ func (s *Service) ProvisionBrowserUser(ctx context.Context, id BrowserIdentity, 
 		if groups := ssoGroups(claimsMap); len(groups) > 0 {
 			if err := s.teamSyncer.SyncUserTeams(ctx, user.ID, groups); err != nil {
 				// Team sync never blocks sign-in, as on the token path.
-				logger.Errorf("auth: team sync at sign-in failed for user %s: %v", user.ID, err)
+				logger.Errorf("auth: team sync at sign-in failed for user %s: %s", user.ID, failure.Class(err))
 			}
 		}
 	}

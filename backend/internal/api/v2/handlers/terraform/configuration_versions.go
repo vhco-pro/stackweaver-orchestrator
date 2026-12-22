@@ -134,8 +134,6 @@ func (h *ConfigurationVersionHandlerV2) Create(c *gin.Context) {
 		scheme, host, configVersion.ID, configVersion.UploadToken)
 
 	logger.Infof("Created config version %s for workspace %s", configVersion.ID, workspaceID)
-	logger.Infof("Upload URL: %s", uploadURL)
-	logger.Infof("Request Host: %s, Scheme: %s", host, scheme)
 
 	// Format in TFE-compatible JSON:API format
 	jsonapi.WriteDocument(c, http.StatusCreated, configurationVersionResource(configVersion.ID, ConfigurationVersionAttributes{
@@ -237,8 +235,6 @@ func (h *ConfigurationVersionHandlerV2) Get(c *gin.Context) {
 func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 	// Log for debugging
 	logger.Infof("Received PUT request to /api/v2/configuration-versions/%s/upload", c.Param("id"))
-	logger.Infof("Content-Type: %s", c.GetHeader("Content-Type"))
-	logger.Infof("Content-Length: %s", c.GetHeader("Content-Length"))
 
 	id := c.Param("id")
 	if id == "" {

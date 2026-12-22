@@ -554,7 +554,11 @@ func (h *VCSAppInstallationHandlerV2) syncAnsibleOnADOPush(repositoryName, branc
 	return syncedInventories, syncedPlaybooks
 }
 
+// forkPullRequestIgnored is the recorded reason a pull request from a fork starts no run.
+const forkPullRequestIgnored = "Pull requests from forks do not start speculative plans"
+
 // handleAzureDevOpsPullRequestEvent handles Azure DevOps git.pullrequest.* events - triggers speculative plan runs.
+// As in Terraform Enterprise by default, a pull request from a fork starts none.
 func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.Context, wp *vcs.WebhookPayload, payload []byte) {
 	if wp.BaseBranch == "" || wp.HeadBranch == "" {
 		logger.Infof("Azure DevOps PR event missing base/head branch, ignoring")
@@ -564,6 +568,13 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 
 	logger.Infof("Azure DevOps PR #%d: head=%s -> base=%s, commit=%s, repo=%s",
 		wp.PRNumber, wp.HeadBranch, wp.BaseBranch, wp.Commit, wp.Repository)
+
+	if wp.FromFork {
+		h.recordAttributed(h.adoAttribution(wp.Organization), nil, fixedSummary("ignored", forkPullRequestIgnored),
+			"pull_request", "azure_devops", wp.Repository, wp.BaseBranch, wp.Commit, http.StatusOK, string(payload))
+		response.Message(c, http.StatusOK, forkPullRequestIgnored)
+		return
+	}
 
 	// Find workspaces that match the target (base) branch with speculative plans enabled
 	workspaces, err := h.workspaceRepo.FindByVCSRepositoryAndBranch(wp.Repository, wp.BaseBranch)
@@ -1462,7 +1473,8 @@ func pullRequestTallySummary(prNumber int) func(*orgTally) (string, string) {
 }
 
 // handlePullRequestEvent handles GitHub pull request events for speculative plans
-// TFE-compatible: Creates speculative plan-only runs when PRs are opened or updated
+// TFE-compatible: Creates speculative plan-only runs when PRs are opened or updated. A pull request
+// from a fork starts none, as in Terraform Enterprise by default.
 func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, payload []byte) {
 	var prEvent struct {
 		Action      string `json:"action"` // "opened", "synchronize", "reopened", etc.
@@ -1471,6 +1483,10 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 			Head struct {
 				Ref string `json:"ref"` // Source branch
 				SHA string `json:"sha"` // Head commit SHA
+				// Repo is the repository the source branch is in; null once that repository is deleted.
+				Repo struct {
+					FullName string `json:"full_name"`
+				} `json:"repo"`
 			} `json:"head"`
 			Base struct {
 				Ref string `json:"ref"` // Target branch (typically "main")
@@ -1517,6 +1533,11 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 
 	logger.Infof("Received pull request event - action=%s, PR=%d, base=%s, head=%s, headSHA=%s, repository=%s",
 		prEvent.Action, prNumber, baseBranch, headBranch, headSHA, repositoryFullName)
+
+	if !strings.EqualFold(prEvent.PullRequest.Head.Repo.FullName, repositoryFullName) {
+		ignored(forkPullRequestIgnored)
+		return
+	}
 
 	// Find workspaces that match this repository and base branch (target branch)
 	// Only trigger speculative plans for workspaces connected to the target branch
@@ -1598,8 +1619,7 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
-		// A pull request's head, a fork's included, is fetched from the base repository by its
-		// pull request ref.
+		// A pull request's head is fetched by its pull request ref.
 		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{
 			commit: headSHA, fetchRef: fmt.Sprintf("refs/pull/%d/head", prNumber), committer: prEvent.PullRequest.User.Login,
 			sourceBranch: headBranch, prNumber: prNumber, speculative: true,

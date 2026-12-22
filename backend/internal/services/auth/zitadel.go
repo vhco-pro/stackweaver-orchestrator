@@ -8,7 +8,6 @@ package auth
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/zitadel/oidc/v3/pkg/oidc"
 	"golang.org/x/oauth2"
 )
@@ -42,13 +42,13 @@ func (r *remoteKeySet) VerifySignature(ctx context.Context, jws *jose.JSONWebSig
 	// an attacker posting garbage tokens from farming JWKS refreshes.
 	if r.shouldRefresh(jws) {
 		if err := r.fetchKeys(ctx); err != nil {
-			return nil, fmt.Errorf("failed to refresh JWKS: %w", err)
+			return nil, failure.Wrap("failed to refresh JWKS", err)
 		}
 		if payload, ok := r.tryVerify(jws); ok {
 			return payload, nil
 		}
 	}
-	return nil, fmt.Errorf("signature verification failed against JWKS")
+	return nil, failure.New("signature verification failed against JWKS")
 }
 
 // tryVerify attempts verification against the cached keys under a read lock.
@@ -93,7 +93,7 @@ func (r *remoteKeySet) shouldRefresh(jws *jose.JSONWebSignature) bool {
 func (r *remoteKeySet) fetchKeys(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", r.jwksURL, nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return failure.Wrap("failed to create request", err)
 	}
 
 	// When fetching JWKS via an internal K8s service address, Zitadel uses the
@@ -105,26 +105,26 @@ func (r *remoteKeySet) fetchKeys(ctx context.Context) error {
 
 	resp, err := r.httpClient.Do(req) //nolint:gosec // G704: URL is the operator-configured Zitadel JWKS endpoint, not user-controlled
 	if err != nil {
-		return fmt.Errorf("failed to fetch keys: %w", err)
+		return failure.Wrap("failed to fetch keys", err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			logger.Warnf("Failed to close response body: %v", err)
+			logger.Warnf("Failed to close response body: %s", failure.Class(err))
 		}
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("failed to fetch keys: status %d", resp.StatusCode)
+		return failure.Status("failed to fetch keys: status", resp.StatusCode)
 	}
 
 	// Use go-jose's built-in JWKS parsing
 	var jwks jose.JSONWebKeySet
 	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
-		return fmt.Errorf("failed to decode JWKS: %w", err)
+		return failure.Wrap("failed to decode JWKS", err)
 	}
 
 	if len(jwks.Keys) == 0 {
-		return fmt.Errorf("no keys found in JWKS")
+		return failure.New("no keys found in JWKS")
 	}
 
 	r.mu.Lock()
@@ -216,37 +216,37 @@ func NewZitadelVerifier(issuer, clientID, clientSecret, internalAddr string) (*Z
 func (v *ZitadelVerifier) VerifyToken(ctx context.Context, tokenString string) (*oidc.AccessTokenClaims, map[string]interface{}, error) {
 	// Verify that token is a JWT (has dots separating header.payload.signature)
 	if !strings.Contains(tokenString, ".") {
-		return nil, nil, fmt.Errorf("token is not a JWT (expected JWT format, got opaque token). Please configure Zitadel to issue JWT tokens")
+		return nil, nil, failure.New("token is not a JWT (expected JWT format, got opaque token). Please configure Zitadel to issue JWT tokens")
 	}
 
 	// Parse JWS to get signature info - needed for CheckSignature
 	supportedAlgs := []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256}
 	jws, err := jose.ParseSigned(tokenString, supportedAlgs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to parse JWS: %w", err)
+		return nil, nil, failure.Wrap("failed to parse JWS", err)
 	}
 
 	// Verify signature using the KeySet to get the payload
 	payload, err := v.keySet.VerifySignature(ctx, jws)
 	if err != nil {
-		return nil, nil, fmt.Errorf("signature verification failed: %w", err)
+		return nil, nil, failure.Wrap("signature verification failed", err)
 	}
 
 	// Unmarshal payload into a map FIRST to preserve all claims (including custom Zitadel fields)
 	var claimsMap map[string]interface{}
 	if err := json.Unmarshal(payload, &claimsMap); err != nil {
-		return nil, nil, fmt.Errorf("failed to unmarshal claims map: %w", err)
+		return nil, nil, failure.Wrap("failed to unmarshal claims map", err)
 	}
 
 	// Create claims object and unmarshal payload into it for validation
 	claims := &oidc.AccessTokenClaims{}
 	if err := json.Unmarshal(payload, claims); err != nil {
-		return nil, nil, fmt.Errorf("failed to unmarshal claims: %w", err)
+		return nil, nil, failure.Wrap("failed to unmarshal claims", err)
 	}
 
 	// Validate issuer
 	if err := oidc.CheckIssuerWithISSVerifier(claims, v.issuer, nil); err != nil {
-		return nil, nil, fmt.Errorf("issuer validation failed: %w", err)
+		return nil, nil, failure.Wrap("issuer validation failed", err)
 	}
 
 	// AUD-012: enforce that the token is intended for a Stackweaver client. Previously the
@@ -256,12 +256,12 @@ func (v *ZitadelVerifier) VerifyToken(ctx context.Context, tokenString string) (
 	// client id (registered via AcceptAudience) as well as the API client id, and reject
 	// tokens whose `aud` names only other clients.
 	if !v.audienceAccepted(claims.GetAudience()) {
-		return nil, nil, fmt.Errorf("token audience %v does not include a Stackweaver client", claims.GetAudience())
+		return nil, nil, failure.New("token audience does not include a Stackweaver client")
 	}
 
 	// Validate expiration
 	if err := oidc.CheckExpiration(claims, 0); err != nil {
-		return nil, nil, fmt.Errorf("token expired: %w", err)
+		return nil, nil, failure.Wrap("token expired", err)
 	}
 
 	return claims, claimsMap, nil

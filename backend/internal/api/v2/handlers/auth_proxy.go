@@ -12,7 +12,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -28,6 +27,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -638,12 +638,13 @@ func (p *AuthProxy) zitadelURL(path string) string {
 }
 
 // proxyRequest makes an HTTP request to Zitadel with the service account PAT.
-// It returns the response body and status code, or an error.
+// It returns the response body and status code, or an error that holds nothing of the address or the
+// answer, because callers log it.
 func (p *AuthProxy) proxyRequest(ctx context.Context, method, path string, body io.Reader, contentType string) ([]byte, int, http.Header, error) {
 	reqURL := p.zitadelURL(path)
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("failed to create request to %s: %w", path, err)
+		return nil, 0, nil, failure.Wrap("creating the request", err)
 	}
 
 	// Add PAT authorization
@@ -661,13 +662,13 @@ func (p *AuthProxy) proxyRequest(ctx context.Context, method, path string, body 
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("failed to proxy request to %s: %w", path, err)
+		return nil, 0, nil, failure.Wrap("sending the request", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, resp.StatusCode, resp.Header, fmt.Errorf("failed to read response from %s: %w", path, err)
+		return nil, resp.StatusCode, resp.Header, failure.Wrap("reading the response", err)
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -681,7 +682,7 @@ func (p *AuthProxy) proxyJSON(ctx context.Context, method, path string, requestB
 	if requestBody != nil {
 		bodyBytes, err := json.Marshal(requestBody)
 		if err != nil {
-			return nil, 0, fmt.Errorf("failed to marshal request body: %w", err)
+			return nil, 0, failure.Wrap("failed to marshal request body", err)
 		}
 		bodyReader = bytes.NewReader(bodyBytes)
 	}
@@ -1034,7 +1035,7 @@ func (p *AuthProxy) readSessionCookie(c *gin.Context) []sessionEntry {
 
 	var entries []sessionEntry
 	if err := json.Unmarshal(payload, &entries); err != nil {
-		logger.Warnf("Failed to parse sessions cookie: %v", err)
+		logger.Warnf("Failed to parse sessions cookie: %s", failure.Class(err))
 		return nil
 	}
 	return entries
@@ -1059,7 +1060,7 @@ func (p *AuthProxy) writeSessionCookie(c *gin.Context, entries []sessionEntry) {
 	for {
 		data, err := json.Marshal(entries)
 		if err != nil {
-			logger.Warnf("Failed to marshal sessions cookie: %v", err)
+			logger.Warnf("Failed to marshal sessions cookie: %s", failure.Class(err))
 			return
 		}
 		signed := p.signSessionCookie(data) + "." + string(data)
@@ -1072,7 +1073,7 @@ func (p *AuthProxy) writeSessionCookie(c *gin.Context, entries []sessionEntry) {
 
 	data, err := json.Marshal(entries)
 	if err != nil {
-		logger.Warnf("Failed to marshal sessions cookie: %v", err)
+		logger.Warnf("Failed to marshal sessions cookie: %s", failure.Class(err))
 		return
 	}
 	signed := p.signSessionCookie(data) + "." + string(data)
@@ -1217,7 +1218,7 @@ func (p *AuthProxy) Authorize(c *gin.Context) {
 	zitadelPath := "/oauth/v2/authorize?" + params.Encode()
 	_, statusCode, respHeaders, err := p.proxyRequest(c.Request.Context(), http.MethodGet, zitadelPath, nil, "")
 	if err != nil {
-		logger.Errorf("Failed to proxy authorize request: %v", err)
+		logger.Errorf("Failed to proxy authorize request: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to reach identity provider")
 		return
 	}
@@ -1264,7 +1265,7 @@ func (p *AuthProxy) Authorize(c *gin.Context) {
 			CreatedAt:      now,
 			ExpiresAt:      now.Add(loginTransactionTTL),
 		}); err != nil {
-			logger.Errorf("auth proxy: storing login transaction: %v", err)
+			logger.Errorf("auth proxy: storing login transaction: %s", failure.Class(err))
 			respondError(c, http.StatusInternalServerError, "could not start sign-in")
 			return
 		}
@@ -1314,7 +1315,7 @@ func (p *AuthProxy) Authorize(c *gin.Context) {
 func (p *AuthProxy) JWKSProxy(c *gin.Context) {
 	respBody, statusCode, _, err := p.proxyRequest(c.Request.Context(), http.MethodGet, "/oauth/v2/keys", nil, "")
 	if err != nil {
-		logger.Errorf("Failed to proxy JWKS: %v", err)
+		logger.Errorf("Failed to proxy JWKS: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to fetch keys from identity provider")
 		return
 	}
@@ -1351,7 +1352,7 @@ func (p *AuthProxy) EndSession(c *gin.Context) {
 
 	respBody, statusCode, location, err := p.endSessionAtZitadel(c.Request.Context(), formData)
 	if err != nil {
-		logger.Errorf("Failed to proxy end session: %v", err)
+		logger.Errorf("Failed to proxy end session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to end session with identity provider")
 		return
 	}
@@ -1371,7 +1372,7 @@ func (p *AuthProxy) EndSession(c *gin.Context) {
 		}
 		// Refuse the redirect - return a benign success body so
 		// the SPA can render its own logout-done page.
-		logger.Warnf("EndSession: refusing post-logout redirect to disallowed host (%q)", location)
+		logger.Warnf("EndSession: refusing a post-logout redirect to a host the proxy does not allow")
 		c.JSON(http.StatusOK, LoggedOutResponse{LoggedOut: true})
 		return
 	}
@@ -1387,7 +1388,7 @@ func (p *AuthProxy) endSessionAtZitadel(ctx context.Context, form url.Values) (b
 	reqURL := p.zitadelURL("/oidc/v1/end_session")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return nil, 0, "", fmt.Errorf("building the end session request: %w", err)
+		return nil, 0, "", failure.Wrap("building the end session request", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for k, v := range p.parsedHeaders() {
@@ -1396,7 +1397,7 @@ func (p *AuthProxy) endSessionAtZitadel(ctx context.Context, form url.Values) (b
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, 0, "", err
+		return nil, 0, "", failure.Wrap("sending the end session request", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -1465,7 +1466,7 @@ func (p *AuthProxy) allowPostLogoutRedirect(location string) bool {
 func (p *AuthProxy) OIDCDiscovery(c *gin.Context) {
 	respBody, statusCode, _, err := p.proxyRequest(c.Request.Context(), http.MethodGet, "/.well-known/openid-configuration", nil, "")
 	if err != nil {
-		logger.Errorf("Failed to proxy OIDC discovery: %v", err)
+		logger.Errorf("Failed to proxy OIDC discovery: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to fetch OIDC configuration from identity provider")
 		return
 	}
@@ -1515,7 +1516,7 @@ func (p *AuthProxy) GetAuthRequest(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodGet, "/v2/oidc/auth_requests/"+url.PathEscape(authRequestID), nil)
 	if err != nil {
-		logger.Errorf("Failed to get auth request: %v", err)
+		logger.Errorf("Failed to get auth request: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to get auth request from identity provider")
 		return
 	}
@@ -1563,7 +1564,7 @@ func (p *AuthProxy) FinalizeAuthRequest(c *gin.Context) {
 	// so the decision is made here: a session that has not proven who the user is gets the same
 	// answer a decoy session does.
 	if ok, reason := p.sessionMayFinalize(c.Request.Context(), req.SessionID); !ok {
-		p.warnf("auth proxy: refusing to finalize auth request with session %s: %s", req.SessionID, reason)
+		p.warnf("auth proxy: refusing to finalize an auth request: %s", reason)
 		c.Data(http.StatusPreconditionFailed, "application/json", buildDecoyFinalizePreconditionResponse())
 		return
 	}
@@ -1577,7 +1578,7 @@ func (p *AuthProxy) FinalizeAuthRequest(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/oidc/auth_requests/"+url.PathEscape(req.AuthRequestID), zitadelReq)
 	if err != nil {
-		logger.Errorf("Failed to finalize auth request: %v", err)
+		logger.Errorf("Failed to finalize auth request: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to finalize auth request with identity provider")
 		return
 	}
@@ -1618,7 +1619,7 @@ func (p *AuthProxy) CreateSession(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/sessions", reqBody)
 	if err != nil {
-		logger.Errorf("Failed to create session: %v", err)
+		logger.Errorf("Failed to create session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to create session with identity provider")
 		return
 	}
@@ -2338,7 +2339,7 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 		if limiterKey != "" {
 			p.LoginNameLimiter.RollbackAttempt(limiterKey)
 		}
-		logger.Errorf("Failed to update session: %v", err)
+		logger.Errorf("Failed to update session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to update session with identity provider")
 		return
 	}
@@ -2464,7 +2465,7 @@ func (p *AuthProxy) GetSession(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodGet, "/v2/sessions/"+sessionID, nil)
 	if err != nil {
-		logger.Errorf("Failed to get session: %v", err)
+		logger.Errorf("Failed to get session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to get session from identity provider")
 		return
 	}
@@ -2506,7 +2507,7 @@ func (p *AuthProxy) DeleteSession(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodDelete, "/v2/sessions/"+sessionID, reqBody)
 	if err != nil {
-		logger.Errorf("Failed to delete session: %v", err)
+		logger.Errorf("Failed to delete session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to delete session with identity provider")
 		return
 	}
@@ -2599,7 +2600,7 @@ func (p *AuthProxy) SearchSessions(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/sessions/search", reqBody)
 	if err != nil {
-		logger.Errorf("Failed to search sessions: %v", err)
+		logger.Errorf("Failed to search sessions: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to search sessions with identity provider")
 		return
 	}
@@ -2765,7 +2766,7 @@ func (p *AuthProxy) StartIdP(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/idp_intents", reqBody)
 	if err != nil {
-		logger.Errorf("Failed to start IdP flow: %v", err)
+		logger.Errorf("Failed to start IdP flow: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to start identity provider flow")
 		return
 	}
@@ -2788,7 +2789,7 @@ func (p *AuthProxy) CompleteIdP(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/idp_intents/"+intentID, reqBody)
 	if err != nil {
-		logger.Errorf("Failed to complete IdP flow: %v", err)
+		logger.Errorf("Failed to complete IdP flow: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to complete identity provider flow")
 		return
 	}
@@ -2807,7 +2808,7 @@ func (p *AuthProxy) CompleteIdP(c *gin.Context) {
 func (p *AuthProxy) ListIdpProviders(c *gin.Context) {
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodGet, "/v2/settings/login/idps", nil)
 	if err != nil {
-		logger.Errorf("Failed to list IdP providers: %v", err)
+		logger.Errorf("Failed to list IdP providers: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to list identity providers")
 		return
 	}
@@ -2855,21 +2856,21 @@ func (p *AuthProxy) loginSettings(ctx context.Context, orgID string) (loginPolic
 	}
 	body, status, err := p.proxyJSON(ctx, http.MethodGet, path, nil)
 	if err != nil {
-		return loginPolicyFields{}, fmt.Errorf("reading login settings: %w", err)
+		return loginPolicyFields{}, failure.Wrap("reading login settings", err)
 	}
 	if status != http.StatusOK {
-		return loginPolicyFields{}, fmt.Errorf("reading login settings: status %d", status)
+		return loginPolicyFields{}, failure.Status("reading login settings: status", status)
 	}
 	// The settings response is wrapped in `{"settings": {...}}`.
 	var wrapper struct {
 		Settings json.RawMessage `json:"settings"`
 	}
 	if err := json.Unmarshal(body, &wrapper); err != nil || len(wrapper.Settings) == 0 {
-		return loginPolicyFields{}, errors.New("reading login settings: missing settings envelope")
+		return loginPolicyFields{}, failure.New("reading login settings: missing settings envelope")
 	}
 	var fields loginPolicyFields
 	if err := json.Unmarshal(wrapper.Settings, &fields); err != nil {
-		return loginPolicyFields{}, fmt.Errorf("decoding login settings: %w", err)
+		return loginPolicyFields{}, failure.Wrap("decoding login settings", err)
 	}
 	return fields, nil
 }
@@ -2883,7 +2884,7 @@ func (p *AuthProxy) registrationAllowed(ctx context.Context, orgID string) bool 
 }
 
 // errUnresolvableOrg means the registration body named an org the proxy cannot pin down.
-var errUnresolvableOrg = errors.New("the organization in the registration request cannot be resolved")
+var errUnresolvableOrg = failure.New("the organization in the registration request cannot be resolved")
 
 // resolveRegistrationOrg returns the org a registration would create the user in (#829 D4), so
 // the gate checks the same org Zitadel creates in. A body without `organization` returns "" (the
@@ -3001,7 +3002,7 @@ func (p *AuthProxy) CreateUser(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/human", reqBody)
 	if err != nil {
-		logger.Errorf("Failed to create user: %v", err)
+		logger.Errorf("Failed to create user: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to create user with identity provider")
 		return
 	}
@@ -3011,7 +3012,7 @@ func (p *AuthProxy) CreateUser(c *gin.Context) {
 		}
 		if json.Unmarshal(respBody, &created) == nil && created.UserID != "" {
 			if err := p.waitForUserActive(c.Request.Context(), created.UserID); err != nil {
-				logger.Warnf("Created user %s but it is not yet active on the read side: %v", created.UserID, err)
+				logger.Warnf("Created user %s but it is not yet active on the read side: %s", created.UserID, failure.Class(err))
 			}
 		}
 	}
@@ -3052,7 +3053,7 @@ func (p *AuthProxy) waitForUserActive(ctx context.Context, userID string) error 
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for user %s to become active: %w", userID, ctx.Err())
+			return failure.Wrap("waiting for the user to become active", ctx.Err())
 		case <-time.After(delay):
 		}
 		delay = min(delay*2, 400*time.Millisecond)
@@ -3167,16 +3168,16 @@ func (p *AuthProxy) userWithEmailExists(ctx context.Context, address string) (bo
 	}}}}
 	respBody, status, err := p.proxyJSON(ctx, http.MethodPost, "/v2/users", query)
 	if err != nil {
-		return false, fmt.Errorf("searching users by email: %w", err)
+		return false, failure.Wrap("searching users by email", err)
 	}
 	if status != http.StatusOK {
-		return false, fmt.Errorf("searching users by email: status %d", status)
+		return false, failure.Status("searching users by email: status", status)
 	}
 	var found struct {
 		Result []json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal(respBody, &found); err != nil {
-		return false, fmt.Errorf("decoding the user search: %w", err)
+		return false, failure.Wrap("decoding the user search", err)
 	}
 	return len(found.Result) > 0, nil
 }
@@ -3246,7 +3247,7 @@ func (p *AuthProxy) PasswordReset(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/"+userID+"/password_reset", reqBody)
 	if err != nil {
-		logger.Errorf("Failed to request password reset: %v", err)
+		logger.Errorf("Failed to request password reset: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to request password reset")
 		return
 	}
@@ -3311,7 +3312,7 @@ func (p *AuthProxy) ChangePassword(c *gin.Context) {
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/"+userID+"/password", reqBody)
 	if err != nil {
-		logger.Errorf("Failed to change password: %v", err)
+		logger.Errorf("Failed to change password: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to change password")
 		return
 	}
@@ -3511,7 +3512,7 @@ func (p *AuthProxy) userScopedProxyWithMethod(c *gin.Context, method, zitadelPat
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), method, zitadelPath, reqBody)
 	if err != nil {
-		logger.Errorf("Failed to proxy user-scoped request to %s: %v", zitadelPath, err)
+		logger.Errorf("Failed to proxy user-scoped request on %s: %s", c.FullPath(), failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to complete request with identity provider")
 		return
 	}
@@ -3744,7 +3745,7 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 		// Transport error / 5xx - roll back the rate-limit slot so
 		// honest users aren't penalised for a Zitadel outage.
 		p.LoginNameLimiter.RollbackAttempt(rateLimitKey)
-		logger.Errorf("verifying %s of user %s: %v", kind.label, userID, err)
+		logger.Errorf("verifying %s: %s", kind.label, failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to verify "+kind.label+" with identity provider")
 		return
 	}
@@ -3888,11 +3889,11 @@ func (p *AuthProxy) settingsProxy(c *gin.Context, zitadelPath string, unwrapKey 
 		// Transport error / context cancel from upstream fetch.
 		// Serve stale on Zitadel outage if we have something to serve.
 		if stale, ok := p.settingsCache.stale(cacheKey); ok {
-			logger.Warnf("settingsProxy: serving stale for %s (upstream err=%v)", cacheKey, sfErr)
+			logger.Warnf("settingsProxy: serving stale for %s (upstream err=%s)", zitadelPath, failure.Class(sfErr))
 			c.Data(http.StatusOK, "application/json", stale)
 			return
 		}
-		logger.Errorf("Failed to proxy settings from %s: %v", upstreamPath, sfErr)
+		logger.Errorf("Failed to proxy settings from %s: %s", zitadelPath, failure.Class(sfErr))
 		respondError(c, http.StatusBadGateway, "failed to fetch settings from identity provider")
 		return
 	}
@@ -3907,7 +3908,7 @@ func (p *AuthProxy) settingsProxy(c *gin.Context, zitadelPath string, unwrapKey 
 	if res.statusCode >= 500 {
 		// Upstream returned 5xx. Serve stale on Zitadel outage if we have something to serve.
 		if stale, ok := p.settingsCache.stale(cacheKey); ok {
-			logger.Warnf("settingsProxy: serving stale for %s (upstream status=%d)", cacheKey, res.statusCode)
+			logger.Warnf("settingsProxy: serving stale for %s (upstream status=%d)", zitadelPath, res.statusCode)
 			c.Data(http.StatusOK, "application/json", stale)
 			return
 		}
@@ -4041,7 +4042,7 @@ func (p *AuthProxy) LookupOrgByDomain(c *gin.Context) {
 	}
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/organizations/_search", body)
 	if err != nil {
-		logger.Errorf("Failed to look up org by domain: %v", err)
+		logger.Errorf("Failed to look up org by domain: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to look up organisation")
 		return
 	}
@@ -4062,7 +4063,7 @@ func (p *AuthProxy) LookupOrgByDomain(c *gin.Context) {
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
-		logger.Warnf("LookupOrgByDomain: unable to parse Zitadel response: %v", err)
+		logger.Warnf("LookupOrgByDomain: unable to parse Zitadel response: %s", failure.Class(err))
 		// Fail-soft: empty result + cached so a malformed-response
 		// blip doesn't cause an amplifier on retry. Static byte
 		// literal avoids a Marshal call that would need error

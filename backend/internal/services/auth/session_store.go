@@ -9,24 +9,24 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
 // ErrSessionNotFound means no browser session matches the presented cookie value.
-var ErrSessionNotFound = errors.New("browser session not found")
+var ErrSessionNotFound = failure.New("browser session not found")
 
 // ErrSessionExpired means the session matched but is past its idle or absolute limit.
-var ErrSessionExpired = errors.New("browser session expired")
+var ErrSessionExpired = failure.New("browser session expired")
 
 // ErrSessionEnded means the session matched but Zitadel answered that it, its user or its
 // organisation is gone, so the liveness check ended it.
-var ErrSessionEnded = errors.New("browser session ended")
+var ErrSessionEnded = failure.New("browser session ended")
 
 // SessionCookieName is the browser session cookie. The __Host- prefix makes a browser refuse it
 // unless it is Secure, has Path=/ and no Domain, so a sibling subdomain cannot plant it.
@@ -103,7 +103,7 @@ var DefaultSessionLimits = SessionLimits{Idle: time.Hour, Absolute: 12 * time.Ho
 func NewSessionToken() (raw, hash string, err error) {
 	b := make([]byte, sessionTokenBytes)
 	if _, err := rand.Read(b); err != nil {
-		return "", "", fmt.Errorf("reading random bytes: %w", err)
+		return "", "", failure.Wrap("reading random bytes", err)
 	}
 	raw = base64.RawURLEncoding.EncodeToString(b)
 	return raw, HashSessionToken(raw), nil
@@ -133,7 +133,7 @@ func (ss *Sessions) Start(s *models.BrowserSession) (string, *models.BrowserSess
 	s.IdleExpiresAt = now.Add(ss.limits.Idle)
 	s.AbsoluteExpiresAt = now.Add(ss.limits.Absolute)
 	if err := ss.store.Create(s); err != nil {
-		return "", nil, fmt.Errorf("storing browser session: %w", err)
+		return "", nil, failure.Wrap("storing browser session", err)
 	}
 	return raw, s, nil
 }
@@ -149,7 +149,7 @@ func (ss *Sessions) Lookup(raw string) (*models.BrowserSession, error) {
 		return nil, ErrSessionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("looking up browser session: %w", err)
+		return nil, failure.Wrap("looking up browser session", err)
 	}
 	now := ss.now()
 	if !now.Before(s.IdleExpiresAt) || !now.Before(s.AbsoluteExpiresAt) {
@@ -169,7 +169,7 @@ func (ss *Sessions) ResolveID(ctx context.Context, id uuid.UUID) (*models.Browse
 		return nil, ErrSessionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("looking up browser session: %w", err)
+		return nil, failure.Wrap("looking up browser session", err)
 	}
 	now := ss.now()
 	if !now.Before(s.IdleExpiresAt) || !now.Before(s.AbsoluteExpiresAt) {
@@ -213,7 +213,7 @@ func (ss *Sessions) Resolve(ctx context.Context, raw string) (*models.BrowserSes
 func (ss *Sessions) Touch(s *models.BrowserSession) error {
 	now := ss.now()
 	if err := ss.store.Touch(s.ID, now, now.Add(ss.limits.Idle)); err != nil {
-		return fmt.Errorf("recording activity on session %s: %w", s.ID, err)
+		return failure.Wrap("recording activity on the session", err)
 	}
 	s.LastActivityAt, s.IdleExpiresAt = now, now.Add(ss.limits.Idle)
 	return nil
@@ -224,11 +224,11 @@ func (ss *Sessions) Touch(s *models.BrowserSession) error {
 // either way.
 func (ss *Sessions) SignOut(ctx context.Context, s *models.BrowserSession) error {
 	if err := ss.store.DeleteByID(s.ID); err != nil {
-		return fmt.Errorf("deleting session %s: %w", s.ID, err)
+		return failure.Wrap("deleting the session", err)
 	}
 	if ss.zitadel != nil && s.ZitadelSID != "" {
 		if err := deleteZitadelSession(ctx, ss.zitadel, s.ZitadelSID); err != nil {
-			logger.Warnf("auth: signed out session %s but could not end its Zitadel session: %v", s.ID, err)
+			logger.Warnf("auth: signed out session %s but could not end its Zitadel session: %s", s.ID, failure.Class(err))
 		}
 	}
 	return nil
@@ -240,7 +240,7 @@ func (ss *Sessions) SignOut(ctx context.Context, s *models.BrowserSession) error
 func (ss *Sessions) EndBySID(sid string) (int64, error) {
 	n, err := ss.store.DeleteByZitadelSID(sid)
 	if err != nil {
-		return 0, fmt.Errorf("deleting the sessions of Zitadel session %s: %w", sid, err)
+		return 0, failure.Wrap("deleting the sessions of the Zitadel session", err)
 	}
 	return n, nil
 }
@@ -258,7 +258,7 @@ func (ss *Sessions) Supersede(ctx context.Context, raw, keepSID string) {
 		return
 	}
 	if err := ss.store.DeleteByID(old.ID); err != nil {
-		logger.Warnf("auth: ending the session a new sign-in replaced (%s): %v", old.ID, err)
+		logger.Warnf("auth: ending the session a new sign-in replaced (%s): %s", old.ID, failure.Class(err))
 		return
 	}
 	if ss.zitadel == nil || old.ZitadelSID == "" || old.ZitadelSID == keepSID {
@@ -268,6 +268,6 @@ func (ss *Sessions) Supersede(ctx context.Context, raw, keepSID string) {
 		return
 	}
 	if err := deleteZitadelSession(ctx, ss.zitadel, old.ZitadelSID); err != nil {
-		logger.Warnf("auth: ending the Zitadel session of the replaced session %s: %v", old.ID, err)
+		logger.Warnf("auth: ending the Zitadel session of the replaced session %s: %s", old.ID, failure.Class(err))
 	}
 }

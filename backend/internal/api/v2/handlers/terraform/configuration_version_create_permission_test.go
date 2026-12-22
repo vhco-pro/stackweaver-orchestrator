@@ -16,12 +16,17 @@ package terraform
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -120,4 +125,52 @@ func TestConfigurationVersionCreate_RequiresRunPermissions(t *testing.T) {
 			t.Fatalf("admin create: configuration versions %d -> %d, want one more", before, after)
 		}
 	})
+
+	// The upload link carries its own authorization, so it goes to the caller and not to the log.
+	t.Run("the upload link stays out of the log", func(t *testing.T) {
+		var w *httptest.ResponseRecorder
+		log := logged(t, func() { w = create(f.ownerID) })
+		var doc struct {
+			Data struct {
+				Attributes struct {
+					UploadURL string `json:"upload-url"`
+				} `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("reading the answer: %v", err)
+		}
+		_, token, ok := strings.Cut(doc.Data.Attributes.UploadURL, "token=")
+		if !ok || token == "" {
+			t.Fatalf("no upload token in %q", doc.Data.Attributes.UploadURL)
+		}
+		if !strings.Contains(log, "Created config version") {
+			t.Error("the log does not hold the creation")
+		}
+		if strings.Contains(log, token) {
+			t.Error("the log holds the upload token")
+		}
+	})
+}
+
+// logged returns what fn writes to the server log, which goes to os.Stdout as it is when the logger
+// is initialized.
+func logged(t *testing.T, fn func()) string {
+	t.Helper()
+	out, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	restore := func() { os.Stdout = stdout; logger.Init("") }
+	defer restore()
+	os.Stdout = out
+	logger.Init("")
+	fn()
+	written, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = out.Close()
+	return string(written)
 }

@@ -3,7 +3,6 @@
 package middleware
 
 import (
-	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 )
 
 // CSRFHeader is the custom header the SPA sends on every request that rides on the session
@@ -89,10 +89,10 @@ func isSafeMethod(method string) bool {
 }
 
 var (
-	errMissingCSRFHeader = errors.New("missing " + CSRFHeader + " header")
-	errCrossOrigin       = errors.New("cross-origin request blocked")
-	errNoOrigin          = errors.New("request carries neither Origin nor Referer")
-	errNotPost           = errors.New("this action takes a POST")
+	errMissingCSRFHeader = failure.New("missing " + CSRFHeader + " header")
+	errCrossOrigin       = failure.New("cross-origin request blocked")
+	errNoOrigin          = failure.New("request carries neither Origin nor Referer")
+	errNotPost           = failure.New("this action takes a POST")
 )
 
 // CheckBrowserRequest is the CSRF defence for a request that rides on the session cookie: it

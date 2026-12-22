@@ -9,13 +9,13 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
@@ -42,7 +42,7 @@ const (
 // errLoginTransactionRefused means a code cannot be redeemed: no transaction for its state, an
 // expired one, one already redeemed, or one another browser started. Callers answer it the same
 // way whatever the reason.
-var errLoginTransactionRefused = errors.New("login transaction refused")
+var errLoginTransactionRefused = failure.New("login transaction refused")
 
 // loginTransactionStore keeps login transactions between the authorize request and the
 // redemption of its code. *repository.BrowserSessionRepository satisfies it.
@@ -57,7 +57,7 @@ var _ loginTransactionStore = (*repository.BrowserSessionRepository)(nil)
 func randomURLToken() (string, error) {
 	b := make([]byte, randomTokenBytes)
 	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("reading random bytes: %w", err)
+		return "", failure.Wrap("reading random bytes", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
@@ -143,7 +143,7 @@ func (p *AuthProxy) takeLoginTransaction(c *gin.Context, state string) (*models.
 		return nil, errLoginTransactionRefused
 	}
 	if err != nil {
-		return nil, fmt.Errorf("taking login transaction: %w", err)
+		return nil, failure.Wrap("taking login transaction", err)
 	}
 	if subtle.ConstantTimeCompare([]byte(tx.BrowserBinding), []byte(binding)) != 1 {
 		return nil, errLoginTransactionRefused
