@@ -1143,10 +1143,15 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	resourceImports := 0
 	var applyResources []models.ResourceState
 
-	// Try to get stored phase state first
+	// Try to get stored phase state first. An applying run that no launcher has claimed yet (a
+	// re-queued lost apply) still carries the lost attempt's number until the claim increments
+	// it, so its stored progress and apply log belong to the lost attempt: serve none of it, and
+	// count from the plan output until the claim (#1476).
+	readsProgress := runHasApplyPhase(run.Operation) &&
+		(run.Status != models.RunStatusApplying || run.DispatchedAt != nil)
 	var phaseState *models.RunPhaseState
 	var err error
-	if runHasApplyPhase(run.Operation) {
+	if readsProgress {
 		phase := "apply"
 		if ProtectedPlanDeliveryEnabled() {
 			phase = runnercontract.MutationProgressPhase(run.Attempt)
@@ -1159,7 +1164,7 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 		resourceAdditions = phaseState.Summary.Additions
 		resourceChanges = phaseState.Summary.Changes
 		resourceDestructions = phaseState.Summary.Destructions
-	} else if !ProtectedPlanDeliveryEnabled() && h.storageClient != nil && runHasApplyPhase(run.Operation) {
+	} else if !ProtectedPlanDeliveryEnabled() && h.storageClient != nil && readsProgress {
 		// Fallback: parse apply logs from storage (e.g. self-hosted destroy runs) so apply-resources and status update
 		logsKey := models.RunLogKey(run.ID, "apply")
 		if logsBytes, getErr := h.storageClient.Get(c.Request.Context(), logsKey); getErr == nil && len(logsBytes) > 0 {
