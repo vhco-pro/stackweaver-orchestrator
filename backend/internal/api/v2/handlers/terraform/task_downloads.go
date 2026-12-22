@@ -110,6 +110,8 @@ var planJSONComputedKeys = map[string]bool{
 
 // GetPlanJSONOutput handles GET /plans/:id/json-output (plan ID = run ID). TFE redirects to an
 // archivist URL; we serve the JSON directly (a valid, documented variation - go-tfe follows either).
+// The document carries the plan's values and the prior state, so a caller needs full-state read; a
+// run task's token carries its own grant.
 func (h *RunHandlerV2) GetPlanJSONOutput(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	runID := c.Param("id")
@@ -123,7 +125,7 @@ func (h *RunHandlerV2) GetPlanJSONOutput(c *gin.Context) {
 		run = loaded
 	} else {
 		authed, ok := h.authorizeRun(c, runID, "read")
-		if !ok {
+		if !ok || !h.authorizeFullPlanRead(c, authed) {
 			return
 		}
 		run = authed
@@ -155,8 +157,6 @@ func (h *RunHandlerV2) GetPlanJSONOutput(c *gin.Context) {
 				c.JSON(http.StatusOK, projectPlanStructure(run.PlanOutput))
 				return
 			}
-		} else if !h.authorizeFullPlanRead(c, run) {
-			return
 		}
 		if run.PlanJSONDigest != "" {
 			h.serveExactPrivatePlan(c, run)

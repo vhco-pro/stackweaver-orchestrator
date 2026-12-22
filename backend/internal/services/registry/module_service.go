@@ -38,34 +38,27 @@ func NewModuleService(
 	}
 }
 
-// ListModules lists modules with optional filters
-func (s *ModuleService) ListModules(namespace string, provider string, verified *bool, limit, offset int) ([]models.Module, int64, error) {
-	var organizationID *uuid.UUID
-
+// ModuleFilter resolves a namespace to its organization and returns the filter for a list or search.
+func (s *ModuleService) ModuleFilter(namespace, query, provider string, verified *bool) (repository.ModuleListFilter, error) {
+	f := repository.ModuleListFilter{Query: query, Provider: provider, Verified: verified}
 	if namespace != "" {
 		org, err := s.orgRepo.GetByName(namespace)
 		if err != nil {
-			return nil, 0, err
+			return f, err
 		}
-		organizationID = &org.ID
+		f.OrganizationID = &org.ID
 	}
-
-	return s.moduleRepo.List(organizationID, provider, verified, limit, offset)
+	return f, nil
 }
 
-// SearchModules searches modules by query string
-func (s *ModuleService) SearchModules(query, namespace, provider string, verified *bool, limit, offset int) ([]models.Module, int64, error) {
-	var organizationID *uuid.UUID
+// ModuleOwners returns the organizations owning a module that matches f.
+func (s *ModuleService) ModuleOwners(f repository.ModuleListFilter) ([]uuid.UUID, error) {
+	return s.moduleRepo.Owners(f)
+}
 
-	if namespace != "" {
-		org, err := s.orgRepo.GetByName(namespace)
-		if err != nil {
-			return nil, 0, err
-		}
-		organizationID = &org.ID
-	}
-
-	return s.moduleRepo.Search(query, organizationID, provider, verified, limit, offset)
+// ListVisibleModules lists the modules matching f that belong to orgs, with the total of that set.
+func (s *ModuleService) ListVisibleModules(f repository.ModuleListFilter, orgs []uuid.UUID, limit, offset int) ([]models.Module, int64, error) {
+	return s.moduleRepo.ListVisible(f, orgs, limit, offset)
 }
 
 // GetModule gets a module by organization name, module name, and provider

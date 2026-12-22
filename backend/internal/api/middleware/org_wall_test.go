@@ -673,3 +673,41 @@ func TestOrgWall_RunnerPlaybookPreparationRoutesAreAgnostic(t *testing.T) {
 		})
 	}
 }
+
+// A launcher token works on the runner control plane and reaches no other route, whatever the
+// method and however the route is classified.
+func TestOrgWall_LauncherTokenKeepsToTheRunnerRoutes(t *testing.T) {
+	org, user, runner := uuid.New(), uuid.New(), uuid.New()
+	key := &models.APIKey{Kind: models.APIKeyKindOrg, OrganizationID: &org, UserID: &user, Scopes: models.StringArray{
+		"runner:" + runner.String() + ":heartbeat", "runner:" + runner.String() + ":jobs",
+	}}
+	for _, tc := range []struct {
+		route, path, method string
+		want                int
+	}{
+		{"/api/v2/runner/heartbeat", "/api/v2/runner/heartbeat", http.MethodPost, http.StatusOK},
+		{"/api/v2/runner/jobs/:id/status", "/api/v2/runner/jobs/run-1/status", http.MethodGet, http.StatusOK},
+		{"/api/v2/state-versions/:id/download", "/api/v2/state-versions/sv-1/download", http.MethodGet, http.StatusForbidden},
+		{"/api/v2/organizations/:name", "/api/v2/organizations/acme", http.MethodGet, http.StatusForbidden},
+		{"/api/v2/account/details", "/api/v2/account/details", http.MethodGet, http.StatusForbidden},
+		{"/api/v2/runs", "/api/v2/runs", http.MethodPost, http.StatusForbidden},
+	} {
+		got := runWall(t, wallTestCase{
+			route: tc.route, reqPath: tc.path, method: tc.method, tokenKind: models.APIKeyKindOrg,
+			tokenOrgID: &org, userID: &user, apiKey: key, resolver: &fakeResolver{org: org, member: true},
+		})
+		if got != tc.want {
+			t.Errorf("%s %s = %d, want %d", tc.method, tc.path, got, tc.want)
+		}
+	}
+
+	// The routes outside the wall ask TokenMayReachOrg.
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/modules/acme", nil)
+	c.Set("token_kind", models.APIKeyKindOrg)
+	c.Set("token_org_id", org)
+	c.Set("api_key", key)
+	if TokenMayReachOrg(c, &fakeResolver{org: org, member: true}, org) {
+		t.Error("a launcher token reaches the organization outside the runner routes")
+	}
+}

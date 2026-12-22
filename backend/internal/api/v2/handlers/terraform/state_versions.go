@@ -687,6 +687,18 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// The run is one of this workspace's own; any other is not found, as one that does not exist.
+	if runID != "" {
+		belongs, err := h.stateVersionRepo.RunInWorkspace(runID, workspaceID)
+		if err != nil {
+			apierror.Internal(c, "Failed to check the run", err)
+			return
+		}
+		if !belongs {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
+			return
+		}
+	}
 	if attrs.State == nil || *attrs.State == "" {
 		// go-tfe uses this detail to retry the supported inline upload.
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "param is missing or the value is empty: state")

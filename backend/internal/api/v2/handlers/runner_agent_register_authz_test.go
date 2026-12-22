@@ -17,6 +17,7 @@ package handlers
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -197,4 +198,105 @@ func TestRegisterAuthz(t *testing.T) {
 			f.db.Where("id = ?", runner.ID).Delete(&models.Runner{})
 		})
 	})
+}
+
+// A pool's agent token takes over a launcher name only within its own pool; a name held by another
+// pool's launcher answers 409 and leaves that launcher and its token as they were.
+func TestRegisterAuthz_PoolTokenKeepsToItsPoolsLaunchers(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	sfx := uuid.NewString()[:8]
+	other := &models.AgentPool{ID: uuid.New(), OrganizationID: f.orgA, Name: "other-" + sfx}
+	owner := &models.User{ID: uuid.New(), ZitadelSubject: "regpool-" + sfx, Email: "regpool-" + sfx + "@test.local"}
+	for _, row := range []any{other, owner} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := &models.APIKey{Name: "regpool-" + sfx, Kind: models.APIKeyKindOrg, KeyHash: "p" + sfx, KeyPrefix: "tfe-p" + sfx[:3], Scopes: models.StringArray{"org:" + f.orgA.String() + ":runner:register"}, OrganizationID: &f.orgA, UserID: &owner.ID, IsAgentToken: true, AgentPoolID: &other.ID}
+	held := runnerTokenFor(f.runnerA1)
+	held.Name, held.Kind, held.KeyHash, held.KeyPrefix, held.UserID = "held-"+sfx, models.APIKeyKindOrg, "h"+sfx, "tfe-h"+sfx[:3], &owner.ID
+	for _, row := range []any{key, held} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	name := "regpool-" + sfx
+	t.Cleanup(func() {
+		var ids []uuid.UUID
+		f.db.Model(&models.Runner{}).Where("name IN ?", []string{name, "jit-" + name}).Pluck("id", &ids)
+		for _, id := range ids {
+			f.db.Where("scopes::text LIKE ?", "%runner:"+id.String()+":%").Delete(&models.APIKey{})
+			f.db.Where("id = ?", id).Delete(&models.Runner{})
+		}
+		f.db.Where("scopes::text LIKE ?", "%runner:"+f.runnerA1.ID.String()+":%").Delete(&models.APIKey{})
+		f.db.Where("id = ?", key.ID).Delete(&models.APIKey{})
+		f.db.Where("id = ?", other.ID).Delete(&models.AgentPool{})
+		f.db.Where("id = ?", owner.ID).Delete(&models.User{})
+	})
+	// The just-in-time and organization keys below act for an owner of the organization.
+	ownersTeam := &models.Team{ID: uuid.New(), OrganizationID: f.orgA, Name: "owners"}
+	orgKey := &models.APIKey{Name: "regpool-org-" + sfx, Kind: models.APIKeyKindOrg, KeyHash: "o" + sfx, KeyPrefix: "tfe-o" + sfx[:3], Scopes: key.Scopes, OrganizationID: &f.orgA, UserID: &owner.ID}
+	for _, row := range []any{
+		ownersTeam, orgKey, &models.OrganizationMember{ID: uuid.New(), OrganizationID: f.orgA, UserID: owner.ID},
+		&models.TeamMember{ID: uuid.New(), TeamID: ownersTeam.ID, UserID: owner.ID},
+	} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		f.db.Where("team_id = ?", ownersTeam.ID).Delete(&models.TeamMember{})
+		f.db.Where("id = ?", ownersTeam.ID).Delete(&models.Team{})
+		f.db.Where("user_id = ?", owner.ID).Delete(&models.OrganizationMember{})
+		f.db.Where("id = ?", orgKey.ID).Delete(&models.APIKey{})
+		f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("agent_pool_id", f.poolA)
+	})
+	r := f.registerRouter(owner.ID)
+	f.keys["k"] = key
+	register := func(runnerName string) int {
+		return runnerDo(t, r, "k", http.MethodPost, "/api/v2/runner/register", map[string]any{"agent_pool_id": other.ID.String(), "name": runnerName, "tofu_version": "1.9.0", "capabilities": jobTokenCapabilities}).Code
+	}
+
+	if code := register(f.runnerA1.Name); code != http.StatusConflict {
+		t.Errorf("registering the name of another pool's launcher = %d, want 409", code)
+	}
+	// A refused registration leaves a just-in-time token unused.
+	jit, _, err := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil).CreateJITToken(owner.ID, other.ID, f.orgA, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", jit.ID).Delete(&models.APIKey{}) })
+	f.keys["k"] = jit
+	if code := register(f.runnerA1.Name); code != http.StatusConflict {
+		t.Errorf("the same with a just-in-time token = %d, want 409", code)
+	}
+	if code := register("jit-" + name); code != http.StatusCreated && code != http.StatusOK {
+		t.Errorf("the just-in-time token after a refusal = %d, want it still usable", code)
+	}
+	f.keys["k"] = key
+	var runner models.Runner
+	if err := f.db.First(&runner, "id = ?", f.runnerA1.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if runner.AgentPoolID == nil || *runner.AgentPoolID != f.poolA {
+		t.Errorf("the other pool's launcher moved to pool %v", runner.AgentPoolID)
+	}
+	var tokens int64
+	f.db.Model(&models.APIKey{}).Where("id = ?", held.ID).Count(&tokens)
+	if tokens != 1 {
+		t.Error("the other pool's launcher lost its token")
+	}
+
+	if code := register(name); code != http.StatusCreated && code != http.StatusOK {
+		t.Fatalf("registering a free name = %d", code)
+	}
+	if code := register(name); code != http.StatusOK {
+		t.Errorf("registering the pool's own launcher again = %d, want 200", code)
+	}
+
+	// An organization key, bound to no pool, may move a launcher between pools.
+	f.keys["k"] = orgKey
+	if code := register(f.runnerA1.Name); code != http.StatusOK {
+		t.Errorf("moving a launcher with an organization key = %d, want 200", code)
+	}
 }

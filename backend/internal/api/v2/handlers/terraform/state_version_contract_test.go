@@ -556,3 +556,61 @@ func TestStateVersionContract_FirstStartWaitsForAnAdmittedDownload(t *testing.T)
 		t.Fatalf("first-start could not proceed after the raw response finished: %v", err)
 	}
 }
+
+// A state version names a run of its own workspace, and a run's outputs come from the state
+// version its own workspace holds.
+func TestStateVersionContract_RunBelongsToTheWorkspace(t *testing.T) {
+	f := setupStateVersionContract(t)
+	sfx := uuid.NewString()[:8]
+	sibling := &models.Workspace{ID: "ws-sb" + sfx + "00000", ProjectID: f.workspace.ProjectID, Name: "sibling-" + sfx}
+	siblingRun := &models.Run{ID: "run-sb" + sfx + "00000", WorkspaceID: sibling.ID, Status: models.RunStatusApplied, Operation: models.RunOperationPlanAndApply}
+	for _, row := range []any{sibling, siblingRun} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		f.db.Exec("DELETE FROM state_version_outputs WHERE state_version_id IN (SELECT id FROM state_versions WHERE workspace_id = ?)", sibling.ID)
+		f.db.Where("workspace_id = ?", sibling.ID).Delete(&models.StateVersion{})
+		f.db.Where("id = ?", siblingRun.ID).Delete(&models.Run{})
+		f.db.Where("id = ?", sibling.ID).Delete(&models.Workspace{})
+	})
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	f.lockBy(t, &f.owner.ID)
+	for _, runID := range []string{siblingRun.ID, "run-doesnotexist0000"} {
+		code, raw := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 1, "", runID))
+		if code != http.StatusNotFound || !strings.Contains(string(raw), "Run not found") {
+			t.Errorf("naming run %s = %d %s, want 404", runID, code, raw)
+		}
+	}
+	code, raw := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 1, "", f.runID))
+	if code != http.StatusCreated {
+		t.Fatalf("naming the workspace's own run = %d %s, want 201", code, raw)
+	}
+	own := decodeStateVersion(t, raw)
+	// This fixture's state service materializes no outputs, so the row is seeded.
+	if err := f.db.Create(&models.StateVersionOutput{StateVersionID: own.ID, Name: "region", Type: `"string"`, Value: `"eu-west-1"`}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Two rows naming the run: the other workspace's sorts first.
+	stored := &models.StateVersion{ID: "sv-0" + sfx + "0000000", WorkspaceID: sibling.ID, RunID: &f.runID, Version: 1, Status: "finalized"}
+	if err := f.db.Create(stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&models.StateVersionOutput{StateVersionID: stored.ID, Name: "region", Type: `"string"`, Value: `"elsewhere"`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	projects := repository.NewProjectRepository(f.db)
+	runs := &RunHandlerV2{
+		runRepo: repository.NewRunRepository(f.db), stateVersionRepo: repository.NewStateVersionRepository(f.db),
+		workspaceRepo: repository.NewWorkspaceRepository(f.db), stateOutputRepo: repository.NewStateVersionOutputRepository(f.db),
+		authService: auth.NewService(repository.NewUserRepository(f.db)),
+		rbacService: rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), projects),
+	}
+	f.router.GET("/runs/:id/outputs", runs.GetOutputs)
+	code, raw = f.call(t, f.owner.ID, http.MethodGet, "/runs/"+f.runID+"/outputs", "")
+	if code != http.StatusOK || !strings.Contains(string(raw), "eu-west-1") || strings.Contains(string(raw), "elsewhere") {
+		t.Errorf("the run's outputs = %d %s, want its own workspace's", code, raw)
+	}
+}

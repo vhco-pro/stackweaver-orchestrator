@@ -5,12 +5,15 @@ package handlers
 import (
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
@@ -50,6 +53,7 @@ func (h *RegistryModuleHandler) ListModules(c *gin.Context) {
 	}
 
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	offset = min(max(offset, 0), math.MaxInt32)
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "15"))
 	if limit > 100 {
 		limit = 100 // Max limit
@@ -58,12 +62,11 @@ func (h *RegistryModuleHandler) ListModules(c *gin.Context) {
 		limit = 15 // Default limit
 	}
 
-	modules, total, err := h.moduleService.ListModules(namespace, provider, verified, limit, offset)
+	modules, total, err := h.listVisible(c, namespace, "", provider, verified, limit, offset)
 	if err != nil {
 		jsonapi.WriteRegistryLookupError(c, err, "module not found", "failed to list modules")
 		return
 	}
-	modules = h.filterAccessibleModules(c, modules)
 
 	// Format response according to Terraform Registry API spec
 	response := RegistryModuleListResponse{
@@ -97,6 +100,7 @@ func (h *RegistryModuleHandler) SearchModules(c *gin.Context) {
 	}
 
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	offset = min(max(offset, 0), math.MaxInt32)
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "15"))
 	if limit > 100 {
 		limit = 100
@@ -105,12 +109,11 @@ func (h *RegistryModuleHandler) SearchModules(c *gin.Context) {
 		limit = 15
 	}
 
-	modules, total, err := h.moduleService.SearchModules(query, namespace, provider, verified, limit, offset)
+	modules, total, err := h.listVisible(c, namespace, query, provider, verified, limit, offset)
 	if err != nil {
 		jsonapi.WriteRegistryLookupError(c, err, "module not found", "failed to list modules")
 		return
 	}
-	modules = h.filterAccessibleModules(c, modules)
 
 	response := RegistryModuleListResponse{
 		Meta:    RegistryListMeta{Limit: limit, CurrentOffset: offset},
@@ -118,7 +121,7 @@ func (h *RegistryModuleHandler) SearchModules(c *gin.Context) {
 	}
 	if int64(offset+limit) < total {
 		response.Meta.NextOffset = offset + limit
-		response.Meta.NextURL = buildSearchNextURL(c, query, offset+limit, limit, namespace, provider, verified)
+		response.Meta.NextURL = buildSearchNextURL(query, offset+limit, limit, namespace, provider, verified)
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -362,23 +365,20 @@ func (h *RegistryModuleHandler) GetModuleDownloadsSummary(c *gin.Context) {
 	})
 }
 
-// filterAccessibleModules drops modules whose org the caller is not a member of (AUD-123).
-// All modules are org-private, so an anonymous or cross-tenant caller sees an empty list
-// rather than another org's private module names/versions. Pagination counts stay based on
-// the unfiltered query, so the caller simply pages through their accessible subset.
-func (h *RegistryModuleHandler) filterAccessibleModules(c *gin.Context, modules []models.Module) []models.Module {
-	orgIDs := make([]uuid.UUID, 0, len(modules))
-	for i := range modules {
-		orgIDs = append(orgIDs, modules[i].OrganizationID)
+// listVisible lists the modules the caller may see: those of the organizations registryAccessibleOrgs
+// grants (AUD-123; every module is private to its organization). The count and the page come from
+// that same set, so paging describes only what the caller can read.
+func (h *RegistryModuleHandler) listVisible(c *gin.Context, namespace, query, provider string, verified *bool, limit, offset int) ([]models.Module, int64, error) {
+	f, err := h.moduleService.ModuleFilter(namespace, query, provider, verified)
+	if err != nil {
+		return nil, 0, err
 	}
-	accessible := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver, orgIDs)
-	kept := make([]models.Module, 0, len(modules))
-	for _, m := range modules {
-		if accessible[m.OrganizationID] {
-			kept = append(kept, m)
-		}
+	owners, err := h.moduleService.ModuleOwners(f)
+	if err != nil {
+		return nil, 0, err
 	}
-	return kept
+	accessible := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver, owners)
+	return h.moduleService.ListVisibleModules(f, slices.Collect(maps.Keys(accessible)), limit, offset)
 }
 
 // Helper functions
@@ -534,32 +534,32 @@ func formatModuleIDWithVersion(module *models.Module, version *models.ModuleVers
 }
 
 func buildNextURL(c *gin.Context, offset, limit int, provider string, verified *bool) string {
-	url := "/v1/modules"
-	if c.Param("namespace") != "" {
-		url += "/" + c.Param("namespace")
+	path := "/v1/modules"
+	if namespace := c.Param("namespace"); namespace != "" {
+		path += "/" + url.PathEscape(namespace)
 	}
-	url += "?offset=" + strconv.Itoa(offset) + "&limit=" + strconv.Itoa(limit)
-	if provider != "" {
-		url += "&provider=" + provider
-	}
-	if verified != nil {
-		url += "&verified=" + strconv.FormatBool(*verified)
-	}
-	return url
+	return path + "?" + pageQuery(offset, limit, provider, verified).Encode()
 }
 
-func buildSearchNextURL(c *gin.Context, query string, offset, limit int, namespace, provider string, verified *bool) string {
-	url := "/v1/modules/search?q=" + query + "&offset=" + strconv.Itoa(offset) + "&limit=" + strconv.Itoa(limit)
+func buildSearchNextURL(query string, offset, limit int, namespace, provider string, verified *bool) string {
+	q := pageQuery(offset, limit, provider, verified)
+	q.Set("q", query)
 	if namespace != "" {
-		url += "&namespace=" + namespace
+		q.Set("namespace", namespace)
 	}
+	return "/v1/modules/search?" + q.Encode()
+}
+
+// pageQuery is the part of a next-page link a list and a search share.
+func pageQuery(offset, limit int, provider string, verified *bool) url.Values {
+	q := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(limit)}}
 	if provider != "" {
-		url += "&provider=" + provider
+		q.Set("provider", provider)
 	}
 	if verified != nil {
-		url += "&verified=" + strconv.FormatBool(*verified)
+		q.Set("verified", strconv.FormatBool(*verified))
 	}
-	return url
+	return q
 }
 
 // markdownToHTML converts markdown text to HTML with proper formatting

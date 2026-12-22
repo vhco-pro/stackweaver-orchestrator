@@ -946,7 +946,7 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 
-	version, err := h.stateVersionRepo.GetByRunID(id)
+	version, err := h.stateVersionRepo.GetByRunID(run)
 	if err != nil || version == nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this run")
 		return
@@ -964,7 +964,7 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 
-	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, version.WorkspaceID, workspace.ProjectID, "read-outputs")
+	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil || !ok {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view run outputs")
 		return
@@ -1085,9 +1085,13 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 
 	// TFE-compatible: the plan JSON (resource_changes, planned_values, ...) rides along for the
 	// frontend when present.
+	// Its values need full-state read, as the plan JSON itself does. A run reader without it gets
+	// the plan's structure, which is all protected delivery puts in this document for anyone.
+	canReadFullPlan := h.canReadPrivatePlan(c, run)
+	structureOnly := ProtectedPlanDeliveryEnabled() || !canReadFullPlan
 	if len(run.PlanOutput) > 0 {
 		attributes.PlanJSON = run.PlanOutput
-		if ProtectedPlanDeliveryEnabled() {
+		if structureOnly {
 			attributes.PlanJSON = projectPlanStructure(run.PlanOutput)
 		}
 	}
@@ -1125,11 +1129,11 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 			JSONOutput: fmt.Sprintf("%s://%s/api/v2/plans/%s/json-output", scheme, host, run.ID),
 		},
 	}
-	if ProtectedPlanDeliveryEnabled() {
+	if structureOnly {
 		c.Header("Cache-Control", "private, no-store")
 		jsonapi.WriteDocumentMeta(c, http.StatusOK, document, map[string]any{
 			"capabilities": map[string]bool{"stackweaver-protected-plan-v1": true},
-			"permissions":  map[string]bool{"can-read-full-plan": h.canReadPrivatePlan(c, run)},
+			"permissions":  map[string]bool{"can-read-full-plan": canReadFullPlan},
 		})
 		return
 	}

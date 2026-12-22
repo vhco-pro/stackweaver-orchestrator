@@ -85,7 +85,7 @@ func (p *AuthProxy) clearVerificationCheckCookie(c *gin.Context) {
 func (p *AuthProxy) userHasNoAuthMethods(ctx context.Context, userID string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	body, status, err := p.proxyJSON(ctx, http.MethodGet, "/v2/users/"+userID+"/authentication_methods", nil)
+	body, status, err := p.proxyJSON(ctx, http.MethodGet, zitadelUserPath(userID)+"/authentication_methods", nil)
 	if err != nil || status != http.StatusOK {
 		return false
 	}
@@ -126,7 +126,7 @@ func (p *AuthProxy) setFirstPassword(c *gin.Context, userID string, reqBody map[
 	}
 	// Only the new password is forwarded: nothing else in the caller's body reaches the call
 	// the service token authorises.
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/"+userID+"/password",
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/password",
 		map[string]any{"newPassword": reqBody["newPassword"]})
 	if err != nil {
 		respondError(c, http.StatusBadGateway, "failed to change password")

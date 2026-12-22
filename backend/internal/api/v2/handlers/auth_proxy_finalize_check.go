@@ -112,7 +112,7 @@ func (p *AuthProxy) fetchFinalizeSession(ctx context.Context, sessionID string) 
 
 // enrolledSecondFactors returns the second-factor method types the user has enrolled.
 func (p *AuthProxy) enrolledSecondFactors(ctx context.Context, userID string) (map[string]bool, bool) {
-	body, status, err := p.proxyJSON(ctx, http.MethodGet, "/v2/users/"+url.PathEscape(userID)+"/authentication_methods", nil)
+	body, status, err := p.proxyJSON(ctx, http.MethodGet, zitadelUserPath(userID)+"/authentication_methods", nil)
 	if err != nil || status != http.StatusOK {
 		return nil, false
 	}

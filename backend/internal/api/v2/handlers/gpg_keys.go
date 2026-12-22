@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -25,6 +27,7 @@ type GPGKeyHandler struct {
 	orgRepo     *repository.OrganizationRepository
 	authService *auth.Service
 	rbacService *rbac.Service
+	orgResolver middleware.OrgResolver
 	gpgService  *registry.GPGService
 }
 
@@ -33,14 +36,23 @@ func NewGPGKeyHandler(
 	orgRepo *repository.OrganizationRepository,
 	authService *auth.Service,
 	rbacService *rbac.Service,
+	orgResolver middleware.OrgResolver,
 ) *GPGKeyHandler {
 	return &GPGKeyHandler{
 		gpgKeyRepo:  gpgKeyRepo,
 		orgRepo:     orgRepo,
 		authService: authService,
 		rbacService: rbacService,
+		orgResolver: orgResolver,
 		gpgService:  registry.NewGPGService(),
 	}
+}
+
+// tokenMayReach holds an API token to org as the /api/v2 wall does: its organization, its scope for
+// the request's method and the organization's user token policy. These routes live outside the
+// wall, so each handler asks once it knows the organization. It writes the error on refusal.
+func (h *GPGKeyHandler) tokenMayReach(c *gin.Context, org *models.Organization) bool {
+	return middleware.AuthorizeBodyResolvedOrg(c, h.orgResolver, func(middleware.OrgResolver) (uuid.UUID, error) { return org.ID, nil })
 }
 
 // requireOrgManageProviders authorizes the caller to manage the org's registry
@@ -149,7 +161,7 @@ func (h *GPGKeyHandler) CreateGPGKey(c *gin.Context) {
 		return
 	}
 
-	if !h.requireOrgManageProviders(c, org) {
+	if !h.tokenMayReach(c, org) || !h.requireOrgManageProviders(c, org) {
 		return
 	}
 
@@ -204,8 +216,8 @@ func (h *GPGKeyHandler) ListGPGKeys(c *gin.Context) {
 			// Skip namespaces that don't resolve rather than failing the whole list.
 			continue
 		}
-		// AUD-103: only disclose keys for orgs the caller is a member of.
-		if inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID); err != nil || !inOrg {
+		// AUD-103: only disclose keys for orgs the caller is a member of and its token may reach.
+		if inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID); err != nil || !inOrg || !middleware.TokenMayReachOrg(c, h.orgResolver, org.ID) {
 			continue
 		}
 		keys, err := h.gpgKeyRepo.GetByOrganization(org.ID)
@@ -280,6 +292,9 @@ func (h *GPGKeyHandler) resolveKey(c *gin.Context) (*models.GPGKey, *models.Orga
 	org, err := h.orgRepo.GetByName(c.Param("namespace"))
 	if err != nil {
 		gpgError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return nil, nil, false
+	}
+	if !h.tokenMayReach(c, org) {
 		return nil, nil, false
 	}
 	key, err := h.gpgKeyRepo.GetByKeyID(org.ID, c.Param("key_id"))

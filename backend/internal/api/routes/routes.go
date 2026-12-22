@@ -173,6 +173,7 @@ func setupAuthProxyRoutes(r *gin.Engine, proxy *v2handlers.AuthProxy, origins mi
 	auth.Use(middleware.MaxBodyBytes(64 * 1024))
 	auth.Use(authRateLimiter.Middleware())
 	auth.Use(middleware.CSRFProtection(origins))
+	auth.Use(middleware.RequireIdentifierParams())
 	{
 		// OIDC proxy endpoints (A2)
 		oidc := auth.Group("/oidc")

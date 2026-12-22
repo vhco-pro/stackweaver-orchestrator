@@ -22,6 +22,7 @@ type finalizeZitadel struct {
 	methods      []string
 	finalized    bool
 	finalizePath string
+	methodsPath  string
 }
 
 func (z *finalizeZitadel) serve(t *testing.T) *httptest.Server {
@@ -41,6 +42,7 @@ func (z *finalizeZitadel) serve(t *testing.T) *httptest.Server {
 				"forceMfa": z.forceMfa, "forceMfaLocalOnly": z.forceMfaLocl,
 			}})
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/authentication_methods"):
+			z.methodsPath = r.URL.EscapedPath()
 			_ = json.NewEncoder(w).Encode(map[string]any{"authMethodTypes": z.methods})
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v2/oidc/auth_requests/"):
 			z.finalized = true
@@ -143,20 +145,44 @@ func TestFinalizeAuthRequest_RequiresAnAuthenticatedSession(t *testing.T) {
 	}
 }
 
-// The auth request id is a single path segment at Zitadel: a value carrying slashes or dot
-// segments cannot steer the service-token call to another endpoint.
-func TestFinalizeAuthRequest_EscapesTheAuthRequestID(t *testing.T) {
-	z := &finalizeZitadel{session: factorsSession("password")}
-	srv := z.serve(t)
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: srv.URL, PAT: "pat"})
-	t.Cleanup(proxy.StopDecoyOrgIDsSweeper)
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = newTestRequestWithBody(http.MethodPost, "/auth/oidc/finalize",
-		`{"authRequestId":"x/../../users/u1","sessionId":"sess-1","sessionToken":"tok"}`)
-	proxy.FinalizeAuthRequest(c)
-
-	if want := "/v2/oidc/auth_requests/x%2F..%2F..%2Fusers%2Fu1"; z.finalizePath != want {
-		t.Fatalf("finalize path = %q, want %q", z.finalizePath, want)
+// The identifiers a sign-in is finished with, the auth request's and the session's from the body and
+// the user's from the session, reach Zitadel only as identifiers. An imported user's own id counts.
+func TestFinalizeAuthRequest_TakesIdentifiersOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, authRequest, session, user string
+		finalized                        bool
+	}{
+		{"Zitadel's identifiers", "V2_395290138306936843", "395290138306936843", "395290138306936843", true},
+		{"an imported user", "V2_395290138306936843", "395290138306936843", "jane.doe@example.com", true},
+		{"an auth request with other segments", "x/../../users/u1", "395290138306936843", "395290138306936843", false},
+		{"an auth request of dots", "..", "395290138306936843", "395290138306936843", false},
+		{"a user with other segments", "V2_395290138306936843", "395290138306936843", "x/../u1", false},
+		{"a session with a query", "V2_395290138306936843", "1?x=y", "395290138306936843", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := factorsSession("password")
+			session["factors"].(map[string]any)["user"].(map[string]any)["id"] = tc.user
+			z := &finalizeZitadel{session: session}
+			srv := z.serve(t)
+			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: srv.URL, PAT: "pat"})
+			t.Cleanup(proxy.StopDecoyOrgIDsSweeper)
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = newTestRequestWithBody(http.MethodPost, "/auth/oidc/finalize",
+				`{"authRequestId":"`+tc.authRequest+`","sessionId":"`+tc.session+`","sessionToken":"tok"}`)
+			proxy.FinalizeAuthRequest(c)
+			if z.finalized != tc.finalized || (w.Code == http.StatusOK) != tc.finalized {
+				t.Fatalf("finalized = %v with status %d, want %v: %s", z.finalized, w.Code, tc.finalized, w.Body.String())
+			}
+			if tc.finalized && z.finalizePath != "/v2/oidc/auth_requests/"+tc.authRequest {
+				t.Errorf("finalize path = %q", z.finalizePath)
+			}
+			if tc.finalized && z.methodsPath != "/v2/users/"+tc.user+"/authentication_methods" {
+				t.Errorf("authentication methods path = %q, want the session's user", z.methodsPath)
+			}
+			if strings.Contains(tc.user, "/") && z.methodsPath != "" {
+				t.Errorf("a user that is not an identifier reached %q", z.methodsPath)
+			}
+		})
 	}
 }

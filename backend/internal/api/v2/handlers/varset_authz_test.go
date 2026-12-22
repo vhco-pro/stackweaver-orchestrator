@@ -23,6 +23,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -192,6 +193,67 @@ func TestVarsetAuthz_CrossTenantDenied(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The organization's list holds the sets its single reads return: a project-owned set is listed to
+// those who can read it in its project.
+func TestVarsetAuthz_ListHoldsReadableSets(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	member := &models.User{ID: uuid.New(), ZitadelSubject: "vs-mem-" + f.orgName, Email: "vs-mem-" + f.orgName + "@test.local"}
+	membership := &models.OrganizationMember{ID: uuid.New(), OrganizationID: f.projA.OrganizationID, UserID: member.ID}
+	for _, row := range []any{member, membership} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		f.db.Where("id = ?", membership.ID).Delete(&models.OrganizationMember{})
+		f.db.Where("id = ?", member.ID).Delete(&models.User{})
+	})
+	for _, tc := range []struct {
+		name string
+		as   uuid.UUID
+		want bool // the project-owned set is listed
+	}{
+		{"a member without access to the project", member.ID, false},
+		{"a project admin", f.projAdmin.ID, true},
+		{"an owner", f.owner.ID, true},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/organizations/"+f.orgName+"/varsets", nil)
+		req.Header.Set("X-Test-User", tc.as.String())
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, f.orgVarset) {
+			t.Errorf("%s: list = %d %s, want the organization's set", tc.name, rec.Code, body)
+		}
+		if got := strings.Contains(body, f.projVarset); got != tc.want {
+			t.Errorf("%s: project-owned set listed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// A key scoped to the project lists the project's set and not the organization's.
+	key := &models.APIKey{Kind: models.APIKeyKindOrg, OrganizationID: &f.projA.OrganizationID, UserID: &f.owner.ID, Scopes: models.StringArray{"project:" + f.projA.ID.String() + ":read"}}
+	req := httptest.NewRequestWithContext(scopedContext(t, key), http.MethodGet, "/organizations/"+f.orgName+"/varsets", nil)
+	req.Header.Set("X-Test-User", f.owner.ID.String())
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, f.projVarset) || strings.Contains(body, f.orgVarset) {
+		t.Errorf("a project key's list = %d %s, want the project's set alone", rec.Code, body)
+	}
+}
+
+// scopedContext is the test's context judged as key, as the authentication that accepts key sets it.
+func scopedContext(t *testing.T, key *models.APIKey) context.Context {
+	t.Helper()
+	subj, scoped, err := rbac.SubjectForAPIKey(key, func(uuid.UUID, uuid.UUID) (bool, error) { return true, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !scoped {
+		return t.Context()
+	}
+	return rbac.WithSubject(t.Context(), subj)
 }
 
 // TestVarsetAuthz_OwnerAllowed confirms an owner reads their org's variable sets.
