@@ -88,14 +88,14 @@ func (h *statementHold) Wait(t *testing.T) {
 // Release lets the held statement's transaction continue.
 func (h *statementHold) Release() { h.releaseOnce.Do(func() { close(h.release) }) }
 
-// waitForLockWait blocks until a backend of this database waits on a lock while running a
-// statement that contains fragment.
+// waitForLockWait blocks until a session of db's own pool waits on a lock while running a statement
+// that contains fragment. Another test's sessions carry another application_name (dbtest.Open).
 func waitForLockWait(t *testing.T, db *gorm.DB, fragment string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		var n int64
-		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE ?`, "%"+fragment+"%").Scan(&n).Error; err != nil {
+		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE application_name = current_setting('application_name') AND wait_event_type = 'Lock' AND query LIKE ?`, "%"+fragment+"%").Scan(&n).Error; err != nil {
 			t.Fatal(err)
 		}
 		if n > 0 {

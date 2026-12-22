@@ -20,7 +20,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/backend/internal/services/runner"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
@@ -60,11 +59,6 @@ func TestHostedCapacity_ReadByMembers(t *testing.T) {
 		f.db.Where("id = ?", proj.ID).Delete(&models.Project{})
 		f.db.Where("id = ?", pool.ID).Delete(&models.AgentPool{})
 	})
-
-	// The sweep another package's test may run meanwhile leaves the launcher online.
-	if _, err := repository.NewRunnerRepository(f.db).MarkOfflineIfStale(runner.OfflineAfter); err != nil {
-		t.Fatalf("sweeping stale runners: %v", err)
-	}
 
 	h := NewHostedCapacityHandler(repository.NewOrganizationRepository(f.db), repository.NewAgentPoolRepository(f.db), repository.NewRunRepository(f.db), f.authSvc,
 		rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))

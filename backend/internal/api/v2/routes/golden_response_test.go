@@ -303,7 +303,7 @@ func goldenDB(t *testing.T) (*gorm.DB, string) {
 	if err != nil {
 		t.Fatalf("connect admin db: %v", err)
 	}
-	if err := admin.Exec(fmt.Sprintf("CREATE DATABASE %q", name)).Error; err != nil {
+	if err := dbtest.CreateDatabase(admin, name, ""); err != nil {
 		t.Fatalf("create database %s: %v", name, err)
 	}
 

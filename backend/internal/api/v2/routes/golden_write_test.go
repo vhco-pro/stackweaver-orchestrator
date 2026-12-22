@@ -636,7 +636,7 @@ func (r *writeRecorder) openCopy(t *testing.T, label string) (w *writeRun, done 
 	t.Helper()
 	n := int(r.ordinals.Add(1) - 1)
 	name := fmt.Sprintf("%s_w%03d", r.seedName, n)
-	if err := r.admin.Exec(fmt.Sprintf("CREATE DATABASE %q TEMPLATE %q", name, r.seedName)).Error; err != nil {
+	if err := dbtest.CreateDatabase(r.admin, name, fmt.Sprintf(" TEMPLATE %q", r.seedName)); err != nil {
 		return nil, nil, fmt.Errorf("copying the seeded database: %w", err)
 	}
 	var dropOnce sync.Once

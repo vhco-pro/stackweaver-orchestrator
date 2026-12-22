@@ -44,7 +44,7 @@ func bareRecorder(t *testing.T) *writeRecorder {
 		t.Skipf("no database: %v", err)
 	}
 	seed := fmt.Sprintf("golden_api_setup_%d", time.Now().UnixNano())
-	if err := admin.Exec(fmt.Sprintf("CREATE DATABASE %q", seed)).Error; err != nil {
+	if err := dbtest.CreateDatabase(admin, seed, ""); err != nil {
 		t.Fatalf("create the template %s: %v", seed, err)
 	}
 	t.Cleanup(func() {

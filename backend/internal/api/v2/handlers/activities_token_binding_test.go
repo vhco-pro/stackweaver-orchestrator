@@ -174,9 +174,22 @@ func sorted(rows ...string) []string {
 	return rows
 }
 
-func TestActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T) {
+// TestActivitiesTokenBinding runs its checks against one fixture, because each fixture copies a whole
+// database and none of the checks writes.
+func TestActivitiesTokenBinding(t *testing.T) {
 	f := setupTokenBindingFixture(t)
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T, *tokenBindingFixture)
+	}{
+		{"OrgBoundTokenReadsOnlyItsOrganization", testActivities_OrgBoundTokenReadsOnlyItsOrganization},
+		{"UserTokenHonoursOrganizationTokenPolicy", testActivities_UserTokenHonoursOrganizationTokenPolicy},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, f) })
+	}
+}
 
+func testActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T, f *tokenBindingFixture) {
 	// Positive control: the same person in a browser session sees all of their own activity.
 	for _, path := range []string{"/activities", "/activities/recent"} {
 		code, ids := f.feed(t, path, nil)
@@ -201,9 +214,7 @@ func TestActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T) {
 	}
 }
 
-func TestActivities_UserTokenHonoursOrganizationTokenPolicy(t *testing.T) {
-	f := setupTokenBindingFixture(t)
-
+func testActivities_UserTokenHonoursOrganizationTokenPolicy(t *testing.T, f *tokenBindingFixture) {
 	// A user-bound token sees the person's activity everywhere except organization C, which disables
 	// user tokens.
 	for _, path := range []string{"/activities", "/activities/recent"} {

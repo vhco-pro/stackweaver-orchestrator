@@ -229,15 +229,15 @@ func TestInventorySyncSource_ArtifactsRequestDuringAnEdit(t *testing.T) {
 	f.wantCanceledBySourceEdit(t, item.ID)
 }
 
-// waitForRowLockWaiter waits until another session waits for a row lock, as an edit waiting for a
-// work item a request holds does.
+// waitForRowLockWaiter waits until another session of this fixture's pool waits for a row lock, as
+// an edit waiting for a work item a request holds does.
 func (f *workItemRunnerFixture) waitForRowLockWaiter(t *testing.T) {
 	t.Helper()
 	db := f.db.Session(&gorm.Session{NewDB: true})
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var n int64
-		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple') AND query ILIKE '%work_items%'`).Scan(&n).Error; err != nil {
+		if err := db.Raw(`SELECT count(*) FROM pg_stat_activity WHERE application_name = current_setting('application_name') AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple') AND query ILIKE '%work_items%'`).Scan(&n).Error; err != nil {
 			t.Error(err)
 			return
 		}

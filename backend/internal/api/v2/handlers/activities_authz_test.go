@@ -97,11 +97,26 @@ func activitiesReq(t *testing.T, f *activitiesAuthzFixture, query string, asUser
 	return rec.Code
 }
 
-// TestActivitiesAuthz_CrossTenantFilterDenied is the core AUD-139 assertion: an
+// TestActivitiesAuthz runs its checks against one fixture, because each fixture copies a whole
+// database and none of the checks writes.
+func TestActivitiesAuthz(t *testing.T) {
+	f := setupActivitiesAuthzFixture(t)
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T, *activitiesAuthzFixture)
+	}{
+		{"CrossTenantFilterDenied", testActivitiesAuthz_CrossTenantFilterDenied},
+		{"MemberOrgFilterAllowed", testActivitiesAuthz_MemberOrgFilterAllowed},
+		{"NoFilterDefaultsToSelf", testActivitiesAuthz_NoFilterDefaultsToSelf},
+	} {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, f) })
+	}
+}
+
+// testActivitiesAuthz_CrossTenantFilterDenied is the core AUD-139 assertion: an
 // org-B outsider filtering by org A's id must be denied (403), not handed org A's
 // audit trail; anonymous callers get 401.
-func TestActivitiesAuthz_CrossTenantFilterDenied(t *testing.T) {
-	f := setupActivitiesAuthzFixture(t)
+func testActivitiesAuthz_CrossTenantFilterDenied(t *testing.T, f *activitiesAuthzFixture) {
 	q := "?organization_id=" + f.orgAID.String()
 
 	if code := activitiesReq(t, f, q, f.outsider.ID); code != http.StatusForbidden {
@@ -112,20 +127,18 @@ func TestActivitiesAuthz_CrossTenantFilterDenied(t *testing.T) {
 	}
 }
 
-// TestActivitiesAuthz_MemberOrgFilterAllowed confirms a member of the requested
+// testActivitiesAuthz_MemberOrgFilterAllowed confirms a member of the requested
 // org still reads that org's activity feed.
-func TestActivitiesAuthz_MemberOrgFilterAllowed(t *testing.T) {
-	f := setupActivitiesAuthzFixture(t)
+func testActivitiesAuthz_MemberOrgFilterAllowed(t *testing.T, f *activitiesAuthzFixture) {
 	q := "?organization_id=" + f.orgAID.String()
 	if code := activitiesReq(t, f, q, f.member.ID); code != http.StatusOK {
 		t.Fatalf("member GET /activities%s = %d, want 200", q, code)
 	}
 }
 
-// TestActivitiesAuthz_NoFilterDefaultsToSelf confirms a caller with no org/workspace
+// testActivitiesAuthz_NoFilterDefaultsToSelf confirms a caller with no org/workspace
 // filter still gets a 200 (scoped to their own rows), preserving the default feed.
-func TestActivitiesAuthz_NoFilterDefaultsToSelf(t *testing.T) {
-	f := setupActivitiesAuthzFixture(t)
+func testActivitiesAuthz_NoFilterDefaultsToSelf(t *testing.T, f *activitiesAuthzFixture) {
 	if code := activitiesReq(t, f, "", f.outsider.ID); code != http.StatusOK {
 		t.Fatalf("self GET /activities = %d, want 200", code)
 	}
