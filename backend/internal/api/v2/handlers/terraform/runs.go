@@ -166,6 +166,15 @@ func (k *retiredRunKeys) present() bool {
 const destroyPlansNotAllowedDetail = "Destroy plans are not allowed on this workspace: its allow-destroy-plan " +
 	"setting is off. Turn the setting on to queue a destroy run."
 
+// destroyPlanOnlyDetail is what a run asking for both is-destroy and plan-only answers (see Create).
+const destroyPlanOnlyDetail = "A destroy run cannot be plan-only yet: queue the destroy without plan-only " +
+	"and with auto-apply false, then discard it after the plan instead of confirming it."
+
+// speculativeDestroyDetail is what a destroy run on a speculative configuration version answers,
+// the run `terraform plan -destroy` and `tofu plan -destroy` create (see Create).
+const speculativeDestroyDetail = "A speculative destroy plan is not supported yet, so plan -destroy cannot run " +
+	"on this workspace. Queue a destroy run with auto-apply false and discard it after the plan instead of confirming it."
+
 const retiredRunKeysDetail = "top-level fields are not accepted: workspace_id, configuration_version_id, " +
 	"operation, auto_apply_after_plan; use data.attributes and data.relationships"
 
@@ -698,6 +707,18 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	// A destroy run has no speculative form yet: resolveRunOperation gives is-destroy precedence,
+	// so a request that also sends plan-only true would otherwise become an applyable destroy, and
+	// on an auto-apply workspace destroy the infrastructure the caller only meant to preview. The
+	// request is refused rather than run with either attribute dropped. Same position and status
+	// as the allow-destroy-plan check above; a destroy on a speculative configuration version is
+	// refused below, once the version is read.
+	if req.Data.Attributes.IsDestroy != nil && *req.Data.Attributes.IsDestroy &&
+		req.Data.Attributes.PlanOnly != nil && *req.Data.Attributes.PlanOnly {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", destroyPlanOnlyDetail)
+		return
+	}
+
 	// A configuration version the request names must belong to the run's workspace: a runner
 	// later downloads its uploaded code by identifier and plans it in this workspace. One that
 	// belongs to another workspace is answered exactly like one that does not exist, so the
@@ -719,6 +740,13 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 				return
 			}
 			apierror.Internal(c, "Failed to check the configuration version", err)
+			return
+		}
+		// A destroy on a speculative configuration version is the run `terraform plan -destroy`
+		// creates: a preview. A destroy run has no speculative form yet, so it would be queued as
+		// an applyable destroy, and on an auto-apply workspace apply. It is refused instead.
+		if operation == models.RunOperationDestroy && cv.Speculative {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", speculativeDestroyDetail)
 			return
 		}
 		operation, applyable = speculativeRunOperation(operation, &req.Data.Attributes, cv)

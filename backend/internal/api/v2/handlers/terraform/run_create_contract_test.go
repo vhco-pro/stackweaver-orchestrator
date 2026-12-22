@@ -367,33 +367,9 @@ func TestRunCreate_DestroyRequiresAllowDestroyPlan(t *testing.T) {
 		f := setupRunCreateScope(t)
 		f.setAllowDestroyPlan(t, false)
 
-		// A member of the organization whose team can only read the project.
-		sfx := uuid.NewString()[:8]
-		viewer := &models.User{ID: uuid.New(), ZitadelSubject: "runguard-view-" + sfx, Email: "runguard-view-" + sfx + "@test.local"}
-		team := &models.Team{ID: uuid.New(), OrganizationID: f.orgA, Name: "readers-" + sfx}
-		readAccess := "read"
-		rows := []any{
-			viewer, team,
-			&models.OrganizationMember{ID: uuid.New(), OrganizationID: f.orgA, UserID: viewer.ID},
-			&models.TeamMember{ID: uuid.New(), TeamID: team.ID, UserID: viewer.ID},
-			&models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: f.projectA, Access: &readAccess},
-		}
-		// Registered before the fixture's own cleanup runs (cleanups run last-in, first-out), so
-		// these rows are gone before the organization and project they point at.
-		t.Cleanup(func() {
-			f.db.Where("team_id = ?", team.ID).Delete(&models.TeamProjectAccess{})
-			f.db.Where("team_id = ?", team.ID).Delete(&models.TeamMember{})
-			f.db.Where("id = ?", team.ID).Delete(&models.Team{})
-			f.db.Where("user_id = ?", viewer.ID).Delete(&models.OrganizationMember{})
-			f.db.Where("id = ?", viewer.ID).Delete(&models.User{})
-		})
-		for _, row := range rows {
-			if err := f.db.Create(row).Error; err != nil {
-				t.Fatalf("seed %T: %v", row, err)
-			}
-		}
+		viewer := f.seedViewer(t)
 
-		w := f.postRunAs(t, f.runDocument(destroyAttrs), map[string]string{"X-Test-User": viewer.ID.String()})
+		w := f.postRunAs(t, f.runDocument(destroyAttrs), map[string]string{"X-Test-User": viewer.String()})
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403 (body %s)", w.Code, w.Body.String())
 		}
@@ -449,4 +425,157 @@ func TestRunCreate_DestroyRequiresAllowDestroyPlan(t *testing.T) {
 			t.Errorf("the 409 mentions the setting: %s", w.Body.String())
 		}
 	})
+}
+
+// seedViewer adds a member of the fixture's organization whose team can only read the project,
+// and returns the member's user ID.
+func (f *runCreateScopeFixture) seedViewer(t *testing.T) uuid.UUID {
+	t.Helper()
+	sfx := uuid.NewString()[:8]
+	viewer := &models.User{ID: uuid.New(), ZitadelSubject: "runguard-view-" + sfx, Email: "runguard-view-" + sfx + "@test.local"}
+	team := &models.Team{ID: uuid.New(), OrganizationID: f.orgA, Name: "readers-" + sfx}
+	readAccess := "read"
+	rows := []any{
+		viewer, team,
+		&models.OrganizationMember{ID: uuid.New(), OrganizationID: f.orgA, UserID: viewer.ID},
+		&models.TeamMember{ID: uuid.New(), TeamID: team.ID, UserID: viewer.ID},
+		&models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: f.projectA, Access: &readAccess},
+	}
+	// Registered before the fixture's own cleanup runs (cleanups run last-in, first-out), so
+	// these rows are gone before the organization and project they point at.
+	t.Cleanup(func() {
+		f.db.Where("team_id = ?", team.ID).Delete(&models.TeamProjectAccess{})
+		f.db.Where("team_id = ?", team.ID).Delete(&models.TeamMember{})
+		f.db.Where("id = ?", team.ID).Delete(&models.Team{})
+		f.db.Where("user_id = ?", viewer.ID).Delete(&models.OrganizationMember{})
+		f.db.Where("id = ?", viewer.ID).Delete(&models.User{})
+	})
+	for _, row := range rows {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	return viewer.ID
+}
+
+func TestRunCreate_DestroyPlanOnlyIsRefused(t *testing.T) {
+	for _, attrs := range []string{
+		`{"is-destroy":true,"plan-only":true}`,
+		`{"is-destroy":true,"plan-only":true,"auto-apply":true}`,
+		`{"is-destroy":true,"plan-only":true,"auto-apply":false}`,
+	} {
+		t.Run(attrs, func(t *testing.T) {
+			f := setupRunCreateScope(t)
+
+			w := f.postRunBody(t, f.runDocument(attrs))
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422 (body %s)", w.Code, w.Body.String())
+			}
+			status, title, detail := errorDetail(t, w)
+			if status != "422" || title != "Unprocessable Entity" || detail != destroyPlanOnlyDetail {
+				t.Errorf("error = {%s %s %q}, want 422, Unprocessable Entity and the stated detail", status, title, detail)
+			}
+			if n := f.runCount(t); n != 0 {
+				t.Errorf("a refused destroy plan-only request created %d run(s)", n)
+			}
+		})
+	}
+
+	// `terraform plan -destroy` and `tofu plan -destroy` never send plan-only: they upload a
+	// speculative configuration version and create the run with is-destroy.
+	for _, attrs := range []string{
+		`{"is-destroy":true}`,
+		`{"is-destroy":true,"auto-apply":false}`,
+		`{"is-destroy":true,"plan-only":false}`,
+	} {
+		t.Run("speculative configuration version "+attrs, func(t *testing.T) {
+			f := setupRunCreateScope(t)
+			if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("auto_apply", true).Error; err != nil {
+				t.Fatal(err)
+			}
+			cv := f.seedUploadedVersion(t, true)
+
+			w := f.postRunBody(t, f.runDocumentWithVersion(attrs, cv))
+			if w.Code != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422 (body %s)", w.Code, w.Body.String())
+			}
+			if status, _, detail := errorDetail(t, w); status != "422" || detail != speculativeDestroyDetail {
+				t.Errorf("error = {%s %q}, want 422 and the stated detail", status, detail)
+			}
+			if n := f.runCount(t); n != 0 {
+				t.Errorf("a refused speculative destroy created %d run(s)", n)
+			}
+		})
+	}
+
+	t.Run("a destroy on an uploaded configuration version is still a destroy run", func(t *testing.T) {
+		f := setupRunCreateScope(t)
+		cv := f.seedUploadedVersion(t, false)
+		f.wantDestroyRun(t, f.postRunBody(t, f.runDocumentWithVersion(`{"is-destroy":true}`, cv)))
+	})
+
+	t.Run("plan-only false with is-destroy is still a destroy run", func(t *testing.T) {
+		f := setupRunCreateScope(t)
+		f.wantDestroyRun(t, f.postRunBody(t, f.runDocument(`{"is-destroy":true,"plan-only":false}`)))
+	})
+
+	t.Run("the recommended request does not auto-apply on an auto-apply workspace", func(t *testing.T) {
+		f := setupRunCreateScope(t)
+		if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("auto_apply", true).Error; err != nil {
+			t.Fatal(err)
+		}
+		run := f.wantDestroyRun(t, f.postRunBody(t, f.runDocument(`{"is-destroy":true,"auto-apply":false}`)))
+		if run.AutoApply {
+			t.Error("auto-apply = true, want false: the run must wait to be discarded")
+		}
+	})
+
+	t.Run("a viewer gets the 403 first", func(t *testing.T) {
+		f := setupRunCreateScope(t)
+		viewer := f.seedViewer(t)
+		w := f.postRunAs(t, f.runDocument(`{"is-destroy":true,"plan-only":true}`), map[string]string{"X-Test-User": viewer.String()})
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403 (body %s)", w.Code, w.Body.String())
+		}
+	})
+}
+
+// seedUploadedVersion writes an uploaded configuration version of the fixture's workspace.
+func (f *runCreateScopeFixture) seedUploadedVersion(t *testing.T, speculative bool) string {
+	t.Helper()
+	cv := &models.ConfigurationVersion{WorkspaceID: f.workspace, Status: models.ConfigurationVersionStatusUploaded, Speculative: speculative}
+	if err := f.db.Create(cv).Error; err != nil {
+		t.Fatalf("seeding a configuration version: %v", err)
+	}
+	return cv.ID
+}
+
+// runDocumentWithVersion is runDocument naming the configuration version.
+func (f *runCreateScopeFixture) runDocumentWithVersion(attributes, configurationVersion string) string {
+	return strings.Replace(f.runDocument(attributes), `"configuration-version":{"data":null}`,
+		`"configuration-version":{"data":{"type":"configuration-versions","id":"`+configurationVersion+`"}}`, 1)
+}
+
+// wantDestroyRun asserts a 201 for an applyable destroy run and returns the stored run.
+func (f *runCreateScopeFixture) wantDestroyRun(t *testing.T, w *httptest.ResponseRecorder) *models.Run {
+	t.Helper()
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (body %s)", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.runRepo.GetByID(resp.Data.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Operation != models.RunOperationDestroy || !run.AutoApplyAfterPlan {
+		t.Errorf("operation %s, applyable %v; want destroy, true", run.Operation, run.AutoApplyAfterPlan)
+	}
+	return run
 }
