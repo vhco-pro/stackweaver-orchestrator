@@ -12,11 +12,15 @@
 package cachejanitor
 
 import (
+	"database/sql"
+	"fmt"
+	"net/url"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx database/sql driver
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -24,13 +28,70 @@ import (
 	"gorm.io/gorm"
 )
 
-func testDB(t *testing.T) *gorm.DB {
-	t.Helper()
+// packageDSN is a database this test process creates for itself, or empty without $TEST_DATABASE_URL.
+// A sweep acts on every organization of its database, so on a shared one it would remove entries that
+// no test here created.
+var packageDSN string
+
+func TestMain(m *testing.M) {
+	os.Exit(runWithOwnDatabase(m))
+}
+
+// runWithOwnDatabase creates `cachejanitor_pkg_<random>` beside $TEST_DATABASE_URL, runs the tests
+// against it, and drops exactly that name afterwards.
+func runWithOwnDatabase(m *testing.M) int {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
+		return m.Run()
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "parse TEST_DATABASE_URL: %v\n", err)
+		return 1
+	}
+	name := "cachejanitor_pkg_" + uuid.NewString()[:8]
+	adminURL := *u
+	adminURL.Path = "/postgres"
+	admin, err := sql.Open("pgx", adminURL.String())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "connect admin db: %v\n", err)
+		return 1
+	}
+	defer func() { _ = admin.Close() }()
+	if _, err := admin.Exec(fmt.Sprintf("CREATE DATABASE %q", name)); err != nil {
+		fmt.Fprintf(os.Stderr, "create %s: %v\n", name, err)
+		return 1
+	}
+	defer func() {
+		_, _ = admin.Exec("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name)
+		if _, err := admin.Exec(fmt.Sprintf("DROP DATABASE IF EXISTS %q", name)); err != nil {
+			fmt.Fprintf(os.Stderr, "drop %s: %v\n", name, err)
+		}
+	}()
+	own := *u
+	own.Path = "/" + name
+	db, err := sql.Open("pgx", own.String())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "connect %s: %v\n", name, err)
+		return 1
+	}
+	// The models default their primary keys to uuid_generate_v4(), which a new database lacks.
+	_, err = db.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`)
+	_ = db.Close()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create uuid-ossp in %s: %v\n", name, err)
+		return 1
+	}
+	packageDSN = own.String()
+	return m.Run()
+}
+
+func testDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	if packageDSN == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	db, err := dbtest.Open(t, dsn, nil)
+	db, err := dbtest.Open(t, packageDSN, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
