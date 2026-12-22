@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/michielvha/stackweaver/core/audit/audittest"
-	"github.com/michielvha/stackweaver/core/dbconn"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
@@ -197,7 +196,7 @@ func TestAuditSchemaConfig(t *testing.T) {
 		if got := models.AuditSchema(); got != "audit_a" {
 			t.Fatalf("configured %q", got)
 		}
-		dialector, err := dbconn.Dialector(dsn)
+		dialector, err := dbtest.Dialector(dsn)
 		if err != nil {
 			t.Fatal(err)
 		}

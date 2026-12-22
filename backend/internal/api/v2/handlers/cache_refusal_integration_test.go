@@ -172,13 +172,14 @@ func (t *dropTx) Commit() error {
 // cacheRefusal is one drop test's throwaway database, seeded fixture and router.
 type cacheRefusal struct {
 	*agentPrepFixture
-	af     *audittest.Fixture
-	name   string
-	conn   *dropConnector
-	hdb    *gorm.DB
-	store  *snapshotStore
-	router *gin.Engine
-	svc    *apikey.Service
+	af       *audittest.Fixture
+	name     string
+	conn     *dropConnector
+	hdb      *gorm.DB
+	store    *snapshotStore
+	router   *gin.Engine
+	svc      *apikey.Service
+	deadline chan struct{} // the next drops' deadline, when a test decides when it passes (expireAt)
 }
 
 // newCacheRefusal migrates a throwaway database, seeds the agent fixture into it, records one event on
@@ -274,6 +275,38 @@ func (c *cacheRefusal) promotion(t *testing.T, kind models.JobType) *models.Cach
 // dropTag marks a request's context so a checkpoint hook can tell concurrent drops apart.
 type dropTag struct{}
 
+// expiringContext is a request context whose deadline passes when done is closed. A test chooses the
+// moment, so no work before it, such as a new database connection on a busy host, races a clock.
+type expiringContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.done }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+// expireAt makes the deadline of the next drop pass at the given checkpoint.
+func (c *cacheRefusal) expireAt(t *testing.T, checkpoint string) {
+	t.Helper()
+	deadline := make(chan struct{})
+	c.deadline = deadline
+	setDropHooks(t, time.Minute, func(ctx context.Context, stage string) {
+		if stage == checkpoint {
+			close(deadline)
+			<-ctx.Done()
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+}
+
 func (c *cacheRefusal) drop(t *testing.T, key string, id uuid.UUID, reason string, poisoned bool, tag string) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(DropCachePromotionRequest{Reason: reason, Poisoned: poisoned})
@@ -282,6 +315,9 @@ func (c *cacheRefusal) drop(t *testing.T, key string, id uuid.UUID, reason strin
 		return httptest.NewRecorder()
 	}
 	ctx := context.WithValue(context.Background(), dropTag{}, tag)
+	if c.deadline != nil {
+		ctx = expiringContext{ctx, c.deadline}
+	}
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v2/runner/cache/promotions/"+id.String()+"/drop", bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Test-Key", key)
@@ -519,8 +555,6 @@ func TestCacheRefusalFailsClosed(t *testing.T) {
 // the deadline error and once with the stage succeeding after it passed.
 func TestCacheRefusalDeadline(t *testing.T) {
 	c := newCacheRefusal(t, false)
-	const timeout = 500 * time.Millisecond
-	wait := func(ctx context.Context) { <-ctx.Done(); time.Sleep(10 * time.Millisecond) }
 
 	// A stage returns the deadline error when the deadline passes just before it starts, and succeeds
 	// after the deadline when it passes at the stage's own checkpoint.
@@ -550,11 +584,7 @@ func TestCacheRefusalDeadline(t *testing.T) {
 				status = models.CachePromotionPromoted
 				c.db.Model(p).Update("status", status)
 			}
-			setDropHooks(t, timeout, func(ctx context.Context, stage string) {
-				if stage == tc.waitAt {
-					wait(ctx)
-				}
-			})
+			c.expireAt(t, tc.waitAt)
 			var rec *httptest.ResponseRecorder
 			out := captureStdout(t, func() { rec = c.drop(t, "a1", p.ID, poisonReason, true, "") })
 			if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != refusalBody {
@@ -572,27 +602,20 @@ func TestCacheRefusalDeadline(t *testing.T) {
 	// nothing is recorded either way.
 	invalid := strings.Repeat("a", 3999) + "é"
 	p := c.promotion(t, models.JobTypeAnsibleJob)
-	setDropHooks(t, timeout, func(ctx context.Context, stage string) {
-		if stage == "update" {
-			wait(ctx)
-		}
-	})
+	c.expireAt(t, "update")
 	var rec *httptest.ResponseRecorder
 	out := captureStdout(t, func() { rec = c.drop(t, "a1", p.ID, invalid, true, "") })
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(out, "cache.poisoning_refused (update)") {
 		t.Errorf("invalid reason after the deadline: %d %s, log %q", rec.Code, rec.Body.String(), out)
 	}
 	// The rollback after the failed update crosses the deadline: 503, not the 500 a live request gets.
-	setDropHooks(t, timeout, func(ctx context.Context, stage string) {
-		if stage == "rollback" {
-			wait(ctx)
-		}
-	})
+	c.expireAt(t, "rollback")
 	out = captureStdout(t, func() { rec = c.drop(t, "a1", p.ID, invalid, true, "") })
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(out, "cache.poisoning_refused (rollback)") {
 		t.Errorf("invalid reason whose rollback crosses the deadline: %d %s, log %q", rec.Code, rec.Body.String(), out)
 	}
 	setDropHooks(t, 10*time.Second, nil)
+	c.deadline = nil
 	if rec := c.drop(t, "a1", p.ID, invalid, true, ""); rec.Code != http.StatusInternalServerError {
 		t.Errorf("invalid reason with a live context: %d %s, want 500", rec.Code, rec.Body.String())
 	}
