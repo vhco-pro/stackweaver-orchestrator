@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -24,17 +23,7 @@ import (
 
 // A monitor that just started cannot treat the platform outage as launcher silence.
 func TestMonitorRecovery_StartupGracePreservesAnExistingLauncher(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := monitorDB(t)
 	sfx := uuid.NewString()[:8]
 	runner := func(name string, silentFor time.Duration) *models.Runner {
 		beat := time.Now().Add(-silentFor)
@@ -71,14 +60,7 @@ type monitorRecoveryFixture struct {
 
 func newMonitorRecoveryFixture(t *testing.T) *monitorRecoveryFixture {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := monitorDB(t)
 	return seedMonitorRecoveryFixture(t, db)
 }
 

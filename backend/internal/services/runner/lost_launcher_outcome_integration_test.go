@@ -10,17 +10,13 @@
 package runner
 
 import (
-	"os"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 type recordingRevoker struct{ revoked []string }
@@ -31,17 +27,7 @@ func (r *recordingRevoker) RevokeJobTokens(kind models.JobType, jobID string) er
 }
 
 func TestLostLauncherOutcome(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := monitorDB(t)
 	sfx := uuid.NewString()[:8]
 	var cleanup []any
 	create := func(v any) {
