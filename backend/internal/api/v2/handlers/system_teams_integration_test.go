@@ -1,0 +1,510 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+// The owners and viewers teams of an organization keep their names, the owners team is changed
+// only by an owner and never loses its last member, and a removed organization member leaves the
+// organization's teams with the membership. Managing teams or memberships does not include deciding
+// what a team may do, nor the organization's settings and deletion.
+//
+// Skips unless $TEST_DATABASE_URL is set. Cleanup is row-scoped.
+
+//go:build integration
+
+package handlers
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
+)
+
+type systemTeamsFixture struct {
+	db        *gorm.DB
+	router    *gin.Engine
+	rbac      *rbac.Service
+	orgRepo   *repository.OrganizationRepository
+	org       *models.Organization
+	project   *models.Project
+	workspace *models.Workspace
+	teams     map[string]*models.Team               // owners, viewers, managers, devs
+	users     map[string]*models.User               // owner, manager, dev
+	members   map[string]*models.OrganizationMember // by user
+}
+
+// setupSystemTeams seeds an organization with one owner, a manager whose team may manage teams, which
+// includes memberships, and a developer whose team may write one workspace.
+func setupSystemTeams(t *testing.T) *systemTeamsFixture {
+	t.Helper()
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
+	}
+	db, err := dbtest.Open(t, dbURL, &gorm.Config{})
+	if err != nil {
+		t.Fatalf("connect test db: %v", err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	sfx := uuid.NewString()[:8]
+	f := &systemTeamsFixture{
+		db:      db,
+		org:     &models.Organization{ID: uuid.New(), Name: "systeams-" + sfx},
+		teams:   map[string]*models.Team{},
+		users:   map[string]*models.User{},
+		members: map[string]*models.OrganizationMember{},
+	}
+	f.project = &models.Project{ID: uuid.New(), OrganizationID: f.org.ID, Name: "systeams-" + sfx}
+	f.workspace = &models.Workspace{ID: "ws-st" + sfx + "00000", ProjectID: f.project.ID, Name: "systeams-" + sfx}
+	rows := []any{f.org, f.project, f.workspace}
+	for _, name := range []string{"owners", "viewers", "managers", "devs"} {
+		f.teams[name] = &models.Team{ID: uuid.New(), OrganizationID: f.org.ID, Name: name, Visibility: "organization"}
+		rows = append(rows, f.teams[name])
+	}
+	for user, team := range map[string]string{"owner": "owners", "manager": "managers", "dev": "devs"} {
+		u := &models.User{ID: uuid.New(), ZitadelSubject: "systeams-" + user + "-" + sfx, Email: "systeams-" + user + "-" + sfx + "@test.local"}
+		m := &models.OrganizationMember{ID: uuid.New(), OrganizationID: f.org.ID, UserID: u.ID}
+		f.users[user], f.members[user] = u, m
+		rows = append(rows, u, m, &models.TeamMember{ID: uuid.New(), TeamID: f.teams[team].ID, UserID: u.ID})
+	}
+	write := "write"
+	rows = append(rows,
+		&models.TeamOrganizationAccess{ID: uuid.New(), TeamID: f.teams["managers"].ID, ManageTeams: true},
+		&models.TeamWorkspaceAccess{ID: uuid.New(), TeamID: f.teams["devs"].ID, WorkspaceID: f.workspace.ID, Access: &write},
+	)
+	t.Cleanup(func() {
+		teamsOfOrg := db.Model(&models.Team{}).Select("id").Where("organization_id = ?", f.org.ID)
+		for _, child := range []any{&models.TeamMember{}, &models.TeamOrganizationAccess{}, &models.TeamWorkspaceAccess{}, &models.TeamProjectAccess{}} {
+			db.Where("team_id IN (?)", teamsOfOrg).Delete(child)
+		}
+		db.Where("organization_id = ?", f.org.ID).Delete(&models.Team{})
+		db.Where("id = ?", f.workspace.ID).Delete(&models.Workspace{})
+		db.Where("id = ?", f.project.ID).Delete(&models.Project{})
+		db.Where("organization_id = ?", f.org.ID).Delete(&models.OrganizationMember{})
+		db.Where("id = ?", f.org.ID).Delete(&models.Organization{})
+		for _, u := range f.users {
+			db.Where("id = ?", u.ID).Delete(&models.User{})
+		}
+	})
+	for _, row := range rows {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+
+	f.orgRepo = repository.NewOrganizationRepository(db)
+	teamRepo := repository.NewTeamRepository(db)
+	userRepo := repository.NewUserRepository(db)
+	authService := auth.NewService(userRepo)
+	f.rbac = rbac.NewServiceWithTeams(f.orgRepo, teamRepo, repository.NewProjectRepository(db))
+	teamH := NewTeamHandlerV2(teamRepo, f.orgRepo, authService, f.rbac)
+	memberH := NewOrganizationMembershipHandlerV2(f.orgRepo, userRepo, teamRepo, authService, f.rbac)
+	teamMemberH := NewTeamMemberHandlerV2(teamRepo, f.orgRepo, userRepo, authService, f.rbac)
+	f.router = storedAsSentRouter()
+	f.router.POST("/api/v2/organizations/:name/teams", teamH.Create)
+	f.router.PATCH("/api/v2/organizations/:name/teams/:teamName", teamH.Update)
+	f.router.PATCH("/api/v2/teams/:id", teamH.UpdateByID)
+	f.router.DELETE("/api/v2/organization-memberships/:id", memberH.Delete)
+	f.router.DELETE("/api/v2/teams/:id/relationships/organization-memberships", teamMemberH.RemoveOrganizationMemberships)
+	f.router.DELETE("/api/v2/teams/:id/relationships/users", teamMemberH.RemoveUsers)
+	projectRepo := repository.NewProjectRepository(db)
+	orgH := NewOrganizationHandlerV2(f.orgRepo, teamRepo, projectRepo, repository.NewAgentPoolRepository(db), authService, nil, f.rbac, db)
+	wsAccessH := NewTeamWorkspaceAccessHandlerV2(teamRepo, repository.NewWorkspaceRepository(db), projectRepo, f.orgRepo, authService, f.rbac, nil)
+	projAccessH := NewTeamProjectAccessHandlerV2(teamRepo, projectRepo, f.orgRepo, authService, f.rbac, nil)
+	f.router.PATCH("/api/v2/organizations/:name", orgH.Update)
+	f.router.DELETE("/api/v2/organizations/:name", orgH.Delete)
+	f.router.POST("/api/v2/team-workspaces", wsAccessH.Create)
+	f.router.PATCH("/api/v2/team-workspaces/:id", wsAccessH.Update)
+	f.router.DELETE("/api/v2/team-workspaces/:id", wsAccessH.Delete)
+	f.router.POST("/api/v2/team-projects", projAccessH.Create)
+	f.router.PATCH("/api/v2/team-projects/:id", projAccessH.UpdateByID)
+	f.router.DELETE("/api/v2/team-projects/:id", projAccessH.DeleteByID)
+	return f
+}
+
+func (f *systemTeamsFixture) call(t *testing.T, as, method, path, body string, want int) {
+	t.Helper()
+	if code, got := storedAsSentCall(t, f.router, method, path, f.users[as].ID, body); code != want {
+		t.Errorf("%s %s as %s = %d, want %d (%s)", method, path, as, code, want, got)
+	}
+}
+
+func (f *systemTeamsFixture) teamName(t *testing.T, team string) string {
+	t.Helper()
+	var row models.Team
+	if err := f.db.First(&row, "id = ?", f.teams[team].ID).Error; err != nil {
+		t.Fatalf("read team %s: %v", team, err)
+	}
+	return row.Name
+}
+
+func (f *systemTeamsFixture) teamRows(t *testing.T, user string) int64 {
+	t.Helper()
+	var n int64
+	if err := f.db.Model(&models.TeamMember{}).Where("user_id = ?", f.users[user].ID).Count(&n).Error; err != nil {
+		t.Fatalf("count the teams of %s: %v", user, err)
+	}
+	return n
+}
+
+func (f *systemTeamsFixture) addOwner(t *testing.T, user string) {
+	t.Helper()
+	if err := f.db.Create(&models.TeamMember{ID: uuid.New(), TeamID: f.teams["owners"].ID, UserID: f.users[user].ID}).Error; err != nil {
+		t.Fatalf("make %s an owner: %v", user, err)
+	}
+}
+
+func TestSystemTeams_KeepTheirNames(t *testing.T) {
+	f := setupSystemTeams(t)
+	for _, as := range []string{"owner", "manager"} {
+		for _, rename := range []struct{ team, to string }{
+			{"owners", "former-owners"},
+			{"viewers", "former-viewers"},
+			{"managers", "owners"},
+			{"managers", "viewers"},
+		} {
+			body := storedAsSentDocument(t, "teams", map[string]any{"name": rename.to})
+			f.call(t, as, http.MethodPatch, "/api/v2/teams/"+f.teams[rename.team].ID.String(), body, http.StatusForbidden)
+			f.call(t, as, http.MethodPatch, "/api/v2/organizations/"+f.org.Name+"/teams/"+rename.team, body, http.StatusForbidden)
+			if got := f.teamName(t, rename.team); got != rename.team {
+				t.Fatalf("team %s is now named %s", rename.team, got)
+			}
+		}
+	}
+	if owner, err := f.rbac.IsOrgOwner(t.Context(), f.users["manager"].ID, f.org.ID); err != nil || owner {
+		t.Errorf("IsOrgOwner(manager) = %v, %v, want false", owner, err)
+	}
+
+	// Sending the current name back, as the tfe provider does, and renaming other teams still work.
+	f.call(t, "owner", http.MethodPatch, "/api/v2/teams/"+f.teams["owners"].ID.String(),
+		storedAsSentDocument(t, "teams", map[string]any{"name": "owners", "description": "edited"}), http.StatusOK)
+	f.call(t, "manager", http.MethodPatch, "/api/v2/teams/"+f.teams["devs"].ID.String(),
+		storedAsSentDocument(t, "teams", map[string]any{"name": "developers"}), http.StatusOK)
+}
+
+func TestSystemTeams_CreateRefusesTheirNamesAndStoresNothing(t *testing.T) {
+	f := setupSystemTeams(t)
+	for _, name := range []string{"owners", "viewers"} {
+		// Without the seeded team no duplicate check can answer first.
+		if err := f.db.Where("team_id = ?", f.teams[name].ID).Delete(&models.TeamMember{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Delete(&models.Team{}, "id = ?", f.teams[name].ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		f.call(t, "manager", http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams",
+			storedAsSentDocument(t, "teams", map[string]any{"name": name}), http.StatusForbidden)
+		var n int64
+		if err := f.db.Model(&models.Team{}).Where("organization_id = ? AND name = ?", f.org.ID, name).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("a refused create stored a team named %s", name)
+		}
+	}
+}
+
+func TestSystemTeams_OnlyAnOwnerChangesTheOwnersTeam(t *testing.T) {
+	f := setupSystemTeams(t)
+	group := "systeams-group-" + uuid.NewString()[:8]
+	body := storedAsSentDocument(t, "teams", map[string]any{"sso-team-id": group})
+	byID := "/api/v2/teams/" + f.teams["owners"].ID.String()
+	byName := "/api/v2/organizations/" + f.org.Name + "/teams/owners"
+	f.call(t, "manager", http.MethodPatch, byID, body, http.StatusForbidden)
+	f.call(t, "manager", http.MethodPatch, byName, body, http.StatusForbidden)
+	var row models.Team
+	if err := f.db.First(&row, "id = ?", f.teams["owners"].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.SSOTeamID != nil {
+		t.Errorf("a refused update stored sso_team_id %q", *row.SSOTeamID)
+	}
+	f.call(t, "owner", http.MethodPatch, byID, body, http.StatusOK)
+}
+
+func TestOrganizationMembershipDelete_EndsTheMembersTeams(t *testing.T) {
+	f := setupSystemTeams(t)
+	dev := f.users["dev"].ID
+	canWrite := func() bool {
+		t.Helper()
+		ok, err := f.rbac.CheckWorkspacePermission(t.Context(), dev, f.workspace.ID, rbac.PermissionWorkspaceWrite, f.project.ID)
+		if err != nil {
+			t.Fatalf("check workspace permission: %v", err)
+		}
+		return ok
+	}
+	if !canWrite() {
+		t.Fatal("the developer cannot write the workspace before the removal")
+	}
+
+	// A team in another organization is not touched.
+	other := &models.Organization{ID: uuid.New(), Name: f.org.Name + "-other"}
+	otherTeam := &models.Team{ID: uuid.New(), OrganizationID: other.ID, Name: "devs"}
+	t.Cleanup(func() {
+		f.db.Where("team_id = ?", otherTeam.ID).Delete(&models.TeamMember{})
+		f.db.Where("id = ?", otherTeam.ID).Delete(&models.Team{})
+		f.db.Where("id = ?", other.ID).Delete(&models.Organization{})
+	})
+	for _, row := range []any{other, otherTeam, &models.TeamMember{ID: uuid.New(), TeamID: otherTeam.ID, UserID: dev}} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+
+	f.call(t, "manager", http.MethodDelete, "/api/v2/organization-memberships/"+f.members["dev"].ID.String(), "", http.StatusNoContent)
+
+	if in, err := f.orgRepo.UserInOrg(dev, f.org.ID); err != nil || in {
+		t.Errorf("UserInOrg after the removal = %v, %v, want false", in, err)
+	}
+	if canWrite() {
+		t.Error("the removed member can still write the workspace")
+	}
+	if n := f.teamRows(t, "dev"); n != 1 {
+		t.Errorf("the removed member has %d team rows, want the other organization's one", n)
+	}
+}
+
+func TestOrganizationMembershipDelete_ProtectsOwners(t *testing.T) {
+	f := setupSystemTeams(t)
+	ownerMembership := "/api/v2/organization-memberships/" + f.members["owner"].ID.String()
+
+	// Only an owner removes an owner, as for the owners team's own membership routes.
+	f.call(t, "manager", http.MethodDelete, ownerMembership, "", http.StatusForbidden)
+	// The last owner stays.
+	f.call(t, "owner", http.MethodDelete, ownerMembership, "", http.StatusUnprocessableEntity)
+	if _, err := f.orgRepo.GetMember(f.org.ID, f.users["owner"].ID); err != nil {
+		t.Errorf("the last owner's membership after a refused removal: %v", err)
+	}
+	if n := f.teamRows(t, "owner"); n != 1 {
+		t.Errorf("the last owner has %d team rows, want 1", n)
+	}
+	// With a second owner the first can go.
+	f.addOwner(t, "dev")
+	f.call(t, "dev", http.MethodDelete, ownerMembership, "", http.StatusNoContent)
+}
+
+func TestTeamMembers_OwnersKeepsItsLastMember(t *testing.T) {
+	f := setupSystemTeams(t)
+	owners := "/api/v2/teams/" + f.teams["owners"].ID.String() + "/relationships/"
+	membership := func(users ...string) string {
+		body := ""
+		for i, u := range users {
+			if i > 0 {
+				body += ","
+			}
+			body += `{"type":"organization-memberships","id":"` + f.members[u].ID.String() + `"}`
+		}
+		return `{"data":[` + body + `]}`
+	}
+	byEmail := `{"data":[{"type":"users","id":"` + f.users["owner"].Email + `"}]}`
+
+	f.call(t, "owner", http.MethodDelete, owners+"organization-memberships", membership("owner"), http.StatusUnprocessableEntity)
+	f.call(t, "owner", http.MethodDelete, owners+"users", byEmail, http.StatusUnprocessableEntity)
+
+	// Removing every owner in one request removes none of them.
+	f.addOwner(t, "dev")
+	f.call(t, "owner", http.MethodDelete, owners+"organization-memberships", membership("owner", "dev"), http.StatusUnprocessableEntity)
+	if a, b := f.teamRows(t, "owner"), f.teamRows(t, "dev"); a != 1 || b != 2 {
+		t.Errorf("team rows after a refused removal: owner %d, dev %d, want 1 and 2", a, b)
+	}
+	f.call(t, "dev", http.MethodDelete, owners+"users", byEmail, http.StatusNoContent)
+
+	// Any other team may be emptied.
+	f.call(t, "manager", http.MethodDelete, "/api/v2/teams/"+f.teams["devs"].ID.String()+"/relationships/organization-memberships",
+		membership("dev"), http.StatusNoContent)
+}
+
+func TestOrganizationMembershipDelete_RevokesTheMembersOwnKeys(t *testing.T) {
+	f := setupSystemTeams(t)
+	dev := f.users["dev"].ID
+	key := func(name string, edit func(*models.APIKey)) uuid.UUID {
+		t.Helper()
+		k := &models.APIKey{
+			ID: uuid.New(), UserID: &dev, Kind: models.APIKeyKindOrg, Name: name, KeyHash: uuid.NewString(), KeyPrefix: "tfe-test",
+			OrganizationID: &f.org.ID, Scopes: models.StringArray{"org:" + f.org.ID.String() + ":write"},
+		}
+		if edit != nil {
+			edit(k)
+		}
+		if err := f.db.Create(k).Error; err != nil {
+			t.Fatalf("seed key %s: %v", name, err)
+		}
+		t.Cleanup(func() { f.db.Delete(&models.APIKey{}, "id = ?", k.ID) })
+		return k.ID
+	}
+	own := key("own", nil)
+	kept := map[string]uuid.UUID{
+		"organization token": key("org token", func(k *models.APIKey) { k.IsOrgToken = true }),
+		"team token":         key("team token", func(k *models.APIKey) { k.IsTeamToken = true }),
+		"audit trail token":  key("audit token", func(k *models.APIKey) { k.IsAuditToken = true }),
+		"agent token":        key("agent token", func(k *models.APIKey) { k.IsAgentToken = true }),
+		"launcher token": key("launcher token", func(k *models.APIKey) {
+			k.Scopes = models.StringArray{"runner:" + uuid.NewString() + ":jobs"}
+		}),
+		"user token": key("user token", func(k *models.APIKey) {
+			k.Kind, k.OrganizationID, k.Scopes = models.APIKeyKindUser, nil, nil
+		}),
+	}
+	f.call(t, "owner", http.MethodDelete, "/api/v2/organization-memberships/"+f.members["dev"].ID.String(), "", http.StatusNoContent)
+	exists := func(id uuid.UUID) bool {
+		t.Helper()
+		var n int64
+		if err := f.db.Model(&models.APIKey{}).Where("id = ?", id).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	if exists(own) {
+		t.Error("the removed member's own organization key still exists")
+	}
+	for name, id := range kept {
+		if !exists(id) {
+			t.Errorf("the %s was deleted with its creator's membership", name)
+		}
+	}
+}
+
+func TestOrganizationSettingsAndDeletion_AreTheOwners(t *testing.T) {
+	f := setupSystemTeams(t)
+	path := "/api/v2/organizations/" + f.org.Name
+	body := storedAsSentDocument(t, "organizations", map[string]any{"description": "changed"})
+	for _, as := range []string{"manager", "dev"} {
+		f.call(t, as, http.MethodPatch, path, body, http.StatusForbidden)
+		f.call(t, as, http.MethodDelete, path, "", http.StatusForbidden)
+	}
+	org, err := f.orgRepo.GetByID(f.org.ID)
+	if err != nil {
+		t.Fatalf("the organization after refused requests: %v", err)
+	}
+	if org.Description != "" {
+		t.Errorf("a refused update stored description %q", org.Description)
+	}
+	f.call(t, "owner", http.MethodPatch, path, body, http.StatusOK)
+}
+
+func TestTeamOrganizationAccess_NeedsItsOwnPermission(t *testing.T) {
+	f := setupSystemTeams(t)
+	managers := "/api/v2/teams/" + f.teams["managers"].ID.String()
+	byName := "/api/v2/organizations/" + f.org.Name + "/teams/managers"
+	raise := storedAsSentDocument(t, "teams", map[string]any{
+		"description": "raised", "organization-access": map[string]any{"manage-workspaces": true},
+	})
+	access := func() models.TeamOrganizationAccess {
+		t.Helper()
+		var row models.TeamOrganizationAccess
+		if err := f.db.First(&row, "team_id = ?", f.teams["managers"].ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	f.call(t, "manager", http.MethodPatch, managers, raise, http.StatusForbidden)
+	f.call(t, "manager", http.MethodPatch, byName, raise, http.StatusForbidden)
+	f.call(t, "manager", http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams",
+		storedAsSentDocument(t, "teams", map[string]any{"name": "raised", "organization-access": map[string]any{"manage-workspaces": true}}), http.StatusForbidden)
+	if access().ManageWorkspaces {
+		t.Error("a refused update stored manage-workspaces")
+	}
+	var created int64
+	if err := f.db.Model(&models.Team{}).Where("organization_id = ? AND name = ?", f.org.ID, "raised").Count(&created).Error; err != nil || created != 0 {
+		t.Errorf("a refused create stored %d teams (%v)", created, err)
+	}
+
+	// Without a change to the access the same requests are ordinary team management.
+	f.call(t, "manager", http.MethodPatch, managers, storedAsSentDocument(t, "teams", map[string]any{
+		"description": "edited", "organization-access": map[string]any{"manage-teams": true, "manage-workspaces": false},
+	}), http.StatusOK)
+	f.call(t, "manager", http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams",
+		storedAsSentDocument(t, "teams", map[string]any{"name": "plain", "organization-access": map[string]any{"manage-workspaces": false}}), http.StatusCreated)
+
+	// Access that grants the same, as the web app sends it, passes and leaves the stored flags alone.
+	if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", f.teams["managers"].ID).Update("manage_membership", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, "manager", http.MethodPatch, managers, storedAsSentDocument(t, "teams", map[string]any{
+		"visibility": "secret", "organization-access": map[string]any{"manage-teams": true, "manage-membership": false},
+	}), http.StatusOK)
+	if !access().ManageMembership {
+		t.Error("a request by a caller who may not change the access rewrote it")
+	}
+	// An owner may send the owners team's access back, as the web app does: the broadest of each group.
+	if err := f.db.Create(&models.TeamOrganizationAccess{
+		ID: uuid.New(), TeamID: f.teams["owners"].ID, ManageOrganizationAccess: true, ManageTeams: true, ManageMembership: true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ownersTeam := "/api/v2/teams/" + f.teams["owners"].ID.String()
+	f.call(t, "owner", http.MethodPatch, ownersTeam, storedAsSentDocument(t, "teams", map[string]any{
+		"description": "edited", "organization-access": map[string]any{"manage-organization-access": true, "manage-teams": false, "manage-membership": false},
+	}), http.StatusOK)
+	f.call(t, "owner", http.MethodPatch, ownersTeam, storedAsSentDocument(t, "teams", map[string]any{
+		"organization-access": map[string]any{"manage-organization-access": false},
+	}), http.StatusForbidden)
+	var kept models.TeamOrganizationAccess
+	if err := f.db.First(&kept, "team_id = ?", f.teams["owners"].ID).Error; err != nil || !kept.ManageTeams || !kept.ManageMembership || !kept.ManageOrganizationAccess {
+		t.Errorf("the owners team's access was rewritten: %+v, %v", kept, err)
+	}
+
+	// The owner grants the permission, which carries team management with it.
+	f.call(t, "owner", http.MethodPatch, managers, storedAsSentDocument(t, "teams", map[string]any{
+		"organization-access": map[string]any{"manage-organization-access": true},
+	}), http.StatusOK)
+	f.call(t, "manager", http.MethodPatch, managers, raise, http.StatusOK)
+	if !access().ManageWorkspaces {
+		t.Error("manage-organization-access did not let the change through")
+	}
+}
+
+func TestTeamAccess_NeedsAdminOnTheTarget(t *testing.T) {
+	f := setupSystemTeams(t)
+	team := map[string]any{"data": map[string]any{"type": "teams", "id": f.teams["managers"].ID.String()}}
+	document := func(kind, target, targetID string) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"data": map[string]any{
+			"type": kind, "attributes": map[string]any{"access": "admin"},
+			"relationships": map[string]any{"team": team, target: map[string]any{"data": map[string]any{"type": target + "s", "id": targetID}}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	workspace := document("team-workspaces", "workspace", f.workspace.ID)
+	project := document("team-projects", "project", f.project.ID.String())
+	var devs models.TeamWorkspaceAccess
+	if err := f.db.First(&devs, "team_id = ?", f.teams["devs"].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	devsPath := "/api/v2/team-workspaces/" + devs.ID.String()
+	toAdmin := storedAsSentDocument(t, "team-workspaces", map[string]any{"access": "admin"})
+
+	f.call(t, "manager", http.MethodPost, "/api/v2/team-workspaces", workspace, http.StatusForbidden)
+	f.call(t, "manager", http.MethodPost, "/api/v2/team-projects", project, http.StatusForbidden)
+	f.call(t, "manager", http.MethodPatch, devsPath, toAdmin, http.StatusForbidden)
+	f.call(t, "manager", http.MethodDelete, devsPath, "", http.StatusForbidden)
+	read := "read"
+	devsProject := &models.TeamProjectAccess{ID: uuid.New(), TeamID: f.teams["devs"].ID, ProjectID: f.project.ID, Access: &read}
+	if err := f.db.Create(devsProject).Error; err != nil {
+		t.Fatal(err)
+	}
+	devsProjectPath := "/api/v2/team-projects/" + devsProject.ID.String()
+	projectToAdmin := storedAsSentDocument(t, "team-projects", map[string]any{"access": "admin"})
+	f.call(t, "manager", http.MethodPatch, devsProjectPath, projectToAdmin, http.StatusForbidden)
+	f.call(t, "manager", http.MethodDelete, devsProjectPath, "", http.StatusForbidden)
+
+	// An owner may, and so may a team manager who administers the project.
+	f.call(t, "owner", http.MethodPost, "/api/v2/team-projects", project, http.StatusCreated)
+	f.call(t, "manager", http.MethodPost, "/api/v2/team-workspaces", workspace, http.StatusCreated)
+	f.call(t, "manager", http.MethodPatch, devsPath, toAdmin, http.StatusOK)
+	f.call(t, "manager", http.MethodPatch, devsProjectPath, projectToAdmin, http.StatusOK)
+	f.call(t, "manager", http.MethodDelete, devsProjectPath, "", http.StatusNoContent)
+}

@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 )
 
 type APIKeyHandler struct {
@@ -134,6 +136,10 @@ func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
 
 	// Create the API key with scopes
 	apiKey, plainKey, err := h.apiKeyService.CreateAPIKey(user.ID, req.Name, req.Scopes, expiresAt)
+	if errors.Is(err, repository.ErrNotOrganizationMember) {
+		jsonapi.WriteError(c, http.StatusForbidden, jsonapi.TitleForbidden, "you are not a member of this organization")
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to create API key"+": "+err.Error())
 		return

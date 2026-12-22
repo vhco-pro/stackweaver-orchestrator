@@ -2169,13 +2169,13 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 // removeWorkspace deletes a workspace and reports whether this request removed it. A workspace that
 // still manages infrastructure is deleted only by a force delete whose caller may force: anyone who
 // may delete the workspace when the organization allows it (tfe_organization
-// allow_force_delete_workspaces), otherwise owner tier (manage-membership). Every other delete goes
+// allow_force_delete_workspaces), otherwise an organization owner. Every other delete goes
 // through RemoveUnmanaged, which decides in the delete's own transaction, and activeDetail explains
 // the refusal of a delete that did not ask for force. ok is false when it has answered the request.
 func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspaceID string, force bool, activeDetail string) (removed, ok bool) {
 	mayRemoveManaged := force && org.AllowForceDeleteWorkspaces
 	if force && !mayRemoveManaged {
-		isOwner, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), userID, org.ID)
+		isOwner, err := h.rbacService.IsOrgOwner(c.Request.Context(), userID, org.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 			return false, false

@@ -105,9 +105,10 @@ func TestGetPermissionsFromOrganizationAccess(t *testing.T) {
 				ManageTeams: true,
 			},
 			expectedPerms: map[Permission]bool{
-				PermissionOrgManageTeams: true,
+				PermissionOrgManageTeams:      true,
+				PermissionOrgManageMembership: true, // Implied by ManageTeams
 			},
-			description: "When ManageTeams is true, it should grant PermissionOrgManageTeams",
+			description: "When ManageTeams is true, it should grant PermissionOrgManageTeams and what it includes",
 		},
 		{
 			name: "ManageOrganizationAccess grants organization access permission",
@@ -117,6 +118,8 @@ func TestGetPermissionsFromOrganizationAccess(t *testing.T) {
 			},
 			expectedPerms: map[Permission]bool{
 				PermissionOrgManageOrganizationAccess: true,
+				PermissionOrgManageTeams:              true, // Implied by ManageOrganizationAccess
+				PermissionOrgManageMembership:         true, // Implied by ManageTeams
 			},
 			description: "When ManageOrganizationAccess is true, it should grant PermissionOrgManageOrganizationAccess",
 		},
@@ -154,11 +157,12 @@ func TestGetPermissionsFromOrganizationAccess(t *testing.T) {
 				ManageTeams:    true,
 			},
 			expectedPerms: map[Permission]bool{
-				PermissionOrgManageProjects: true,
-				PermissionOrgReadProjects:   true, // Implied by ManageProjects
-				PermissionProjectRead:       true, // Implied by ManageProjects
-				PermissionOrgManagePolicies: true,
-				PermissionOrgManageTeams:    true,
+				PermissionOrgManageProjects:   true,
+				PermissionOrgReadProjects:     true, // Implied by ManageProjects
+				PermissionProjectRead:         true, // Implied by ManageProjects
+				PermissionOrgManagePolicies:   true,
+				PermissionOrgManageTeams:      true,
+				PermissionOrgManageMembership: true, // Implied by ManageTeams
 			},
 			description: "Multiple permissions should combine correctly, including implied permissions",
 		},

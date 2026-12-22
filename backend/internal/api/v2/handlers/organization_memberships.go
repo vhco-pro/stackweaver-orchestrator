@@ -30,7 +30,7 @@ import (
 // methods this file actually calls.
 type OrganizationMembershipRepository interface {
 	AddMember(orgID, userID uuid.UUID) error
-	DeleteMemberByID(memberID uuid.UUID) error
+	DeleteMemberByID(memberID uuid.UUID, mayRemoveOwner bool) error
 	GetByID(id uuid.UUID) (*models.Organization, error)
 	GetByName(name string) (*models.Organization, error)
 	GetMember(orgID, userID uuid.UUID) (*models.OrganizationMember, error)
@@ -629,8 +629,25 @@ func (h *OrganizationMembershipHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// Delete membership
-	if err := h.orgRepo.DeleteMemberByID(memberID); err != nil {
+	// The membership takes the user's team memberships with it, so removing an owner needs an owner,
+	// as removing them from the owners team does.
+	callerIsOwner, err := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+
+	switch err := h.orgRepo.DeleteMemberByID(memberID, callerIsOwner); {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization membership not found")
+		return
+	case errors.Is(err, repository.ErrMemberIsOwner):
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization owners can remove an owner from the organization")
+		return
+	case errors.Is(err, repository.ErrLastOwner):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)
+		return
+	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete organization membership")
 		return
 	}

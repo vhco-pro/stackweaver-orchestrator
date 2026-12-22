@@ -156,20 +156,22 @@ func TestOrganizationStoredCredentials_DelegatedMembership(t *testing.T) {
 	if got := read(browserAs(delegate)); got != false {
 		t.Errorf("the delegate reads %v, want false", got)
 	}
-	if code := patch(browserAs(delegate), true); code != http.StatusOK || !stored() {
-		t.Fatalf("the delegate's PATCH to true = %d, stored %v; want 200 and true", code, stored())
+	if code := patch(browserAs(delegate), true); code != http.StatusForbidden || stored() {
+		t.Fatalf("the delegate's PATCH = %d, stored %v; want 403 and false", code, stored())
 	}
-	if got := read(browserAs(delegate)); got != true {
-		t.Errorf("the delegate reads %v after setting it, want true", got)
+	if code := patch(browserAs(f.owner), true); code != http.StatusOK || !stored() {
+		t.Fatalf("the owner's PATCH to true = %d, stored %v; want 200 and true", code, stored())
 	}
-	if got := read(browserAs(f.member)); got != true {
-		t.Errorf("a member who may not manage the organization reads %v, want true", got)
+	for name, as := range map[string]identity{"the delegate": browserAs(delegate), "a member": browserAs(f.member)} {
+		if got := read(as); got != true {
+			t.Errorf("%s reads %v after the owner set it, want true", name, got)
+		}
+		if code := patch(as, false); code != http.StatusForbidden || !stored() {
+			t.Errorf("%s: PATCH = %d, stored %v; want 403 and true", name, code, stored())
+		}
 	}
-	if code := patch(browserAs(f.member), false); code != http.StatusForbidden || !stored() {
-		t.Errorf("a member who may not manage the organization: PATCH = %d, stored %v; want 403 and true", code, stored())
-	}
-	if code := patch(browserAs(delegate), false); code != http.StatusOK || stored() {
-		t.Errorf("the delegate's PATCH to false = %d, stored %v; want 200 and false", code, stored())
+	if code := patch(browserAs(f.owner), false); code != http.StatusOK || stored() {
+		t.Errorf("the owner's PATCH to false = %d, stored %v; want 200 and false", code, stored())
 	}
 }
 

@@ -495,6 +495,10 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 		if attrs.Category != nil {
 			columns["category"] = *attrs.Category
 		}
+		// A sensitive value is write-only: it leaves with the flag, never through it.
+		if locked.Sensitive && attrs.Sensitive != nil && !*attrs.Sensitive && newValue == nil {
+			return nil, errSensitiveNeedsValue
+		}
 		hcl := locked.HCL
 		if attrs.HCL != nil {
 			hcl = *attrs.HCL
@@ -512,7 +516,7 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 			return nil, errIncompleteHCLValue
 		}
 		// AUD-044: a sensitivity change with no new value (a round-tripped mask included) also
-		// re-encrypts or decrypts the stored value, so encrypted always says how it is stored.
+		// re-encrypts the stored value, so encrypted always says how it is stored.
 		sensitive := locked.Sensitive
 		if attrs.Sensitive != nil {
 			sensitive = *attrs.Sensitive
@@ -528,6 +532,9 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 		return columns, nil
 	})
 	switch {
+	case errors.Is(err, errSensitiveNeedsValue):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.SensitiveNeedsNewValue)
+		return
 	case errors.Is(err, errIncompleteHCLValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 			"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Supply a value in the same request, or leave hcl unset.")
@@ -547,6 +554,9 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 	// TFE-compatible response format
 	jsonapi.WriteDocument(c, http.StatusOK, h.formatVariableResponse(updated, workspaceID))
 }
+
+// errSensitiveNeedsValue refuses an edit that clears the sensitive flag and keeps the value.
+var errSensitiveNeedsValue = errors.New("a sensitive variable needs a new value to become non-sensitive")
 
 // errIncompleteHCLValue refuses an edit that would leave an HCL variable without a value.
 var errIncompleteHCLValue = errors.New("an HCL variable cannot have an empty value")

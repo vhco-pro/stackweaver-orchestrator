@@ -92,7 +92,7 @@ func (h *JobTemplateVariableHandlerV2) formatVariableResponse(variable *models.A
 	// Sensitive variable values must be masked in API responses
 	value := variable.Value
 	if variable.Sensitive {
-		value = "••••••••"
+		value = maskedVariableValue
 	}
 
 	return jsonapi.Resource[TemplateVariableAttributes]{
@@ -307,6 +307,11 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	attrs := req.Data.Attributes
+	// A client that sends a masked read back is not setting a value: the mask never replaces the
+	// stored one.
+	if attrs.Value == maskedVariableValue {
+		attrs.Value = ""
+	}
 
 	// The variable is written under its row lock with only the named columns, and the value's
 	// encryption follows the locked row's sensitivity and the requested one, so a value written
@@ -344,12 +349,8 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 			}
 			columns["value"], columns["encrypted"] = encrypted, true
 		case !sensitive && variable.Sensitive:
-			// Turned not sensitive: the stored value is decrypted.
-			plain, err := h.variableService.GetDecryptedTemplateVariableValue(variable)
-			if err != nil {
-				return nil, errVariableDecrypt
-			}
-			columns["value"], columns["encrypted"] = plain, false
+			// Turned not sensitive without a new value: the stored one would become readable.
+			return nil, errVariableNeedsValue
 		}
 		if sensitive != variable.Sensitive {
 			columns["sensitive"] = sensitive
@@ -366,6 +367,9 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 		return columns, nil
 	})
 	switch {
+	case errors.Is(err, errVariableNeedsValue):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", variable.SensitiveNeedsNewValue)
+		return
 	case errors.Is(err, errVariableEncrypt):
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to encrypt variable")
 		return
@@ -383,9 +387,14 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, h.formatVariableResponse(updated, templateID))
 }
 
+// maskedVariableValue stands in for a sensitive value in every response.
+const maskedVariableValue = "••••••••"
+
 var (
 	errVariableEncrypt = errors.New("encrypting the variable value")
 	errVariableDecrypt = errors.New("decrypting the variable value")
+	// errVariableNeedsValue refuses turning a sensitive variable non-sensitive without a new value.
+	errVariableNeedsValue = errors.New("a sensitive variable needs a new value to become non-sensitive")
 )
 
 // Delete deletes a variable for a job template

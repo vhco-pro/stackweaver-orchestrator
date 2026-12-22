@@ -185,4 +185,21 @@ func TestVarsetSecretEncryption(t *testing.T) {
 	if plain, err := varSvc.GetDecryptedVariableSetValue(afterRotate); err != nil || plain != rotated {
 		t.Fatalf("rotated value did not roundtrip: plain=%q err=%v", plain, err)
 	}
+
+	// --- The flag goes only together with a new value, so the stored one is never revealed. ---
+	for _, attrs := range []string{`{"sensitive":false}`, `{"value":"` + maskedValue + `","sensitive":false}`} {
+		code, resp = do(http.MethodPatch, base+"/"+varID, `{"data":{"type":"vars","attributes":`+attrs+`}}`)
+		if code != http.StatusUnprocessableEntity {
+			t.Errorf("PATCH %s = %d, want 422 (%v)", attrs, code, resp)
+		}
+		if kept, err := vsvRepo.GetByID(varID); err != nil || !kept.Sensitive || !kept.Encrypted {
+			t.Fatalf("after a refused PATCH %s: %+v, %v", attrs, kept, err)
+		}
+	}
+	if code, resp = do(http.MethodPatch, base+"/"+varID, `{"data":{"type":"vars","attributes":{"value":"public","sensitive":false}}}`); code != http.StatusOK {
+		t.Fatalf("replace the value and the flag: status %d body %v", code, resp)
+	}
+	if v, err := vsvRepo.GetByID(varID); err != nil || v.Sensitive || v.Encrypted || v.Value != "public" {
+		t.Errorf("after replacing: %+v, %v", v, err)
+	}
 }

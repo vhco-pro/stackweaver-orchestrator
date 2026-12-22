@@ -123,10 +123,21 @@ func TestTemplateVariableUpdate_SensitivityChanges(t *testing.T) {
 		t.Fatalf("sensitive on = %d (%s)", code, body)
 	}
 	f.wantStored(t, true, "plain-old")
-	if code, body := f.patch(t, `{"sensitive":false}`); code != http.StatusOK {
-		t.Fatalf("sensitive off = %d (%s)", code, body)
+	// Without a new value the stored one would become readable, so the switch is refused.
+	for _, attrs := range []string{`{"sensitive":false}`, `{"value":"` + maskedVariableValue + `","sensitive":false}`} {
+		if code, body := f.patch(t, attrs); code != http.StatusUnprocessableEntity {
+			t.Fatalf("PATCH %s = %d, want 422 (%s)", attrs, code, body)
+		}
 	}
-	f.wantStored(t, false, "plain-old")
+	// The mask a client read back is no new value either.
+	if code, body := f.patch(t, `{"value":"`+maskedVariableValue+`","description":"edited"}`); code != http.StatusOK {
+		t.Fatalf("PATCH with the mask = %d (%s)", code, body)
+	}
+	f.wantStored(t, true, "plain-old")
+	if code, body := f.patch(t, `{"value":"public","sensitive":false}`); code != http.StatusOK {
+		t.Fatalf("sensitive off with a value = %d (%s)", code, body)
+	}
+	f.wantStored(t, false, "public")
 	if code, body := f.patch(t, `{"value":"both-at-once","sensitive":true}`); code != http.StatusOK {
 		t.Fatalf("value with sensitive = %d (%s)", code, body)
 	}

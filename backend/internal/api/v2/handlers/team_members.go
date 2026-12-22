@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -54,7 +55,7 @@ func (h *TeamMemberHandlerV2) requireTeamMembershipManagement(c *gin.Context, te
 	}
 
 	ctx := c.Request.Context()
-	if team.Name == "owners" {
+	if team.Name == models.TeamNameOwners {
 		isOwner, err := h.rbacService.IsOrgOwner(ctx, user.ID, team.OrganizationID)
 		if err == nil && isOwner {
 			return true
@@ -254,6 +255,10 @@ func (h *TeamMemberHandlerV2) AddOrganizationMemberships(c *gin.Context) {
 
 		if !alreadyMember {
 			if err := h.teamRepo.AddMember(teamID, membership.UserID); err != nil {
+				if errors.Is(err, repository.ErrNotOrganizationMember) {
+					jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s", membershipRef.ID))
+					return
+				}
 				logger.Debugf("TeamMember AddOrganizationMemberships - Failed to add member: %v", err)
 				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add user to team: %v", err))
 				return
@@ -306,6 +311,7 @@ func (h *TeamMemberHandlerV2) RemoveOrganizationMemberships(c *gin.Context) {
 		return
 	}
 
+	userIDs := make([]uuid.UUID, 0, len(req.Data))
 	// Process each organization membership
 	for _, membershipRef := range req.Data {
 		if membershipRef.Type != "organization-memberships" {
@@ -332,18 +338,33 @@ func (h *TeamMemberHandlerV2) RemoveOrganizationMemberships(c *gin.Context) {
 			continue
 		}
 
-		// Remove user from team (ignore error if user is not in team)
-		if err := h.teamRepo.RemoveMember(teamID, membership.UserID); err != nil {
-			logger.Debugf("TeamMember RemoveOrganizationMemberships - Error removing user %s from team %s: %v", membership.UserID.String(), teamIDStr, err)
-			// Continue processing other memberships even if one fails
-		} else {
-			logger.Debugf("TeamMember RemoveOrganizationMemberships - Removed user %s from team %s", membership.UserID.String(), teamIDStr)
-		}
+		userIDs = append(userIDs, membership.UserID)
+	}
+	if !h.removeMembers(c, team, userIDs) {
+		return
 	}
 
 	// TFE returns 204 No Content on success
 	c.Status(http.StatusNoContent)
 }
+
+// removeMembers removes the users from the team, all or none. It writes the JSON:API error and
+// returns false when they were not removed.
+func (h *TeamMemberHandlerV2) removeMembers(c *gin.Context, team *models.Team, userIDs []uuid.UUID) bool {
+	switch err := h.teamRepo.RemoveMembers(team, userIDs); {
+	case errors.Is(err, repository.ErrLastOwner):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)
+		return false
+	case err != nil:
+		logger.Errorf("Removing members from team %s: %v", team.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to remove users from team")
+		return false
+	}
+	return true
+}
+
+// lastOwnerDetail answers a removal that would leave an organization without an owner.
+const lastOwnerDetail = "The 'owners' team must keep at least one member. Add another owner first."
 
 // resolveTeamMemberIdentifier resolves a tfe_team_members `usernames` entry to an existing user that
 // belongs to the team's organization. TFE addresses team members by a unique username; Stackweaver
@@ -419,6 +440,10 @@ func (h *TeamMemberHandlerV2) AddUsers(c *gin.Context) {
 			continue
 		}
 		if err := h.teamRepo.AddMember(teamID, user.ID); err != nil {
+			if errors.Is(err, repository.ErrNotOrganizationMember) {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("User %q is not a member of this organization - add them to the organization before adding them to a team", userRef.ID))
+				return
+			}
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add user to team: %v", err))
 			return
 		}
@@ -465,6 +490,7 @@ func (h *TeamMemberHandlerV2) RemoveUsers(c *gin.Context) {
 		return
 	}
 
+	userIDs := make([]uuid.UUID, 0, len(req.Data))
 	for _, userRef := range req.Data {
 		if userRef.Type != "users" {
 			continue
@@ -476,11 +502,10 @@ func (h *TeamMemberHandlerV2) RemoveUsers(c *gin.Context) {
 			logger.Warnf("TeamMember RemoveUsers - No user for %q (may already be gone), continuing", userRef.ID)
 			continue
 		}
-		if err := h.teamRepo.RemoveMember(teamID, user.ID); err != nil {
-			logger.Debugf("TeamMember RemoveUsers - Error removing user %s from team %s: %v", user.ID.String(), teamIDStr, err)
-		} else {
-			logger.Debugf("TeamMember RemoveUsers - Removed user %s from team %s", user.ID.String(), teamIDStr)
-		}
+		userIDs = append(userIDs, user.ID)
+	}
+	if !h.removeMembers(c, team, userIDs) {
+		return
 	}
 
 	c.Status(http.StatusNoContent)

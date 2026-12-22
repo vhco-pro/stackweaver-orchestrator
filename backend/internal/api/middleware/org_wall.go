@@ -82,8 +82,7 @@ type OrgResolver interface {
 	// set to false (tfe_organization): user-bound api-keys are then denied
 	// against the org's routes.
 	OrgDisallowsUserTokens(orgID uuid.UUID) (bool, error)
-	// UserIsOrgOwner reports whether the user holds owner tier in the org
-	// (owners team or manage-membership org access) - the anti-lockout
+	// UserIsOrgOwner reports whether the user is in the org's owners team - the anti-lockout
 	// exemption from the user_tokens_enabled restriction.
 	UserIsOrgOwner(userID, orgID uuid.UUID) (bool, error)
 }

@@ -4,6 +4,7 @@ package middleware
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -699,21 +700,12 @@ func (r *dbOrgResolver) OrgDisallowsUserTokens(orgID uuid.UUID) (bool, error) {
 	return !o.UserTokensAllowed(), nil
 }
 
-// UserIsOrgOwner mirrors rbac.Service.CheckOrgManageMembership's owner tier (owners team, or any
-// team with manage-membership org access) without importing the rbac service into middleware.
+// UserIsOrgOwner mirrors rbac.Service.IsOrgOwner without importing the rbac service into middleware.
 // Membership itself (UserInOrg) is checked by the caller before this exemption matters.
 func (r *dbOrgResolver) UserIsOrgOwner(userID, orgID uuid.UUID) (bool, error) {
 	teams, err := r.team.GetTeamsByUserID(userID, orgID)
 	if err != nil {
 		return false, err
 	}
-	for i := range teams {
-		if teams[i].Name == "owners" {
-			return true, nil
-		}
-		if teams[i].OrganizationAccess != nil && teams[i].OrganizationAccess.ManageMembership {
-			return true, nil
-		}
-	}
-	return false, nil
+	return slices.ContainsFunc(teams, func(t models.Team) bool { return t.Name == models.TeamNameOwners }), nil
 }

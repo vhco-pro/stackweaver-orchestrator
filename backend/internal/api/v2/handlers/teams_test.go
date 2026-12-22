@@ -3,16 +3,17 @@
 package handlers
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
-// TestUpdateOrganizationAccessFromRequest_MutualExclusivity tests that
+// TestUpdateOrganizationAccessFromRequest tests that
 // the updateOrganizationAccessFromRequest function properly handles mutual exclusivity
 // for radio button groups (projects, workspaces, team permissions).
-func TestUpdateOrganizationAccessFromRequest_MutualExclusivity(t *testing.T) {
+func TestUpdateOrganizationAccessFromRequest(t *testing.T) {
 	handler := &TeamHandlerV2{}
 
 	tests := []struct {
@@ -22,37 +23,32 @@ func TestUpdateOrganizationAccessFromRequest_MutualExclusivity(t *testing.T) {
 		expectedAccess *models.TeamOrganizationAccess
 		description    string
 	}{
-		// Project permissions: manage-projects and read-projects are mutually exclusive
+		// The TFE permissions are stored as sent. The tfe provider sends all of them on every write.
 		{
-			name: "Setting manage-projects clears read-projects",
-			initialAccess: &models.TeamOrganizationAccess{
-				TeamID:       uuid.New(),
-				ReadProjects: true,
-			},
+			name:          "Every TFE permission the request turns on is stored",
+			initialAccess: &models.TeamOrganizationAccess{TeamID: uuid.New()},
 			requestAccess: map[string]interface{}{
-				"manage-projects": true,
+				"manage-projects": true, "read-projects": true, "manage-workspaces": true, "read-workspaces": true,
+				"manage-organization-access": true, "manage-teams": true, "manage-membership": true,
 			},
 			expectedAccess: &models.TeamOrganizationAccess{
-				ManageProjects: true,
-				ReadProjects:   false,
+				ManageProjects: true, ReadProjects: true, ManageWorkspaces: true, ReadWorkspaces: true,
+				ManageOrganizationAccess: true, ManageTeams: true, ManageMembership: true,
 			},
-			description: "When setting manage-projects to true, read-projects should be cleared",
+			description: "One permission must not clear another the same request turns on",
 		},
 		{
-			name: "Setting read-projects clears manage-projects",
+			name: "A permission the request leaves out keeps its value",
 			initialAccess: &models.TeamOrganizationAccess{
-				TeamID:         uuid.New(),
-				ManageProjects: true,
+				TeamID: uuid.New(), ManageOrganizationAccess: true, ManageProjects: true,
 			},
-			requestAccess: map[string]interface{}{
-				"read-projects": true,
-			},
+			requestAccess: map[string]interface{}{"manage-teams": true, "read-projects": true},
 			expectedAccess: &models.TeamOrganizationAccess{
-				ManageProjects: false,
-				ReadProjects:   true,
+				ManageOrganizationAccess: true, ManageTeams: true, ManageProjects: true, ReadProjects: true,
 			},
-			description: "When setting read-projects to true, manage-projects should be cleared",
+			description: "Turning one permission on must not turn another off",
 		},
+
 		{
 			name: "Setting manage-projects to false does not affect read-projects",
 			initialAccess: &models.TeamOrganizationAccess{
@@ -69,70 +65,7 @@ func TestUpdateOrganizationAccessFromRequest_MutualExclusivity(t *testing.T) {
 			},
 			description: "When setting manage-projects to false, read-projects should remain false (not cleared, just set to false)",
 		},
-		// Workspace permissions: manage-workspaces and read-workspaces are mutually exclusive
-		{
-			name: "Setting manage-workspaces clears read-workspaces",
-			initialAccess: &models.TeamOrganizationAccess{
-				TeamID:         uuid.New(),
-				ReadWorkspaces: true,
-			},
-			requestAccess: map[string]interface{}{
-				"manage-workspaces": true,
-			},
-			expectedAccess: &models.TeamOrganizationAccess{
-				ManageWorkspaces: true,
-				ReadWorkspaces:   false,
-			},
-			description: "When setting manage-workspaces to true, read-workspaces should be cleared",
-		},
-		{
-			name: "Setting read-workspaces clears manage-workspaces",
-			initialAccess: &models.TeamOrganizationAccess{
-				TeamID:           uuid.New(),
-				ManageWorkspaces: true,
-			},
-			requestAccess: map[string]interface{}{
-				"read-workspaces": true,
-			},
-			expectedAccess: &models.TeamOrganizationAccess{
-				ManageWorkspaces: false,
-				ReadWorkspaces:   true,
-			},
-			description: "When setting read-workspaces to true, manage-workspaces should be cleared",
-		},
-		// Team permissions: manage-organization-access, manage-teams, manage-membership are mutually exclusive
-		{
-			name: "Setting manage-organization-access clears manage-teams and manage-membership",
-			initialAccess: &models.TeamOrganizationAccess{
-				TeamID:           uuid.New(),
-				ManageTeams:      true,
-				ManageMembership: true,
-			},
-			requestAccess: map[string]interface{}{
-				"manage-organization-access": true,
-			},
-			expectedAccess: &models.TeamOrganizationAccess{
-				ManageOrganizationAccess: true,
-				ManageTeams:              false,
-				ManageMembership:         false,
-			},
-			description: "When setting manage-organization-access to true, manage-teams and manage-membership should be cleared",
-		},
-		{
-			name: "Setting manage-teams clears manage-organization-access",
-			initialAccess: &models.TeamOrganizationAccess{
-				TeamID:                   uuid.New(),
-				ManageOrganizationAccess: true,
-			},
-			requestAccess: map[string]interface{}{
-				"manage-teams": true,
-			},
-			expectedAccess: &models.TeamOrganizationAccess{
-				ManageOrganizationAccess: false,
-				ManageTeams:              true,
-			},
-			description: "When setting manage-teams to true, manage-organization-access should be cleared",
-		},
+
 		// Non-mutually-exclusive permissions should update independently
 		{
 			name: "Non-mutually-exclusive permissions update independently",
@@ -164,11 +97,11 @@ func TestUpdateOrganizationAccessFromRequest_MutualExclusivity(t *testing.T) {
 			},
 			expectedAccess: &models.TeamOrganizationAccess{
 				ManageProjects:   true,
-				ReadProjects:     false,
+				ReadProjects:     true,
 				ManageWorkspaces: true,
-				ReadWorkspaces:   false,
+				ReadWorkspaces:   true,
 			},
-			description: "Multiple mutually exclusive groups should update correctly in one request",
+			description: "Several groups update in one request",
 		},
 		// Ansible permissions: manage-ansible and read-ansible are mutually exclusive
 		{
@@ -289,8 +222,51 @@ func TestUpdateOrganizationAccessFromRequest_MutualExclusivity(t *testing.T) {
 			if orgAccess.ReadAnsible != tt.expectedAccess.ReadAnsible {
 				t.Errorf("%s: ReadAnsible: expected %v, got %v", tt.description, tt.expectedAccess.ReadAnsible, orgAccess.ReadAnsible)
 			}
-			if orgAccess.ManageWorkspaces != tt.expectedAccess.ManageWorkspaces {
-				t.Errorf("%s: ManageWorkspaces: expected %v, got %v", tt.description, tt.expectedAccess.ManageWorkspaces, orgAccess.ManageWorkspaces)
+			if orgAccess.ManagePolicies != tt.expectedAccess.ManagePolicies {
+				t.Errorf("%s: ManagePolicies: expected %v, got %v", tt.description, tt.expectedAccess.ManagePolicies, orgAccess.ManagePolicies)
+			}
+		})
+	}
+}
+
+// A team whose access to all Ansible resources is taken away keeps none of the per-resource
+// permissions that came with it, whether or not the request names them. Permissions the same request
+// grants, and those of a team that never held the broad access, stay.
+func TestUpdateOrganizationAccessFromRequest_LoweringAnsibleAccess(t *testing.T) {
+	h := &TeamHandlerV2{}
+	none := models.TeamOrganizationAccess{}
+	granted := func(parent string) models.TeamOrganizationAccess {
+		var access models.TeamOrganizationAccess
+		h.updateOrganizationAccessFromRequest(&access, map[string]any{parent: true})
+		return access
+	}
+	for _, tc := range []struct {
+		name    string
+		before  models.TeamOrganizationAccess
+		request map[string]any
+		want    models.TeamOrganizationAccess
+	}{
+		{"manage to none", granted("manage-ansible"), map[string]any{"manage-ansible": false}, none},
+		{"manage to none, both named", granted("manage-ansible"), map[string]any{"manage-ansible": false, "read-ansible": false}, none},
+		{"read to none", granted("read-ansible"), map[string]any{"read-ansible": false}, none},
+		{"manage to read", granted("manage-ansible"), map[string]any{"manage-ansible": false, "read-ansible": true}, granted("read-ansible")},
+		{
+			"manage to one resource", granted("manage-ansible"),
+			map[string]any{"manage-ansible": false, "read-ansible": false, "read-ansible-jobs": true},
+			models.TeamOrganizationAccess{ReadAnsibleJobs: true},
+		},
+		{
+			"one resource, the broad access never held",
+			models.TeamOrganizationAccess{ReadAnsibleJobs: true},
+			map[string]any{"manage-ansible": false, "read-ansible": false},
+			models.TeamOrganizationAccess{ReadAnsibleJobs: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.before
+			h.updateOrganizationAccessFromRequest(&got, tc.request)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})
 	}
