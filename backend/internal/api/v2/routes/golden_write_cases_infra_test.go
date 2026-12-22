@@ -7,7 +7,6 @@ package routes_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -24,7 +23,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
-	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/gorm"
@@ -1155,33 +1153,24 @@ func init() {
 		writeCase{
 			// The exchange that ends `terraform login`: a one-time code and the PKCE verifier
 			// for a token. The code comes from POST /api/v2/oauth/authorize, which only a
-			// signed-in browser session may call, so the case stores one the way that handler
-			// does, in the queue's Redis, for the user the harness runs as.
+			// signed-in browser session may call, so the case signs a user in and asks for one.
 			route: "POST /api/v2/oauth/token",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				const (
-					code        = "golden-write-authorization-code"
 					verifier    = "golden-write-code-verifier-0123456789-abcdefghijklmnopqrstuvwxyz"
 					redirectURI = "http://localhost:10000/login"
 				)
-				account := w.mustSend(t, w.jsonRequest(t, http.MethodGet, "/api/v2/account/details", nil))
 				challenge := sha256.Sum256([]byte(verifier))
-				stored, err := json.Marshal(map[string]string{
-					"user_id":        dataID(t, account),
-					"code_challenge": base64.RawURLEncoding.EncodeToString(challenge[:]),
-					"redirect_uri":   redirectURI,
-					"client_id":      "terraform-cli",
-				})
-				if err != nil {
-					t.Fatalf("marshal authorization code: %v", err)
-				}
-				q, err := queue.NewRedisQueueFromEnv()
-				if err != nil {
-					t.Fatalf("connect to the slot's Redis: %v", err)
-				}
-				defer func() { _ = q.Close() }()
-				if err := q.Client().Set(context.Background(), "oauth:authcode:"+code, stored, time.Minute).Err(); err != nil {
-					t.Fatalf("store the authorization code: %v", err)
+				issued := w.mustSend(t, identityJSON(t, w.signIn(w.newUser(true)), http.MethodPost, "/api/v2/oauth/authorize", map[string]any{
+					"client_id":             "terraform-cli",
+					"redirect_uri":          redirectURI,
+					"code_challenge":        base64.RawURLEncoding.EncodeToString(challenge[:]),
+					"code_challenge_method": "S256",
+					"state":                 "golden-write",
+				}))
+				code, _ := issued["code"].(string)
+				if code == "" {
+					t.Fatalf("the authorize route returned no code: %v", issued)
 				}
 				form := url.Values{
 					"grant_type":    {"authorization_code"},

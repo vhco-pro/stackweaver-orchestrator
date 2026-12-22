@@ -3,12 +3,14 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,9 +18,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/core/models"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -56,29 +60,29 @@ const (
 	oauthTokenName = "terraform login"
 )
 
+// userTokenCreator mints the API token an exchanged code is answered with. *apikey.Service is it.
+type userTokenCreator interface {
+	CreateUserToken(userID uuid.UUID, name string, expiresAt *time.Time) (*models.APIKey, string, error)
+}
+
 // OAuthLoginHandler serves the login.v1 endpoints.
 type OAuthLoginHandler struct {
-	apiKeyService *apikey.Service
+	apiKeyService userTokenCreator
 	authService   *auth.Service
 	redis         *redis.Client
+	codeKey       []byte
 }
 
 // NewOAuthLoginHandler constructs the handler. `redisClient` backs the
-// short-lived one-time authorization-code store.
-func NewOAuthLoginHandler(apiKeyService *apikey.Service, authService *auth.Service, redisClient *redis.Client) *OAuthLoginHandler {
+// short-lived one-time authorization-code store; the entries are signed with a key derived from
+// encryptionKey, the resolved ENCRYPTION_KEY.
+func NewOAuthLoginHandler(apiKeyService *apikey.Service, authService *auth.Service, redisClient *redis.Client, encryptionKey []byte) *OAuthLoginHandler {
 	return &OAuthLoginHandler{
 		apiKeyService: apiKeyService,
 		authService:   authService,
 		redis:         redisClient,
+		codeKey:       loginCodeKey(encryptionKey),
 	}
-}
-
-// storedAuthCode is the JSON payload persisted under oauth:authcode:<code>.
-type storedAuthCode struct {
-	UserID        string `json:"user_id"`
-	CodeChallenge string `json:"code_challenge"`
-	RedirectURI   string `json:"redirect_uri"`
-	ClientID      string `json:"client_id"`
 }
 
 // mintCodeRequest is the JSON body the SPA sends to MintCode.
@@ -98,7 +102,7 @@ type mintCodeRequest struct {
 // InteractiveOnly so that only a signed-in session, never an API token, can
 // start it. Validates the PKCE
 // challenge and loopback redirect, mints a single-use code bound to the
-// caller's user, stores it in Redis with a short TTL, and returns it.
+// caller's user, stores it signed in Redis with a short TTL, and returns it.
 func (h *OAuthLoginHandler) MintCode(c *gin.Context) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -133,11 +137,13 @@ func (h *OAuthLoginHandler) MintCode(c *gin.Context) {
 		return
 	}
 
-	payload, err := json.Marshal(storedAuthCode{
+	payload, err := sealLoginCode(h.codeKey, storedAuthCode{
+		Code:          code,
 		UserID:        user.ID.String(),
 		CodeChallenge: req.CodeChallenge,
 		RedirectURI:   req.RedirectURI,
 		ClientID:      req.ClientID,
+		ExpiresAt:     time.Now().Add(oauthCodeTTL).Unix(),
 	})
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encode authorization code")
@@ -172,15 +178,19 @@ func (h *OAuthLoginHandler) Token(c *gin.Context) {
 		return
 	}
 
-	// GetDel atomically consumes the code so it can never be replayed.
-	raw, err := h.redis.GetDel(c.Request.Context(), oauthCodeKeyPrefix+code).Result()
-	if err != nil {
+	raw, err := h.takeLoginCode(c.Request.Context(), code)
+	if errors.Is(err, redis.Nil) {
 		writeOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
+	if err != nil {
+		logger.Errorf("terraform login: reading the authorization code from Redis: %s", loginStoreFailure(err))
+		writeOAuthError(c, http.StatusInternalServerError, "server_error")
+		return
+	}
 
-	var stored storedAuthCode
-	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+	stored, err := openLoginCode(h.codeKey, code, raw, time.Now())
+	if err != nil {
 		writeOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return
 	}
@@ -208,6 +218,39 @@ func (h *OAuthLoginHandler) Token(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, AccessTokenResponse{AccessToken: tokenString, TokenType: "bearer"})
+}
+
+// takeLoginCode reads and deletes the entry of a code in one Redis command, so only one exchange ever
+// gets it.
+func (h *OAuthLoginHandler) takeLoginCode(ctx context.Context, code string) (string, error) {
+	cmd := sentOnce{redis.NewStringCmd(ctx, "getdel", oauthCodeKeyPrefix+code)}
+	if err := h.redis.Process(ctx, cmd); err != nil {
+		return "", err
+	}
+	return cmd.Result()
+}
+
+// sentOnce is a command the client does not send again after a failure. When Redis has deleted the
+// entry and only the answer is lost, a second try would report that the code does not exist.
+type sentOnce struct{ *redis.StringCmd }
+
+func (sentOnce) NoRetry() bool { return true }
+
+// loginStoreFailure names the kind of Redis failure for the log. The error's own text stays out of
+// it: a server reply can quote the command, which carries the code.
+func loginStoreFailure(err error) string {
+	var reply redis.Error
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "request canceled"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "timeout"
+	case errors.As(err, &reply):
+		return "error reply"
+	default:
+		return "connection failed"
+	}
 }
 
 // validLoopbackRedirect reports whether raw is an http loopback URL on an
