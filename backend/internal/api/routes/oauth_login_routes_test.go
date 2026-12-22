@@ -58,7 +58,7 @@ func TestOAuthLoginRoutesUseTheVerifiedClient(t *testing.T) {
 	t.Setenv("REDIS_PORT", "1")
 
 	r := gin.New()
-	setupOAuthLoginRoutes(r, client, nil, nil)
+	setupOAuthLoginRoutes(r, client, nil, nil, strings.Repeat("ab", 32))
 	if !hasRoute(r, http.MethodPost, "/api/v2/oauth/token") {
 		t.Fatal("POST /api/v2/oauth/token is not registered with a verified client")
 	}
@@ -81,7 +81,7 @@ func TestOAuthLoginRoutesUseTheVerifiedClient(t *testing.T) {
 	}
 
 	none := gin.New()
-	setupOAuthLoginRoutes(none, nil, nil, nil)
+	setupOAuthLoginRoutes(none, nil, nil, nil, "")
 	for _, rt := range none.Routes() {
 		if strings.HasPrefix(rt.Path, "/api/v2/oauth/") {
 			t.Errorf("%s %s is registered without a client", rt.Method, rt.Path)
