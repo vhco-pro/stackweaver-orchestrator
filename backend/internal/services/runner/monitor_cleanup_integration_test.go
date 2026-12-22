@@ -7,14 +7,11 @@ package runner
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -49,17 +46,7 @@ type monitorCleanupFixture struct {
 
 func newMonitorCleanupFixture(t *testing.T) *monitorCleanupFixture {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := monitorDB(t)
 	create := func(value any) {
 		t.Helper()
 		if err := db.Create(value).Error; err != nil {

@@ -5,16 +5,12 @@
 package runner
 
 import (
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 // A launcher is only marked lost once it has missed several heartbeats, never in the ordinary
@@ -23,17 +19,7 @@ import (
 // one before it polls again, so a live launcher's last heartbeat is often more than the cap old.
 // Marking it lost then would re-dispatch its plans as a second attempt and fail its applies.
 func TestMonitorKeepsALauncherBetweenHeartbeats(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := monitorDB(t)
 	sfx := uuid.NewString()[:8]
 	runner := func(name string, silentFor time.Duration) *models.Runner {
 		beat := time.Now().Add(-silentFor)

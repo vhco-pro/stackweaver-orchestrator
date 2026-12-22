@@ -5,33 +5,19 @@
 package runner
 
 import (
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 // TestMonitorReleasesStaleRunReservations pins that the monitor frees the OpenTofu runs a runner
 // reserved but never started once the runner goes offline (#933, D2, AC9), as it already did for
 // Ansible jobs, so they are offered to the pool's other runners.
 func TestMonitorReleasesStaleRunReservations(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := monitorDB(t)
 	sfx := uuid.NewString()[:8]
 	create := func(v any) {
 		t.Helper()
