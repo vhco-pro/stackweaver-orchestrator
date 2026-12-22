@@ -4,12 +4,12 @@ package auth
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
@@ -38,7 +38,7 @@ func deleteZitadelSession(ctx context.Context, z ZitadelCaller, sid string) erro
 	if status/100 == 2 || status == http.StatusNotFound {
 		return nil
 	}
-	return fmt.Errorf("zitadel answered %d", status)
+	return failure.Status("zitadel answered", status)
 }
 
 // endExpired ends an expired session: its Zitadel session first, and its row only once Zitadel has
@@ -49,19 +49,19 @@ func (ss *Sessions) endExpired(ctx context.Context, e repository.ExpiredSession)
 	if ss.zitadel != nil && e.ZitadelSID != "" {
 		shared, err := ss.store.HasLiveSessionForSID(e.ZitadelSID, e.ID, ss.now())
 		if err != nil {
-			logger.Warnf("auth: checking whether expired session %s shares its Zitadel session: %v", e.ID, err)
+			logger.Warnf("auth: checking whether expired session %s shares its Zitadel session: %s", e.ID, failure.Class(err))
 			return false
 		}
 		if !shared {
 			calledZitadel = true
 			if err := deleteZitadelSession(ctx, ss.zitadel, e.ZitadelSID); err != nil {
-				logger.Warnf("auth: ending the Zitadel session of expired session %s, will retry: %v", e.ID, err)
+				logger.Warnf("auth: ending the Zitadel session of expired session %s, will retry: %s", e.ID, failure.Class(err))
 				return calledZitadel
 			}
 		}
 	}
 	if err := ss.store.DeleteByID(e.ID); err != nil {
-		logger.Warnf("auth: deleting expired session %s: %v", e.ID, err)
+		logger.Warnf("auth: deleting expired session %s: %s", e.ID, failure.Class(err))
 	}
 	return calledZitadel
 }
@@ -72,7 +72,7 @@ func (ss *Sessions) endExpired(ctx context.Context, e repository.ExpiredSession)
 func (ss *Sessions) Sweep(ctx context.Context) error {
 	expired, err := ss.store.ListExpired(ss.now(), sweepBatch)
 	if err != nil {
-		return fmt.Errorf("listing expired sessions: %w", err)
+		return failure.Wrap("listing expired sessions", err)
 	}
 	for i, e := range expired {
 		if ctx.Err() != nil {
@@ -87,7 +87,7 @@ func (ss *Sessions) Sweep(ctx context.Context) error {
 		}
 	}
 	if _, err := ss.store.DeleteExpiredLoginTransactions(ss.now()); err != nil {
-		return fmt.Errorf("deleting expired login transactions: %w", err)
+		return failure.Wrap("deleting expired login transactions", err)
 	}
 	return nil
 }
@@ -102,7 +102,7 @@ func (ss *Sessions) RunSweeper(ctx context.Context, every time.Duration) {
 			return
 		case <-ticker.C:
 			if err := ss.Sweep(ctx); err != nil && ctx.Err() == nil {
-				logger.Warnf("auth: sweeping expired sessions: %v", err)
+				logger.Warnf("auth: sweeping expired sessions: %s", failure.Class(err))
 			}
 		}
 	}

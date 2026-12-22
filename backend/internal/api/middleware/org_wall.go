@@ -11,6 +11,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -314,7 +315,7 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		// lookup errors, consistent with the wall's posture.
 		restricted, restrictErr := resolver.OrgDisallowsUserTokens(targetOrg)
 		if restrictErr != nil {
-			logger.Warnf("org-wall: user-tokens policy lookup failed for org %s on %s: %v", targetOrg, fullPath, restrictErr)
+			logger.Warnf("org-wall: user-tokens policy lookup failed for org %s on %s: %s", targetOrg, fullPath, failure.Class(restrictErr))
 			return "unable to verify this organization's token policy"
 		}
 		if restricted {

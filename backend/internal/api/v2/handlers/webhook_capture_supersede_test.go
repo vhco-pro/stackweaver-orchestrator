@@ -72,28 +72,27 @@ func TestCapturedPRCommitsSupersedeConcurrently(t *testing.T) {
 	}
 }
 
-// TestForkPRsSharingABranchNameDoNotSupersede delivers signed pull requests 71 and 72 from two
-// forks whose head branches are both main. They are different pull requests, so both runs stay
+// TestPRsSharingABranchNameDoNotSupersede delivers signed pull requests 71 and 72 whose head
+// branches have the same name. They are different pull requests, so both runs stay
 // pending (AC-20, R-21 F-01).
-func TestForkPRsSharingABranchNameDoNotSupersede(t *testing.T) {
+func TestPRsSharingABranchNameDoNotSupersede(t *testing.T) {
 	f := setupCapture(t)
-	deliver := func(commit string, number int, fork string) {
+	deliver := func(commit string, number int) {
 		body := f.githubPullRequest(commit)
 		body["number"] = number
 		head := body["pull_request"].(map[string]any)["head"].(map[string]any)
-		head["ref"] = "main"
-		head["repo"] = map[string]any{"full_name": fork}
+		head["ref"] = "shared"
 		f.github(t, "pull_request", body)
 	}
-	deliver(captureHead, 71, "alice/repo")
-	deliver(captureNext, 72, "bob/repo")
+	deliver(captureHead, 71)
+	deliver(captureNext, 72)
 	pairs := f.pairs(t, f.wsApp)
 	if len(pairs) != 2 {
 		t.Fatalf("%d pull request runs, want 2", len(pairs))
 	}
 	for _, p := range pairs {
 		if p.run.Status != models.RunStatusPending {
-			t.Errorf("pull request %d after a delivery from another fork = %s, want pending", p.cv.PRNumber, p.run.Status)
+			t.Errorf("pull request %d after a delivery for another one = %s, want pending", p.cv.PRNumber, p.run.Status)
 		}
 	}
 }

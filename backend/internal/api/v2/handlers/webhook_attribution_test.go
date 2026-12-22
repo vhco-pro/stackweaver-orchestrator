@@ -157,7 +157,7 @@ func TestGitHubDeliveryIsRecordedInEveryConnectedOrganization(t *testing.T) {
 		deliverGitHub(t, f, "pull_request", map[string]any{
 			"action": "opened", "number": 7,
 			"pull_request": map[string]any{
-				"head": map[string]any{"ref": "feature", "sha": attributionCommit},
+				"head": map[string]any{"ref": "feature", "sha": attributionCommit, "repo": map[string]any{"full_name": repo}},
 				"base": map[string]any{"ref": "main"},
 				"user": map[string]any{"login": "acceptance"},
 			},

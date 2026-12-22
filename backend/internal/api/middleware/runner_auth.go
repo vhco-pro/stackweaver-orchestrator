@@ -12,6 +12,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -138,7 +139,7 @@ func RunnerAuth(runnerRepo *repository.RunnerRepository, trust *LauncherTrust) g
 		runner, err := runnerRepo.GetByID(runnerID)
 		if err != nil || runner == nil {
 			// The runner the token names no longer exists - treat as unauthorized.
-			logger.Debugf("RunnerAuth: token references unknown runner %s: %v", runnerID, err)
+			logger.Debugf("RunnerAuth: token references unknown runner %s: %s", runnerID, failure.Class(err))
 			jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "launcher not found")
 			c.Abort()
 			return

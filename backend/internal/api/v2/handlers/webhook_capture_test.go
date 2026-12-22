@@ -225,9 +225,9 @@ func (f *captureFixture) githubPullRequest(commit string) map[string]any {
 	return map[string]any{
 		"action": "synchronize", "number": 7,
 		"pull_request": map[string]any{
-			"head": map[string]any{"ref": "feature", "sha": commit, "repo": map[string]any{"full_name": "forker/capture"}},
+			"head": map[string]any{"ref": "feature", "sha": commit, "repo": map[string]any{"full_name": f.repo}},
 			"base": map[string]any{"ref": "main", "sha": prBaseSHA},
-			"user": map[string]any{"login": "forker"},
+			"user": map[string]any{"login": "author"},
 		},
 		"repository":   map[string]any{"full_name": f.repo, "id": 1},
 		"installation": map[string]any{"id": f.instA},
@@ -317,7 +317,7 @@ func TestWebhookCapture_EachPathCreatesAPinnedFetchingVersion(t *testing.T) {
 		wantToken   string
 	}{
 		{"GitHub push", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "push", f.githubPush(captureHead)) }, "", false, "ghs-of-" + strconv.FormatInt(f.instA, 10)},
-		{"GitHub pull request from a fork", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "pull_request", f.githubPullRequest(captureHead)) }, "refs/pull/7/head", true, "ghs-of-" + strconv.FormatInt(f.instA, 10)},
+		{"GitHub pull request", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "pull_request", f.githubPullRequest(captureHead)) }, "refs/pull/7/head", true, "ghs-of-" + strconv.FormatInt(f.instA, 10)},
 		{"Azure DevOps push", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPush(captureHead)) }, "", false, "ado-token-of-x"},
 		{"Azure DevOps pull request", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPullRequest(captureHead)) }, "refs/heads/feature", true, "ado-token-of-x"},
 	}
@@ -608,6 +608,60 @@ func TestWebhookCapture_PullRequestThatTriggersNothingIsRecorded(t *testing.T) {
 	if got := len(f.pairs(t, f.wsApp)); got != 0 {
 		t.Errorf("a workspace without speculative plans got %d runs, want none", got)
 	}
+}
+
+// A pull request from a fork starts no run, as in Terraform Enterprise by default, and is recorded
+// as ignored in the connected organization. A pull request whose head repository GitHub no longer
+// names, because the fork was deleted, counts as one from a fork.
+func TestWebhookCapture_PullRequestsFromForksStartNoRun(t *testing.T) {
+	f := setupCapture(t)
+	fromRepo := func(repo any) map[string]any {
+		body := f.githubPullRequest(captureHead)
+		body["action"] = "opened"
+		body["pull_request"].(map[string]any)["head"].(map[string]any)["repo"] = repo
+		return body
+	}
+	adoFork := f.adoPullRequest(captureHead)
+	adoFork["resource"].(map[string]any)["forkSource"] = map[string]any{
+		"name": "refs/heads/feature", "repository": map[string]any{"name": "infra-fork"},
+	}
+	cases := []struct {
+		name, provider string
+		ws             *models.Workspace
+		deliver        func(t *testing.T)
+	}{
+		{"GitHub", "github", f.wsApp, func(t *testing.T) {
+			f.github(t, "pull_request", fromRepo(map[string]any{"full_name": "contributor/infra"}))
+		}},
+		{"GitHub, deleted fork", "github", f.wsApp, func(t *testing.T) { f.github(t, "pull_request", fromRepo(nil)) }},
+		{"Azure DevOps", "azure_devops", f.wsADO, func(t *testing.T) { f.azure(t, adoFork) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.reset(t)
+			if err := f.db.Where("repository = ?", tc.ws.VCSRepository).Delete(&models.WebhookEvent{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			tc.deliver(t)
+			if got := len(f.pairs(t, tc.ws)); got != 0 {
+				t.Errorf("a pull request from a fork created %d runs, want none", got)
+			}
+			var events []models.WebhookEvent
+			if err := f.db.Where("repository = ? AND event_type = ? AND provider = ?", tc.ws.VCSRepository, "pull_request", tc.provider).Find(&events).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(events) != 1 || events[0].OrganizationID == nil || *events[0].OrganizationID != f.org.ID || events[0].Status != "ignored" {
+				t.Errorf("recorded events = %+v, want one ignored event in the connected organization", events)
+			}
+		})
+	}
+	t.Run("the same repository in another letter case", func(t *testing.T) {
+		f.reset(t)
+		f.github(t, "pull_request", fromRepo(map[string]any{"full_name": strings.ToUpper(f.repo)}))
+		if got := len(f.pairs(t, f.wsApp)); got != 1 {
+			t.Errorf("a pull request from the repository itself created %d runs, want 1", got)
+		}
+	})
 }
 
 // A replacement delivery whose run cannot be created cancels nothing: the supersede step runs in

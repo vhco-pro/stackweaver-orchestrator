@@ -17,6 +17,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/backend/internal/services/logtoken"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -46,13 +47,10 @@ func shortTokenID(token string) string {
 func rejectedTokenLog(c *gin.Context, token string) string {
 	method, path, client, agent := "", "", "", ""
 	if c != nil && c.Request != nil {
-		method, path, client, agent = c.Request.Method, c.Request.URL.Path, c.ClientIP(), c.Request.UserAgent()
+		method, path, client, agent = c.Request.Method, c.FullPath(), c.ClientIP(), c.Request.UserAgent()
 	}
 	if len(agent) > 120 {
 		agent = agent[:120] + "..."
-	}
-	if len(path) > 120 {
-		path = path[:120] + "..."
 	}
 	return fmt.Sprintf("auth: api token rejected: unknown or revoked (id: %s) on %s %s from %s, user agent %q",
 		shortTokenID(token), method, path, client, agent)
@@ -131,7 +129,7 @@ func (s *Service) SetBrowserSessions(ss *Sessions) {
 
 // ErrEmailNotVerified means the account has an email address Zitadel has not verified. Such an
 // account does not reach the platform (#829 D5): it gets no users row and claims no invitation.
-var ErrEmailNotVerified = errors.New("the account's email address is not verified")
+var ErrEmailNotVerified = failure.New("the account's email address is not verified")
 
 // NewService constructs the auth service with the production repos.
 // The signature accepts the concrete `*repository.UserRepository` so
@@ -165,7 +163,7 @@ func (s *Service) SetPlatformAdminSeeder(seeder PlatformAdminSeeder) {
 func (s *Service) InitializeZitadel(issuer, clientID, clientSecret, internalAddr string) error {
 	verifier, err := NewZitadelVerifier(issuer, clientID, clientSecret, internalAddr)
 	if err != nil {
-		return fmt.Errorf("failed to create Zitadel verifier: %w", err)
+		return failure.Wrap("failed to create Zitadel verifier", err)
 	}
 	s.verifier = verifier
 	s.issuer = issuer
@@ -185,17 +183,17 @@ func (s *Service) RegisterAudience(clientID string) {
 func (s *Service) GetUserFromContext(c *gin.Context) (*models.User, error) {
 	userID, exists := c.Get("user_id")
 	if !exists {
-		return nil, errors.New("user not authenticated")
+		return nil, failure.New("user not authenticated")
 	}
 
 	id, ok := userID.(uuid.UUID)
 	if !ok {
-		return nil, errors.New("invalid user ID in context")
+		return nil, failure.New("invalid user ID in context")
 	}
 
 	user, err := s.userRepo.GetByID(id)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get user: %w", err)
+		return nil, failure.Wrap("failed to get user", err)
 	}
 
 	return user, nil
@@ -241,7 +239,7 @@ func writeAuthError(c *gin.Context, err error) {
 // Authorization header or elsewhere, goes through it, so a token is the same token wherever it
 // arrives. It sets nothing on failure and returns an *AuthError.
 func (s *Service) Authenticate(c *gin.Context, tokenString string) error {
-	logger.Debugf("auth: received token (id: %s) for %s %s", shortTokenID(tokenString), c.Request.Method, c.Request.URL.Path)
+	logger.Debugf("auth: received token (id: %s) for %s %s", shortTokenID(tokenString), c.Request.Method, c.FullPath())
 
 	// Programmatic tokens carry the "tfe-" prefix (Terraform Cloud compatible). Both org-bound and
 	// user-bound tokens are api_keys, so a single api-key lookup resolves them.
@@ -298,7 +296,7 @@ func (s *Service) establishAPIKey(c *gin.Context, apiKey *models.APIKey) error {
 	// The subject is resolved before anything is set, so a failure leaves the request untouched.
 	subj, scoped, err := rbac.SubjectForAPIKey(apiKey, s.apiKeyService.IsTeamMember)
 	if err != nil {
-		logger.Errorf("auth: resolving the scope of api token %s: %v", apiKey.ID, err)
+		logger.Errorf("auth: resolving the scope of api token %s: %s", apiKey.ID, failure.Class(err))
 		return &AuthError{Status: http.StatusInternalServerError, Title: "Internal Server Error", Detail: "failed to resolve the token's scope"}
 	}
 	_ = s.apiKeyService.UpdateLastUsed(apiKey.ID)
@@ -376,7 +374,7 @@ func (s *Service) authenticateSession(c *gin.Context) error {
 	}
 	raw, err := c.Cookie(SessionCookieName)
 	if err != nil || raw == "" {
-		logger.Debugf("auth: no credential for path: %s", c.Request.URL.Path)
+		logger.Debugf("auth: no credential for path: %s", c.FullPath())
 		return required("not signed in")
 	}
 	if s.sessions == nil {
@@ -388,7 +386,7 @@ func (s *Service) authenticateSession(c *gin.Context) error {
 		return &AuthError{Status: http.StatusForbidden, Title: "Forbidden", Detail: "browser sessions are not accepted here"}
 	}
 	if err := s.sessionCheck(c.Request); err != nil {
-		logger.Warnf("auth: refusing a session request to %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
+		logger.Warnf("auth: refusing a session request to %s %s: %s", c.Request.Method, c.FullPath(), failure.Class(err))
 		return &AuthError{Status: http.StatusForbidden, Title: "Forbidden", Detail: err.Error()}
 	}
 	session, err := s.sessions.Resolve(c.Request.Context(), raw)
@@ -400,7 +398,7 @@ func (s *Service) authenticateSession(c *gin.Context) error {
 	case errors.Is(err, ErrSessionEnded):
 		return required("the session has ended; sign in again")
 	case err != nil:
-		logger.Errorf("auth: %v", err)
+		logger.Errorf("auth: %s", failure.Class(err))
 		return &AuthError{Status: http.StatusInternalServerError, Title: "Internal Server Error", Detail: "failed to look up the session"}
 	}
 	user, err := s.userRepo.GetByID(session.UserID)
@@ -419,7 +417,7 @@ func (s *Service) authenticateSession(c *gin.Context) error {
 	// so background polling cannot keep a forgotten tab signed in.
 	if m := c.Request.Method; m != http.MethodGet && m != http.MethodHead && m != http.MethodOptions {
 		if err := s.sessions.Touch(session); err != nil {
-			logger.Warnf("auth: %v", err)
+			logger.Warnf("auth: %s", failure.Class(err))
 		}
 	}
 	return nil
@@ -609,18 +607,18 @@ func (s *Service) GetUserID(ctx context.Context) (uuid.UUID, error) {
 			}
 		}
 	}
-	return uuid.Nil, errors.New("user not authenticated")
+	return uuid.Nil, failure.New("user not authenticated")
 }
 
 // GetUserSubject returns the Zitadel subject (user ID) from context
 func (s *Service) GetUserSubject(c *gin.Context) (string, error) {
 	subject, exists := c.Get("user_subject")
 	if !exists {
-		return "", errors.New("user not authenticated")
+		return "", failure.New("user not authenticated")
 	}
 	subjectStr, ok := subject.(string)
 	if !ok {
-		return "", errors.New("invalid subject type")
+		return "", failure.New("invalid subject type")
 	}
 	return subjectStr, nil
 }

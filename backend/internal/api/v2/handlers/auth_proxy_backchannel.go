@@ -6,7 +6,6 @@ import (
 	"container/list"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 )
 
 // backchannelLogoutEvent is the OIDC-registered event URI that must appear in
@@ -264,13 +264,13 @@ func canonicalIssuer(s string) string {
 // promoted on each replay.
 func (b *backchannelVerifier) verifyLogoutToken(ctx context.Context, raw string) (*logoutTokenClaims, error) {
 	if strings.Count(raw, ".") != 2 {
-		return nil, fmt.Errorf("logout_token is not a JWS")
+		return nil, failure.New("logout_token is not a JWS")
 	}
 
 	supported := []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256}
 	jws, err := jose.ParseSigned(raw, supported)
 	if err != nil {
-		return nil, fmt.Errorf("parse logout_token: %w", err)
+		return nil, failure.Wrap("parse logout_token", err)
 	}
 
 	// Round 25 Wave 5 (item 18 / R25a #2): replay-detection fast-path.
@@ -293,7 +293,7 @@ func (b *backchannelVerifier) verifyLogoutToken(ctx context.Context, raw string)
 
 	var claims logoutTokenClaims
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return nil, fmt.Errorf("decode logout_token claims: %w", err)
+		return nil, failure.Wrap("decode logout_token claims", err)
 	}
 
 	// §2.6 checks - these run in order of cheapest-to-most-expensive and each
@@ -302,10 +302,10 @@ func (b *backchannelVerifier) verifyLogoutToken(ctx context.Context, raw string)
 	// same way the accepted-set was canonicalised so trivial whitespace /
 	// case differences in the host portion don't bork verification.
 	if !b.acceptedIss[canonicalIssuer(claims.Issuer)] {
-		return nil, fmt.Errorf("logout_token issuer %q not accepted", claims.Issuer)
+		return nil, failure.New("logout_token issuer not accepted")
 	}
 	if len(claims.Audience) == 0 {
-		return nil, fmt.Errorf("logout_token missing audience")
+		return nil, failure.New("logout_token missing audience")
 	}
 	// Round 23 Finding 1 (HIGH): OIDC Back-Channel Logout 1.0 §2.6
 	// step 4 requires the RP to verify its own client_id is in the
@@ -317,7 +317,7 @@ func (b *backchannelVerifier) verifyLogoutToken(ctx context.Context, raw string)
 	if b.expectedClientID != "" {
 		auds, err := parseAudienceClaim(claims.Audience)
 		if err != nil {
-			return nil, fmt.Errorf("logout_token audience: %w", err)
+			return nil, failure.Wrap("logout_token audience", err)
 		}
 		matched := false
 		for _, a := range auds {
@@ -327,31 +327,31 @@ func (b *backchannelVerifier) verifyLogoutToken(ctx context.Context, raw string)
 			}
 		}
 		if !matched {
-			return nil, fmt.Errorf("logout_token audience does not contain this RP's client_id")
+			return nil, failure.New("logout_token audience does not contain this RP's client_id")
 		}
 	}
 	if claims.IssuedAt == 0 {
-		return nil, fmt.Errorf("logout_token missing iat")
+		return nil, failure.New("logout_token missing iat")
 	}
 	now := time.Now().Unix()
 	if claims.IssuedAt > now+int64(clockSkewSeconds) {
-		return nil, fmt.Errorf("logout_token issued in the future")
+		return nil, failure.New("logout_token issued in the future")
 	}
 	if now-claims.IssuedAt > int64(logoutTokenMaxAge/time.Second) {
-		return nil, fmt.Errorf("logout_token too old")
+		return nil, failure.New("logout_token too old")
 	}
 	if claims.Expiry != 0 && now > claims.Expiry+int64(clockSkewSeconds) {
-		return nil, fmt.Errorf("logout_token expired")
+		return nil, failure.New("logout_token expired")
 	}
 	if _, ok := claims.Events[backchannelLogoutEvent]; !ok {
-		return nil, fmt.Errorf("logout_token missing backchannel-logout event")
+		return nil, failure.New("logout_token missing backchannel-logout event")
 	}
 	if claims.Nonce != "" {
 		// §2.4: logout_token MUST NOT include a nonce claim.
-		return nil, fmt.Errorf("logout_token must not contain nonce claim")
+		return nil, failure.New("logout_token must not contain nonce claim")
 	}
 	if claims.SID == "" && claims.Subject == "" {
-		return nil, fmt.Errorf("logout_token must contain sid or sub")
+		return nil, failure.New("logout_token must contain sid or sub")
 	}
 
 	// Round 25 Wave 5 (item 18 / R25a #2): record the jti + sid + sub
@@ -374,7 +374,7 @@ const clockSkewSeconds = 30
 // []string so callers can do a flat membership check.
 func parseAudienceClaim(raw json.RawMessage) ([]string, error) {
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("empty audience")
+		return nil, failure.New("empty audience")
 	}
 	// Try the array shape first - most common from Zitadel.
 	var arr []string
@@ -386,7 +386,7 @@ func parseAudienceClaim(raw json.RawMessage) ([]string, error) {
 	if err := json.Unmarshal(raw, &single); err == nil {
 		return []string{single}, nil
 	}
-	return nil, fmt.Errorf("audience is neither string nor array of strings")
+	return nil, failure.New("audience is neither string nor array of strings")
 }
 
 // verifySignature returns the JWS payload if and only if the signature is
@@ -413,9 +413,9 @@ func (b *backchannelVerifier) verifySignature(ctx context.Context, jws *jose.JSO
 	// First pass failed. Decide whether to force-refresh.
 	if !b.kidUnknown(jws) {
 		if lastErr != nil {
-			return nil, fmt.Errorf("signature invalid: %w", lastErr)
+			return nil, failure.Wrap("signature invalid", lastErr)
 		}
-		return nil, fmt.Errorf("no usable JWKS keys")
+		return nil, failure.New("no usable JWKS keys")
 	}
 
 	logger.Infof("backchannelVerifier: kid not in cached JWKS - forcing one refresh and retrying")
@@ -427,9 +427,9 @@ func (b *backchannelVerifier) verifySignature(ctx context.Context, jws *jose.JSO
 		return payload, nil
 	}
 	if lastErr != nil {
-		return nil, fmt.Errorf("signature invalid (post-refresh): %w", lastErr)
+		return nil, failure.Wrap("signature invalid (post-refresh)", lastErr)
 	}
-	return nil, fmt.Errorf("no usable JWKS keys (post-refresh)")
+	return nil, failure.New("no usable JWKS keys (post-refresh)")
 }
 
 // tryVerify runs one verification pass. `forceRefresh=true` bypasses
@@ -439,7 +439,7 @@ func (b *backchannelVerifier) verifySignature(ctx context.Context, jws *jose.JSO
 func (b *backchannelVerifier) tryVerify(ctx context.Context, jws *jose.JSONWebSignature, forceRefresh bool) ([]byte, error, error) {
 	keys, err := b.getKeys(ctx, forceRefresh)
 	if err != nil {
-		return nil, nil, fmt.Errorf("fetch JWKS: %w", err)
+		return nil, nil, failure.Wrap("fetch JWKS", err)
 	}
 	var lastErr error
 	for _, key := range keys {
@@ -509,7 +509,7 @@ func (b *backchannelVerifier) getKeys(ctx context.Context, forceRefresh bool) ([
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.jwksURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, failure.Wrap("creating the request", err)
 	}
 	if b.hostOverride != "" {
 		req.Host = b.hostOverride
@@ -517,24 +517,24 @@ func (b *backchannelVerifier) getKeys(ctx context.Context, forceRefresh bool) ([
 
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, failure.Wrap("sending the request", err)
 	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
-			logger.Warnf("backchannelVerifier: close JWKS body: %v", err)
+			logger.Warnf("backchannelVerifier: close JWKS body: %s", failure.Class(err))
 		}
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("JWKS returned HTTP %d", resp.StatusCode)
+		return nil, failure.Status("JWKS returned HTTP", resp.StatusCode)
 	}
 
 	var jwks jose.JSONWebKeySet
 	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
-		return nil, fmt.Errorf("decode JWKS: %w", err)
+		return nil, failure.Wrap("decode JWKS", err)
 	}
 	if len(jwks.Keys) == 0 {
-		return nil, fmt.Errorf("empty JWKS")
+		return nil, failure.New("empty JWKS")
 	}
 
 	b.mu.Lock()
@@ -557,11 +557,11 @@ func (b *backchannelVerifier) getKeys(ctx context.Context, forceRefresh bool) ([
 func (p *AuthProxy) handleBackchannelLogout(c *gin.Context, token string) {
 	claims, err := p.getBackchannelVerifier().verifyLogoutToken(c.Request.Context(), token)
 	if err != nil {
-		logger.Warnf("backchannel logout rejected: %v", err)
+		logger.Warnf("backchannel logout rejected: %s", failure.Class(err))
 		c.Header("Cache-Control", "no-store")
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{
 			Error:            "invalid_request",
-			ErrorDescription: err.Error(),
+			ErrorDescription: failure.Class(err),
 		})
 		return
 	}
@@ -573,7 +573,7 @@ func (p *AuthProxy) handleBackchannelLogout(c *gin.Context, token string) {
 		// expiry, Settings > Sessions) find.
 		if p.config.BrowserSessions != nil {
 			if n, err := p.config.BrowserSessions.EndBySID(claims.SID); err != nil {
-				logger.Errorf("backchannel logout: ending the browser sessions of sid %s: %v", claims.SID, err)
+				logger.Errorf("backchannel logout: ending the browser sessions of sid %s: %s", claims.SID, failure.Class(err))
 			} else if n > 0 {
 				logger.Infof("backchannel logout: ended %d browser session(s) of sid %s", n, claims.SID)
 			}

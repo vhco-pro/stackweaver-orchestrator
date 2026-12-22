@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
@@ -75,7 +76,7 @@ const (
 func (l *ZitadelLiveness) Check(ctx context.Context, s *models.BrowserSession) error {
 	won, err := l.store.ClaimDueCheck(s.ID, l.interval)
 	if err != nil {
-		logger.Warnf("auth: claiming the liveness check of session %s: %v", s.ID, err)
+		logger.Warnf("auth: claiming the liveness check of session %s: %s", s.ID, failure.Class(err))
 		return nil
 	}
 	if !won {
@@ -101,20 +102,20 @@ func (l *ZitadelLiveness) Check(ctx context.Context, s *models.BrowserSession) e
 		logger.Infof("auth: ending browser session %s: %s", s.ID, firstReason(
 			[]verdict{sessionV, userV, orgV}, []string{sessionWhy, userWhy, orgWhy}, gone))
 		if err := l.store.DeleteByID(s.ID); err != nil {
-			logger.Errorf("auth: deleting ended session %s: %v", s.ID, err)
+			logger.Errorf("auth: deleting ended session %s: %s", s.ID, failure.Class(err))
 		}
 		return ErrSessionEnded
 	case sessionV == unsure || userV == unsure || orgV == unsure:
 		logger.Warnf("auth: the liveness check of session %s reached no verdict, retrying in %s: %s", s.ID, livenessRetry,
 			firstReason([]verdict{sessionV, userV, orgV}, []string{sessionWhy, userWhy, orgWhy}, unsure))
 		if err := l.store.SetNextCheck(s.ID, l.now().Add(livenessRetry)); err != nil {
-			logger.Warnf("auth: rescheduling the liveness check of session %s: %v", s.ID, err)
+			logger.Warnf("auth: rescheduling the liveness check of session %s: %s", s.ID, failure.Class(err))
 		}
 		return nil
 	}
 
 	if err := l.store.UpdateProfile(s.ID, profile); err != nil {
-		logger.Warnf("auth: refreshing the profile of session %s: %v", s.ID, err)
+		logger.Warnf("auth: refreshing the profile of session %s: %s", s.ID, failure.Class(err))
 		return nil
 	}
 	s.Email, s.Name, s.GivenName, s.FamilyName, s.Picture = profile.Email, profile.Name, profile.GivenName, profile.FamilyName, profile.Picture
@@ -136,7 +137,7 @@ func firstReason(vs []verdict, whys []string, want verdict) string {
 func classify(status int, err error) (verdict, string, bool) {
 	switch {
 	case err != nil:
-		return unsure, err.Error(), false
+		return unsure, failure.Class(err), false
 	case status == http.StatusNotFound:
 		return gone, "", false
 	case status == http.StatusOK:
@@ -165,7 +166,7 @@ func (l *ZitadelLiveness) readSession(ctx context.Context, s *models.BrowserSess
 		} `json:"session"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return unsure, "session read: " + err.Error()
+		return unsure, "session read: " + failure.Class(err)
 	}
 	if id := parsed.Session.Factors.User.ID; id != "" && id != s.ZitadelSubject {
 		return gone, "the Zitadel session belongs to another user"
@@ -200,11 +201,11 @@ func (l *ZitadelLiveness) readUser(ctx context.Context, s *models.BrowserSession
 		} `json:"user"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return unsure, "user read: " + err.Error(), repository.SessionProfile{}
+		return unsure, "user read: " + failure.Class(err), repository.SessionProfile{}
 	}
 	u := parsed.User
 	if u.State != "USER_STATE_ACTIVE" {
-		return gone, "the user is " + u.State, repository.SessionProfile{}
+		return gone, "the user is not active", repository.SessionProfile{}
 	}
 	if u.Human == nil || !u.Human.Email.IsVerified {
 		return gone, "the user's email address is not verified", repository.SessionProfile{}
@@ -236,12 +237,12 @@ func (l *ZitadelLiveness) readOrganization(ctx context.Context, s *models.Browse
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return unsure, "organisation read: " + err.Error()
+		return unsure, "organisation read: " + failure.Class(err)
 	}
 	for _, org := range parsed.Result {
 		if org.ID == s.OrganizationID {
 			if org.State != "ORGANIZATION_STATE_ACTIVE" {
-				return gone, "the organisation is " + org.State
+				return gone, "the organisation is not active"
 			}
 			return alive, ""
 		}

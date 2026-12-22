@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,6 +19,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -123,7 +123,7 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		logger.Errorf("auth proxy: %v", err)
+		logger.Errorf("auth proxy: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "could not complete sign-in")
 		return
 	}
@@ -131,7 +131,7 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 	ctx := c.Request.Context()
 	idToken, accessToken, err := p.exchangeCode(ctx, req.Data.Attributes.Code, tx.CodeVerifier)
 	if err != nil {
-		p.warnf("auth proxy: code exchange failed: %v", err)
+		p.warnf("auth proxy: code exchange failed: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the sign-in could not be completed; sign in again")
 		return
 	}
@@ -140,7 +140,7 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 		err = checkMaxAge(claims, tx.MaxAgeSeconds, time.Now())
 	}
 	if err != nil {
-		p.warnf("auth proxy: ID token refused at sign-in: %v", err)
+		p.warnf("auth proxy: ID token refused at sign-in: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the sign-in could not be completed; sign in again")
 		return
 	}
@@ -159,7 +159,7 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		logger.Errorf("auth proxy: provisioning the signed-in user: %v", err)
+		logger.Errorf("auth proxy: provisioning the signed-in user: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", "could not complete sign-in")
 		return
 	}
@@ -180,7 +180,7 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 		ClientIP:       c.ClientIP(),
 	})
 	if err != nil {
-		logger.Errorf("auth proxy: %v", err)
+		logger.Errorf("auth proxy: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "could not complete sign-in")
 		return
 	}
@@ -206,7 +206,7 @@ func writeSessionLookupError(c *gin.Context, err error) {
 		jsonapi.WriteCodedError(c, http.StatusUnauthorized, auth.CodeAuthenticationRequired, "Unauthorized", "not signed in")
 		return
 	}
-	logger.Errorf("auth proxy: looking up the browser session: %v", err)
+	logger.Errorf("auth proxy: looking up the browser session: %s", failure.Class(err))
 	jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "could not check the session; try again")
 }
 
@@ -241,13 +241,13 @@ func (p *AuthProxy) EndBrowserSession(c *gin.Context) {
 	// clearing the cookie while the row lives on would leave a copy of the cookie still working.
 	session, err := p.config.BrowserSessions.Lookup(raw)
 	if err != nil && !sessionRefused(err) {
-		logger.Errorf("auth proxy: signing out: %v", err)
+		logger.Errorf("auth proxy: signing out: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "could not sign out; try again")
 		return
 	}
 	if session != nil {
 		if err := p.config.BrowserSessions.SignOut(c.Request.Context(), session); err != nil {
-			logger.Errorf("auth proxy: signing out: %v", err)
+			logger.Errorf("auth proxy: signing out: %s", failure.Class(err))
 			jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "could not sign out; try again")
 			return
 		}
@@ -269,11 +269,11 @@ func (p *AuthProxy) signOutRedirect(c *gin.Context) string {
 	_, _, location, err := p.endSessionAtZitadel(c.Request.Context(), form)
 	switch {
 	case err != nil:
-		logger.Warnf("auth proxy: the end_session hop at sign-out failed: %v", err)
+		logger.Warnf("auth proxy: the end_session hop at sign-out failed: %s", failure.Class(err))
 	case location != "" && p.allowPostLogoutRedirect(location):
 		return location
 	case location != "":
-		logger.Warnf("auth proxy: refusing post-logout redirect to disallowed host (%q)", location)
+		logger.Warnf("auth proxy: refusing a post-logout redirect to a host the proxy does not allow")
 	}
 	return postLogout
 }
@@ -292,7 +292,7 @@ func (p *AuthProxy) TouchBrowserSession(c *gin.Context) {
 		return
 	}
 	if err := p.config.BrowserSessions.Touch(session); err != nil {
-		logger.Errorf("auth proxy: %v", err)
+		logger.Errorf("auth proxy: %s", failure.Class(err))
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to record activity")
 		return
 	}
@@ -312,10 +312,10 @@ func checkMaxAge(claims *idTokenClaims, maxAge *int, now time.Time) error {
 		return nil
 	}
 	if claims.AuthTime == 0 {
-		return errors.New("the ID token has no auth_time, and the sign-in asked for max_age")
+		return failure.New("the ID token has no auth_time, and the sign-in asked for max_age")
 	}
 	if now.Sub(time.Unix(claims.AuthTime, 0)) > time.Duration(*maxAge)*time.Second+maxAgeSkew {
-		return fmt.Errorf("the person authenticated longer ago than the max_age of %ds", *maxAge)
+		return failure.New("the person authenticated longer ago than max_age allows")
 	}
 	return nil
 }
@@ -333,7 +333,7 @@ func (p *AuthProxy) exchangeCode(ctx context.Context, code, verifier string) (id
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.zitadelURL("/oauth/v2/token"), strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", "", fmt.Errorf("building the token request: %w", err)
+		return "", "", failure.Wrap("building the token request", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth(url.QueryEscape(p.config.BFFClientID), url.QueryEscape(p.config.BFFClientSecret))
@@ -342,25 +342,25 @@ func (p *AuthProxy) exchangeCode(ctx context.Context, code, verifier string) (id
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("exchanging the code: %w", err)
+		return "", "", failure.Wrap("exchanging the code", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return "", "", fmt.Errorf("reading the token response: %w", err)
+		return "", "", failure.Wrap("reading the token response", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("exchanging the code: Zitadel answered %d", resp.StatusCode)
+		return "", "", failure.Status("exchanging the code: Zitadel answered", resp.StatusCode)
 	}
 	var tokens struct {
 		IDToken     string `json:"id_token"`
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.Unmarshal(body, &tokens); err != nil {
-		return "", "", fmt.Errorf("decoding the token response: %w", err)
+		return "", "", failure.Wrap("decoding the token response", err)
 	}
 	if tokens.IDToken == "" || tokens.AccessToken == "" {
-		return "", "", errors.New("the token response lacks an ID or access token")
+		return "", "", failure.New("the token response lacks an ID or access token")
 	}
 	return tokens.IDToken, tokens.AccessToken, nil
 }
@@ -390,31 +390,31 @@ type idTokenClaims struct {
 func (p *AuthProxy) verifyIDToken(ctx context.Context, raw, nonce string) (*idTokenClaims, error) {
 	jws, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256})
 	if err != nil {
-		return nil, fmt.Errorf("parsing the ID token: %w", err)
+		return nil, failure.Wrap("parsing the ID token", err)
 	}
 	payload, err := p.getBackchannelVerifier().verifySignature(ctx, jws)
 	if err != nil {
-		return nil, fmt.Errorf("verifying the ID token signature: %w", err)
+		return nil, failure.Wrap("verifying the ID token signature", err)
 	}
 	var claims idTokenClaims
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return nil, fmt.Errorf("decoding the ID token: %w", err)
+		return nil, failure.Wrap("decoding the ID token", err)
 	}
 	if canonicalIssuer(claims.Issuer) != canonicalIssuer(p.config.ZitadelIssuer) {
-		return nil, fmt.Errorf("unexpected issuer %q", claims.Issuer)
+		return nil, failure.New("the ID token has another issuer")
 	}
 	audiences, err := parseAudienceClaim(claims.Audience)
 	if err != nil || !slices.Contains(audiences, p.config.BFFClientID) {
-		return nil, errors.New("the ID token is not for the BFF client")
+		return nil, failure.New("the ID token is not for the BFF client")
 	}
 	if time.Now().Unix() >= claims.Expiry {
-		return nil, errors.New("the ID token has expired")
+		return nil, failure.New("the ID token has expired")
 	}
 	if subtle.ConstantTimeCompare([]byte(claims.Nonce), []byte(nonce)) != 1 {
-		return nil, errors.New("the ID token nonce does not match the sign-in")
+		return nil, failure.New("the ID token nonce does not match the sign-in")
 	}
 	if claims.Subject == "" || claims.SID == "" {
-		return nil, errors.New("the ID token names no subject or session")
+		return nil, failure.New("the ID token names no subject or session")
 	}
 	return &claims, nil
 }
