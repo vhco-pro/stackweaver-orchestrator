@@ -151,6 +151,39 @@ func TestConfigurationVersionCreate_RequiresRunPermissions(t *testing.T) {
 			t.Error("the log holds the upload token")
 		}
 	})
+
+	// Whoever sends an upload without a valid token chooses its path, so the path is not logged.
+	t.Run("a refused upload leaves its path out of the log", func(t *testing.T) {
+		router.PUT("/api/v2/configuration-versions/:id/upload", h.Upload)
+		for query, want := range map[string]int{"": http.StatusUnauthorized, "?token=the-token": http.StatusNotFound} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPut, "/api/v2/configuration-versions/the-path/upload"+query, http.NoBody)
+			log := logged(t, func() { router.ServeHTTP(w, req) })
+			if w.Code != want {
+				t.Errorf("upload%s: got %d, want %d", query, w.Code, want)
+			}
+			if strings.Contains(log, "the-path") || strings.Contains(log, "the-token") {
+				t.Errorf("upload%s: the log holds what the caller sent: %q", query, log)
+			}
+		}
+
+		// Of an existing version, only the upload its token admits is logged.
+		var version models.ConfigurationVersion
+		if err := f.db.Where("workspace_id = ?", f.workspace).First(&version).Error; err != nil {
+			t.Fatal(err)
+		}
+		for token, admitted := range map[string]bool{"the-token": false, version.UploadToken: true} {
+			req := httptest.NewRequest(http.MethodPut, "/api/v2/configuration-versions/"+version.ID+"/upload?token="+token, http.NoBody)
+			w := httptest.NewRecorder()
+			log := logged(t, func() { router.ServeHTTP(w, req) })
+			if refused := w.Code == http.StatusUnauthorized; refused == admitted {
+				t.Errorf("admitted=%v: got %d", admitted, w.Code)
+			}
+			if strings.Contains(log, version.ID) != admitted || strings.Contains(log, token) {
+				t.Errorf("admitted=%v: the log holds %q", admitted, log)
+			}
+		}
+	})
 }
 
 // logged returns what fn writes to the server log, which goes to os.Stdout as it is when the logger

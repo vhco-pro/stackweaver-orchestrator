@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,7 +26,8 @@ func TestRecovery_LogsThePanicWithoutTheRequestsCredentials(t *testing.T) {
 		code  int
 		says  string
 	}{
-		{"a panic", "the handler failed", http.StatusInternalServerError, "the handler failed"},
+		{"a panic with text", "reading the-body", http.StatusInternalServerError, `[Recovery] GET "/boom" panicked: a string`},
+		{"a panic with an error", fmt.Errorf("reading the-body: %w", io.ErrUnexpectedEOF), http.StatusInternalServerError, `[Recovery] GET "/boom" panicked: a *fmt.wrapError`},
 		{"a client that went away", fmt.Errorf("writing the-body: %w", syscall.EPIPE), 0, `[Recovery] GET "/boom": the client went away`},
 	} {
 		for _, mode := range []string{gin.TestMode, gin.DebugMode, gin.ReleaseMode} {

@@ -3012,7 +3012,7 @@ func (p *AuthProxy) CreateUser(c *gin.Context) {
 		}
 		if json.Unmarshal(respBody, &created) == nil && created.UserID != "" {
 			if err := p.waitForUserActive(c.Request.Context(), created.UserID); err != nil {
-				logger.Warnf("Created user %s but it is not yet active on the read side: %s", created.UserID, failure.Class(err))
+				logger.Warnf("Created user %s but it is not yet active on the read side: %s", failure.ID(created.UserID), failure.Class(err))
 			}
 		}
 	}

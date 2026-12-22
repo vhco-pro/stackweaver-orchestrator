@@ -58,3 +58,46 @@ func TestReasons_KeepTheirWordsAndTheCause(t *testing.T) {
 		t.Error("the error repeats its cause's text")
 	}
 }
+
+func TestPanic_NamesTheKindAndNeverTheText(t *testing.T) {
+	recovered := func(fn func()) (value any) {
+		defer func() { value = recover() }()
+		fn()
+		return nil
+	}
+	none, at := []int{}, 0
+	var unset *int
+	for want, value := range map[string]any{
+		"runtime error: index out of range [0] with length 0": recovered(func() { _ = none[at] }),
+		"a string": "the-token",
+		"runtime error: invalid memory address or nil pointer dereference": recovered(func() { _ = *unset }),
+		"a *errors.errorString": errors.New("the-token"),
+		"a failure.posing":      posing{},
+		"a *failure.reason":     Wrap("reading the answer", posing{}),
+	} {
+		if got := Panic(value); got != want {
+			t.Errorf("Panic(%v) = %q, want %q", value, got, want)
+		}
+	}
+}
+
+// posing says it is a runtime error, as any type can, and fails when it is asked for its text.
+type posing struct{}
+
+func (posing) RuntimeError() {}
+func (posing) Error() string { panic("the-token") }
+
+func TestID_LeavesOutWhatIsNotOne(t *testing.T) {
+	for value, want := range map[string]string{
+		"312478905123456789":                   "312478905123456789",
+		"b1f4c1de-6a0c-4f0e-9d53-3c3f0c6f2a11": "b1f4c1de-6a0c-4f0e-9d53-3c3f0c6f2a11",
+		"":                                     "(not an ID)",
+		"one\nforged line":                     "(not an ID)",
+		"https://elsewhere.example/path":       "(not an ID)",
+		strings.Repeat("7", 65):                "(not an ID)",
+	} {
+		if got := ID(value); got != want {
+			t.Errorf("ID(%q) = %q, want %q", value, got, want)
+		}
+	}
+}

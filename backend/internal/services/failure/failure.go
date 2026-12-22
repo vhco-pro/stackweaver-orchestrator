@@ -10,10 +10,13 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
+	"reflect"
 	"regexp"
+	"runtime"
 	"strconv"
 	"syscall"
 
@@ -105,4 +108,32 @@ func Class(err error) string {
 func as[T error](err error) bool {
 	_, ok := errors.AsType[T](err)
 	return ok
+}
+
+// Panic says what a recovered panic was: the Go runtime's own message for an error of its own, such
+// as an index out of range, and the type alone of anything else, since its text can hold what a
+// caller sent. Only the runtime's own types are asked for their text: any type can call itself a
+// runtime.Error. The stack says where it was.
+func Panic(recovered any) string {
+	if err, ok := recovered.(runtime.Error); ok {
+		from := reflect.TypeOf(recovered)
+		if from.Kind() == reflect.Pointer {
+			from = from.Elem()
+		}
+		if from.PkgPath() == "runtime" {
+			return err.Error()
+		}
+	}
+	return fmt.Sprintf("a %T", recovered)
+}
+
+// identifier is the form of the IDs an identity provider gives its users and sessions.
+var identifier = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
+
+// ID returns value when it has the form of an ID, for a log that names what another system sent.
+func ID(value string) string {
+	if !identifier.MatchString(value) {
+		return "(not an ID)"
+	}
+	return value
 }

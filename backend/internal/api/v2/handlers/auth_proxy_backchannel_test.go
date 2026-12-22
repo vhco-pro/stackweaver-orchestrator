@@ -762,6 +762,33 @@ func TestBackchannel_LogoutTokenForAnUnknownSIDChangesNothing(t *testing.T) {
 	}
 }
 
+// What a logout token calls its session and user reaches the log only in the form of an ID.
+func TestBackchannel_LogsNoSIDOrSubjectThatIsNotAnID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := newBackchannelTestRig(t)
+	proxy, _ := backchannelSessionsProxy(t, r)
+	for name, sid := range map[string]any{"with a sid": "the-sid\nforged", "with a subject only": nil} {
+		t.Run(name, func(t *testing.T) {
+			claims := r.validClaims()
+			claims["jti"], claims["sub"], claims["sid"] = name, "https://elsewhere.example/the-sub", sid
+			if sid == nil {
+				delete(claims, "sid")
+			}
+			var w *httptest.ResponseRecorder
+			log := serverLog(t, func() { w = postLogoutToken(proxy, r.sign(t, claims)) })
+			if w.Code != http.StatusOK {
+				t.Fatalf("answered %d: %s", w.Code, w.Body.String())
+			}
+			if !strings.Contains(log, "backchannel logout accepted") || !strings.Contains(log, "(not an ID)") {
+				t.Errorf("the log does not hold the logout: %q", log)
+			}
+			if strings.Contains(log, "the-sid") || strings.Contains(log, "the-sub") {
+				t.Errorf("the log holds what the token said: %q", log)
+			}
+		})
+	}
+}
+
 // A logout token addressed to another client of the same Zitadel ends nothing here.
 func TestBackchannel_LogoutTokenForAnotherClientEndsNothing(t *testing.T) {
 	gin.SetMode(gin.TestMode)

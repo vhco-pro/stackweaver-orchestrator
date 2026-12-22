@@ -12,6 +12,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -233,9 +234,6 @@ func (h *ConfigurationVersionHandlerV2) Get(c *gin.Context) {
 // Terraform sends the configuration as raw binary data (tar.gz) in the request body
 // Authentication is done via token in query parameter (not Authorization header)
 func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
-	// Log for debugging
-	logger.Infof("Received PUT request to /api/v2/configuration-versions/%s/upload", c.Param("id"))
-
 	id := c.Param("id")
 	if id == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid configuration version ID")
@@ -261,6 +259,7 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Invalid upload token")
 		return
 	}
+	logger.Infof("Receiving the upload of configuration version %s", configVersion.ID)
 
 	if configVersion.Status != models.ConfigurationVersionStatusPending {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Configuration version is not in pending status (current: %s)", configVersion.Status))
@@ -304,7 +303,7 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 	configVersion.UpdatedAt = time.Now()
 	if err := h.configVersionRepo.Update(configVersion); err != nil {
 		if delErr := h.storageClient.Delete(c.Request.Context(), storageKey); delErr != nil {
-			logger.Warnf("Failed to clean up stored config after status update failure for %s: %v", configVersion.ID, delErr)
+			logger.Warnf("Failed to clean up stored config after status update failure for %s: %s", configVersion.ID, failure.Class(delErr))
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update configuration version")
 		return
