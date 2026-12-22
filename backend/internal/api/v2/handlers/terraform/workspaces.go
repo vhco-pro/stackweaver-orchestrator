@@ -2052,32 +2052,9 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 	// Check if workspace has active infrastructure (applied runs but no successful destroy)
 	// Skip this check if ?force=true query param OR workspace.ForceDelete attribute is set (TFE force_delete)
 	forceDelete := c.Query("force") == "true" || workspace.ForceDelete
-	if forceDelete && !org.AllowForceDeleteWorkspaces {
-		// tfe_organization allow_force_delete_workspaces: with the org on the TFE default (false),
-		// force-deleting a workspace with resources under management is owner-tier only.
-		if !h.authorizeForceDelete(c, user.ID, org.ID, workspace.ID) {
-			return
-		}
-	}
-	if !forceDelete {
-		hasActiveInfrastructure, err := h.workspaceRepo.HasActiveInfrastructure(workspace.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check workspace runs")
-			return
-		}
-		if hasActiveInfrastructure {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.")
-			return
-		}
-	}
-
-	removed, err := h.workspaceRepo.WithContext(c.Request.Context()).Remove(workspace.ID)
-	if err != nil {
-		if apierror.StateMutationConflict(c, err) {
-			return
-		}
-		logger.Errorf("Failed to delete workspace %s: %v", workspace.ID, err)
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
+	removed, ok := h.removeWorkspace(c, user.ID, org, workspace.ID, forceDelete,
+		"Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.")
+	if !ok {
 		return
 	}
 	// The event is recorded only when this request's delete removed the workspace.
@@ -2175,52 +2152,56 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 	// delete. With the org on the TFE default (false), force-deleting a workspace with resources
 	// under management is owner-tier only.
 	org := workspace.Project.Organization
-	if !org.AllowForceDeleteWorkspaces {
-		user, uerr := h.authService.GetUserFromContext(c)
-		if uerr != nil {
-			jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-			return
-		}
-		if !h.authorizeForceDelete(c, user.ID, org.ID, workspace.ID) {
-			return
-		}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
 	}
 
 	// Force delete by ID (TFE behavior: DELETE /workspaces/:id is force delete)
-	if err := h.workspaceRepo.WithContext(c.Request.Context()).Delete(workspace.ID); err != nil {
-		if apierror.StateMutationConflict(c, err) {
-			return
-		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
+	if _, ok := h.removeWorkspace(c, user.ID, &org, workspace.ID, true, ""); !ok {
 		return
 	}
 
 	c.Status(http.StatusNoContent)
 }
 
-// authorizeForceDelete enforces the tfe_organization allow_force_delete_workspaces policy for a
-// force deletion: when the workspace has resources under management, the caller must hold
-// owner tier (manage-membership). Writes the error response and returns false on denial; a
-// workspace with nothing under management passes (force degrades to a plain delete there).
-func (h *WorkspaceHandlerV2) authorizeForceDelete(c *gin.Context, userID, orgID uuid.UUID, workspaceID string) bool {
-	hasActive, err := h.workspaceRepo.HasActiveInfrastructure(workspaceID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check workspace runs")
-		return false
+// removeWorkspace deletes a workspace and reports whether this request removed it. A workspace that
+// still manages infrastructure is deleted only by a force delete whose caller may force: anyone who
+// may delete the workspace when the organization allows it (tfe_organization
+// allow_force_delete_workspaces), otherwise owner tier (manage-membership). Every other delete goes
+// through RemoveUnmanaged, which decides in the delete's own transaction, and activeDetail explains
+// the refusal of a delete that did not ask for force. ok is false when it has answered the request.
+func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspaceID string, force bool, activeDetail string) (removed, ok bool) {
+	mayRemoveManaged := force && org.AllowForceDeleteWorkspaces
+	if force && !mayRemoveManaged {
+		isOwner, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), userID, org.ID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return false, false
+		}
+		mayRemoveManaged = isOwner
 	}
-	if !hasActive {
-		return true
+
+	repo := h.workspaceRepo.WithContext(c.Request.Context())
+	remove := repo.RemoveUnmanaged
+	if mayRemoveManaged {
+		remove = repo.Remove
 	}
-	isOwner, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), userID, orgID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return false
-	}
-	if !isOwner {
+	removed, err := remove(workspaceID)
+	switch {
+	case err == nil:
+		return removed, true
+	case errors.Is(err, repository.ErrActiveInfrastructure) && force:
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force-deleting a workspace with resources under management requires organization owner permissions, or enable allow-force-delete-workspaces on the organization")
-		return false
+	case errors.Is(err, repository.ErrActiveInfrastructure):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", activeDetail)
+	case apierror.StateMutationConflict(c, err):
+	default:
+		logger.Errorf("Failed to delete workspace %s: %v", workspaceID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
 	}
-	return true
+	return false, false
 }
 
 // SafeDelete safely deletes a workspace by org+name (checks for active infrastructure)
@@ -2244,22 +2225,13 @@ func (h *WorkspaceHandlerV2) SafeDeleteByID(c *gin.Context) {
 		return
 	}
 
-	// Safe delete: check for active infrastructure
-	hasActiveInfrastructure, err := h.workspaceRepo.HasActiveInfrastructure(workspace.ID)
+	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check workspace runs")
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if hasActiveInfrastructure {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Cannot delete workspace with active infrastructure. Please run a destroy operation first.")
-		return
-	}
-
-	if err := h.workspaceRepo.WithContext(c.Request.Context()).Delete(workspace.ID); err != nil {
-		if apierror.StateMutationConflict(c, err) {
-			return
-		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
+	if _, ok := h.removeWorkspace(c, user.ID, &workspace.Project.Organization, workspace.ID, false,
+		"Cannot delete workspace with active infrastructure. Please run a destroy operation first."); !ok {
 		return
 	}
 

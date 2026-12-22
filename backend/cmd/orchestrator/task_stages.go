@@ -99,6 +99,18 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 		d.fireStageWebhooks(ctx, stage)
 	}
 
+	// A stage that finished without moving its run on: the process that finished it stopped, or its
+	// second write failed. Nothing else picks such a run up.
+	uncontinued, err := d.stageRepo.ListUncontinued(50)
+	if err != nil {
+		logger.Warnf("task stages: list uncontinued: %v", err)
+	}
+	for i := range uncontinued {
+		if err := d.engine.ResumeRun(&uncontinued[i]); err != nil {
+			logger.Warnf("task stages: resume run %s after stage %s: %v", uncontinued[i].RunID, uncontinued[i].ID, err)
+		}
+	}
+
 	// 3+4. Finalize backstop and timeout sweep over running stages.
 	running, err := d.stageRepo.ListRunning(50)
 	if err != nil {
