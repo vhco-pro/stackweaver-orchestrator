@@ -74,8 +74,8 @@ func (h *RunnerAgentHandler) runCacheDescriptor(org uuid.UUID, run *models.Run, 
 	if len(tarball) > 0 {
 		dir := strings.Trim(run.Workspace.WorkingDirectory, "/")
 		lockPath := path.Join(dir, cachedesc.LockFileName)
-		data, _, err := cachedesc.FindInTarGz(bytes.NewReader(tarball), []string{lockPath}, maxDescriptorFileBytes)
-		if err == nil && data != nil {
+		files, err := cachedesc.ReadFromTarGz(bytes.NewReader(tarball), []string{lockPath}, maxDescriptorFileBytes)
+		if data, ok := files[lockPath]; err == nil && ok {
 			providers, err := cachedesc.ParseLockFile(data)
 			if err != nil {
 				logger.Warnf("Run %s: %v", run.ID, err)
@@ -140,14 +140,19 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, org uui
 	if err != nil {
 		return nil
 	}
-	data, _, err := cachedesc.FindInTarGz(limitReader(bytes.NewReader(snapshot), maxDescriptorSnapshotBytes), cachedesc.RequirementsFiles(job.PlaybookSnapshotPath), maxDescriptorFileBytes)
-	if err != nil || data == nil {
+	files, err := cachedesc.ReadFromTarGz(limitReader(bytes.NewReader(snapshot), maxDescriptorSnapshotBytes), cachedesc.RequirementsFiles(job.PlaybookSnapshotPath), maxDescriptorFileBytes)
+	if err != nil {
 		return nil
 	}
-	reqs, err := cachedesc.ParseRequirements(data)
-	if err != nil {
-		logger.Warnf("Job %s: %v", job.ID, err)
-		return nil
+	var reqs cachedesc.Requirements
+	for _, name := range cachedesc.InstalledRequirements(job.PlaybookSnapshotPath, func(name string) bool { _, ok := files[name]; return ok }) {
+		file, err := cachedesc.ParseRequirements(files[name])
+		if err != nil {
+			logger.Warnf("Job %s: %s: %v", job.ID, name, err)
+			continue
+		}
+		reqs.Collections = append(reqs.Collections, file.Collections...)
+		reqs.Roles = append(reqs.Roles, file.Roles...)
 	}
 	var entries []models.CacheEntry
 	add := func(kind runnercontract.CacheKind, r cachedesc.Requirement) {

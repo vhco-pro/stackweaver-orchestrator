@@ -417,6 +417,16 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
 		return
 	}
+	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
+	admin, err := h.rbacService.CheckProjectAdminPermission(c.Request.Context(), user.ID, project.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !admin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
+		return
+	}
 
 	// Validate: access is required (unlike workspace access where either access OR permissions is required)
 	attrs := req.Data.Attributes
@@ -758,6 +768,16 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
 		return
 	}
+	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
+	admin, err := h.rbacService.CheckProjectAdminPermission(c.Request.Context(), user.ID, project.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !admin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
+		return
+	}
 
 	var req UpdateTeamProjectAccessRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -974,6 +994,16 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
+		return
+	}
+	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
+	admin, err := h.rbacService.CheckProjectAdminPermission(c.Request.Context(), user.ID, project.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !admin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
 		return
 	}
 

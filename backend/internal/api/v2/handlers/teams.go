@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -100,6 +101,7 @@ func (h *TeamHandlerV2) updateOrganizationAccessFromRequest(orgAccess *models.Te
 	}
 
 	// Ansible permissions: manage-ansible and read-ansible are mutually exclusive parent toggles
+	hadAllAnsible := orgAccess.ManageAnsible || orgAccess.ReadAnsible
 	if v, ok := reqAccess["manage-ansible"].(bool); ok {
 		orgAccess.ManageAnsible = v
 		if v {
@@ -137,6 +139,16 @@ func (h *TeamHandlerV2) updateOrganizationAccessFromRequest(orgAccess *models.Te
 			orgAccess.ManageAnsibleSchedules = false
 			orgAccess.ReadAnsibleSchedules = true
 		}
+	}
+	if hadAllAnsible && !orgAccess.ManageAnsible && !orgAccess.ReadAnsible {
+		// The parent toggle set the sub-permissions, so they go with it. The request may grant
+		// single ones again below.
+		orgAccess.ManageAnsiblePlaybooks, orgAccess.ReadAnsiblePlaybooks = false, false
+		orgAccess.ManageAnsibleInventories, orgAccess.ReadAnsibleInventories = false, false
+		orgAccess.ManageAnsibleCredentials, orgAccess.ReadAnsibleCredentials = false, false
+		orgAccess.ManageAnsibleJobTemplates, orgAccess.ReadAnsibleJobTemplates = false, false
+		orgAccess.ManageAnsibleJobs, orgAccess.ReadAnsibleJobs = false, false
+		orgAccess.ManageAnsibleSchedules, orgAccess.ReadAnsibleSchedules = false, false
 	}
 
 	// Fine-grained per-resource Ansible permissions
@@ -214,60 +226,20 @@ func (h *TeamHandlerV2) updateOrganizationAccessFromRequest(orgAccess *models.Te
 		}
 	}
 
-	// Project permissions: manage-projects and read-projects are mutually exclusive
-	if v, ok := reqAccess["manage-projects"].(bool); ok {
-		orgAccess.ManageProjects = v
-		if v {
-			// If setting manage-projects to true, clear read-projects
-			orgAccess.ReadProjects = false
-		}
-	}
-	if v, ok := reqAccess["read-projects"].(bool); ok {
-		orgAccess.ReadProjects = v
-		if v {
-			// If setting read-projects to true, clear manage-projects
-			orgAccess.ManageProjects = false
-		}
-	}
-
-	// Workspace permissions: manage-workspaces and read-workspaces are mutually exclusive
-	if v, ok := reqAccess["manage-workspaces"].(bool); ok {
-		orgAccess.ManageWorkspaces = v
-		if v {
-			// If setting manage-workspaces to true, clear read-workspaces
-			orgAccess.ReadWorkspaces = false
-		}
-	}
-	if v, ok := reqAccess["read-workspaces"].(bool); ok {
-		orgAccess.ReadWorkspaces = v
-		if v {
-			// If setting read-workspaces to true, clear manage-workspaces
-			orgAccess.ManageWorkspaces = false
-		}
-	}
-
-	// Team permissions: manage-organization-access, manage-teams, and manage-membership are mutually exclusive (in order of precedence)
-	if v, ok := reqAccess["manage-organization-access"].(bool); ok {
-		orgAccess.ManageOrganizationAccess = v
-		if v {
-			// If setting manage-organization-access to true, clear others
-			orgAccess.ManageTeams = false
-			orgAccess.ManageMembership = false
-		}
-	}
-	if v, ok := reqAccess["manage-teams"].(bool); ok {
-		orgAccess.ManageTeams = v
-		if v {
-			// If setting manage-teams to true, clear manage-organization-access (but not manage-membership - it's lower precedence)
-			orgAccess.ManageOrganizationAccess = false
-		}
-	}
-	if v, ok := reqAccess["manage-membership"].(bool); ok {
-		orgAccess.ManageMembership = v
-		if v {
-			// If setting manage-membership to true, clear higher precedence permissions
-			orgAccess.ManageOrganizationAccess = false
-			orgAccess.ManageTeams = false
+	// The TFE permissions are independent attributes, though the broader of a group includes the
+	// narrower: the tfe provider sends every one of them and plans a diff on any that reads back
+	// differently, and TFE has a team with manage-organization-access hold the other two as well.
+	for name, field := range map[string]*bool{
+		"manage-projects":            &orgAccess.ManageProjects,
+		"read-projects":              &orgAccess.ReadProjects,
+		"manage-workspaces":          &orgAccess.ManageWorkspaces,
+		"read-workspaces":            &orgAccess.ReadWorkspaces,
+		"manage-organization-access": &orgAccess.ManageOrganizationAccess,
+		"manage-teams":               &orgAccess.ManageTeams,
+		"manage-membership":          &orgAccess.ManageMembership,
+	} {
+		if v, ok := reqAccess[name].(bool); ok {
+			*field = v
 		}
 	}
 }
@@ -346,13 +318,14 @@ func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) 
 // calculateTeamPermissions calculates team permissions based on user's team memberships in organization
 // Roles are deprecated - all permissions now come from team memberships
 func (h *TeamHandlerV2) calculateTeamPermissions(ctx context.Context, userID, orgID uuid.UUID) TeamPermissions {
-	// Team-based permissions: all five rights follow manage-teams.
+	// The rights follow manage-teams, except organization access, which has a permission of its own.
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(ctx, userID, orgID)
 	granted := err == nil && hasPermission
+	manageAccess, err := h.rbacService.CheckOrgManageOrganizationAccess(ctx, userID, orgID)
 	return TeamPermissions{
 		CanUpdateMembership:         granted,
 		CanDestroy:                  granted,
-		CanUpdateOrganizationAccess: granted,
+		CanUpdateOrganizationAccess: err == nil && manageAccess,
 		CanUpdateAPIToken:           granted,
 		CanUpdateVisibility:         granted,
 	}
@@ -492,6 +465,12 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	// The system teams are created with the organization, never through the API.
+	if models.IsSystemTeamName(attrs.Name) {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", fmt.Sprintf("The '%s' team is created automatically by the system and cannot be created manually.", attrs.Name))
+		return
+	}
+
 	// Validate visibility (TFE default is "secret")
 	visibility := attrs.Visibility
 	if visibility == "" {
@@ -499,6 +478,10 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	}
 	if visibility != "organization" && visibility != "secret" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Visibility must be 'organization' or 'secret'")
+		return
+	}
+
+	if _, ok := h.organizationAccessChange(c, user.ID, org.ID, attrs.Name, nil, attrs.OrganizationAccess); !ok {
 		return
 	}
 
@@ -529,12 +512,6 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Prevent creating an "owners" team manually - it's created automatically by the system
-	if attrs.Name == "owners" {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' team is created automatically by the system and cannot be created manually.")
-		return
-	}
-
 	// Create or update organization access
 	if attrs.OrganizationAccess != nil {
 		orgAccess, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
@@ -543,7 +520,7 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 			return
 		}
 
-		// Update organization access permissions from request (handles mutual exclusivity)
+		// Update organization access permissions from request
 		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
 
 		if err := h.teamRepo.UpdateOrganizationAccess(orgAccess); err != nil {
@@ -572,6 +549,72 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	teamResp.Attributes.Permissions = permissions
 
 	jsonapi.WriteDocument(c, http.StatusCreated, teamResp)
+}
+
+// allowTeamUpdate applies the rules that protect the system teams: they keep their names, no other
+// team takes one, and only an owner updates the owners team, as with its membership
+// (TeamMemberHandlerV2.requireTeamMembershipManagement). newName is empty when the request does not
+// change the name. It writes the JSON:API error and returns false when the update is refused.
+func (h *TeamHandlerV2) allowTeamUpdate(c *gin.Context, userID uuid.UUID, team *models.Team, newName string) bool {
+	if newName != "" && newName != team.Name && (models.IsSystemTeamName(team.Name) || models.IsSystemTeamName(newName)) {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' and 'viewers' teams are required system teams. They cannot be renamed, and no other team can take their names.")
+		return false
+	}
+	if team.Name != models.TeamNameOwners {
+		return true
+	}
+	owner, err := h.rbacService.IsOrgOwner(c.Request.Context(), userID, team.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !owner {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization owners can update the owners team")
+		return false
+	}
+	return true
+}
+
+// organizationAccessChange judges a request's organization access against what the team has now, nil
+// for none. change says whether to write it; it writes the JSON:API error and returns ok false when
+// the request is refused.
+//
+// Changing the access needs the manage-organization-access permission (the owners team has it),
+// because it decides what the team's members may do across the organization. A caller without it may
+// still send access that grants what the team already has, as the tfe provider and the web app do on
+// every update. Nothing is written then, so the request cannot bring back access an owner took away
+// meanwhile.
+func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID uuid.UUID, teamName string, current *models.TeamOrganizationAccess, requested map[string]any) (change, ok bool) {
+	var before models.TeamOrganizationAccess
+	if current != nil {
+		before = *current
+	}
+	after := before
+	h.updateOrganizationAccessFromRequest(&after, requested)
+	if reflect.DeepEqual(before, after) {
+		return false, true
+	}
+	same := h.rbacService.SameOrganizationAccess(&before, &after)
+	if teamName == models.TeamNameOwners && same {
+		return false, true
+	}
+	if teamName == models.TeamNameOwners {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' team permissions cannot be modified. The owners team must always have full permissions.")
+		return false, false
+	}
+	allowed, err := h.rbacService.CheckOrgManageOrganizationAccess(c.Request.Context(), userID, orgID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false, false
+	}
+	if allowed {
+		return true, true
+	}
+	if same {
+		return false, true
+	}
+	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Changing a team's organization access requires the 'Manage organization access' permission")
+	return false, false
 }
 
 // Update updates a team
@@ -619,6 +662,14 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 
 	attrs := req.Data.Attributes
 
+	if !h.allowTeamUpdate(c, user.ID, team, attrs.Name) {
+		return
+	}
+	changeAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
+	if !ok {
+		return
+	}
+
 	// Update fields if provided
 	if attrs.Name != "" {
 		// Check for duplicate name if name is changing
@@ -652,21 +703,15 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 		team.SSOTeamID = attrs.SSOTeamID
 	}
 
-	// Update organization access if provided
-	if attrs.OrganizationAccess != nil {
-		// Prevent modification of "owners" team permissions - it must always have full permissions
-		if team.Name == "owners" {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' team permissions cannot be modified. The owners team must always have full permissions.")
-			return
-		}
-
+	// Update organization access if it changes
+	if changeAccess {
 		orgAccess, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get organization access")
 			return
 		}
 
-		// Update organization access permissions from request (handles mutual exclusivity)
+		// Update organization access permissions from request
 		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
 
 		if err := h.teamRepo.UpdateOrganizationAccess(orgAccess); err != nil {
@@ -720,7 +765,7 @@ func (h *TeamHandlerV2) Delete(c *gin.Context) {
 	}
 
 	// Prevent deletion of "owners" and "viewers" teams - they are required system teams
-	if team.Name == "owners" || team.Name == "viewers" {
+	if models.IsSystemTeamName(team.Name) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", fmt.Sprintf("The '%s' team is a required system team and cannot be deleted.", team.Name))
 		return
 	}
@@ -938,6 +983,14 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 
 	attrs := req.Data.Attributes
 
+	if !h.allowTeamUpdate(c, user.ID, team, attrs.Name) {
+		return
+	}
+	changeAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
+	if !ok {
+		return
+	}
+
 	// Update fields if provided
 	if attrs.Name != "" {
 		// Check for duplicate name if name is changing
@@ -971,21 +1024,15 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 		team.SSOTeamID = attrs.SSOTeamID
 	}
 
-	// Update organization access if provided
-	if attrs.OrganizationAccess != nil {
-		// Prevent modification of "owners" team permissions - it must always have full permissions
-		if team.Name == "owners" {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' team permissions cannot be modified. The owners team must always have full permissions.")
-			return
-		}
-
+	// Update organization access if it changes
+	if changeAccess {
 		orgAccess, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get organization access")
 			return
 		}
 
-		// Update organization access permissions from request (handles mutual exclusivity)
+		// Update organization access permissions from request
 		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
 
 		if err := h.teamRepo.UpdateOrganizationAccess(orgAccess); err != nil {
@@ -1044,7 +1091,7 @@ func (h *TeamHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// Prevent deletion of "owners" and "viewers" teams - they are required system teams
-	if team.Name == "owners" || team.Name == "viewers" {
+	if models.IsSystemTeamName(team.Name) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", fmt.Sprintf("The '%s' team is a required system team and cannot be deleted.", team.Name))
 		return
 	}

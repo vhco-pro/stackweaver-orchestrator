@@ -328,6 +328,16 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team workspace access")
 		return
 	}
+	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
+	admin, err := h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !admin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
+		return
+	}
 
 	if teamIDStr == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "team relationship is required")
@@ -641,6 +651,16 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can update team workspace access")
 		return
 	}
+	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
+	admin, err := h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !admin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
+		return
+	}
 
 	var req UpdateTeamWorkspaceAccessRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -792,6 +812,16 @@ func (h *TeamWorkspaceAccessHandlerV2) Delete(c *gin.Context) {
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can delete team workspace access")
+		return
+	}
+	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
+	admin, err := h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !admin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
 		return
 	}
 

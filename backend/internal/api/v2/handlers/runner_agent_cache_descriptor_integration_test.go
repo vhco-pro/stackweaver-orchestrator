@@ -249,18 +249,19 @@ func TestCacheDescriptor_AnsibleJobResolvesItsRequirements(t *testing.T) {
 	}
 }
 
-// The descriptor reads the requirements file the executor installs (#1458): the one beside a playbook
-// in a subdirectory when the repository root has none, and the root's when both exist.
+// The descriptor reads the requirements files the executor installs (#1458): every one of the
+// repository root, or those beside a playbook in a subdirectory when the root has none.
 func TestCacheDescriptor_AnsibleRequirementsBesideANestedPlaybook(t *testing.T) {
 	const root = "collections:\n  - name: ansible.posix\n    version: 2.2.2\n"
 	const nested = "collections:\n  - name: community.general\n    version: 9.4.0\n"
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
-		want  string
+		want  []string
 	}{
-		{"beside the playbook", map[string]string{"plays/web/site.yml": "", "plays/web/requirements.yml": nested}, "community.general"},
-		{"root first", map[string]string{"plays/web/site.yml": "", "plays/web/requirements.yml": nested, "requirements.yml": root}, "ansible.posix"},
+		{"beside the playbook", map[string]string{"plays/web/site.yml": "", "plays/web/requirements.yml": nested}, []string{"community.general"}},
+		{"root first", map[string]string{"plays/web/site.yml": "", "plays/web/requirements.yml": nested, "requirements.yml": root}, []string{"ansible.posix"}},
+		{"every file of the root", map[string]string{"plays/web/site.yml": "", "collections/requirements.yaml": nested, "requirements.yml": root}, []string{"ansible.posix", "community.general"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setupAgentPrepFixture(t)
@@ -289,7 +290,12 @@ func TestCacheDescriptor_AnsibleRequirementsBesideANestedPlaybook(t *testing.T) 
 			if code != http.StatusOK {
 				t.Fatalf("mint: %d", code)
 			}
-			if got := descriptorShas(tok.Cache); !slices.Equal(got, []string{seeded[tc.want]}) {
+			var want []string
+			for _, name := range tc.want {
+				want = append(want, seeded[name])
+			}
+			slices.Sort(want)
+			if got := descriptorShas(tok.Cache); !slices.Equal(got, want) {
 				t.Errorf("the job's cache descriptor = %+v, want %s alone", tok.Cache, tc.want)
 			}
 		})

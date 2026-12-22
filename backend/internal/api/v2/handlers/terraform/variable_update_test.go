@@ -250,23 +250,37 @@ func TestWorkspaceVariableUpdate(t *testing.T) {
 		}
 	})
 
-	t.Run("sensitivity flip without a value reconciles encryption (AUD-044)", func(t *testing.T) {
+	t.Run("a sensitive variable needs a new value to become non-sensitive", func(t *testing.T) {
 		id := create(`{"key":"UNSENS_` + sfx + `","value":"s3cret","sensitive":true}`)
 		// The masked value is what a round-tripping client sends; it must count as "no new value".
-		if code, resp := patch(id, `{"value":"`+maskedVariableValue+`","sensitive":false}`); code != http.StatusOK {
-			t.Fatalf("status %d body %v", code, resp)
-		}
-		v := load(id)
-		if v.Encrypted || v.Sensitive || v.Value != "s3cret" {
-			t.Errorf("after sensitive->non-sensitive: encrypted=%v sensitive=%v value=%q, want false/false/s3cret", v.Encrypted, v.Sensitive, v.Value)
+		for _, attrs := range []string{`{"sensitive":false}`, `{"value":"` + maskedVariableValue + `","sensitive":false}`} {
+			code, resp := patch(id, attrs)
+			if code != http.StatusUnprocessableEntity {
+				t.Errorf("PATCH %s = %d, want 422", attrs, code)
+			}
+			if raw, _ := json.Marshal(resp); strings.Contains(string(raw), "s3cret") {
+				t.Errorf("PATCH %s answered with the stored value", attrs)
+			}
+			if v := load(id); !v.Sensitive || !v.Encrypted || plaintext(v) != "s3cret" {
+				t.Fatalf("after a refused PATCH %s: sensitive=%v encrypted=%v", attrs, v.Sensitive, v.Encrypted)
+			}
 		}
 
-		if code, resp := patch(id, `{"sensitive":true}`); code != http.StatusOK {
-			t.Fatalf("re-flag sensitive: status %d body %v", code, resp)
+		if code, resp := patch(id, `{"value":"public","sensitive":false}`); code != http.StatusOK {
+			t.Fatalf("replace the value and the flag: status %d body %v", code, resp)
 		}
-		v = load(id)
-		if !v.Encrypted || plaintext(v) != "s3cret" {
-			t.Errorf("after non-sensitive->sensitive: encrypted=%v plaintext=%q, want true/s3cret", v.Encrypted, plaintext(v))
+		if v := load(id); v.Sensitive || v.Encrypted || v.Value != "public" {
+			t.Errorf("after replacing: sensitive=%v encrypted=%v value=%q, want false/false/public", v.Sensitive, v.Encrypted, v.Value)
+		}
+	})
+
+	t.Run("turning sensitive without a value encrypts the stored one (AUD-044)", func(t *testing.T) {
+		id := create(`{"key":"RESENS_` + sfx + `","value":"s3cret"}`)
+		if code, resp := patch(id, `{"sensitive":true}`); code != http.StatusOK {
+			t.Fatalf("flag sensitive: status %d body %v", code, resp)
+		}
+		if v := load(id); !v.Encrypted || v.Value == "s3cret" || plaintext(v) != "s3cret" {
+			t.Errorf("after non-sensitive->sensitive: encrypted=%v, want the value encrypted", v.Encrypted)
 		}
 	})
 

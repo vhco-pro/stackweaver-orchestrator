@@ -6671,6 +6671,9 @@
                   "org:access-secret-teams": {
                     "type": "boolean"
                   },
+                  "org:admin": {
+                    "type": "boolean"
+                  },
                   "org:manage-agent-pools": {
                     "type": "boolean"
                   },

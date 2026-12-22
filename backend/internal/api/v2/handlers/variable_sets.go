@@ -1543,6 +1543,10 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 		if attrs.Category != nil {
 			columns["category"] = *attrs.Category
 		}
+		// A sensitive value is write-only: it leaves with the flag, never through it.
+		if locked.Sensitive && attrs.Sensitive != nil && !*attrs.Sensitive && newValue == nil {
+			return nil, errSensitiveNeedsValue
+		}
 		hcl := locked.HCL
 		if attrs.HCL != nil {
 			hcl = *attrs.HCL
@@ -1564,7 +1568,7 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 			columns["sensitive"] = sensitive
 		}
 		// AUD-104: a sensitive value is encrypted at rest, also when the edit only turns sensitive
-		// on. Turning it off leaves the stored value encrypted, as it always has here.
+		// on.
 		value, encrypted, changed, err := h.variableService.EditedValue(locked.Value, locked.Encrypted, newValue, sensitive, sensitive && !locked.Sensitive)
 		if err != nil {
 			return nil, fmt.Errorf("storing the variable value: %w", err)
@@ -1575,6 +1579,9 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 		return columns, nil
 	})
 	switch {
+	case errors.Is(err, errSensitiveNeedsValue):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.SensitiveNeedsNewValue)
+		return
 	case errors.Is(err, errIncompleteHCLValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 			"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Supply a value in the same request, or leave hcl unset.")
@@ -1593,6 +1600,9 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 
 	jsonapi.WriteDocument(c, http.StatusOK, varsetVarResource(updated, variableSet.ID, false))
 }
+
+// errSensitiveNeedsValue refuses an edit that clears the sensitive flag and keeps the value.
+var errSensitiveNeedsValue = errors.New("a sensitive variable needs a new value to become non-sensitive")
 
 // errIncompleteHCLValue refuses an edit that would leave an HCL variable without a value.
 var errIncompleteHCLValue = errors.New("an HCL variable cannot have an empty value")

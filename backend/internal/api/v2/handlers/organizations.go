@@ -779,22 +779,20 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// AUD-151: gate org-settings mutation on manage-membership (owner-tier), mirroring
-	// Delete. JWT/browser identities bypass the org-resolution wall, so without this
-	// per-handler check any authenticated user could rewrite any org by name - rename,
-	// downgrade collaborator_auth_policy, or change the org run-execution defaults.
+	// AUD-151: organization settings are the owners' alone, as in TFE and as in Delete. JWT/browser
+	// identities bypass the org-resolution wall, so this check is what keeps every other user out.
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	canManage, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), user.ID, org.ID)
+	owner, err := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, org.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
-	if !canManage {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this organization")
+	if !owner {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this organization. Organization settings require membership in the 'owners' team.")
 		return
 	}
 
@@ -946,13 +944,13 @@ func (h *OrganizationHandlerV2) Delete(c *gin.Context) {
 
 	// Check if user has permission to delete organization
 	// Organization deletion requires user to be in "owners" team
-	hasManageMembership, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), user.ID, org.ID)
+	owner, err := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, org.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
 
-	if !hasManageMembership {
+	if !owner {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this organization. Organization deletion requires membership in the 'owners' team.")
 		return
 	}
@@ -1297,6 +1295,8 @@ func (h *OrganizationHandlerV2) GetEffectivePermissions(c *gin.Context) {
 	for perm, granted := range perms {
 		result[string(perm)] = granted
 	}
+	// Always present, so a client can tell "not an owner" from an API that does not report it.
+	result[string(rbac.PermissionOrgAdmin)] = perms[rbac.PermissionOrgAdmin]
 
 	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[map[string]bool]{
 		ID:         org.ID.String(),

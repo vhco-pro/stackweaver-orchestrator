@@ -5,6 +5,7 @@ package rbac
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
@@ -388,10 +389,12 @@ func (s *Service) getPermissionsFromOrganizationAccess(orgAccess *models.TeamOrg
 		perms[PermissionProjectRead] = true // Implies project read
 		perms[PermissionVariableSetsRead] = true
 	}
-	if orgAccess.ManageMembership {
+	// As in TFE each of these includes the ones before it: managing teams includes managing
+	// membership, and managing organization access includes both.
+	if orgAccess.ManageMembership || orgAccess.ManageTeams || orgAccess.ManageOrganizationAccess {
 		perms[PermissionOrgManageMembership] = true
 	}
-	if orgAccess.ManageTeams {
+	if orgAccess.ManageTeams || orgAccess.ManageOrganizationAccess {
 		perms[PermissionOrgManageTeams] = true
 	}
 	if orgAccess.ManageOrganizationAccess {
@@ -960,6 +963,52 @@ func (s *Service) CheckWorkspaceAdminPermission(
 	return false, nil
 }
 
+// CheckProjectAdminPermission reports whether the user administers a project, which includes
+// setting other teams' access to it: through the owners team, a team with "Manage all projects",
+// admin access on the project, or custom access whose team management is "manage".
+func (s *Service) CheckProjectAdminPermission(ctx context.Context, userID, projectID uuid.UUID) (bool, error) {
+	project, err := s.projectByID(ctx, projectID)
+	if err != nil {
+		return false, fmt.Errorf("getting project %s: %w", projectID, err)
+	}
+	// Covers the owners team too. A project-scoped key holds no team, so it is refused below.
+	if manageAll, err := s.CheckOrgManageProjects(ctx, userID, project.OrganizationID); err != nil || manageAll {
+		return manageAll, err
+	}
+	if isProjectSubject(ctx) {
+		return false, nil
+	}
+	teams, err := s.teamsOf(ctx, userID, project.OrganizationID)
+	if err != nil {
+		return false, fmt.Errorf("getting teams of user %s: %w", userID, err)
+	}
+	for _, team := range teams {
+		access, err := projectGrant(ctx, s.teamRepo, team.ID, projectID)
+		if err != nil {
+			return false, err
+		}
+		if access == nil || access.Access == nil {
+			continue
+		}
+		if *access.Access == "admin" || (*access.Access == "custom" && access.ProjectTeams != nil && *access.ProjectTeams == "manage") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SameOrganizationAccess reports whether two organization access rows grant the same permissions,
+// which rows with different flags do when one flag includes another.
+func (s *Service) SameOrganizationAccess(a, b *models.TeamOrganizationAccess) bool {
+	return maps.Equal(s.getPermissionsFromOrganizationAccess(a), s.getPermissionsFromOrganizationAccess(b))
+}
+
+// CheckOrgManageOrganizationAccess checks if user can change what a team may do in the organization.
+// Managing teams does not include it.
+func (s *Service) CheckOrgManageOrganizationAccess(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
+	return s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgManageOrganizationAccess)
+}
+
 // CheckRunTasksPermission checks if user can manage run tasks
 func (s *Service) CheckRunTasksPermission(
 	ctx context.Context,
@@ -983,7 +1032,8 @@ func (s *Service) CheckAnsibleResourcePermission(
 }
 
 // CheckOrgManageMembership checks if user can manage organization memberships (add/remove users)
-// Team-based: User must be in "owners" team OR have team with manage-membership permission
+// Team-based: User must be in "owners" team OR have team with manage-membership permission, which
+// manage-teams and manage-organization-access include
 func (s *Service) CheckOrgManageMembership(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
 	// A project-scoped key holds no organization-level permission.
 	if isProjectSubject(ctx) {
@@ -1011,9 +1061,8 @@ func (s *Service) CheckOrgManageMembership(ctx context.Context, userID, organiza
 			return true, nil
 		}
 
-		// Check if team has manage-membership permission
 		// GetTeamsByUserID already preloads OrganizationAccess, so use it directly
-		if team.OrganizationAccess != nil && team.OrganizationAccess.ManageMembership {
+		if team.OrganizationAccess != nil && s.getPermissionsFromOrganizationAccess(team.OrganizationAccess)[PermissionOrgManageMembership] {
 			return true, nil
 		}
 	}
@@ -1022,7 +1071,8 @@ func (s *Service) CheckOrgManageMembership(ctx context.Context, userID, organiza
 }
 
 // CheckOrgManageTeams checks if user can manage teams (create/update/delete teams)
-// Team-based: User must be in "owners" team OR have team with manage-teams permission
+// Team-based: User must be in "owners" team OR have team with manage-teams permission, which
+// manage-organization-access includes
 func (s *Service) CheckOrgManageTeams(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
 	// A project-scoped key holds no organization-level permission.
 	if isProjectSubject(ctx) {
@@ -1050,9 +1100,8 @@ func (s *Service) CheckOrgManageTeams(ctx context.Context, userID, organizationI
 			return true, nil
 		}
 
-		// Check if team has manage-teams permission
 		// GetTeamsByUserID already preloads OrganizationAccess, so use it directly
-		if team.OrganizationAccess != nil && team.OrganizationAccess.ManageTeams {
+		if team.OrganizationAccess != nil && s.getPermissionsFromOrganizationAccess(team.OrganizationAccess)[PermissionOrgManageTeams] {
 			return true, nil
 		}
 	}
@@ -1098,6 +1147,7 @@ func (s *Service) IsOrgOwner(ctx context.Context, userID, organizationID uuid.UU
 // the other is the kind of gap nobody notices until it matters.
 func ownerPermissions() map[Permission]bool {
 	return map[Permission]bool{
+		PermissionOrgAdmin:                    true,
 		PermissionOrgManageAnsible:            true,
 		PermissionOrgReadAnsible:              true,
 		PermissionOrgManageProjects:           true,

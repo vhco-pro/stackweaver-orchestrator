@@ -19,6 +19,7 @@
         "ansible:schedule:read": true,
         "ansible:schedule:write": true,
         "org:access-secret-teams": true,
+        "org:admin": true,
         "org:manage-agent-pools": true,
         "org:manage-ansible": true,
         "org:manage-membership": true,

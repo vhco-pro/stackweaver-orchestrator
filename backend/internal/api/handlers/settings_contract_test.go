@@ -425,3 +425,21 @@ func TestCreateAPIKey_RegistrationScopeNeedsAgentPoolPermission(t *testing.T) {
 		f.doc(t, http.MethodPost, "/api/v2/settings/api-keys", body, http.StatusCreated)
 	})
 }
+
+// Someone who does not belong to the organization is refused a key for it as forbidden, not told that
+// the server failed.
+func TestCreateAPIKey_NeedsMembership(t *testing.T) {
+	f := setupSettingsContract(t)
+	if err := f.db.Where("user_id = ?", f.user.ID).Delete(&models.OrganizationMember{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, raw := f.call(t, http.MethodPost, "/api/v2/settings/api-keys",
+		`{"data":{"type":"api-keys","attributes":{"name":"left","scopes":["org:`+f.orgID+`:read"]}}}`)
+	if code != http.StatusForbidden {
+		t.Errorf("got %d %s, want 403", code, raw)
+	}
+	var keys int64
+	if err := f.db.Model(&models.APIKey{}).Where("user_id = ?", f.user.ID).Count(&keys).Error; err != nil || keys != 0 {
+		t.Errorf("%d keys were stored for a refused request (%v)", keys, err)
+	}
+}

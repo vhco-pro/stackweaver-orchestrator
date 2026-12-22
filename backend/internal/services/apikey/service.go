@@ -141,9 +141,8 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 			}
 
 			// Check if user has access to the team's organization (team-based)
-			inOrg, err := s.orgRepo.UserInOrg(userID, team.OrganizationID)
-			if err != nil || !inOrg {
-				return nil, "", fmt.Errorf("user is not a member of the team's organization")
+			if err := s.requireMember(userID, team.OrganizationID); err != nil {
+				return nil, "", err
 			}
 
 			// If multiple team scopes, they must all be for the same team
@@ -168,9 +167,8 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 			}
 
 			// Check if user has access to the organization (team-based)
-			inOrg, err := s.orgRepo.UserInOrg(userID, *scope.ResourceID)
-			if err != nil || !inOrg {
-				return nil, "", fmt.Errorf("user is not a member of organization %s", scope.ResourceID.String())
+			if err := s.requireMember(userID, *scope.ResourceID); err != nil {
+				return nil, "", err
 			}
 			_ = org // org exists
 
@@ -189,9 +187,8 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 			}
 
 			// Check if user has access to the project's organization (team-based)
-			inOrg, err := s.orgRepo.UserInOrg(userID, project.OrganizationID)
-			if err != nil || !inOrg {
-				return nil, "", fmt.Errorf("user is not a member of the project's organization")
+			if err := s.requireMember(userID, project.OrganizationID); err != nil {
+				return nil, "", err
 			}
 
 			// If multiple project scopes, they must all be for the same project
@@ -229,13 +226,26 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 		ExpiresAt:      expiresAt,
 	}
 
-	if err := s.apiKeyRepo.Create(apiKey); err != nil {
+	if err := s.apiKeyRepo.CreateForMember(apiKey); err != nil {
 		return nil, "", fmt.Errorf("failed to create API key: %w", err)
 	}
 
 	// Return the API key (plaintext) and the record
 	// The plaintext key is only shown once during creation
 	return apiKey, key, nil
+}
+
+// requireMember returns repository.ErrNotOrganizationMember when the user does not belong to the
+// organization.
+func (s *Service) requireMember(userID, orgID uuid.UUID) error {
+	in, err := s.orgRepo.UserInOrg(userID, orgID)
+	if err != nil {
+		return fmt.Errorf("checking membership of organization %s: %w", orgID, err)
+	}
+	if !in {
+		return fmt.Errorf("creating a key for organization %s: %w", orgID, repository.ErrNotOrganizationMember)
+	}
+	return nil
 }
 
 // CreateUserToken creates a user-bound (acts-as-user) token - the personal
