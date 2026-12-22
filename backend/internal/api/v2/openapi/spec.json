@@ -26629,6 +26629,28 @@
           }
         }
       },
+      "post-api-v2-runs-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-runs-id-actions-apply-error-404": {
         "type": "object",
         "properties": {
@@ -26749,9 +26771,23 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "allow-config-generation": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "allow-empty-apply": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
                   "auto-apply": {
                     "type": "boolean",
                     "nullable": true
+                  },
+                  "invoke-action-addrs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "is-destroy": {
                     "type": "boolean",
@@ -26760,9 +26796,56 @@
                   "message": {
                     "type": "string"
                   },
+                  "minimal-refresh": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
                   "plan-only": {
                     "type": "boolean",
                     "nullable": true
+                  },
+                  "policy-paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "refresh": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "refresh-only": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "replace-addrs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "target-addrs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "terraform-version": {
+                    "type": "string"
+                  },
+                  "variables": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -52636,6 +52719,30 @@
               }
             },
             "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "unsupported-option": {
+                    "summary": "The run sets an option that Stackweaver does not carry out, so no run is created.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "No run was created, because it asks for options that are not supported yet: target-addrs (-target), allow-empty-apply.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runs-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/runs",
