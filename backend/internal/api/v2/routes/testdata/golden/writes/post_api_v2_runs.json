@@ -30,9 +30,23 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "allow-config-generation": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "allow-empty-apply": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "auto-apply": {
                   "type": "boolean",
                   "nullable": true
+                },
+                "invoke-action-addrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "is-destroy": {
                   "type": "boolean",
@@ -41,9 +55,56 @@
                 "message": {
                   "type": "string"
                 },
+                "minimal-refresh": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "plan-only": {
                   "type": "boolean",
                   "nullable": true
+                },
+                "policy-paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "refresh": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "refresh-only": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "replace-addrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "target-addrs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "terraform-version": {
+                  "type": "string"
+                },
+                "variables": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 }
               }
             },

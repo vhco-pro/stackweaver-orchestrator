@@ -102,13 +102,15 @@ const runsType = "runs"
 
 // RunCreateAttributes holds the go-tfe RunCreateOptions attributes this endpoint acts on. The
 // three intent attributes are the whole vocabulary: is-destroy, plan-only (a speculative run
-// that cannot be applied) and auto-apply (apply without a manual confirmation). An attribute the
-// struct does not declare is ignored, as on Terraform Enterprise.
+// that cannot be applied) and auto-apply (apply without a manual confirmation). The attributes of
+// UnsupportedRunOptions are read only to refuse the run. Any other attribute is ignored, as on
+// Terraform Enterprise.
 type RunCreateAttributes struct {
 	IsDestroy *bool  `json:"is-destroy,omitempty"`
 	Message   string `json:"message,omitempty"`
 	AutoApply *bool  `json:"auto-apply,omitempty"`
 	PlanOnly  *bool  `json:"plan-only,omitempty"`
+	UnsupportedRunOptions
 }
 
 // CreateRunRequestV2 is the JSON:API document go-tfe marshals for RunCreateOptions. `data` is
@@ -668,6 +670,13 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	// If locked, new runs cannot be created until user unlocks it
 	if workspace.Locked {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is locked. Unlock the workspace to create new runs.")
+		return
+	}
+
+	// After the authorization and lock checks, like the destroy check below, so a caller who may not
+	// create runs here still gets the 404, 403 or 409 it always got.
+	if detail := unsupportedRunOptionsDetail(&req.Data.Attributes); detail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
 

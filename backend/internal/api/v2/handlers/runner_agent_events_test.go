@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -85,8 +86,12 @@ func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
 	// the stored one and the URL is built from it.
 	conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: orgA.ID, Provider: models.VCSProviderGitLab, AccessToken: "glpat-" + sfx, AccountName: "agentprep-" + sfx}
 
+	// The runner monitor's tests run beside these on the same database, some with their clock moved
+	// ahead, and settle the work of every launcher whose heartbeat is missing or old. This one is
+	// neither for as long as a test takes.
+	heartbeat := time.Now().Add(24 * time.Hour)
 	runner := func(org, pool uuid.UUID, name string) *models.Runner {
-		return &models.Runner{ID: uuid.New(), OrganizationID: new(org), AgentPoolID: new(pool), Name: name + "-" + sfx, Status: models.RunnerStatusOnline, AnsibleVersion: "2.16.0", MaxConcurrentJobs: 1}
+		return &models.Runner{ID: uuid.New(), OrganizationID: new(org), AgentPoolID: new(pool), Name: name + "-" + sfx, Status: models.RunnerStatusOnline, AnsibleVersion: "2.16.0", MaxConcurrentJobs: 1, LastHeartbeatAt: &heartbeat}
 	}
 	a1 := runner(orgA.ID, poolA.ID, "agentprep-a1")
 	a2 := runner(orgA.ID, poolA.ID, "agentprep-a2")

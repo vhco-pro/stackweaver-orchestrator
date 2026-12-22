@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runs",
+  "case": "unsupported-option",
+  "summary": "The run sets an option that Stackweaver does not carry out, so no run is created.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "No run was created, because it asks for options that are not supported yet: target-addrs (-target), allow-empty-apply.",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}
