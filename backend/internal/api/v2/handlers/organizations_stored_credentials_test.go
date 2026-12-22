@@ -188,8 +188,11 @@ func TestOrganizationStoredCredentials_ThroughTheOrgWall(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		f.db.Where("organization_id = ?", legacy.ID).Delete(&models.APIKey{})
+		f.db.Where("organization_id = ?", legacy.ID).Delete(&models.OrganizationMember{})
 		f.db.Where("id = ?", legacy.ID).Delete(&models.Organization{})
 	})
+	// Only an owner mints an organization's token, and the token reads the organization as its owner.
+	f.team(t, legacy, "owners", f.owner)
 	t.Cleanup(func() {
 		f.db.Model(&models.Organization{}).Where("id = ?", f.orgA.ID).Update("allow_stored_vcs_credentials_on_agent_pools", false)
 	})

@@ -424,8 +424,10 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 	// Pool-binding enforcement: an agent token (tfe_agent_token) is bound to a single pool, so a runner
 	// presenting one may only join THAT pool. An ordinary org-level runner:register key has no binding
 	// (nil) and keeps the historical behavior of joining any pool named in the body.
+	var boundPool *uuid.UUID
 	if apiKeyUUID, perr := uuid.Parse(fmt.Sprintf("%v", apiKeyID)); perr == nil {
-		boundPool, berr := h.apiKeyService.AgentPoolBindingForKey(apiKeyUUID)
+		var berr error
+		boundPool, berr = h.apiKeyService.AgentPoolBindingForKey(apiKeyUUID)
 		if status, detail := poolBindingVerdict(boundPool, berr, poolID); status != 0 {
 			jsonapi.WriteError(c, status, http.StatusText(status), detail)
 			return
@@ -443,9 +445,13 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 	registeringUserID, _ := c.Get("user_id")
 	registeringUserUUID, _ := registeringUserID.(uuid.UUID)
 	apiKeyUUID, _ := uuid.Parse(fmt.Sprintf("%v", apiKeyID))
-	runner, raw, created, err := h.registerCustomerRunner(c.Request.Context(), req, pool, registrationKey, apiKeyUUID, registeringUserUUID, c.ClientIP())
+	runner, raw, created, err := h.registerCustomerRunner(c.Request.Context(), req, pool, registrationKey, boundPool, apiKeyUUID, registeringUserUUID, c.ClientIP())
 	if errors.Is(err, errJITRegistrationConsumed) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "this just-in-time token has been used or has expired")
+		return
+	}
+	if errors.Is(err, errLauncherNameInOtherPool) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "a launcher with this name is registered outside this token's agent pool; choose another name, or delete that launcher first")
 		return
 	}
 	if err != nil {

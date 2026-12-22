@@ -119,10 +119,22 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 	}
 	plan := "/api/v2/plans/" + run.ID
 	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "false")
-	legacy := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
+	legacy := request(full, http.MethodGet, plan, "", "", http.StatusOK)
 	if strings.Contains(legacy.Body.String(), "stackweaver-protected-plan-v1") || !strings.Contains(legacy.Body.String(), "secret-value-canary") {
-		t.Fatal("the legacy API contract changed")
+		t.Fatal("the plan with its values changed for a full-state reader")
 	}
+	if raw := request(full, http.MethodGet, plan+"/json-output", "", "", http.StatusOK); !strings.Contains(raw.Body.String(), "secret-value-canary") {
+		t.Fatal("a full-state reader did not receive the plan JSON")
+	}
+	// Plan values need full-state read whether protected delivery is on or off. A run reader
+	// without it gets the plan's structure, marked as the protected delivery marks it, so the
+	// browser renders it the same way.
+	runReader := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
+	if body := runReader.Body.String(); strings.Contains(body, "canary") || !strings.Contains(body, "terraform_data.fixture[…]") ||
+		!strings.Contains(body, "stackweaver-protected-plan-v1") || !strings.Contains(body, `"can-read-full-plan":false`) {
+		t.Fatalf("a run reader's plan: %s", body)
+	}
+	request(ordinary, http.MethodGet, plan+"/json-output", "", "", http.StatusForbidden)
 	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
 	public := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
 	if strings.Contains(public.Body.String(), "canary") || !strings.Contains(public.Body.String(), "terraform_data.fixture[…]") ||

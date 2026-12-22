@@ -637,10 +637,32 @@ func (p *AuthProxy) zitadelURL(path string) string {
 	return strings.TrimRight(p.config.ZitadelInternalURL, "/") + path
 }
 
+// zitadelUserPath is the path of one user's resources in Zitadel's user API. The id is escaped, so
+// it stays one path segment whatever it holds.
+func zitadelUserPath(userID string) string {
+	return "/v2/users/" + url.PathEscape(userID)
+}
+
+// plainUpstreamPath reports whether every segment of path stands unescaped (middleware.IsIdentifier).
+// The proxy's fixed paths and Zitadel's identifiers do, so any other segment means a value that is
+// not an identifier was placed in the path, wherever it came from.
+func plainUpstreamPath(path string) bool {
+	path, _, _ = strings.Cut(path, "?")
+	for segment := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
+		if !middleware.IsIdentifier(segment) {
+			return false
+		}
+	}
+	return true
+}
+
 // proxyRequest makes an HTTP request to Zitadel with the service account PAT.
 // It returns the response body and status code, or an error that holds nothing of the address or the
 // answer, because callers log it.
 func (p *AuthProxy) proxyRequest(ctx context.Context, method, path string, body io.Reader, contentType string) ([]byte, int, http.Header, error) {
+	if !plainUpstreamPath(path) {
+		return nil, 0, nil, failure.New("the request path holds something that is not an identifier")
+	}
 	reqURL := p.zitadelURL(path)
 	req, err := http.NewRequestWithContext(ctx, method, reqURL, body)
 	if err != nil {
@@ -2329,7 +2351,7 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 	// Added after the password-attempt check above, which must see the body the browser sent.
 	p.setSessionLifetime(reqBody)
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPatch, "/v2/sessions/"+sessionID, reqBody)
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPatch, "/v2/sessions/"+url.PathEscape(sessionID), reqBody)
 	if err != nil {
 		// Transport-level error - no auth verdict. Roll back the
 		// tentative slot so an outage doesn't silently lock honest
@@ -2463,7 +2485,7 @@ func (p *AuthProxy) GetSession(c *gin.Context) {
 		return
 	}
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodGet, "/v2/sessions/"+sessionID, nil)
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodGet, "/v2/sessions/"+url.PathEscape(sessionID), nil)
 	if err != nil {
 		logger.Errorf("Failed to get session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to get session from identity provider")
@@ -2505,7 +2527,7 @@ func (p *AuthProxy) DeleteSession(c *gin.Context) {
 		"sessionToken": sessionToken,
 	}
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodDelete, "/v2/sessions/"+sessionID, reqBody)
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodDelete, "/v2/sessions/"+url.PathEscape(sessionID), reqBody)
 	if err != nil {
 		logger.Errorf("Failed to delete session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to delete session with identity provider")
@@ -2787,7 +2809,7 @@ func (p *AuthProxy) CompleteIdP(c *gin.Context) {
 		return
 	}
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/idp_intents/"+intentID, reqBody)
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/idp_intents/"+url.PathEscape(intentID), reqBody)
 	if err != nil {
 		logger.Errorf("Failed to complete IdP flow: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to complete identity provider flow")
@@ -3040,7 +3062,7 @@ func (p *AuthProxy) waitForUserActive(ctx context.Context, userID string) error 
 
 	delay := 50 * time.Millisecond
 	for {
-		body, status, err := p.proxyJSON(ctx, http.MethodGet, "/v2/users/"+userID, nil)
+		body, status, err := p.proxyJSON(ctx, http.MethodGet, zitadelUserPath(userID), nil)
 		if err == nil && status == http.StatusOK {
 			var got struct {
 				User struct {
@@ -3245,7 +3267,7 @@ func (p *AuthProxy) PasswordReset(c *gin.Context) {
 		reqBody["returnCode"] = map[string]any{}
 	}
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/"+userID+"/password_reset", reqBody)
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/password_reset", reqBody)
 	if err != nil {
 		logger.Errorf("Failed to request password reset: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to request password reset")
@@ -3310,7 +3332,7 @@ func (p *AuthProxy) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/"+userID+"/password", reqBody)
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/password", reqBody)
 	if err != nil {
 		logger.Errorf("Failed to change password: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to change password")
@@ -3531,7 +3553,7 @@ func (p *AuthProxy) userScopedProxyWithMethod(c *gin.Context, method, zitadelPat
 // probes can't enumerate via this endpoint either.
 func (p *AuthProxy) GetUserByID(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxyWithMethod(c, http.MethodGet, "/v2/users/"+userID)
+	p.userScopedProxyWithMethod(c, http.MethodGet, zitadelUserPath(userID))
 }
 
 // ListAuthMethods handles GET /auth/users/:id/authentication_methods.
@@ -3544,19 +3566,19 @@ func (p *AuthProxy) GetUserByID(c *gin.Context) {
 // password verified, which silently breaks user-level MFA enforcement.
 func (p *AuthProxy) ListAuthMethods(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxyWithMethod(c, http.MethodGet, "/v2/users/"+userID+"/authentication_methods")
+	p.userScopedProxyWithMethod(c, http.MethodGet, zitadelUserPath(userID)+"/authentication_methods")
 }
 
 // RegisterTOTP handles POST /auth/users/:id/totp.
 func (p *AuthProxy) RegisterTOTP(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxy(c, "/v2/users/"+userID+"/totp")
+	p.userScopedProxy(c, zitadelUserPath(userID)+"/totp")
 }
 
 // VerifyTOTP handles POST /auth/users/:id/totp/verify.
 func (p *AuthProxy) VerifyTOTP(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxy(c, "/v2/users/"+userID+"/totp/verify")
+	p.userScopedProxy(c, zitadelUserPath(userID)+"/totp/verify")
 }
 
 // RegisterPasskey handles POST /auth/users/:id/passkeys. A user's first passkey may be started
@@ -3564,7 +3586,7 @@ func (p *AuthProxy) VerifyTOTP(c *gin.Context) {
 // session gate.
 func (p *AuthProxy) RegisterPasskey(c *gin.Context) {
 	userID := c.Param("id")
-	path := "/v2/users/" + userID + "/passkeys"
+	path := zitadelUserPath(userID) + "/passkeys"
 	if p.firstPasskey(c, userID, path, []string{"domain", "authenticator"}, false) {
 		return
 	}
@@ -3574,7 +3596,7 @@ func (p *AuthProxy) RegisterPasskey(c *gin.Context) {
 // VerifyPasskey handles POST /auth/users/:id/passkeys/:pkId, gated as RegisterPasskey is.
 func (p *AuthProxy) VerifyPasskey(c *gin.Context) {
 	userID := c.Param("id")
-	path := "/v2/users/" + userID + "/passkeys/" + c.Param("pkId")
+	path := zitadelUserPath(userID) + "/passkeys/" + url.PathEscape(c.Param("pkId"))
 	if p.firstPasskey(c, userID, path, []string{"publicKeyCredential", "passkeyName"}, true) {
 		return
 	}
@@ -3584,26 +3606,26 @@ func (p *AuthProxy) VerifyPasskey(c *gin.Context) {
 // RegisterU2F handles POST /auth/users/:id/u2f.
 func (p *AuthProxy) RegisterU2F(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxy(c, "/v2/users/"+userID+"/u2f")
+	p.userScopedProxy(c, zitadelUserPath(userID)+"/u2f")
 }
 
 // VerifyU2F handles POST /auth/users/:id/u2f/:u2fId.
 func (p *AuthProxy) VerifyU2F(c *gin.Context) {
 	userID := c.Param("id")
 	u2fID := c.Param("u2fId")
-	p.userScopedProxy(c, "/v2/users/"+userID+"/u2f/"+u2fID)
+	p.userScopedProxy(c, zitadelUserPath(userID)+"/u2f/"+url.PathEscape(u2fID))
 }
 
 // EnableOTPEmail handles POST /auth/users/:id/otp-email.
 func (p *AuthProxy) EnableOTPEmail(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxy(c, "/v2/users/"+userID+"/otp_email")
+	p.userScopedProxy(c, zitadelUserPath(userID)+"/otp_email")
 }
 
 // EnableOTPSMS handles POST /auth/users/:id/otp-sms.
 func (p *AuthProxy) EnableOTPSMS(c *gin.Context) {
 	userID := c.Param("id")
-	p.userScopedProxy(c, "/v2/users/"+userID+"/otp_sms")
+	p.userScopedProxy(c, zitadelUserPath(userID)+"/otp_sms")
 }
 
 // VerifyEmail handles POST /auth/users/:id/email.
@@ -3739,7 +3761,7 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 
 	// Only the code is forwarded: nothing else in the caller's body reaches the call the
 	// service token authorises.
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/users/"+userID+kind.zitadelSuffix,
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+kind.zitadelSuffix,
 		map[string]any{"verificationCode": reqBody["verificationCode"]})
 	if err != nil {
 		// Transport error / 5xx - roll back the rate-limit slot so
@@ -4251,7 +4273,7 @@ func (f sessionFactors) credentialVerified() bool {
 // return is false when Zitadel did not return the session (transport
 // failure, non-200, or an unparseable body).
 func (p *AuthProxy) fetchSessionFactors(ctx context.Context, sessionID string) (sessionFactors, bool) {
-	respBody, statusCode, err := p.proxyJSON(ctx, http.MethodGet, "/v2/sessions/"+sessionID, nil)
+	respBody, statusCode, err := p.proxyJSON(ctx, http.MethodGet, "/v2/sessions/"+url.PathEscape(sessionID), nil)
 	if err != nil || statusCode != http.StatusOK {
 		return sessionFactors{}, false
 	}

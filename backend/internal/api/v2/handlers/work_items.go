@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -81,7 +82,43 @@ func (h *WorkItemHandler) member(c *gin.Context, orgID uuid.UUID, notMember func
 	return true
 }
 
-// List returns an organization's work items, newest first.
+// visibility resolves which of the organization's work items the caller can read, each target
+// judged as its own read is. An owner reads them all.
+func (h *WorkItemHandler) visibility(c *gin.Context, org *models.Organization) (v repository.WorkItemVisibility, err error) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return v, err
+	}
+	ctx := c.Request.Context()
+	if v.All, err = h.rbacService.IsOrgOwner(ctx, user.ID, org.ID); err != nil || v.All {
+		return v, err
+	}
+	db := h.items.DB()
+	projects, _, err := repository.NewProjectRepository(db).WithContext(ctx).ListByOrganization(org.ID, -1, 0)
+	if err != nil {
+		return v, fmt.Errorf("listing the organization's projects: %w", err)
+	}
+	workspaces, _, err := repository.NewWorkspaceRepository(db).WithContext(ctx).ListByOrganization(org.Name, -1, 0)
+	if err != nil {
+		return v, fmt.Errorf("listing the organization's workspaces: %w", err)
+	}
+	var scope repository.DashboardScope
+	if err := h.rbacService.AddDashboardScope(ctx, user.ID, org.ID, nil, projects, &scope); err != nil {
+		return v, err
+	}
+	v.PlaybookProjectIDs, v.InventoryProjectIDs = scope.PlaybookProjectIDs, scope.InventoryProjectIDs
+	v.OrgInventories = len(scope.OrgInventoryOrgIDs) > 0
+	readable, err := h.rbacService.ReadableWorkspaces(ctx, user.ID, org.ID, workspaces, rbac.PermissionRunRead)
+	if err != nil {
+		return v, err
+	}
+	for i := range readable {
+		v.WorkspaceIDs = append(v.WorkspaceIDs, readable[i].ID)
+	}
+	return v, nil
+}
+
+// List returns the organization's work items the caller can read, newest first.
 //
 // GET /api/v2/organizations/:name/work-items
 func (h *WorkItemHandler) List(c *gin.Context) {
@@ -96,7 +133,12 @@ func (h *WorkItemHandler) List(c *gin.Context) {
 		return
 	}
 	page, pageSize := jsonapi.PageParams(c, 20, 100)
-	items, total, err := h.items.ListByOrganization(org.ID, pageSize, (page-1)*pageSize)
+	visible, err := h.visibility(c, org)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	items, total, err := h.items.ListVisible(org.ID, visible, pageSize, (page-1)*pageSize)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
@@ -108,8 +150,8 @@ func (h *WorkItemHandler) List(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, pageSize, total))
 }
 
-// Get returns one work item with its output. A work item of an organization the caller is not a
-// member of is not found, as one that does not exist.
+// Get returns one work item with its output. A work item the caller cannot read, for want of
+// membership or of access to what it syncs, is not found, as one that does not exist.
 //
 // GET /api/v2/work-items/:id
 func (h *WorkItemHandler) Get(c *gin.Context) {
@@ -125,6 +167,25 @@ func (h *WorkItemHandler) Get(c *gin.Context) {
 	if !h.member(c, item.OrganizationID, func() {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Work item not found")
 	}) {
+		return
+	}
+	org, err := h.orgRepo.GetByID(item.OrganizationID)
+	if err != nil {
+		apierror.Internal(c, "Failed to load the organization", err)
+		return
+	}
+	visible, err := h.visibility(c, org)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	readable, err := h.items.IsVisible(item, visible)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	if !readable {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Work item not found")
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, workItemResource(item, true))

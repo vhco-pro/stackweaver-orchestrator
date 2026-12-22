@@ -582,15 +582,12 @@ func (h *OrganizationHandlerV2) List(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
-// Get returns a single organization by name
+// Get returns a single organization by name to its members
 // GET /api/v2/organizations/:name
 // TFE-compatible JSON:API format
 func (h *OrganizationHandlerV2) Get(c *gin.Context) {
-	name := c.Param("name")
-
-	org, err := h.orgRepo.GetByName(name)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+	org, ok := memberOrganization(c, h.orgRepo, h.authService, h.rbacService)
+	if !ok {
 		return
 	}
 
@@ -980,12 +977,8 @@ func (h *OrganizationHandlerV2) Delete(c *gin.Context) {
 // GET /api/v2/organizations/:name/entitlement-set
 // TFE-compatible endpoint - returns organization entitlements/features
 func (h *OrganizationHandlerV2) GetEntitlementSet(c *gin.Context) {
-	name := c.Param("name")
-
-	// Verify organization exists
-	org, err := h.orgRepo.GetByName(name)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+	org, ok := memberOrganization(c, h.orgRepo, h.authService, h.rbacService)
+	if !ok {
 		return
 	}
 

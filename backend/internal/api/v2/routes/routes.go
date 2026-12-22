@@ -531,7 +531,7 @@ func SetupV2Routes(
 
 	// Webhook Events (for debugging webhook deliveries)
 	webhookEventRepo := repository.NewWebhookEventRepository(db)
-	webhookEventHandler := handlers.NewWebhookEventHandlerV2(webhookEventRepo, orgRepo)
+	webhookEventHandler := handlers.NewWebhookEventHandlerV2(webhookEventRepo, orgRepo, authService, rbacService)
 	orgWebhookEvents := v2.Group("/organizations/:name/webhook-events")
 	{
 		orgWebhookEvents.GET("", webhookEventHandler.List)
@@ -1355,7 +1355,7 @@ func SetupV2Routes(
 	// GPG Key Repository and Handler (declared before the provider handlers, which need the repo
 	// to advertise signing keys and validate publish requests).
 	gpgKeyRepo := repository.NewGPGKeyRepository(db)
-	gpgKeyHandler := handlers.NewGPGKeyHandler(gpgKeyRepo, orgRepo, authService, rbacService)
+	gpgKeyHandler := handlers.NewGPGKeyHandler(gpgKeyRepo, orgRepo, authService, rbacService, orgResolver)
 
 	// v1 provider-install protocol handler (public download/discovery + signed SHA256SUMS streaming).
 	// authService + orgRepo let it gate PRIVATE providers on org membership (AUD-123).

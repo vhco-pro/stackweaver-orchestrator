@@ -4,6 +4,7 @@ package middleware
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -147,6 +148,14 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 			return
 		}
 
+		// A launcher token is a machine credential for the runner control plane. It carries the user
+		// who registered the launcher for attribution only, so no other route judges it.
+		if isLauncherToken(c) && !strings.HasPrefix(fullPath, runnerRoutePrefix) {
+			logger.Warnf("org-wall: launcher token denied on %s %s", c.Request.Method, fullPath)
+			denyWall(c, http.StatusForbidden, launcherTokenRefusal)
+			return
+		}
+
 		if entry.agnostic {
 			if entry.userBoundMutations && kind == models.APIKeyKindOrg &&
 				c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
@@ -266,9 +275,28 @@ func TokenMayReachOrg(c *gin.Context, resolver OrgResolver, orgID uuid.UUID) boo
 	return resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()) == ""
 }
 
+// runnerRoutePrefix is the runner control plane, the only routes a launcher token works on.
+const runnerRoutePrefix = "/api/v2/runner/"
+
+const launcherTokenRefusal = "a launcher token may only be used on the runner routes"
+
+// isLauncherToken reports whether the request's api key holds launcher scopes and nothing else
+// (apikey.Service.CreateRunnerToken).
+func isLauncherToken(c *gin.Context) bool {
+	raw, _ := c.Get("api_key")
+	key, ok := raw.(*models.APIKey)
+	if !ok || len(key.Scopes) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc([]string(key.Scopes), func(scope string) bool { return !strings.HasPrefix(scope, "runner:") })
+}
+
 // resolvedOrgDenial is the wall's decision for a resolved org: "" when the identity may reach it,
 // otherwise the reason it may not.
 func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, targetOrg uuid.UUID, fullPath string) string {
+	if isLauncherToken(c) && !strings.HasPrefix(fullPath, runnerRoutePrefix) {
+		return launcherTokenRefusal
+	}
 	switch kind {
 	case models.APIKeyKindStateRecovery:
 		raw, _ := c.Get("api_key")

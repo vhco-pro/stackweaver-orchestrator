@@ -16,9 +16,12 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// errLauncherNameInOtherPool refuses a pool's token the name of a launcher outside that pool.
+var errLauncherNameInOtherPool = errors.New("the launcher name belongs to another agent pool")
+
 var errJITRegistrationConsumed = errors.New("one-time launcher registration token consumed or expired")
 
-func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req RegisterRequest, pool *models.AgentPool, registrationKey *models.APIKey, apiKeyUUID, userID uuid.UUID, clientIP string) (*models.Runner, string, bool, error) {
+func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req RegisterRequest, pool *models.AgentPool, registrationKey *models.APIKey, boundPool *uuid.UUID, apiKeyUUID, userID uuid.UUID, clientIP string) (*models.Runner, string, bool, error) {
 	if h.db == nil {
 		return nil, "", false, errors.New("launcher registration storage is unavailable")
 	}
@@ -42,6 +45,11 @@ func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req Reg
 		created = errors.Is(err, gorm.ErrRecordNotFound)
 		if err != nil && !created {
 			return err
+		}
+		// A token bound to one pool acts on that pool's launchers alone. An organization key may
+		// move a launcher between the pools it can register into.
+		if !created && boundPool != nil && (runner.AgentPoolID == nil || *runner.AgentPoolID != *boundPool) {
+			return errLauncherNameInOtherPool
 		}
 		now := time.Now()
 		poolID := pool.ID

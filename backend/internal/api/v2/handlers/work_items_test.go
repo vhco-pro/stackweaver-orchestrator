@@ -2,8 +2,8 @@
 
 // Integration tests for the work item reads (#933, D2, D15, AC77): GET
 // /organizations/:name/work-items lists an organization's syncs and GET /work-items/:id reads one,
-// both JSON:API documents with the placement record, readable by the organization's members and
-// by no one else.
+// both JSON:API documents with the placement record. The targets here do not exist, so an owner
+// reads them; TestWorkItems_ReadFollowsTheTarget covers who reads which.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Run with:
 //
@@ -60,7 +60,7 @@ func TestWorkItems_ReadsWithThePlacementRecord(t *testing.T) {
 	r.GET("/api/v2/work-items/:id", h.Get)
 
 	// The list: the organization's two work items, newest first, nothing of the other's.
-	rec := platformAdminCall(t, r, http.MethodGet, "/api/v2/organizations/"+f.orgA.Name+"/work-items", browserAs(f.member), "")
+	rec := platformAdminCall(t, r, http.MethodGet, "/api/v2/organizations/"+f.orgA.Name+"/work-items", browserAs(f.owner), "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("member list = %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -89,7 +89,7 @@ func TestWorkItems_ReadsWithThePlacementRecord(t *testing.T) {
 	}
 
 	// One work item, with its placement record and output.
-	rec = platformAdminCall(t, r, http.MethodGet, "/api/v2/work-items/"+done.ID, browserAs(f.member), "")
+	rec = platformAdminCall(t, r, http.MethodGet, "/api/v2/work-items/"+done.ID, browserAs(f.owner), "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("member read = %d (%s)", rec.Code, rec.Body.String())
 	}

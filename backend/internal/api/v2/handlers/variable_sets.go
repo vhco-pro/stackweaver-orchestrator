@@ -210,8 +210,15 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 		return
 	}
 
-	// Listing an org's variable sets requires org membership (AUD-101).
-	if !h.authorizeVarset(c, user.ID, &models.VariableSet{OrganizationID: org.ID}, "read") {
+	// Listing an org's variable sets requires org membership (AUD-101); which sets it holds is
+	// decided per set below, so a project-scoped key lists its project's.
+	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !inOrg {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this organization's variable sets")
 		return
 	}
 
@@ -220,6 +227,21 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list variable sets")
 		return
 	}
+
+	// A project-owned set is read through its project, so the list holds the sets the caller could
+	// read one by one.
+	readable := make([]models.VariableSet, 0, len(variableSets))
+	for i := range variableSets {
+		allowed, err := h.rbacService.CheckVariableSetPermission(c.Request.Context(), user.ID, &variableSets[i], "read")
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return
+		}
+		if allowed {
+			readable = append(readable, variableSets[i])
+		}
+	}
+	variableSets = readable
 
 	data := make([]jsonapi.Resource[VarsetAttributes], len(variableSets))
 	for i, vs := range variableSets {

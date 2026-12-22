@@ -7,31 +7,34 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
 // WebhookEventHandlerV2 handles webhook event listing for debugging.
 type WebhookEventHandlerV2 struct {
-	eventRepo *repository.WebhookEventRepository
-	orgRepo   *repository.OrganizationRepository
+	eventRepo   *repository.WebhookEventRepository
+	orgRepo     *repository.OrganizationRepository
+	authService *auth.Service
+	rbacService *rbac.Service
 }
 
-func NewWebhookEventHandlerV2(eventRepo *repository.WebhookEventRepository, orgRepo *repository.OrganizationRepository) *WebhookEventHandlerV2 {
+func NewWebhookEventHandlerV2(eventRepo *repository.WebhookEventRepository, orgRepo *repository.OrganizationRepository, authService *auth.Service, rbacService *rbac.Service) *WebhookEventHandlerV2 {
 	return &WebhookEventHandlerV2{
-		eventRepo: eventRepo,
-		orgRepo:   orgRepo,
+		eventRepo:   eventRepo,
+		orgRepo:     orgRepo,
+		authService: authService,
+		rbacService: rbacService,
 	}
 }
 
-// List lists recent webhook events for an organization.
+// List lists recent webhook events for an organization to those who manage its VCS settings. An
+// organization the caller is not a member of is not found, as one that does not exist.
 // GET /api/v2/organizations/:name/webhook-events
 func (h *WebhookEventHandlerV2) List(c *gin.Context) {
-	orgName := c.Param("name")
-
-	// Get organization
-	org, err := h.orgRepo.GetByName(orgName)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+	org, ok := memberOrganization(c, h.orgRepo, h.authService, h.rbacService)
+	if !ok || !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
 		return
 	}
 

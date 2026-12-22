@@ -26,6 +26,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -83,7 +84,7 @@ func setupRegistryTrustAuthz(t *testing.T) *registryTrustFixture {
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := newProviderRBAC(db)
 
-	gpgH := NewGPGKeyHandler(repository.NewGPGKeyRepository(db), orgRepo, authService, rbacService)
+	gpgH := NewGPGKeyHandler(repository.NewGPGKeyRepository(db), orgRepo, authService, rbacService, middleware.NewDBOrgResolver(db))
 	provH := NewRegistryProviderResourceHandler(repository.NewProviderRepository(db), orgRepo, authService, rbacService, nil)
 	pubH := NewRegistryProviderPublishingHandler(
 		repository.NewProviderRepository(db), repository.NewProviderVersionRepository(db),
