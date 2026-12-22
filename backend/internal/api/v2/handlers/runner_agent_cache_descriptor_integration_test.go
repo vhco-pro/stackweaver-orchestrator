@@ -249,6 +249,53 @@ func TestCacheDescriptor_AnsibleJobResolvesItsRequirements(t *testing.T) {
 	}
 }
 
+// The descriptor reads the requirements file the executor installs (#1458): the one beside a playbook
+// in a subdirectory when the repository root has none, and the root's when both exist.
+func TestCacheDescriptor_AnsibleRequirementsBesideANestedPlaybook(t *testing.T) {
+	const root = "collections:\n  - name: ansible.posix\n    version: 2.2.2\n"
+	const nested = "collections:\n  - name: community.general\n    version: 9.4.0\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{"beside the playbook", map[string]string{"plays/web/site.yml": "", "plays/web/requirements.yml": nested}, "community.general"},
+		{"root first", map[string]string{"plays/web/site.yml": "", "plays/web/requirements.yml": nested, "requirements.yml": root}, "ansible.posix"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupAgentPrepFixture(t)
+			store := newSnapshotStore()
+			r, svc := f.cacheRouter(store)
+			seeded := map[string]string{
+				"ansible.posix":     f.seedNamedCacheEntry(t, store, f.orgA, "collection", "ansible.posix", "2.2.2", "", []byte("posix"), time.Now()).SHA256,
+				"community.general": f.seedNamedCacheEntry(t, store, f.orgA, "collection", "community.general", "9.4.0", "", []byte("general"), time.Now()).SHA256,
+			}
+			now := time.Now()
+			pb := f.seedPlaybook(t, playbookSpec{cachedAt: &now, commit: "abc"})
+			pb.PlaybookPath = "plays/web/site.yml"
+			if err := f.db.Model(pb).Update("playbook_path", pb.PlaybookPath).Error; err != nil {
+				t.Fatal(err)
+			}
+			f.publishFixtureSnapshot(t, pb, store, gzTar(t, tc.files))
+			job := f.seedSnapshotJob(t, pb, f.runnerA1)
+			// The job keeps the path its snapshot was assigned with, whatever the playbook says later.
+			if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).Update("playbook_snapshot_path", pb.PlaybookPath).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Model(pb).Update("playbook_path", "moved/site.yml").Error; err != nil {
+				t.Fatal(err)
+			}
+			code, tok := f.mintJobToken(t, r, svc, "a1", job.ID.String(), "job")
+			if code != http.StatusOK {
+				t.Fatalf("mint: %d", code)
+			}
+			if got := descriptorShas(tok.Cache); !slices.Equal(got, []string{seeded[tc.want]}) {
+				t.Errorf("the job's cache descriptor = %+v, want %s alone", tok.Cache, tc.want)
+			}
+		})
+	}
+}
+
 // A git source names its repository's cached commits: a pinned one exactly, a branch or tag the
 // newest few, for the executor to match against the commit the ref resolves to when the job runs
 // (#933, D7: keyed by the resolved commit). The entry is the repository, whatever subdirectory the
