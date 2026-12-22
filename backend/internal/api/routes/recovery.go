@@ -11,9 +11,10 @@ import (
 	"syscall"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 )
 
-// recovery answers 500 to a request whose handler panicked, and logs the panic and its stack to
+// recovery answers 500 to a request whose handler panicked, and logs the kind of panic and its stack to
 // out (nil means gin's default error writer) with the request's method and route alone. It stands
 // in for gin's own recovery, which writes the whole request except the Authorization header, while
 // a request carries credentials in its cookie, in other headers and sometimes in its query. A panic
@@ -40,7 +41,7 @@ func recovery(out io.Writer) gin.HandlerFunc {
 				c.Abort()
 				return
 			}
-			logger.Printf("[Recovery] %s %q panicked: %v\n%s", c.Request.Method, loggedRoute(c), recovered, debug.Stack())
+			logger.Printf("[Recovery] %s %q panicked: %s\n%s", c.Request.Method, loggedRoute(c), failure.Panic(recovered), debug.Stack())
 			c.AbortWithStatus(http.StatusInternalServerError)
 		}()
 		c.Next()

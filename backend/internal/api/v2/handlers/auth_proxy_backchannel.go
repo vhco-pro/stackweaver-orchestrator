@@ -567,15 +567,15 @@ func (p *AuthProxy) handleBackchannelLogout(c *gin.Context, token string) {
 	}
 
 	if claims.SID != "" {
-		logger.Infof("backchannel logout accepted: sid=%s sub=%s", claims.SID, claims.Subject)
+		logger.Infof("backchannel logout accepted: sid=%s sub=%s", failure.ID(claims.SID), failure.ID(claims.Subject))
 		// The browsers signed in through that Zitadel session are refused from their next request.
 		// An unknown sid ends nothing, which is what the tokens for the API's own deletes (sign-out,
 		// expiry, Settings > Sessions) find.
 		if p.config.BrowserSessions != nil {
 			if n, err := p.config.BrowserSessions.EndBySID(claims.SID); err != nil {
-				logger.Errorf("backchannel logout: ending the browser sessions of sid %s: %s", claims.SID, failure.Class(err))
+				logger.Errorf("backchannel logout: ending the browser sessions of sid %s: %s", failure.ID(claims.SID), failure.Class(err))
 			} else if n > 0 {
-				logger.Infof("backchannel logout: ended %d browser session(s) of sid %s", n, claims.SID)
+				logger.Infof("backchannel logout: ended %d browser session(s) of sid %s", n, failure.ID(claims.SID))
 			}
 		}
 	} else {
@@ -583,7 +583,7 @@ func (p *AuthProxy) handleBackchannelLogout(c *gin.Context, token string) {
 		// across this RP. We don't maintain a sub→sid map yet; log and move on.
 		// Treating this as success matches OIDC guidance ("RP MUST make a best
 		// effort") - the JWT was valid, we just can't act on it.
-		logger.Infof("backchannel logout accepted (sub-only): sub=%s", claims.Subject)
+		logger.Infof("backchannel logout accepted (sub-only): sub=%s", failure.ID(claims.Subject))
 	}
 
 	c.Header("Cache-Control", "no-store")
