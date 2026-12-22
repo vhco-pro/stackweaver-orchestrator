@@ -29,6 +29,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
@@ -69,6 +70,8 @@ func setupFileWinsRoutes(t *testing.T) *fileWinsRoutesFixture {
 	t.Helper()
 	base := setupNeighbourScope(t)
 	db := base.db
+	// The legacy parents below are what migrateCrossInventoryLinks clears.
+	testschema.HoldMigrations(t, db)
 	f := &fileWinsRoutesFixture{neighbourScopeFixture: base, sfx: uuid.NewString()[:8], repo: repository.NewAnsibleInventoryRepository(db)}
 	var org models.Organization
 	if err := db.First(&org, "name = ?", base.orgName).Error; err != nil {
