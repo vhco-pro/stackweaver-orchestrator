@@ -114,6 +114,7 @@ func setupWorkflowUpdate(t *testing.T) *workflowUpdateFixture {
 	router.POST("/api/v2/organizations/:name/ansible/workflows", h.Create)
 	router.GET("/api/v2/ansible/workflows/:id", h.Get)
 	router.PATCH("/api/v2/ansible/workflows/:id", h.Update)
+	router.DELETE("/api/v2/ansible/workflows/:id", h.Delete)
 	router.POST("/api/v2/ansible/workflows/:id/nodes", h.CreateNode)
 	router.GET("/api/v2/ansible/workflows/:id/nodes", h.ListNodes)
 	router.PATCH("/api/v2/ansible/workflow-nodes/:id", h.UpdateNode)

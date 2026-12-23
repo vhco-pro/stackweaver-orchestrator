@@ -1031,6 +1031,12 @@ func (s *Service) CheckAnsibleResourcePermission(
 	return s.CheckResourcePermission(ctx, userID, resourceType, resourceID, permission, projectID)
 }
 
+// CheckOrgAnsiblePermission checks an Ansible resource that belongs to no project: the user's teams
+// must hold the permission through their organization access.
+func (s *Service) CheckOrgAnsiblePermission(ctx context.Context, userID, organizationID uuid.UUID, permission Permission) (bool, error) {
+	return s.checkOrgPermission(ctx, userID, organizationID, permission)
+}
+
 // CheckOrgManageMembership checks if user can manage organization memberships (add/remove users)
 // Team-based: User must be in "owners" team OR have team with manage-membership permission, which
 // manage-teams and manage-organization-access include

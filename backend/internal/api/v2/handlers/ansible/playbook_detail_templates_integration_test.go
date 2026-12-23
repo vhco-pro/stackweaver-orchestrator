@@ -288,7 +288,9 @@ func TestPlaybookDetailRecentRunsCostOneQuery(t *testing.T) {
 
 	var plan []string
 	err := f.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
+		// Sorting is off too: with the statistics of a nearly empty table, reading another index and
+		// sorting costs the planner as little as the ordered walk.
+		if err := tx.Exec("SET LOCAL enable_seqscan = off; SET LOCAL enable_sort = off").Error; err != nil {
 			return err
 		}
 		return tx.Raw("EXPLAIN "+repository.RecentTemplateRunsSQL, repository.UUIDArrayLiteral([]uuid.UUID{one.ID, two.ID}), 8).Scan(&plan).Error

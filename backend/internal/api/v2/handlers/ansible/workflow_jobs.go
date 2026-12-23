@@ -36,9 +36,7 @@ func (h *WorkflowHandler) resolveWorkflowByID(c *gin.Context, id uuid.UUID, perm
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return nil
 	}
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(), user.ID, rbac.ResourceTypeAnsibleJobTemplate, workflow.ID.String(), permission, &workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, permission)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return nil
