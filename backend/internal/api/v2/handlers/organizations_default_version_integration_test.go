@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -51,6 +52,9 @@ func setupOrgVersionFixture(t *testing.T, orgNames ...string) *orgVersionFixture
 	db, err := dbtest.Open(t, dbURL, &gorm.Config{})
 	if err != nil {
 		t.Fatalf("connect test db: %v", err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatalf("migrate: %v", err)
 	}
 	sfx := uuid.NewString()[:8]
 	creator := &models.User{ID: uuid.New(), ZitadelSubject: "orgver-" + sfx, Email: "orgver-" + sfx + "@test.local"}

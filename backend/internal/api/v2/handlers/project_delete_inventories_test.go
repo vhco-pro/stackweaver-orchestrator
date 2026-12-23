@@ -1,8 +1,9 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-// A project that still has inventories is not deleted, by name or by ID.
+// A project that still has inventories, credentials, variable sets, workflows or an Ansible
+// configuration is not deleted, by name or by ID.
 //
-//	go test -tags integration ./internal/api/v2/handlers/ -run TestProjectDelete_WithInventories
+//	go test -tags integration ./internal/api/v2/handlers/ -run TestProjectDelete
 
 //go:build integration
 
@@ -72,6 +73,87 @@ func TestProjectDelete_WithInventories(t *testing.T) {
 			}
 			if code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, ""); code != http.StatusNoContent {
 				t.Errorf("deleting the project without inventories = %d (%s), want 204", code, body)
+			}
+		})
+	}
+}
+
+// What a project owns is judged by the project's access, so it never outlives the project as the
+// organization's: the delete is refused, names each kind, and changes nothing until they are gone.
+func TestProjectDelete_WithOwnedResources(t *testing.T) {
+	f := setupOrgVersionFixture(t)
+	org := f.createOrg(t, "projdel-"+f.sfx)
+	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)
+	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), repository.NewTagBindingRepository(f.db),
+		auth.NewService(repository.NewUserRepository(f.db)), nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	router := storedAsSentRouter()
+	router.DELETE("/api/v2/organizations/:name/projects/:project_name", h.Delete)
+	router.DELETE("/api/v2/projects/:id", h.DeleteByID)
+
+	type owned struct {
+		table, named string
+		row          any
+	}
+	resources := func(project uuid.UUID) []owned {
+		name := "projdel-" + uuid.NewString()[:8]
+		return []owned{
+			{"ansible_credentials", "Ansible credentials", &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project, Name: name, Type: models.CredentialTypeSSH}},
+			{"variable_sets", "variable sets", &models.VariableSet{ID: "varset-" + uuid.NewString()[:12], OrganizationID: org.ID, ProjectID: &project, Name: name}},
+			{"ansible_workflows", "Ansible workflows", &models.AnsibleWorkflow{ID: uuid.New(), OrganizationID: org.ID, ProjectID: project, Name: name}},
+			{"ansible_configs", "Ansible configuration", &models.AnsibleConfig{ID: uuid.New(), ProjectID: &project, ConfigContent: "[defaults]", CreatedByID: f.creator.ID, UpdatedByID: f.creator.ID}},
+		}
+	}
+	remaining := func(t *testing.T, table string, project uuid.UUID) int64 {
+		t.Helper()
+		var n int64
+		if err := f.db.Table(table).Where("project_id = ?", project).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	for name, path := range map[string]func(models.Project) string{
+		"by name": func(p models.Project) string { return "/api/v2/organizations/" + org.Name + "/projects/" + p.Name },
+		"by ID":   func(p models.Project) string { return "/api/v2/projects/" + p.ID.String() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "projdel-" + uuid.NewString()[:8]}
+			if err := f.db.Create(&project).Error; err != nil {
+				t.Fatal(err)
+			}
+			rows := resources(project.ID)
+			t.Cleanup(func() {
+				for _, r := range rows {
+					f.db.Delete(r.row)
+				}
+				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+			})
+			for _, r := range rows {
+				if err := f.db.Create(r.row).Error; err != nil {
+					t.Fatalf("create in %s: %v", r.table, err)
+				}
+			}
+
+			// All of them together, then one fewer each time.
+			for i := range rows {
+				code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, "")
+				if code != http.StatusConflict {
+					t.Fatalf("deleting a project that owns %s = %d (%s), want 409", rows[i].named, code, body)
+				}
+				for j, r := range rows {
+					if named := strings.Contains(string(body), r.named); named != (j >= i) {
+						t.Errorf("with %d kinds left the answer names %s: %v (%s)", len(rows)-i, r.named, named, body)
+					}
+					if j >= i && remaining(t, r.table, project.ID) != 1 {
+						t.Errorf("the refused delete changed the project's %s", r.named)
+					}
+				}
+				if err := f.db.Delete(rows[i].row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, ""); code != http.StatusNoContent {
+				t.Errorf("deleting the emptied project = %d (%s), want 204", code, body)
 			}
 		})
 	}

@@ -718,8 +718,8 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponse(project, org.Name))
 }
 
-func writeProjectHasInventories(c *gin.Context) {
-	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The project still has Ansible inventories. Delete them before deleting the project; an inventory cannot be moved to another project.")
+func writeProjectOwns(c *gin.Context, owns *repository.ProjectOwnsError) {
+	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The project still owns "+strings.Join(owns.Kinds, ", ")+". Delete what it owns before deleting the project.")
 }
 
 // Delete deletes a project by organization name and project name
@@ -765,8 +765,8 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
-		if errors.Is(err, repository.ErrProjectHasInventories) {
-			writeProjectHasInventories(c)
+		if owns := (*repository.ProjectOwnsError)(nil); errors.As(err, &owns) {
+			writeProjectOwns(c, owns)
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
@@ -935,8 +935,8 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
-		if errors.Is(err, repository.ErrProjectHasInventories) {
-			writeProjectHasInventories(c)
+		if owns := (*repository.ProjectOwnsError)(nil); errors.As(err, &owns) {
+			writeProjectOwns(c, owns)
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
