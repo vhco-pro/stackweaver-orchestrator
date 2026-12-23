@@ -130,7 +130,7 @@ var (
 	}
 	writeReach = [reachLevels]int{
 		reachSettings: 1, reachVariableSets: 2, reachRuns: 3, reachMocks: 1, reachState: 3, reachVariables: 2,
-		reachLocking: 1, reachRunTasks: 1,
+		reachLocking: 1,
 	}
 	maintainReach = [reachLevels]int{
 		reachSettings: 1, reachVariableSets: 2, reachRuns: 3, reachMocks: 1, reachState: 3, reachVariables: 2,

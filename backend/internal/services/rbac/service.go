@@ -535,7 +535,11 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 			perms[PermissionAnsibleScheduleRead] = true
 			perms[PermissionAnsibleScheduleWrite] = true
 		case "maintain", "write":
-			// Write has write permissions
+			// Write has write permissions. Maintain administers the project's workspaces, which includes
+			// their run tasks; write does not (TFE's implied custom permission levels).
+			if accessLevel == "maintain" {
+				perms[PermissionRunTasks] = true
+			}
 			perms[PermissionProjectRead] = true
 			perms[PermissionProjectWrite] = true
 			perms[PermissionWorkspaceRead] = true
@@ -548,7 +552,6 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 			perms[PermissionFullStateWrite] = true
 			perms[PermissionRuns] = true
 			perms[PermissionWorkspaceLocking] = true
-			perms[PermissionRunTasks] = true
 			// Ansible permissions: write/maintain gets full access to Ansible resources in the project
 			perms[PermissionAnsiblePlaybookRead] = true
 			perms[PermissionAnsiblePlaybookWrite] = true
@@ -675,7 +678,7 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 			perms[PermissionWorkspaceLocking] = true
 			perms[PermissionRunTasks] = true
 		case "write":
-			// Write has write permissions
+			// Write has write permissions. As in TFE, managing run tasks takes admin.
 			perms[PermissionWorkspaceRead] = true
 			perms[PermissionWorkspaceWrite] = true
 			perms[PermissionRunRead] = true
@@ -686,7 +689,6 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 			perms[PermissionFullStateWrite] = true
 			perms[PermissionRuns] = true
 			perms[PermissionWorkspaceLocking] = true
-			perms[PermissionRunTasks] = true
 		case "plan":
 			// Plan has read and plan permissions
 			perms[PermissionWorkspaceRead] = true

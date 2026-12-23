@@ -89,8 +89,8 @@ func formatWorkspaceTask(wt *models.WorkspaceTask) jsonapi.Resource[WorkspaceTas
 }
 
 // authWorkspace checks run-task access on a workspace: write requires the run_tasks permission
-// (granted by workspace admin/write access, the project WorkspaceRunTasks bit, or the workspace
-// RunTasks bit), read requires workspace read. Org owners pass via the IsOrgOwner fallback
+// (granted by workspace admin access, project maintain or admin access, the project WorkspaceRunTasks
+// bit, or the workspace RunTasks bit), read requires workspace read. Org owners pass via the IsOrgOwner fallback
 // (CheckWorkspacePermission has no owners bypass).
 func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool) (*models.Workspace, bool) {
 	user, err := h.authService.GetUserFromContext(c)

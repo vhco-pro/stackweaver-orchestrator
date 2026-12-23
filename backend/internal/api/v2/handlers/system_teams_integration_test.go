@@ -674,6 +674,11 @@ func TestTeamProjectAccess_IsCappedAtTheCallersOwn(t *testing.T) {
 
 	// Write access and every custom permission together are still neither maintain nor admin.
 	give("viewers", map[string]any{"access": "write"})
+	// Maintain access includes managing run tasks, write access does not.
+	f.call(t, "manager", patch, own, edit(nil, map[string]any{"run-tasks": true}), http.StatusForbidden)
+	give("viewers", map[string]any{"access": "maintain"})
+	f.call(t, "manager", patch, own, edit(nil, map[string]any{"run-tasks": true}), http.StatusOK)
+	give("viewers", map[string]any{"access": "write"})
 	own = give("managers", custom(map[string]any{
 		"project_settings": "delete", "project_variable_sets": "write", "workspace_runs": "apply", "workspace_sentinel_mocks": "read",
 		"workspace_state_versions": "write", "workspace_variables": "write", "workspace_create": true, "workspace_locking": true,
