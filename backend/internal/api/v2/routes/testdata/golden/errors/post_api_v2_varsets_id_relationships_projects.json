@@ -5,7 +5,7 @@
   "body": {
     "errors": [
       {
-        "detail": "resource not found",
+        "detail": "Variable set not found",
         "status": "404",
         "title": "Not Found"
       }

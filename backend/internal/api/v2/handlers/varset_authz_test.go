@@ -24,9 +24,12 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,7 +117,7 @@ func setupVarsetAuthz(t *testing.T) *varsetAuthzFixture {
 		repository.NewVariableSetVariableRepository(db),
 		orgRepo,
 		repository.NewProjectRepository(db),
-		nil, // workspaceRepo - unused on the tested paths
+		repository.NewWorkspaceRepository(db),
 		nil, // jobTemplateRepo - unused on the tested paths
 		authService,
 		rbacService,
@@ -133,11 +136,19 @@ func setupVarsetAuthz(t *testing.T) *varsetAuthzFixture {
 	})
 	router.GET("/organizations/:name/varsets", h.ListVariableSets)
 	router.POST("/organizations/:name/varsets", h.CreateVariableSet)
+	router.GET("/organizations/:name/varsets/:id", h.GetVariableSet)
 	router.GET("/varsets/:id", h.GetVariableSet)
 	router.PATCH("/varsets/:id", h.UpdateVariableSet)
 	router.DELETE("/varsets/:id", h.DeleteVariableSet)
+	router.POST("/varsets/:id/relationships/workspaces", h.AssignWorkspace)
+	router.DELETE("/varsets/:id/relationships/workspaces", h.UnassignWorkspace)
+	router.POST("/varsets/:id/relationships/projects", h.AssignProject)
+	router.DELETE("/varsets/:id/relationships/projects", h.UnassignProject)
 	router.GET("/varsets/:id/relationships/vars", h.ListVariableSetVariables)
 	router.POST("/varsets/:id/relationships/vars", h.CreateVariableSetVariable)
+	router.GET("/varsets/:id/relationships/vars/:variable_id", h.GetVariableSetVariable)
+	router.PATCH("/varsets/:id/relationships/vars/:variable_id", h.UpdateVariableSetVariable)
+	router.DELETE("/varsets/:id/relationships/vars/:variable_id", h.DeleteVariableSetVariable)
 
 	return &varsetAuthzFixture{
 		db:         db,
@@ -165,7 +176,8 @@ func varsetReq(t *testing.T, f *varsetAuthzFixture, method, path, body string, a
 }
 
 // TestVarsetAuthz_CrossTenantDenied is the core AUD-101 assertion: an org-B outsider
-// must not reach any org-A variable-set endpoint, and anonymous callers get 401.
+// must not reach any org-A variable-set endpoint, and anonymous callers get 401. A set they may not
+// read answers like one that does not exist.
 func TestVarsetAuthz_CrossTenantDenied(t *testing.T) {
 	f := setupVarsetAuthz(t)
 	patch := `{"data":{"type":"varsets","attributes":{"description":"pwn"}}}`
@@ -183,8 +195,12 @@ func TestVarsetAuthz_CrossTenantDenied(t *testing.T) {
 	}
 	for _, e := range cases {
 		t.Run("outsider "+e.m+" "+e.p, func(t *testing.T) {
-			if code := varsetReq(t, f, e.m, e.p, e.b, f.outsider.ID); code != http.StatusForbidden {
-				t.Fatalf("outsider %s %s = %d, want 403", e.m, e.p, code)
+			want := http.StatusNotFound
+			if strings.HasPrefix(e.p, "/organizations/") {
+				want = http.StatusForbidden
+			}
+			if code := varsetReq(t, f, e.m, e.p, e.b, f.outsider.ID); code != want {
+				t.Fatalf("outsider %s %s = %d, want %d", e.m, e.p, code, want)
 			}
 		})
 		t.Run("anon "+e.m+" "+e.p, func(t *testing.T) {
@@ -359,6 +375,274 @@ func TestVarsetAuthz_OwnerCannotChange(t *testing.T) {
 			reset(t)
 			if code := varsetReq(t, f, http.MethodPatch, "/varsets/"+tc.set, tc.body, f.owner.ID); code != http.StatusOK {
 				t.Errorf("PATCH naming the current owner = %d, want 200", code)
+			}
+		})
+	}
+}
+
+// addMember adds a member of the organization without any team, who may read organization-owned sets
+// and no project.
+func (f *varsetAuthzFixture) addMember(t *testing.T) *models.User {
+	t.Helper()
+	sfx := uuid.NewString()[:8]
+	member := &models.User{ID: uuid.New(), ZitadelSubject: "vs-mem-" + sfx, Email: "vs-mem-" + sfx + "@test.local"}
+	if err := f.db.Create(member).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Create(&models.OrganizationMember{ID: uuid.New(), OrganizationID: f.projA.OrganizationID, UserID: member.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("user_id = ?", member.ID).Delete(&models.OrganizationMember{})
+		f.db.Where("id = ?", member.ID).Delete(&models.User{})
+	})
+	return member
+}
+
+func varsetAnswer(t *testing.T, f *varsetAuthzFixture, method, path, body string, asUser uuid.UUID) (int, string) {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/vnd.api+json")
+	req.Header.Set("X-Test-User", asUser.String())
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.String()
+}
+
+// The organization's list holds the sets the caller may read, the same ones that answer by ID.
+func TestVarsetList_HoldsTheSetsTheCallerMayRead(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	member := f.addMember(t)
+	if err := f.db.Create(&models.VariableSetVariable{ID: "var-" + uuid.NewString()[:12], VariableSetID: f.projVarset, Key: "region", Value: "eu-west-1", Category: "terraform"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		user uuid.UUID
+		want []string
+	}{
+		{"owner", f.owner.ID, []string{f.orgVarset, f.projVarset}},
+		{"admin of the project", f.projAdmin.ID, []string{f.orgVarset, f.projVarset}},
+		{"member without the project", member.ID, []string{f.orgVarset}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, body := varsetAnswer(t, f, http.MethodGet, "/organizations/"+f.orgName+"/varsets", "", tc.user)
+			if code != http.StatusOK {
+				t.Fatalf("GET = %d %s", code, body)
+			}
+			var doc struct {
+				Data []struct {
+					ID string `json:"id"`
+				} `json:"data"`
+				Meta struct {
+					Pagination struct {
+						Total int `json:"total-count"`
+					} `json:"pagination"`
+				} `json:"meta"`
+			}
+			if err := json.Unmarshal([]byte(body), &doc); err != nil {
+				t.Fatal(err)
+			}
+			got := []string{}
+			for _, d := range doc.Data {
+				got = append(got, d.ID)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.want) || doc.Meta.Pagination.Total != len(tc.want) {
+				t.Errorf("the list holds %v with total %d, want %v", got, doc.Meta.Pagination.Total, tc.want)
+			}
+			if seen := strings.Contains(body, "region"); seen != slices.Contains(tc.want, f.projVarset) {
+				t.Errorf("the project's variable is in the list: %t", seen)
+			}
+		})
+	}
+}
+
+// Whatever a caller asks of a set they may not read, the answer is the one for a set that does not
+// exist. A set they may read and not write answers 403.
+func TestVarsetAuthz_UnreadableAnswersAsMissing(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	member := f.addMember(t)
+	variable := &models.VariableSetVariable{ID: "var-" + uuid.NewString()[:12], VariableSetID: f.projVarset, Key: "region", Value: "eu-west-1", Category: "terraform"}
+	orgVariable := &models.VariableSetVariable{ID: "var-" + uuid.NewString()[:12], VariableSetID: f.orgVarset, Key: "region", Value: "eu-west-1", Category: "terraform"}
+	for _, v := range []*models.VariableSetVariable{variable, orgVariable} {
+		if err := f.db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspaces, projects := `{"data":[{"type":"workspaces","id":"ws-none"}]}`, `{"data":[{"type":"projects","id":"`+uuid.NewString()+`"}]}`
+	newVar := `{"data":{"type":"vars","attributes":{"key":"k","value":"v"}}}`
+	for _, tc := range []struct{ method, path, body string }{
+		{http.MethodGet, "", ""},
+		{http.MethodPatch, "", `{"data":{"type":"varsets","attributes":{"description":"x"}}}`},
+		{http.MethodDelete, "", ""},
+		{http.MethodPost, "/relationships/workspaces", workspaces},
+		{http.MethodDelete, "/relationships/workspaces", workspaces},
+		{http.MethodPost, "/relationships/projects", projects},
+		{http.MethodDelete, "/relationships/projects", projects},
+		{http.MethodGet, "/relationships/vars", ""},
+		{http.MethodPost, "/relationships/vars", newVar},
+		{http.MethodGet, "/relationships/vars/VAR", ""},
+		{http.MethodPatch, "/relationships/vars/VAR", newVar},
+		{http.MethodDelete, "/relationships/vars/VAR", ""},
+		{http.MethodGet, "/relationships/vars/var-none", ""},
+		{http.MethodPatch, "/relationships/vars/var-none", newVar},
+		{http.MethodDelete, "/relationships/vars/var-none", ""},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			path := strings.Replace(tc.path, "VAR", variable.ID, 1)
+			missing, missingBody := varsetAnswer(t, f, tc.method, "/varsets/varset-none"+path, tc.body, member.ID)
+			if missing != http.StatusNotFound {
+				t.Fatalf("a missing set = %d %s, want 404", missing, missingBody)
+			}
+			if code, body := varsetAnswer(t, f, tc.method, "/varsets/"+f.projVarset+path, tc.body, member.ID); code != missing || body != missingBody {
+				t.Errorf("a set the caller may not read = %d %s, want %d %s", code, body, missing, missingBody)
+			}
+			if tc.method == http.MethodGet {
+				return
+			}
+			orgPath := strings.Replace(tc.path, "VAR", orgVariable.ID, 1)
+			if code, body := varsetAnswer(t, f, tc.method, "/varsets/"+f.orgVarset+orgPath, tc.body, member.ID); code != http.StatusForbidden {
+				t.Errorf("a set the caller may only read = %d %s, want 403", code, body)
+			}
+		})
+	}
+}
+
+// An update that cannot be answered is not stored: a caller told that it failed would not expect the next
+// run to use it.
+func TestVarsetUpdate_FailedLookupStoresNothing(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	ws := &models.Workspace{ID: "ws-" + uuid.NewString()[:12], ProjectID: f.projA.ID, Name: "ws-" + uuid.NewString()[:8]}
+	link := &models.VariableSetWorkspace{VariableSetID: f.orgVarset, WorkspaceID: ws.ID}
+	t.Cleanup(func() {
+		if err := f.db.Where("workspace_id = ?", ws.ID).Delete(&models.VariableSetWorkspace{}).Error; err != nil {
+			t.Error(err)
+		}
+		if err := f.db.Where("id = ?", ws.ID).Delete(&models.Workspace{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	for _, row := range []any{ws, link} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	failed := false
+	if err := f.db.Callback().Query().Before("gorm:query").Register("test:fail_project_ids", func(tx *gorm.DB) {
+		if _, ids := tx.Statement.Dest.(*[]uuid.UUID); ids && tx.Statement.Table == "projects" {
+			failed = true
+			_ = tx.AddError(errors.New("canceling statement due to statement timeout"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := varsetAnswer(t, f, http.MethodPatch, "/varsets/"+f.orgVarset, `{"data":{"type":"varsets","attributes":{"priority":true}}}`, f.owner.ID)
+	if err := f.db.Callback().Query().Remove("test:fail_project_ids"); err != nil {
+		t.Fatal(err)
+	}
+	var stored models.VariableSet
+	if err := f.db.First(&stored, "id = ?", f.orgVarset).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !failed || code != http.StatusInternalServerError || stored.Priority {
+		t.Errorf("PATCH = %d %s, lookup failed: %t, stored priority %t; want 500 and nothing stored", code, body, failed, stored.Priority)
+	}
+}
+
+// The path that names the organization answers as the one that does not, and an unknown organization
+// holds no set.
+func TestVarsetAuthz_UnreadableByOrganizationName(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	member := f.addMember(t)
+	for _, org := range []string{f.orgName, "no-such-org-" + uuid.NewString()[:8]} {
+		base := "/organizations/" + org + "/varsets/"
+		missing, missingBody := varsetAnswer(t, f, http.MethodGet, base+"varset-none", "", member.ID)
+		code, body := varsetAnswer(t, f, http.MethodGet, base+f.projVarset, "", member.ID)
+		if missing != http.StatusNotFound || code != missing || body != missingBody {
+			t.Errorf("%s: a hidden set = %d %s, a missing one = %d %s", org, code, body, missing, missingBody)
+		}
+	}
+}
+
+// A set gets the owner its request names, and the answer names that owner. A request whose owner
+// cannot be used is refused: creating an organization-owned set instead would let the set reach
+// further than the caller asked.
+func TestVarsetCreate_OwnerIsTheOneNamed(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	var orgB models.Organization
+	if err := f.db.Joins("JOIN organization_members m ON m.organization_id = organizations.id AND m.user_id = ?", f.outsider.ID).First(&orgB).Error; err != nil {
+		t.Fatal(err)
+	}
+	projB := &models.Project{ID: uuid.New(), OrganizationID: orgB.ID, Name: "projB-" + uuid.NewString()[:8]}
+	if err := f.db.Create(projB).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", projB.ID).Delete(&models.Project{}) })
+
+	projA, unknown := f.projA.ID.String(), uuid.NewString()
+	parent := func(typ, id string) string {
+		return `"parent":{"data":{"type":"` + typ + `","id":"` + id + `"}}`
+	}
+	for _, tc := range []struct {
+		name, relationships string
+		code                int
+		detail              string
+		owner               *uuid.UUID
+		parentType, id      string
+		as                  uuid.UUID
+	}{
+		{name: "malformed project", relationships: parent("projects", "nope"), code: http.StatusBadRequest, detail: "Invalid project ID: nope"},
+		{name: "unknown project", relationships: parent("projects", unknown), code: http.StatusNotFound, detail: "Project not found: " + unknown},
+		{name: "project of another organization", relationships: parent("projects", projB.ID.String()), code: http.StatusNotFound, detail: "Project not found: " + projB.ID.String()},
+		{name: "unknown project, asked by an outsider", relationships: parent("projects", unknown), code: http.StatusNotFound, detail: "Project not found: " + unknown, as: f.outsider.ID},
+		{name: "unknown owner type", relationships: parent("teams", projA), code: http.StatusBadRequest, detail: "Parent must be an organization or a project"},
+		{name: "project", relationships: parent("projects", projA), code: http.StatusCreated, owner: &f.projA.ID, parentType: "projects", id: projA},
+		{name: "organization", relationships: parent("organizations", f.orgName), code: http.StatusCreated, parentType: "organizations", id: f.orgName},
+		{name: "none", code: http.StatusCreated, parentType: "organizations", id: f.orgName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := "vso-" + uuid.NewString()[:8]
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/organizations/"+f.orgName+"/varsets",
+				strings.NewReader(`{"data":{"type":"varsets","attributes":{"name":"`+name+`"},"relationships":{`+tc.relationships+`}}}`))
+			req.Header.Set("Content-Type", "application/vnd.api+json")
+			caller := f.owner.ID
+			if tc.as != uuid.Nil {
+				caller = tc.as
+			}
+			req.Header.Set("X-Test-User", caller.String())
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.detail) {
+				t.Errorf("POST = %d %s, want %d with %q", rec.Code, rec.Body.String(), tc.code, tc.detail)
+			}
+			var stored []models.VariableSet
+			if err := f.db.Where("name = ?", name).Find(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.code != http.StatusCreated {
+				if len(stored) != 0 {
+					t.Errorf("a refused request stored %d set(s), owner %v", len(stored), stored[0].ProjectID)
+				}
+				return
+			}
+			if len(stored) != 1 || (tc.owner == nil) != (stored[0].ProjectID == nil) || (tc.owner != nil && *stored[0].ProjectID != *tc.owner) {
+				t.Fatalf("stored %+v, want one set owned by project %v", stored, tc.owner)
+			}
+			var body struct {
+				Data struct {
+					Relationships struct {
+						Parent struct {
+							Data struct{ Type, ID string }
+						}
+					}
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if got := body.Data.Relationships.Parent.Data; got.Type != tc.parentType || got.ID != tc.id {
+				t.Errorf("the answer names parent %+v, want %s %s", got, tc.parentType, tc.id)
 			}
 		})
 	}

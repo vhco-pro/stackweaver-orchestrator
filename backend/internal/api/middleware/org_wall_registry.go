@@ -26,7 +26,6 @@ var (
 	rStateVersion           = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByStateVersionID(v) }
 	rVariable               = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableID(v) }
 	rVariableSet            = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableSetID(v) }
-	rVariableSetVariable    = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableSetVariableID(v) }
 	rTeam                   = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTeamID(v) }
 	rTeamWorkspaceAccess    = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTeamWorkspaceAccessID(v) }
 	rTeamProjectAccess      = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTeamProjectAccessID(v) }
@@ -59,6 +58,12 @@ func orgByName() routeEntry { return routeEntry{orgNameParam: "name"} }
 func agnostic() routeEntry  { return routeEntry{agnostic: true} }
 func resource(p string, f resolverFunc) routeEntry {
 	return routeEntry{param: p, resolve: f}
+}
+
+// varset classifies a route under one variable set. Its variables are resolved through the set too: the
+// handler finds a variable only within the set the caller was authorized on.
+func varset() routeEntry {
+	return routeEntry{param: "id", resolve: rVariableSet, missing: "Variable set not found"}
 }
 
 // wallRegistry classifies every authenticated /api/v2 route for the
@@ -297,11 +302,11 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/varsets/:id/relationships/projects":          orgByName(),
 	"/api/v2/organizations/:name/varsets/:id/relationships/vars":              orgByName(),
 	"/api/v2/organizations/:name/varsets/:id/relationships/vars/:variable_id": orgByName(),
-	"/api/v2/varsets/:id":                                 resource("id", rVariableSet),
-	"/api/v2/varsets/:id/relationships/workspaces":        resource("id", rVariableSet),
-	"/api/v2/varsets/:id/relationships/projects":          resource("id", rVariableSet),
-	"/api/v2/varsets/:id/relationships/vars":              resource("id", rVariableSet),
-	"/api/v2/varsets/:id/relationships/vars/:variable_id": resource("variable_id", rVariableSetVariable),
+	"/api/v2/varsets/:id":                                 varset(),
+	"/api/v2/varsets/:id/relationships/workspaces":        varset(),
+	"/api/v2/varsets/:id/relationships/projects":          varset(),
+	"/api/v2/varsets/:id/relationships/vars":              varset(),
+	"/api/v2/varsets/:id/relationships/vars/:variable_id": varset(),
 
 	// --- VCS connections ---
 	"/api/v2/organizations/:name/vcs-connections":                                                 orgByName(),

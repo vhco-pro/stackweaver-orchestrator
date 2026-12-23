@@ -46,7 +46,6 @@ type OrgResolver interface {
 	ByStateVersionID(id string) (uuid.UUID, error)
 	ByVariableID(id string) (uuid.UUID, error)
 	ByVariableSetID(id string) (uuid.UUID, error)
-	ByVariableSetVariableID(id string) (uuid.UUID, error)
 	ByTeamID(id string) (uuid.UUID, error)
 	ByTeamWorkspaceAccessID(id string) (uuid.UUID, error)
 	ByTeamProjectAccessID(id string) (uuid.UUID, error)
@@ -110,6 +109,10 @@ type routeEntry struct {
 	// by `param` and chain to its org.
 	param   string
 	resolve resolverFunc
+	// missing, when set, is the handler's detail for a resource that does not exist. The wall then
+	// answers a missing resource, and one in an organization the token does not belong to, as the
+	// handler answers one the caller may not read, so the three cannot be told apart.
+	missing string
 }
 
 // OrgResolutionWall enforces tenant isolation for programmatic (api-key)
@@ -174,6 +177,17 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 		} else {
 			targetOrg, err = entry.resolve(resolver, c.Param(entry.param))
 		}
+		if entry.missing != "" && (err != nil || !tokenBelongsTo(c, resolver, kind, targetOrg)) {
+			// A token whose scope does not allow the method is refused for that first, as it is on a
+			// resource in its own organization.
+			boundVal, _ := c.Get("token_org_id")
+			if boundOrg, ok := boundVal.(uuid.UUID); ok && kind == models.APIKeyKindOrg && !scopeAllowsMethod(c, boundOrg) {
+				denyWall(c, http.StatusForbidden, scopeDenied)
+				return
+			}
+			denyWall(c, http.StatusNotFound, entry.missing)
+			return
+		}
 		if err != nil {
 			// Resource (or org) does not exist. Return 404 rather than 403
 			// so the wall does not disclose the existence of resources in
@@ -186,6 +200,29 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 			return
 		}
 		c.Next()
+	}
+}
+
+const scopeDenied = "this token's scope does not permit this action"
+
+// tokenBelongsTo reports whether orgID is the organization the token is bound to or, for a user's token,
+// one the user is a member of. What the token may do there is resolvedOrgDenial's to decide.
+func tokenBelongsTo(c *gin.Context, resolver OrgResolver, kind string, orgID uuid.UUID) bool {
+	switch kind {
+	case models.APIKeyKindOrg:
+		boundVal, _ := c.Get("token_org_id")
+		boundOrg, ok := boundVal.(uuid.UUID)
+		return ok && boundOrg == orgID
+	case models.APIKeyKindUser:
+		userVal, _ := c.Get("user_id")
+		userID, ok := userVal.(uuid.UUID)
+		if !ok {
+			return false
+		}
+		member, err := resolver.UserInOrg(userID, orgID)
+		return err == nil && member
+	default:
+		return resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()) == ""
 	}
 }
 
@@ -323,7 +360,7 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		// the scoped project/team here).
 		if !scopeAllowsMethod(c, targetOrg) {
 			logger.Warnf("org-wall: org-bound token scope denies %s on %s (org %s)", c.Request.Method, fullPath, targetOrg)
-			return "this token's scope does not permit this action"
+			return scopeDenied
 		}
 	case models.APIKeyKindUser:
 		userVal, ok := c.Get("user_id")
@@ -390,7 +427,7 @@ func AuthorizeTokenOrgWrite(c *gin.Context, orgID uuid.UUID) bool {
 	apiKey, _ := c.Get("api_key")
 	key, ok := apiKey.(*models.APIKey)
 	if !ok {
-		denyWall(c, http.StatusForbidden, "this token's scope does not permit this action")
+		denyWall(c, http.StatusForbidden, scopeDenied)
 		return false
 	}
 	checker, err := apikey.NewScopeChecker([]string(key.Scopes))
@@ -403,7 +440,7 @@ func AuthorizeTokenOrgWrite(c *gin.Context, orgID uuid.UUID) bool {
 		}
 	}
 	logger.Warnf("org-wall: org-bound token scope denies a write on org %s via %s %s", orgID, c.Request.Method, c.FullPath())
-	denyWall(c, http.StatusForbidden, "this token's scope does not permit this action")
+	denyWall(c, http.StatusForbidden, scopeDenied)
 	return false
 }
 

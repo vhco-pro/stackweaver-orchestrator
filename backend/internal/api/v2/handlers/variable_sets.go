@@ -3,14 +3,18 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -104,38 +108,210 @@ func (h *VariableSetHandlerV2) storedPlaintext(v *models.VariableSetVariable) st
 // endpoint here previously fetched the user and then discarded it (`_ = user`) under a
 // TODO, so any authenticated JWT identity could read/write variable sets - including
 // by-ID routes that carry no org name - in any organization.
+//
+// A stored set the caller may not read answers as one that does not exist, so authorize it before
+// anything else about it is looked up or reported.
 func (h *VariableSetHandlerV2) authorizeVarset(c *gin.Context, userID uuid.UUID, variableSet *models.VariableSet, level string) bool {
 	allowed, err := h.rbacService.CheckVariableSetPermission(c.Request.Context(), userID, variableSet, level)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false
 	}
-	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this variable set")
-		return false
-	}
-	return true
-}
-
-// varsetInRouteOrganization reports whether the set belongs to the organization the route names
-// in :name, when it names one. On /organizations/:name/varsets/:id the org wall authorizes the
-// request by :name, so a set of another organization is answered as not found and the handler
-// acts only on what the wall authorized. It writes the JSON:API error and returns false otherwise.
-func (h *VariableSetHandlerV2) varsetInRouteOrganization(c *gin.Context, variableSet *models.VariableSet) bool {
-	orgName := c.Param("name")
-	if orgName == "" {
+	if allowed {
 		return true
 	}
-	org, err := h.orgRepo.GetByName(orgName)
+	if variableSet.ID != "" {
+		readable := false
+		if level != "read" {
+			readable, err = h.rbacService.CheckVariableSetPermission(c.Request.Context(), userID, variableSet, "read")
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+				return false
+			}
+		}
+		if !readable {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
+			return false
+		}
+	}
+	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this variable set")
+	return false
+}
+
+// readableVarsets keeps the sets the caller may read, judged as authorizeVarset judges one. All sets of
+// one owner get the same answer, so each owner is checked once.
+func (h *VariableSetHandlerV2) readableVarsets(ctx context.Context, userID uuid.UUID, sets []models.VariableSet) ([]models.VariableSet, error) {
+	readable := make([]models.VariableSet, 0, len(sets))
+	byOwner := map[uuid.UUID]bool{} // uuid.Nil is the organization
+	for i := range sets {
+		owner := varsetOwner(&sets[i])
+		allowed, checked := byOwner[owner]
+		if !checked {
+			var err error
+			allowed, err = h.rbacService.CheckVariableSetPermission(ctx, userID, &sets[i], "read")
+			if err != nil {
+				return nil, err
+			}
+			byOwner[owner] = allowed
+		}
+		if allowed {
+			readable = append(readable, sets[i])
+		}
+	}
+	return readable, nil
+}
+
+// varsetForCaller loads the set the route names and authorizes the caller on it at level. On
+// /organizations/:name/varsets/:id the org wall authorizes the request by :name, so a set of another
+// organization is answered as not found and the handler acts only on what the wall authorized. The
+// organization is looked up first, so an unknown one says nothing about the set. It writes the JSON:API
+// error and returns false when the caller gets no further.
+func (h *VariableSetHandlerV2) varsetForCaller(c *gin.Context, level string) (*models.User, *models.VariableSet, bool) {
+	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-		return false
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return nil, nil, false
 	}
-	if variableSet.OrganizationID != org.ID {
+	id := c.Param("id")
+	if id == "" {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
+		return nil, nil, false
+	}
+	var orgID uuid.UUID
+	if name := c.Param("name"); name != "" {
+		org, err := h.orgRepo.GetByName(name)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+			return nil, nil, false
+		}
+		orgID = org.ID
+	}
+	variableSet, err := h.variableSetRepo.GetByID(id)
+	if err != nil || (orgID != uuid.Nil && variableSet.OrganizationID != orgID) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return false
+		return nil, nil, false
 	}
-	return true
+	if !h.authorizeVarset(c, user.ID, variableSet, level) {
+		return nil, nil, false
+	}
+	return user, variableSet, true
+}
+
+// authorizeOwner gates creating a set for the organization or, when projectID is set, one of its projects.
+// A project the caller may not read answers as one the organization does not have. It writes the JSON:API
+// error and returns false when the caller may not create the set.
+func (h *VariableSetHandlerV2) authorizeOwner(c *gin.Context, userID uuid.UUID, org *models.Organization, projectID *uuid.UUID) bool {
+	if projectID == nil {
+		return h.authorizeVarset(c, userID, &models.VariableSet{OrganizationID: org.ID}, "write")
+	}
+	ctx := c.Request.Context()
+	project, err := h.projectRepo.GetByID(*projectID)
+	if err == nil && project.OrganizationID == org.ID {
+		allowed, err := h.rbacService.CheckVariableSetPermission(ctx, userID, &models.VariableSet{OrganizationID: org.ID, ProjectID: projectID}, "write")
+		if err == nil && allowed {
+			return true
+		}
+		var readable []models.Project
+		if err == nil {
+			readable, err = h.rbacService.ReadableProjects(ctx, userID, org.ID, []models.Project{*project})
+		}
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return false
+		}
+		if len(readable) > 0 {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to create variable sets in this project")
+			return false
+		}
+	}
+	jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found: "+projectID.String())
+	return false
+}
+
+// hideAttachments removes from the sets of one organization the projects and workspaces the caller may not
+// read, so neither their IDs nor their number is shown. A caller whose credential may change a set sees all
+// of its attachments, because they may attach and detach it: a client that could not read back what it
+// attached would attach it again. A project is also shown to a caller who reads one of its workspaces, since
+// the workspace names it and its variables depend on it. A set's own project is its parent, which its
+// readers see anyway. An attachment to another organization is shown to nobody.
+func (h *VariableSetHandlerV2) hideAttachments(c *gin.Context, userID, orgID uuid.UUID, sets []models.VariableSet) error {
+	ctx := c.Request.Context()
+	var inOrg map[uuid.UUID]bool
+	if slices.ContainsFunc(sets, func(vs models.VariableSet) bool { return len(vs.Workspaces) > 0 }) {
+		var err error
+		if inOrg, err = h.projectRepo.IDsByOrganization(orgID); err != nil {
+			return err
+		}
+	}
+
+	writes := map[uuid.UUID]bool{} // per owner; uuid.Nil is the organization
+	projects, workspaces := map[uuid.UUID]models.Project{}, map[string]models.Workspace{}
+	for i := range sets {
+		vs := &sets[i]
+		// Clones, because the caller may still store the set these were read with.
+		vs.Projects = slices.DeleteFunc(slices.Clone(vs.Projects), func(p models.Project) bool { return p.OrganizationID != orgID })
+		vs.Workspaces = slices.DeleteFunc(slices.Clone(vs.Workspaces), func(w models.Workspace) bool { return !inOrg[w.ProjectID] })
+		owner := varsetOwner(vs)
+		if _, checked := writes[owner]; !checked {
+			allowed, err := h.rbacService.CheckVariableSetPermission(ctx, userID, vs, "write")
+			if err != nil {
+				return err
+			}
+			writes[owner] = allowed && middleware.TokenMayWriteOrg(c, orgID)
+		}
+		if writes[owner] {
+			continue
+		}
+		for _, p := range vs.Projects {
+			projects[p.ID] = p
+		}
+		for _, w := range vs.Workspaces {
+			workspaces[w.ID] = w
+		}
+	}
+
+	readable, err := h.rbacService.ReadableProjects(ctx, userID, orgID, slices.Collect(maps.Values(projects)))
+	if err != nil {
+		return err
+	}
+	shownProjects, shownWorkspaces := map[uuid.UUID]bool{}, map[string]bool{}
+	for _, p := range readable {
+		shownProjects[p.ID] = true
+		delete(projects, p.ID)
+	}
+	// Of the projects left, those with a workspace the caller reads.
+	inHidden, err := h.workspaceRepo.ListByProjects(slices.Collect(maps.Keys(projects)))
+	if err != nil {
+		return err
+	}
+	for _, w := range inHidden {
+		workspaces[w.ID] = w
+	}
+	readableWorkspaces, err := h.rbacService.ReadableWorkspaces(ctx, userID, orgID, slices.Collect(maps.Values(workspaces)), rbac.PermissionWorkspaceRead)
+	if err != nil {
+		return err
+	}
+	for _, w := range readableWorkspaces {
+		shownWorkspaces[w.ID], shownProjects[w.ProjectID] = true, true
+	}
+
+	for i := range sets {
+		vs := &sets[i]
+		if writes[varsetOwner(vs)] {
+			continue
+		}
+		vs.Projects = slices.DeleteFunc(vs.Projects, func(p models.Project) bool { return p.ID != varsetOwner(vs) && !shownProjects[p.ID] })
+		vs.Workspaces = slices.DeleteFunc(vs.Workspaces, func(w models.Workspace) bool { return !shownWorkspaces[w.ID] })
+	}
+	return nil
+}
+
+// varsetOwner is the project that owns the set, or uuid.Nil when its organization does.
+func varsetOwner(vs *models.VariableSet) uuid.UUID {
+	if vs.ProjectID != nil {
+		return *vs.ProjectID
+	}
+	return uuid.Nil
 }
 
 // CreateVariableSetRequestV2 uses JSON:API format (TFE-compatible)
@@ -210,15 +386,13 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 		return
 	}
 
-	// Listing an org's variable sets requires org membership (AUD-101); which sets it holds is
-	// decided per set below, so a project-scoped key lists its project's.
-	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
+	// Listing an org's variable sets requires org membership (AUD-101), a project-scoped key's owner's
+	// included: the filter below then leaves that key the sets of its project.
+	if member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
-	}
-	if !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this organization's variable sets")
+	} else if !member {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to list this organization's variable sets")
 		return
 	}
 
@@ -228,20 +402,15 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 		return
 	}
 
-	// A project-owned set is read through its project, so the list holds the sets the caller could
-	// read one by one.
-	readable := make([]models.VariableSet, 0, len(variableSets))
-	for i := range variableSets {
-		allowed, err := h.rbacService.CheckVariableSetPermission(c.Request.Context(), user.ID, &variableSets[i], "read")
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-			return
-		}
-		if allowed {
-			readable = append(readable, variableSets[i])
-		}
+	// A project's sets are readable with access to the project, not by every member.
+	variableSets, err = h.readableVarsets(c.Request.Context(), user.ID, variableSets)
+	if err == nil {
+		err = h.hideAttachments(c, user.ID, org.ID, variableSets)
 	}
-	variableSets = readable
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
 
 	data := make([]jsonapi.Resource[VarsetAttributes], len(variableSets))
 	for i, vs := range variableSets {
@@ -306,42 +475,17 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#show-variable-set
 func (h *VariableSetHandlerV2) GetVariableSet(c *gin.Context) {
 	variableSetID := c.Param("id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+	user, variableSet, ok := h.varsetForCaller(c, "read")
+	if !ok {
 		return
 	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
+	shown := []models.VariableSet{*variableSet}
+	if err := h.hideAttachments(c, user.ID, variableSet.OrganizationID, shown); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "read") {
-		return
-	}
+	variableSet = &shown[0]
 
 	// Get variables for this set
 	variables, err := h.variableSetVariableRepo.ListByVariableSet(variableSetID)
@@ -368,12 +512,10 @@ func (h *VariableSetHandlerV2) GetVariableSet(c *gin.Context) {
 	// Get organization for relationships if not already retrieved (AUD-129: a missing
 	// org row is an internal FK inconsistency, not a client error - fail loudly rather
 	// than nil-deref on org.Name below).
-	if org == nil {
-		org, err = h.orgRepo.GetByID(variableSet.OrganizationID)
-		if err != nil || org == nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load organization for variable set")
-			return
-		}
+	org, err := h.orgRepo.GetByID(variableSet.OrganizationID)
+	if err != nil || org == nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load organization for variable set")
+		return
 	}
 
 	// Parent is the owning project when project-owned, else the organization.
@@ -437,37 +579,42 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 
 	attrs := req.Data.Attributes
 
-	// Handle parent relationship - determine if variable set is project-owned or organization-owned
+	// The parent names the owner: a project of this organization, or the organization itself, which is
+	// also the owner when none is named. An owner that cannot be used is refused, because an
+	// organization-owned set in its place would reach further than the caller asked.
 	var projectID *uuid.UUID
-	if req.Data.Relationships.Parent.Data != nil {
-		parentType, _ := req.Data.Relationships.Parent.Data["type"].(string)
-		parentID, _ := req.Data.Relationships.Parent.Data["id"].(string)
-
-		// If parent is a project, verify it exists and belongs to org
-		if parentType == "projects" {
-			projectUUID, err := uuid.Parse(parentID)
-			if err == nil {
-				project, err := h.projectRepo.GetByID(projectUUID)
-				if err == nil && project.OrganizationID == org.ID {
-					projectID = &projectUUID
-					// If parent is project, global must be false (TFE requirement)
-					if attrs.Global {
-						jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project-owned variable sets cannot be global")
-						return
-					}
-				}
+	parentRel := jsonapi.ToOne(org.Name, "organizations")
+	if parent := req.Data.Relationships.Parent.Data; parent != nil {
+		parentType, _ := parent["type"].(string)
+		parentID, _ := parent["id"].(string)
+		switch parentType {
+		case "projects":
+			id, err := uuid.Parse(parentID)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID: "+parentID)
+				return
 			}
-		}
-		// If parent is organization, it must match the org in the URL
-		if parentType == "organizations" && parentID != org.Name {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Parent organization must match URL organization")
+			projectID = &id
+			parentRel = jsonapi.ToOne(id.String(), "projects")
+		case "organizations":
+			if parentID != org.Name {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Parent organization must match URL organization")
+				return
+			}
+		default:
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Parent must be an organization or a project")
 			return
 		}
 	}
 
 	// Creating a variable set requires write on the target scope (AUD-101):
 	// project-owned needs project varset write, org-owned needs manage workspaces/projects.
-	if !h.authorizeVarset(c, user.ID, &models.VariableSet{OrganizationID: org.ID, ProjectID: projectID}, "write") {
+	if !h.authorizeOwner(c, user.ID, org, projectID) {
+		return
+	}
+	// If parent is project, global must be false (TFE requirement)
+	if projectID != nil && attrs.Global {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project-owned variable sets cannot be global")
 		return
 	}
 
@@ -551,13 +698,30 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		}
 	}
 
+	var orgProjects map[uuid.UUID]bool
+	if len(req.Data.Relationships.Workspaces.Data)+len(req.Data.Relationships.Projects.Data) > 0 {
+		if orgProjects, err = h.projectRepo.IDsByOrganization(org.ID); err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load projects")
+			return
+		}
+	}
 	var workspaceIDs []string
 	if len(req.Data.Relationships.Workspaces.Data) > 0 {
 		for _, wsData := range req.Data.Relationships.Workspaces.Data {
 			wsID, _ := wsData["id"].(string)
-			if wsID != "" {
-				workspaceIDs = append(workspaceIDs, wsID)
+			if wsID == "" {
+				continue
 			}
+			workspace, err := h.workspaceRepo.GetByID(wsID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load workspace")
+				return
+			}
+			if err != nil || !orgProjects[workspace.ProjectID] {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found: "+wsID)
+				return
+			}
+			workspaceIDs = append(workspaceIDs, wsID)
 		}
 	}
 
@@ -566,9 +730,14 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		for _, projData := range req.Data.Relationships.Projects.Data {
 			projID, _ := projData["id"].(string)
 			projUUID, err := uuid.Parse(projID)
-			if err == nil {
-				projectIDs = append(projectIDs, projUUID)
+			if err != nil {
+				continue
 			}
+			if !orgProjects[projUUID] {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found: "+projID)
+				return
+			}
+			projectIDs = append(projectIDs, projUUID)
 		}
 	}
 
@@ -578,7 +747,6 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 	}
 
 	orgRel := jsonapi.ToOne(org.Name, "organizations")
-	parentRel := jsonapi.ToOne(org.Name, "organizations")
 	jsonapi.WriteDocument(c, http.StatusCreated, jsonapi.Resource[VarsetAttributes]{
 		ID:   variableSet.ID,
 		Type: "varsets", // TFE uses "varsets" not "variable-sets"
@@ -624,43 +792,8 @@ func (h *VariableSetHandlerV2) keepsOwner(c *gin.Context, variableSet *models.Va
 // TFE spec: PUT/PATCH /api/v2/varsets/:varset_id
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#update-a-variable-set
 func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
-	variableSetID := c.Param("id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	}
-	// Note: org is only needed when orgName is provided for validation
-	// When orgName is empty, we don't need to fetch org
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
+	user, variableSet, ok := h.varsetForCaller(c, "write")
+	if !ok {
 		return
 	}
 
@@ -698,6 +831,28 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 	if attrs.Priority != nil {
 		columns["priority"] = *attrs.Priority
 	}
+
+	// Everything the answer needs is read before the change is stored, so a failure stores nothing.
+	// AUD-129: guard the ignored-error fetch so a missing org row can't nil-deref on org.Name.
+	org, err := h.orgRepo.GetByID(variableSet.OrganizationID)
+	if err != nil || org == nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load organization for variable set")
+		return
+	}
+
+	shown := []models.VariableSet{*variableSet}
+	if err := h.hideAttachments(c, user.ID, org.ID, shown); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+
+	// Parent is the owning project when project-owned, else the organization.
+	parent := jsonapi.ToOne(org.Name, "organizations")
+	if variableSet.ProjectID != nil {
+		parent = jsonapi.ToOne(variableSet.ProjectID.String(), "projects")
+	}
+
+	variableSetID := variableSet.ID
 	variableSet, err = h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSetID, func(*gorm.DB, *models.VariableSet) (map[string]any, error) {
 		return columns, nil
 	})
@@ -711,23 +866,6 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		return
 	}
 
-	// Get organization for relationships (org already declared above, use = not :=).
-	// AUD-129: guard the ignored-error fetch so a missing org row can't nil-deref on org.Name.
-	if org == nil {
-		org, err = h.orgRepo.GetByID(variableSet.OrganizationID)
-		if err != nil || org == nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load organization for variable set")
-			return
-		}
-	}
-
-	// Parent is the owning project when project-owned, else the organization.
-	parent := jsonapi.ToOne(org.Name, "organizations")
-	if variableSet.ProjectID != nil {
-		if project, err := h.projectRepo.GetByID(*variableSet.ProjectID); err == nil && project != nil {
-			parent = jsonapi.ToOne(project.ID.String(), "projects")
-		}
-	}
 	orgRel := jsonapi.ToOne(org.Name, "organizations")
 	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[VarsetAttributes]{
 		ID:   variableSet.ID,
@@ -735,7 +873,7 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		// AUD-129: report the real counts from the preloaded set rather than hardcoding 0
 		// (GetByID preloads Variables/Workspaces/Projects). Update deliberately carries no
 		// vars relationship, unlike list and show - preserved from the map-based response.
-		Attributes: varsetAttributes(variableSet, len(variableSet.Variables), len(variableSet.Workspaces), len(variableSet.Projects)),
+		Attributes: varsetAttributes(variableSet, len(variableSet.Variables), len(shown[0].Workspaces), len(shown[0].Projects)),
 		Relationships: VarsetRelationships{
 			Organization: &orgRel,
 			Parent:       &parent,
@@ -749,42 +887,8 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#delete-a-variable-set
 func (h *VariableSetHandlerV2) DeleteVariableSet(c *gin.Context) {
 	variableSetID := c.Param("id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	}
-	// Note: org is only needed when orgName is provided for validation
-	// When orgName is empty, we don't need to fetch org
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
+	_, _, ok := h.varsetForCaller(c, "write")
+	if !ok {
 		return
 	}
 
@@ -801,6 +905,11 @@ func (h *VariableSetHandlerV2) DeleteVariableSet(c *gin.Context) {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#apply-variable-set-to-workspaces
 func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 	variableSetID := c.Param("id")
+
+	_, variableSet, ok := h.varsetForCaller(c, "write")
+	if !ok {
+		return
+	}
 
 	// TFE spec: Request body contains array of workspace references
 	var req struct {
@@ -819,34 +928,10 @@ func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-	if !h.varsetInRouteOrganization(c, variableSet) {
-		return
-	}
-
 	// AUD-150: only organization-owned variable sets can be attached to workspaces. Project-owned sets
 	// (ProjectID set) apply to their whole project and are not individually workspace-attachable.
 	if variableSet.ProjectID != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Only organization-owned variable sets can be assigned to workspaces")
-		return
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
 		return
 	}
 
@@ -891,6 +976,11 @@ func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 func (h *VariableSetHandlerV2) UnassignWorkspace(c *gin.Context) {
 	variableSetID := c.Param("id")
 
+	_, _, ok := h.varsetForCaller(c, "write")
+	if !ok {
+		return
+	}
+
 	// TFE spec: Request body contains array of workspace references
 	var req struct {
 		Data []struct {
@@ -905,31 +995,6 @@ func (h *VariableSetHandlerV2) UnassignWorkspace(c *gin.Context) {
 
 	if len(req.Data) == 0 {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data array cannot be empty")
-		return
-	}
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	// Verify variable set exists
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-	if !h.varsetInRouteOrganization(c, variableSet) {
-		return
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
 		return
 	}
 
@@ -961,6 +1026,11 @@ func (h *VariableSetHandlerV2) UnassignWorkspace(c *gin.Context) {
 func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 	variableSetID := c.Param("id")
 
+	_, variableSet, ok := h.varsetForCaller(c, "write")
+	if !ok {
+		return
+	}
+
 	// TFE spec: Request body contains array of project references
 	var req struct {
 		Data []struct {
@@ -978,34 +1048,10 @@ func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-	if !h.varsetInRouteOrganization(c, variableSet) {
-		return
-	}
-
 	// AUD-150: only organization-owned variable sets can be attached to projects. Project-owned sets
 	// (ProjectID set) belong to a single project and are not attachable to others.
 	if variableSet.ProjectID != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Only organization-owned variable sets can be assigned to projects")
-		return
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
 		return
 	}
 
@@ -1049,6 +1095,11 @@ func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 func (h *VariableSetHandlerV2) UnassignProject(c *gin.Context) {
 	variableSetID := c.Param("id")
 
+	_, _, ok := h.varsetForCaller(c, "write")
+	if !ok {
+		return
+	}
+
 	// TFE spec: Request body contains array of project references
 	var req struct {
 		Data []struct {
@@ -1063,31 +1114,6 @@ func (h *VariableSetHandlerV2) UnassignProject(c *gin.Context) {
 
 	if len(req.Data) == 0 {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data array cannot be empty")
-		return
-	}
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	// Verify variable set exists
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-	if !h.varsetInRouteOrganization(c, variableSet) {
-		return
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
 		return
 	}
 
@@ -1136,6 +1162,17 @@ func (h *VariableSetHandlerV2) ListVariableSetsByJobTemplate(c *gin.Context) {
 		return
 	}
 
+	allowed, err := h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), user.ID, rbac.ResourceTypeAnsibleJobTemplate, template.ID.String(),
+		rbac.PermissionAnsibleJobTemplateRead, &template.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this job template")
+		return
+	}
+
 	// Reading a job template's variable sets requires varset read in its project (AUD-101).
 	if proj, perr := h.projectRepo.GetByID(template.ProjectID); perr != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
@@ -1152,10 +1189,19 @@ func (h *VariableSetHandlerV2) ListVariableSetsByJobTemplate(c *gin.Context) {
 	}
 
 	// Get project and organization for relationships
-	project, _ := h.projectRepo.GetByID(template.ProjectID)
-	var org *models.Organization
-	if project != nil {
-		org, _ = h.orgRepo.GetByID(project.OrganizationID)
+	project, err := h.projectRepo.GetByID(template.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the job template's project")
+		return
+	}
+	org, _ := h.orgRepo.GetByID(project.OrganizationID)
+	variableSets, err = h.readableVarsets(c.Request.Context(), user.ID, variableSets)
+	if err == nil {
+		err = h.hideAttachments(c, user.ID, project.OrganizationID, variableSets)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
 	}
 
 	// Format response similar to ListVariableSets
@@ -1228,42 +1274,9 @@ type UpdateVariableSetVariableRequestV2 struct {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#list-variables-in-a-variable-set
 func (h *VariableSetHandlerV2) ListVariableSetVariables(c *gin.Context) {
 	variableSetID := c.Param("id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	}
-	// Note: org is only needed when orgName is provided for validation
-	// When orgName is empty, we don't need to fetch org
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "read") {
+	_, variableSet, ok := h.varsetForCaller(c, "read")
+	if !ok {
 		return
 	}
 
@@ -1286,35 +1299,14 @@ func (h *VariableSetHandlerV2) ListVariableSetVariables(c *gin.Context) {
 func (h *VariableSetHandlerV2) GetVariableSetVariable(c *gin.Context) {
 	variableSetID := c.Param("id")
 	variableID := c.Param("variable_id")
-	orgName := c.Param("name")
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+	if variableID == "" {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable ID")
 		return
 	}
-
-	if variableSetID == "" || variableID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set or variable ID")
+	_, variableSet, ok := h.varsetForCaller(c, "read")
+	if !ok {
 		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-
-	if orgName != "" {
-		org, err := h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
 	}
 
 	variable, err := h.variableSetVariableRepo.GetByID(variableID)
@@ -1327,10 +1319,6 @@ func (h *VariableSetHandlerV2) GetVariableSetVariable(c *gin.Context) {
 		return
 	}
 
-	if !h.authorizeVarset(c, user.ID, variableSet, "read") {
-		return
-	}
-
 	jsonapi.WriteDocument(c, http.StatusOK, varsetVarResource(variable, variableSet.ID, true))
 }
 
@@ -1339,47 +1327,9 @@ func (h *VariableSetHandlerV2) GetVariableSetVariable(c *gin.Context) {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#add-variable
 func (h *VariableSetHandlerV2) CreateVariableSetVariable(c *gin.Context) {
 	variableSetID := c.Param("id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	} else {
-		// Get organization from variable set to validate it exists
-		_, err = h.orgRepo.GetByID(variableSet.OrganizationID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
+	_, variableSet, ok := h.varsetForCaller(c, "write")
+	if !ok {
 		return
 	}
 
@@ -1464,49 +1414,14 @@ func (h *VariableSetHandlerV2) CreateVariableSetVariable(c *gin.Context) {
 func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 	variableSetID := c.Param("id")
 	variableID := c.Param("variable_id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
 
 	if variableID == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable ID")
 		return
 	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
+	_, variableSet, ok := h.varsetForCaller(c, "write")
+	if !ok {
 		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	} else {
-		// Get organization from variable set to validate it exists
-		_, err = h.orgRepo.GetByID(variableSet.OrganizationID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
 	}
 
 	variable, err := h.variableSetVariableRepo.GetByID(variableID)
@@ -1517,10 +1432,6 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 
 	if variable.VariableSetID != variableSetID {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable not found")
-		return
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
 		return
 	}
 
@@ -1635,49 +1546,14 @@ var errIncompleteHCLValue = errors.New("an HCL variable cannot have an empty val
 func (h *VariableSetHandlerV2) DeleteVariableSetVariable(c *gin.Context) {
 	variableSetID := c.Param("id")
 	variableID := c.Param("variable_id")
-	orgName := c.Param("name") // May be empty if called via /varsets/:id
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	if variableSetID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable set ID")
-		return
-	}
 
 	if variableID == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid variable ID")
 		return
 	}
-
-	variableSet, err := h.variableSetRepo.GetByID(variableSetID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
+	_, _, ok := h.varsetForCaller(c, "write")
+	if !ok {
 		return
-	}
-
-	// If orgName is provided, verify variable set belongs to organization
-	var org *models.Organization
-	if orgName != "" {
-		org, err = h.orgRepo.GetByName(orgName)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
-		if variableSet.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable set not found")
-			return
-		}
-	} else {
-		// Get organization from variable set to validate it exists
-		_, err = h.orgRepo.GetByID(variableSet.OrganizationID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-			return
-		}
 	}
 
 	variable, err := h.variableSetVariableRepo.GetByID(variableID)
@@ -1688,10 +1564,6 @@ func (h *VariableSetHandlerV2) DeleteVariableSetVariable(c *gin.Context) {
 
 	if variable.VariableSetID != variableSetID {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable not found")
-		return
-	}
-
-	if !h.authorizeVarset(c, user.ID, variableSet, "write") {
 		return
 	}
 
