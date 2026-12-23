@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -517,6 +518,10 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 		return
 	}
 
+	if !parseRegistryUpload(c) {
+		return
+	}
+
 	// Check if storage_path is provided (direct S3/MinIO upload)
 	storagePath := c.PostForm("storage_path")
 	if storagePath != "" {
@@ -559,6 +564,10 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 		src,
 		file.Size,
 	)
+	if errors.Is(err, registry.ErrArchiveTooLarge) {
+		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge), err.Error())
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return

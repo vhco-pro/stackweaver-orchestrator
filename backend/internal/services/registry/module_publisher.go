@@ -6,9 +6,11 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +33,28 @@ type ModulePublisher struct {
 	vcsConnectionRepo *repository.VCSConnectionRepository
 	parser            *ModuleParser
 	storage           storage.Client
+	limits            archiveLimits
+	reading           chan struct{} // holds one value while readModule parses, for the memory it takes
 }
+
+// ErrArchiveTooLarge is returned for a module archive that unpacks past the limits.
+var ErrArchiveTooLarge = errors.New("the module archive is too large")
+
+// archiveLimits bound what one module archive unpacks to on the API's disk.
+type archiveLimits struct {
+	entries    int   // of every kind, with the directories that only an entry's path names
+	fileBytes  int64 // of one file
+	totalBytes int64 // of the whole uncompressed archive, and of the files it writes
+	// sourceBytes bounds the files the parser reads together, and sourceFileBytes each .tf file of
+	// them. The parser holds one file at a time, which takes up to about 400 times its size in memory.
+	sourceBytes     int64
+	sourceFileBytes int64
+	// metadataBytes bounds the JSON a version lists its variables, outputs, providers, resources and
+	// submodules in, which every reader of the version loads.
+	metadataBytes int
+}
+
+var defaultArchiveLimits = archiveLimits{entries: 50_000, fileBytes: 100 << 20, totalBytes: 512 << 20, sourceBytes: 2 << 20, sourceFileBytes: 256 << 10, metadataBytes: 1 << 20}
 
 // NewModulePublisher creates a new module publisher
 func NewModulePublisher(
@@ -48,6 +71,8 @@ func NewModulePublisher(
 		vcsConnectionRepo: vcsConnectionRepo,
 		parser:            NewModuleParser(),
 		storage:           storageClient,
+		limits:            defaultArchiveLimits,
+		reading:           make(chan struct{}, 1),
 	}
 }
 
@@ -151,28 +176,17 @@ func (p *ModulePublisher) publish(ctx context.Context, moduleID uuid.UUID, versi
 	if err := p.extractTarball(tarballReader, moduleDir); err != nil {
 		return nil, fmt.Errorf("extracting the tarball: %w", err)
 	}
-	metadata, err := p.parser.ParseModule(moduleDir)
+	moduleVersion, err := p.readModule(ctx, moduleDir)
 	if err != nil {
-		return nil, fmt.Errorf("parsing the module: %w", err)
+		return nil, err
 	}
 	// Rebuilt from the extracted directory to ensure a clean format.
 	tarballPath := filepath.Join(tempDir, "module.tar.gz")
 	if err := p.createTarball(moduleDir, tarballPath); err != nil {
 		return nil, fmt.Errorf("creating the tarball: %w", err)
 	}
-	metadataJSONB := models.JSONB(metadata.ConvertToJSONB())
-	moduleVersion := &models.ModuleVersion{
-		ModuleID:     moduleID,
-		Version:      version,
-		Source:       source,
-		Readme:       metadata.Readme,
-		Inputs:       models.JSONB{"inputs": metadataJSONB["inputs"]},
-		Outputs:      models.JSONB{"outputs": metadataJSONB["outputs"]},
-		Dependencies: models.JSONB{"dependencies": metadataJSONB["dependencies"]},
-		Resources:    models.JSONB{"resources": metadataJSONB["resources"]},
-		Submodules:   models.JSONB{"submodules": metadataJSONB["submodules"]},
-		PublishedAt:  time.Now(),
-	}
+	moduleVersion.ModuleID, moduleVersion.Version, moduleVersion.Source = moduleID, version, source
+	moduleVersion.PublishedAt = time.Now()
 	err = p.moduleVersionRepo.WithPublishLockContext(ctx, moduleID, version, func(tx *gorm.DB, versions *repository.ModuleVersionRepository) error {
 		if authorize != nil {
 			if err := authorize(tx); err != nil {
@@ -219,31 +233,77 @@ func (p *ModulePublisher) publish(ctx context.Context, moduleID uuid.UUID, versi
 	return moduleVersion, nil
 }
 
+// readModule reads what a version says about its module. One module is read at a time, and what is
+// kept of it is its JSON; the parsed form takes far more memory. It stops waiting when ctx ends.
+func (p *ModulePublisher) readModule(ctx context.Context, dir string) (*models.ModuleVersion, error) {
+	if err := p.checkSource(dir); err != nil {
+		return nil, err
+	}
+	select {
+	case p.reading <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-p.reading }()
+	if err := ctx.Err(); err != nil { // both were ready
+		return nil, err
+	}
+	metadata, err := p.parser.ParseModule(dir)
+	if err != nil {
+		return nil, fmt.Errorf("parsing the module: %w", err)
+	}
+	version := &models.ModuleVersion{Readme: metadata.Readme}
+	values, left := metadata.ConvertToJSONB(), p.limits.metadataBytes
+	for name, column := range map[string]*models.JSONB{
+		"inputs": &version.Inputs, "outputs": &version.Outputs, "dependencies": &version.Dependencies,
+		"resources": &version.Resources, "submodules": &version.Submodules,
+	} {
+		encoded, err := encodeList(values[name], left)
+		if errors.Is(err, ErrArchiveTooLarge) {
+			return nil, fmt.Errorf("%w: its variables, outputs, providers, resources and submodules take over %d bytes to list", err, p.limits.metadataBytes)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("encoding the module's %s: %w", name, err)
+		}
+		left -= len(encoded)
+		*column = models.JSONB{name: encoded}
+	}
+	return version, nil
+}
+
+// encodeList returns the JSON of a list, or ErrArchiveTooLarge at the entry that makes it longer
+// than limit.
+func encodeList(list []map[string]any, limit int) (json.RawMessage, error) {
+	encoded := []byte{'['}
+	for i, entry := range list {
+		if i > 0 {
+			encoded = append(encoded, ',')
+		}
+		value, err := json.Marshal(entry)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded)+len(value)+1 > limit {
+			return nil, ErrArchiveTooLarge
+		}
+		encoded = append(encoded, value...)
+	}
+	if encoded = append(encoded, ']'); len(encoded) > limit {
+		return nil, ErrArchiveTooLarge
+	}
+	return encoded, nil
+}
+
 // createTarball creates a gzipped tarball from a directory
-func (p *ModulePublisher) createTarball(sourceDir, outputPath string) error {
+func (p *ModulePublisher) createTarball(sourceDir, outputPath string) (err error) {
 	file, err := os.Create(outputPath) //nolint:gosec // outputPath is validated (in temp directory)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			logger.Warnf("Failed to close file: %v", err)
-		}
-	}()
-
 	gzipWriter := gzip.NewWriter(file)
-	defer func() {
-		if err := gzipWriter.Close(); err != nil {
-			logger.Warnf("Failed to close gzip writer: %v", err)
-		}
-	}()
-
 	tarWriter := tar.NewWriter(gzipWriter)
-	defer func() {
-		if err := tarWriter.Close(); err != nil {
-			logger.Warnf("Failed to close tar writer: %v", err)
-		}
-	}()
+	// Closing writes the end of the archive, so an archive is complete only when it succeeds.
+	defer func() { err = errors.Join(err, tarWriter.Close(), gzipWriter.Close(), file.Close()) }()
 
 	return filepath.Walk(sourceDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -305,7 +365,56 @@ func (p *ModulePublisher) createTarball(sourceDir, outputPath string) error {
 	})
 }
 
-// extractTarball extracts a gzipped tarball to a directory
+// checkSource refuses a module whose root .tf files and README, the files ParseModule reads, exceed
+// the publisher's limit together.
+func (p *ModulePublisher) checkSource(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("reading the module directory: %w", err)
+	}
+	var total int64
+	for _, entry := range entries {
+		source := strings.HasSuffix(entry.Name(), ".tf") && !strings.HasPrefix(entry.Name(), ".")
+		if entry.IsDir() || (entry.Name() != "README.md" && !source) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return fmt.Errorf("reading the size of %s: %w", entry.Name(), err)
+		}
+		if source && info.Size() > p.limits.sourceFileBytes {
+			return fmt.Errorf("%w: %s is over %d bytes", ErrArchiveTooLarge, entry.Name(), p.limits.sourceFileBytes)
+		}
+		total += info.Size()
+	}
+	if total > p.limits.sourceBytes {
+		return fmt.Errorf("%w: its root .tf files and README.md are over %d bytes together", ErrArchiveTooLarge, p.limits.sourceBytes)
+	}
+	return nil
+}
+
+// boundedReader reads up to left bytes and then answers ErrArchiveTooLarge, where io.LimitReader
+// would end the stream as if it were complete.
+type boundedReader struct {
+	r    io.Reader
+	left int64
+}
+
+func (b *boundedReader) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		// The stream may end exactly here.
+		if n, err := b.r.Read(make([]byte, 1)); n == 0 {
+			return 0, err
+		}
+		return 0, ErrArchiveTooLarge
+	}
+	n, err := b.r.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	return n, err
+}
+
+// extractTarball extracts a gzipped tarball to a directory. An archive past the publisher's limits
+// is refused with ErrArchiveTooLarge.
 func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error {
 	gzipReader, err := gzip.NewReader(reader)
 	if err != nil {
@@ -317,8 +426,16 @@ func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error
 		}
 	}()
 
-	tarReader := tar.NewReader(gzipReader)
+	content := &boundedReader{r: gzipReader, left: p.limits.totalBytes}
+	tarReader := tar.NewReader(content)
 
+	entries, written := 0, int64(0)
+	count := func() error {
+		if entries++; entries > p.limits.entries {
+			return fmt.Errorf("%w: it holds more than %d entries", ErrArchiveTooLarge, p.limits.entries)
+		}
+		return nil
+	}
 	for {
 		header, err := tarReader.Next()
 		if err == io.EOF {
@@ -326,6 +443,13 @@ func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error
 		}
 		if err != nil {
 			return err
+		}
+
+		if err := count(); err != nil {
+			return err
+		}
+		if header.Size > p.limits.fileBytes {
+			return fmt.Errorf("%w: %s is over %d bytes", ErrArchiveTooLarge, header.Name, p.limits.fileBytes)
 		}
 
 		// Validate the entry name BEFORE constructing any filesystem path.
@@ -346,41 +470,58 @@ func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			// Security: Validate directory mode to prevent integer overflow
-			dirMode := header.Mode & 0o777 // Only use permission bits
-			if dirMode > 0o777 {
-				dirMode = 0o750 // Default to safe permissions if invalid
-			}
-			if err := os.MkdirAll(targetPath, os.FileMode(dirMode)); err != nil { //nolint:gosec // dirMode is validated above
+			if err := makeParents(targetPath, count); err != nil {
 				return err
+			}
+			// The publisher reads and removes what it extracts, so it keeps its own access.
+			mode := os.FileMode(header.Mode&0o777) | 0o700 //nolint:gosec // only the permission bits
+			if err := os.Mkdir(targetPath, mode); err != nil {
+				if info, statErr := os.Lstat(targetPath); statErr != nil || !info.IsDir() {
+					return err
+				}
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(targetPath), 0o750); err != nil {
+			// A sparse file is larger than what the archive holds of it, so the size is counted here too.
+			if written += header.Size; written > p.limits.totalBytes {
+				return fmt.Errorf("%w: its files are over %d bytes together", ErrArchiveTooLarge, p.limits.totalBytes)
+			}
+			if err := makeParents(targetPath, count); err != nil {
 				return err
 			}
-			// Security: Validate file mode to prevent integer overflow
-			fileMode := header.Mode & 0o777 // Only use permission bits
-			if fileMode > 0o777 {
-				fileMode = 0o644 // Default to safe permissions if invalid
-			}
-			file, err := os.OpenFile(targetPath, os.O_CREATE|os.O_RDWR, os.FileMode(fileMode)) //nolint:gosec // fileMode is validated above
+			mode := os.FileMode(header.Mode&0o777) | 0o600                                 //nolint:gosec // only the permission bits
+			file, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode) //nolint:gosec // safeName is validated above
 			if err != nil {
 				return err
 			}
-			// Security: Limit decompression size to prevent decompression bombs (100MB limit)
-			const maxDecompressedSize = 100 * 1024 * 1024 // 100MB
-			limitedReader := io.LimitReader(tarReader, maxDecompressedSize)
-			if _, err := io.Copy(file, limitedReader); err != nil {
+			// The entry's size is checked above, and the tar reader yields no more than that.
+			if _, err := io.Copy(file, tarReader); err != nil { //nolint:gosec // G110: bounded by archiveLimits
 				if closeErr := file.Close(); closeErr != nil {
 					logger.Warnf("Failed to close file after copy error: %v", closeErr)
 				}
 				return err
 			}
 			if err := file.Close(); err != nil {
-				logger.Warnf("Failed to close file: %v", err)
+				return err
 			}
 		}
 	}
 
-	return nil
+	// The archive can end before the upload does, and the checksum is at the very end.
+	_, err = io.Copy(io.Discard, content)
+	return err
+}
+
+// makeParents makes the directories above path that do not exist, calling count before each.
+func makeParents(path string, count func() error) error {
+	parent := filepath.Dir(path)
+	if _, err := os.Lstat(parent); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := makeParents(parent, count); err != nil {
+		return err
+	}
+	if err := count(); err != nil {
+		return err
+	}
+	return os.Mkdir(parent, 0o750)
 }

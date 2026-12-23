@@ -3,6 +3,8 @@
 package registry
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/big"
@@ -10,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hashicorp/hcl/v2/hclparse"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -62,27 +63,17 @@ type SubmoduleInfo struct {
 	Outputs []OutputDefinition `json:"outputs,omitempty"`
 }
 
-// ModuleParser parses Terraform modules to extract metadata. It is safe for concurrent use: the API
-// shares one across every module publication.
-type ModuleParser struct {
-	// parser is set only on the copy one ParseModule call works with. hclparse.Parser caches every
-	// file it parses in a map without a lock, so a parser shared between publications could end
-	// the process with a concurrent map write, and its cache would grow forever and answer a reused
-	// path with an earlier file.
-	parser *hclparse.Parser
-}
+// ModuleParser parses Terraform modules to extract metadata. It holds no state, so it is safe for
+// concurrent use: the API shares one across every module publication.
+type ModuleParser struct{}
 
 // NewModuleParser creates a new module parser
 func NewModuleParser() *ModuleParser {
 	return &ModuleParser{}
 }
 
-// ParseModule parses a Terraform module directory and extracts metadata, with a parser of its own.
+// ParseModule parses a Terraform module directory and extracts metadata.
 func (p *ModuleParser) ParseModule(dir string) (*ModuleMetadata, error) {
-	return (&ModuleParser{parser: hclparse.NewParser()}).parseModule(dir)
-}
-
-func (p *ModuleParser) parseModule(dir string) (*ModuleMetadata, error) {
 	metadata := &ModuleMetadata{
 		Inputs:       []InputDefinition{},
 		Outputs:      []OutputDefinition{},
@@ -152,20 +143,9 @@ func (p *ModuleParser) parseModule(dir string) (*ModuleMetadata, error) {
 
 // parseVariables parses variables.tf file
 func (p *ModuleParser) parseVariables(path string) ([]InputDefinition, error) {
-	file, diags := p.parser.ParseHCLFile(path)
-	if diags.HasErrors() {
-		return nil, fmt.Errorf("parse error: %s", diags.Error())
-	}
-
-	body, ok := file.Body.(*hclsyntax.Body)
-	if !ok {
-		return nil, fmt.Errorf("unexpected body type")
-	}
-
-	// Read file bytes for source extraction fallback
-	fileBytes, err := os.ReadFile(path) //nolint:gosec // path is validated (from module directory)
+	body, fileBytes, err := parseFile(path)
 	if err != nil {
-		fileBytes = nil // Continue without source extraction
+		return nil, err
 	}
 
 	var inputs []InputDefinition
@@ -184,18 +164,19 @@ func (p *ModuleParser) parseVariables(path string) ([]InputDefinition, error) {
 				for name, attr := range block.Body.Attributes {
 					switch name {
 					case "description":
-						val, _ := attr.Expr.Value(nil)
-						if val.Type() == cty.String {
-							input.Description = val.AsString()
-						}
+						input.Description, _ = constantString(attr.Expr)
 					case "type":
 						// Extract full type string representation recursively
 						input.Type = p.extractTypeString(attr.Expr, fileBytes)
 					case "default":
-						val, _ := attr.Expr.Value(nil)
-						if val != cty.NilVal {
-							input.Default = p.ctyValueToInterface(val)
-							input.Required = false
+						input.Required = false
+						input.Default = sourceOf(attr.Expr, fileBytes)
+						if val, ok := constant(attr.Expr); ok {
+							value := p.ctyValueToInterface(val)
+							// JSON has no number as large as some that HCL can write.
+							if _, err := json.Marshal(value); err == nil {
+								input.Default = value
+							}
 						}
 					}
 				}
@@ -224,9 +205,12 @@ func (p *ModuleParser) extractTypeString(expr hclsyntax.Expression, fileBytes []
 			return e.Name
 		}
 
-		// Recursively extract argument types
+		args := e.Args
+		if e.Name == "optional" {
+			args = args[:1] // the second is the default, not a type
+		}
 		var argStrs []string
-		for _, arg := range e.Args {
+		for _, arg := range args {
 			argStrs = append(argStrs, p.extractTypeString(arg, fileBytes))
 		}
 
@@ -242,24 +226,11 @@ func (p *ModuleParser) extractTypeString(expr hclsyntax.Expression, fileBytes []
 
 		var items []string
 		for _, item := range e.Items {
-			// Extract key - most common case is identifier (ScopeTraversalExpr)
-			keyStr := "?"
-			if item.KeyExpr != nil {
-				if keyTraversal, ok := item.KeyExpr.(*hclsyntax.ScopeTraversalExpr); ok && len(keyTraversal.Traversal) > 0 {
-					keyStr = keyTraversal.Traversal.RootName()
-				} else if keyVal, diags := item.KeyExpr.Value(nil); !diags.HasErrors() && keyVal.Type() == cty.String {
-					keyStr = keyVal.AsString()
-				}
+			keyStr, ok := constantKey(item.KeyExpr)
+			if !ok {
+				keyStr = "?"
 			}
-
-			// Extract value type
 			valStr := p.extractTypeString(item.ValueExpr, fileBytes)
-
-			// Handle optional() wrapper
-			if valCall, ok := item.ValueExpr.(*hclsyntax.FunctionCallExpr); ok && valCall.Name == "optional" && len(valCall.Args) > 0 {
-				valStr = fmt.Sprintf("optional(%s)", p.extractTypeString(valCall.Args[0], fileBytes))
-			}
-
 			items = append(items, fmt.Sprintf("%s = %s", keyStr, valStr))
 		}
 
@@ -358,14 +329,9 @@ func (p *ModuleParser) ctyValueToInterface(val cty.Value) interface{} {
 
 // parseOutputs parses outputs.tf file
 func (p *ModuleParser) parseOutputs(path string) ([]OutputDefinition, error) {
-	file, diags := p.parser.ParseHCLFile(path)
-	if diags.HasErrors() {
-		return nil, fmt.Errorf("parse error: %s", diags.Error())
-	}
-
-	body, ok := file.Body.(*hclsyntax.Body)
-	if !ok {
-		return nil, fmt.Errorf("unexpected body type")
+	body, _, err := parseFile(path)
+	if err != nil {
+		return nil, err
 	}
 
 	var outputs []OutputDefinition
@@ -382,10 +348,7 @@ func (p *ModuleParser) parseOutputs(path string) ([]OutputDefinition, error) {
 			if block.Body != nil {
 				for name, attr := range block.Body.Attributes {
 					if name == "description" {
-						val, _ := attr.Expr.Value(nil)
-						if val.Type() == cty.String {
-							output.Description = val.AsString()
-						}
+						output.Description, _ = constantString(attr.Expr)
 					}
 				}
 			}
@@ -399,14 +362,9 @@ func (p *ModuleParser) parseOutputs(path string) ([]OutputDefinition, error) {
 
 // parseDependencies parses versions.tf or terraform.tf for provider requirements
 func (p *ModuleParser) parseDependencies(path string) ([]ProviderDependency, error) {
-	file, diags := p.parser.ParseHCLFile(path)
-	if diags.HasErrors() {
-		return nil, fmt.Errorf("parse error: %s", diags.Error())
-	}
-
-	body, ok := file.Body.(*hclsyntax.Body)
-	if !ok {
-		return nil, fmt.Errorf("unexpected body type")
+	body, _, err := parseFile(path)
+	if err != nil {
+		return nil, err
 	}
 
 	var deps []ProviderDependency
@@ -414,59 +372,40 @@ func (p *ModuleParser) parseDependencies(path string) ([]ProviderDependency, err
 	// Find terraform block with required_providers
 	for _, block := range body.Blocks {
 		if block.Type == "terraform" && block.Body != nil {
-			var requirements []cty.Value
+			var requirements []map[string]hclsyntax.Expression
 			// Preserve the legacy attribute form.
 			if attr, ok := block.Body.Attributes["required_providers"]; ok {
-				val, _ := attr.Expr.Value(nil)
-				requirements = append(requirements, val)
+				if items, ok := objectItems(attr.Expr); ok {
+					requirements = append(requirements, items)
+				}
 			}
 			// Modern declarations are attributes inside a required_providers block.
 			for _, providers := range block.Body.Blocks {
 				if providers.Type == "required_providers" {
-					values := make(map[string]cty.Value, len(providers.Body.Attributes))
+					items := make(map[string]hclsyntax.Expression, len(providers.Body.Attributes))
 					for name, attr := range providers.Body.Attributes {
-						val, _ := attr.Expr.Value(nil)
-						values[name] = val
+						items[name] = attr.Expr
 					}
-					requirements = append(requirements, cty.ObjectVal(values))
+					requirements = append(requirements, items)
 				}
 			}
 
 			// Convert both forms with the same source and version defaults.
-			for _, val := range requirements {
-				if val.Type().IsObjectType() && val.IsKnown() && !val.IsNull() {
-					for k, v := range val.AsValueMap() {
-						dep := ProviderDependency{
-							Name:   k,
-							Source: "", // Will be extracted from the value
-						}
-
-						// Extract source and version from the provider value
-						if v.Type().IsObjectType() && v.IsKnown() && !v.IsNull() {
-							for propName, propVal := range v.AsValueMap() {
-								switch propName {
-								case "source":
-									if propVal.Type() == cty.String && propVal.IsKnown() && !propVal.IsNull() {
-										dep.Source = propVal.AsString()
-									}
-								case "version":
-									if propVal.Type() == cty.String && propVal.IsKnown() && !propVal.IsNull() {
-										dep.Version = propVal.AsString()
-									}
-								}
-							}
-						} else if v.Type() == cty.String && v.IsKnown() && !v.IsNull() {
-							// Simple string value (version constraint)
-							dep.Version = v.AsString()
-						}
-
-						// If source is empty, use default (hashicorp/provider-name)
-						if dep.Source == "" {
-							dep.Source = fmt.Sprintf("hashicorp/%s", dep.Name)
-						}
-
-						deps = append(deps, dep)
+			for _, items := range requirements {
+				for name, expr := range items {
+					dep := ProviderDependency{Name: name}
+					if properties, ok := objectItems(expr); ok {
+						dep.Source, _ = constantString(properties["source"])
+						dep.Version, _ = constantString(properties["version"])
+					} else {
+						// Simple string value (version constraint)
+						dep.Version, _ = constantString(expr)
 					}
+					// If source is empty, use default (hashicorp/provider-name)
+					if dep.Source == "" {
+						dep.Source = fmt.Sprintf("hashicorp/%s", dep.Name)
+					}
+					deps = append(deps, dep)
 				}
 			}
 		}
@@ -503,15 +442,13 @@ func (p *ModuleParser) parseResources(dir string) ([]ResourceType, error) {
 
 		// Only parse .tf files
 		if !d.IsDir() && strings.HasSuffix(path, ".tf") {
-			file, diags := p.parser.ParseHCLFile(path)
-			if diags.HasErrors() {
-				// Log but don't fail on parse errors
-				return nil
+			body, _, err := parseFile(path)
+			if errors.Is(err, errNesting) {
+				return fmt.Errorf("%s: %w", d.Name(), err)
 			}
-
-			body, ok := file.Body.(*hclsyntax.Body)
-			if !ok {
-				return nil
+			if err != nil {
+				// A file that does not parse names no resources.
+				return nil //nolint:nilerr // see above
 			}
 
 			// Extract resource blocks
@@ -533,7 +470,8 @@ func (p *ModuleParser) parseResources(dir string) ([]ResourceType, error) {
 	return resources, err
 }
 
-// detectSubmodules detects submodules in the modules/ directory
+// detectSubmodules detects submodules in the modules/ directory. Their paths are bounded together by
+// what a version can list, because an archive can hold tens of thousands of long ones.
 func (p *ModuleParser) detectSubmodules(dir string) ([]SubmoduleInfo, error) {
 	modulesDir := filepath.Join(dir, "modules")
 	if _, err := os.Stat(modulesDir); os.IsNotExist(err) {
@@ -541,6 +479,7 @@ func (p *ModuleParser) detectSubmodules(dir string) ([]SubmoduleInfo, error) {
 	}
 
 	var submodules []SubmoduleInfo
+	left := defaultArchiveLimits.metadataBytes
 
 	err := filepath.WalkDir(modulesDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -567,6 +506,9 @@ func (p *ModuleParser) detectSubmodules(dir string) ([]SubmoduleInfo, error) {
 
 		if hasTerraformFiles {
 			relPath, _ := filepath.Rel(modulesDir, path)
+			if left -= len(relPath); left < 0 {
+				return fmt.Errorf("%w: the paths of its submodules take over %d bytes", ErrArchiveTooLarge, defaultArchiveLimits.metadataBytes)
+			}
 			submodules = append(submodules, SubmoduleInfo{
 				Path:  filepath.Join("modules", relPath),
 				Empty: false,
@@ -580,7 +522,7 @@ func (p *ModuleParser) detectSubmodules(dir string) ([]SubmoduleInfo, error) {
 }
 
 // ConvertToJSONB converts ModuleMetadata to models.JSONB format for storage
-func (m *ModuleMetadata) ConvertToJSONB() map[string]interface{} {
+func (m *ModuleMetadata) ConvertToJSONB() map[string][]map[string]interface{} {
 	inputsJSON := make([]map[string]interface{}, len(m.Inputs))
 	for i, input := range m.Inputs {
 		inputsJSON[i] = map[string]interface{}{
@@ -626,7 +568,7 @@ func (m *ModuleMetadata) ConvertToJSONB() map[string]interface{} {
 		}
 	}
 
-	return map[string]interface{}{
+	return map[string][]map[string]interface{}{
 		"inputs":       inputsJSON,
 		"outputs":      outputsJSON,
 		"dependencies": depsJSON,

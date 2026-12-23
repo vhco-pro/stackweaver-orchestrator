@@ -128,6 +128,9 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		return
 	}
 
+	if !parseRegistryUpload(c) {
+		return
+	}
 	os := c.PostForm("os")
 	arch := c.PostForm("arch")
 	if os == "" || arch == "" {
@@ -176,6 +179,11 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	sigFile, err := c.FormFile("shasums_sig")
 	if err != nil {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "shasums_sig (the detached SHA256SUMS signature) is required")
+		return
+	}
+	if max(shasumsFile.Size, sigFile.Size) > maxChecksumFileBytes {
+		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge),
+			fmt.Sprintf("shasums and shasums_sig may hold at most %d bytes each", int64(maxChecksumFileBytes)))
 		return
 	}
 
