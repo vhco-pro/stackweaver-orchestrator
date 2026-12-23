@@ -950,6 +950,48 @@ func ansibleWebhookTemplate(t *testing.T, w *writeRun, url string) string {
 
 // Write cases for the Ansible notification templates and their attachments.
 func init() {
+	registerErrorCases(errorCase{
+		route:   "PATCH /api/v2/ansible/notification-templates/:id",
+		name:    "secret-required",
+		summary: "The change sends the channel's messages to another address, as another user or with less protection, and does not carry the secret.",
+		status:  http.StatusUnprocessableEntity,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/notification-templates"),
+				document("ansible-notification-templates", map[string]any{
+					"name": "golden-write-webhook", "notification-type": "webhook",
+					"config": map[string]any{"url": "https://hooks.example.com/stackweaver/deploys"},
+					"secret": "golden-write-webhook-password",
+				}))
+			return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/notification-templates/"+id,
+				document("ansible-notification-templates", map[string]any{
+					"config": map[string]any{"url": "https://hooks.example.com/stackweaver/releases"},
+				}))
+		},
+	}, errorCase{
+		route:   "PATCH /api/v2/ansible/notification-templates/:id",
+		name:    "config-unreadable",
+		summary: "The config has a value of the wrong type, or gives a setting more than once.",
+		status:  http.StatusBadRequest,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			id := ansibleWebhookTemplate(t, w, "https://hooks.example.com/stackweaver/deploys")
+			return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/notification-templates/"+id,
+				document("ansible-notification-templates", map[string]any{
+					"config": map[string]any{"url": "https://hooks.example.com/stackweaver/deploys", "headers": map[string]any{"X-Source": 123}},
+				}))
+		},
+	}, errorCase{
+		route:   "POST /api/v2/organizations/:name/ansible/notification-templates",
+		name:    "config-unreadable",
+		summary: "The config has a value of the wrong type, or gives a setting more than once.",
+		status:  http.StatusBadRequest,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/notification-templates"),
+				document("ansible-notification-templates", map[string]any{
+					"name": "golden-write-unreadable", "notification-type": "email",
+					"config": map[string]any{"host": "smtp.example.com", "port": "587"},
+				}))
+		},
+	})
 	registerWriteCases(
 		writeCase{
 			// notification-type is webhook, email or teams, and config holds that channel's settings. The

@@ -1547,11 +1547,16 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			set("launch_on_webhook", template.LaunchOnWebhook)
 		}
 		if attrs.AllowCallbacks != nil {
+			wasAllowed := template.AllowCallbacks
 			template.AllowCallbacks = *attrs.AllowCallbacks
 			set("allow_callbacks", template.AllowCallbacks)
-			// A key is generated the first time callbacks are turned on; the locked row says
-			// whether the template has one.
-			if template.AllowCallbacks && template.HostConfigKey == "" {
+			// Turning callbacks on generates a key and turning them off discards it, so off and on
+			// again replaces a key. The locked row says which of the two this is.
+			switch {
+			case !template.AllowCallbacks:
+				template.HostConfigKey = ""
+				set("host_config_key", "")
+			case !wasAllowed || template.HostConfigKey == "":
 				key, err := generateHostConfigKey()
 				if err != nil {
 					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to generate host config key")

@@ -15129,7 +15129,51 @@
           }
         }
       },
+      "patch-api-v2-ansible-notification-templates-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-notification-templates-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-notification-templates-id-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -22507,6 +22551,28 @@
         "required": [
           "data"
         ]
+      },
+      "post-api-v2-organizations-name-ansible-notification-templates-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "post-api-v2-organizations-name-ansible-notification-templates-error-404": {
         "type": "object",
@@ -41987,6 +42053,30 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "config-unreadable": {
+                    "summary": "The config has a value of the wrong type, or gives a setting more than once.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "config.headers.X-Source has a value of the wrong type",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-notification-templates-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -41996,6 +42086,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "secret-required": {
+                    "summary": "The change sends the channel's messages to another address, as another user or with less protection, and does not carry the secret.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The channel's stored secret belongs to its current address, username and TLS settings. Send the secret again with the new ones, or an empty secret to remove it.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-notification-templates-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/notification-templates/:id",
@@ -46455,6 +46569,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "config-unreadable": {
+                    "summary": "The config has a value of the wrong type, or gives a setting more than once.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "config.port has a value of the wrong type",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-notification-templates-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {

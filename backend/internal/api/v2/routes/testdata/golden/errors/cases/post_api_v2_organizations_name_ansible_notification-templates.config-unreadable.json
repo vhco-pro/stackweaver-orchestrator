@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/ansible/notification-templates",
+  "case": "config-unreadable",
+  "summary": "The config has a value of the wrong type, or gives a setting more than once.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "config.port has a value of the wrong type",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

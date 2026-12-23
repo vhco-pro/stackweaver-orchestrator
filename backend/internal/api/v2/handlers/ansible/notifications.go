@@ -238,6 +238,10 @@ func (h *NotificationHandler) Create(c *gin.Context) {
 	if err != nil {
 		configJSON = []byte("{}")
 	}
+	if err := ansible.CheckNotificationConfig(nType, configJSON); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	template := &models.AnsibleNotificationTemplate{
 		OrganizationID: org.ID,
 		Name:           req.Name,
@@ -282,20 +286,39 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 	}
 	if req.Config != nil {
 		if configJSON, err := json.Marshal(req.Config); err == nil {
+			if err := ansible.CheckNotificationConfig(template.Type, configJSON); err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+				return
+			}
 			columns["config"] = datatypes.JSON(configJSON)
 		}
 	}
 	if req.Secret != nil && h.cryptoService != nil {
 		if *req.Secret == "" {
 			columns["secret"] = ""
-		} else if encrypted, err := h.cryptoService.Encrypt(*req.Secret); err == nil {
+		} else {
+			encrypted, err := h.cryptoService.Encrypt(*req.Secret)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encrypt secret")
+				return
+			}
 			columns["secret"] = encrypted
 		}
 	}
-	updated, err := h.repo.UpdateLocked(c.Request.Context(), template.ID, func(*gorm.DB, *models.AnsibleNotificationTemplate) (map[string]any, error) {
+	updated, err := h.repo.UpdateLocked(c.Request.Context(), template.ID, func(_ *gorm.DB, current *models.AnsibleNotificationTemplate) (map[string]any, error) {
+		config, changesConfig := columns["config"].(datatypes.JSON)
+		_, changesSecret := columns["secret"]
+		if current.Secret != "" && changesConfig && !changesSecret &&
+			!ansible.NotificationSecretMayStay(current.Type, current.Config, config) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+				"The channel's stored secret belongs to its current address, username and TLS settings. Send the secret again with the new ones, or an empty secret to remove it.")
+			return nil, errUpdateAnswered
+		}
 		return columns, nil
 	})
 	switch {
+	case errors.Is(err, errUpdateAnswered):
+		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Notification template not found")
 		return
