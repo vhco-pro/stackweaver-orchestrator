@@ -127,10 +127,13 @@ func TestCapturedPRSupersedesBeyondFirstPage(t *testing.T) {
 	}
 }
 
-// TestAnAbandonedDeliveryStopsWaiting: a signed push that waits for its workspace's capture lock
-// stops waiting when its request is canceled, holds no connection and creates nothing (R-28 F-01).
+// TestAnAbandonedDeliveryStopsWaiting: a signed push whose sender hung up while it waits for its
+// workspace's capture lock stops waiting at the capture's own timeout, holds no connection and
+// creates nothing (R-28 F-01). It outlives the request, because the sender does not deliver again
+// and the run would be lost.
 func TestAnAbandonedDeliveryStopsWaiting(t *testing.T) {
 	f := setupCapture(t)
+	f.handler.captureTimeout = time.Second
 	held, release, holder := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
 		// The workspace's capture lock, held the way CreateCaptured holds it.

@@ -737,6 +737,28 @@ func applyTriggerLists(workspace *models.Workspace, prefixes, patterns *[]string
 	}
 }
 
+// autoQueueOnLink is the auto-queue-runs value a request asks for, or nil when it asks for none. A
+// request that gives a workspace its repository without naming the attribute asks for true: the TFE
+// API has no such attribute, and a workspace with a repository runs on its pushes there.
+func autoQueueOnLink(storedRepository, repository string, requested *bool) *bool {
+	if requested == nil && storedRepository == "" && repository != "" {
+		return new(true)
+	}
+	return requested
+}
+
+// tagsRegexRefused answers 422 when repo names a tags-regex. Such a workspace runs on matching tags
+// and not on branch pushes. No run starts from a tag yet, so storing the setting would leave the
+// workspace planning every branch push it was configured to ignore.
+func tagsRegexRefused(c *gin.Context, repo *VCSRepoRequest) bool {
+	if repo == nil || repo.TagsRegex == "" {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute",
+		"vcs-repo.tags-regex is not supported: runs cannot be triggered by tags. Remove it to trigger runs from the branch.")
+	return true
+}
+
 // triggerListConflictResponse writes the 422 both-lists-set error.
 func triggerListConflictResponse(c *gin.Context) {
 	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "trigger-patterns and trigger-prefixes are mutually exclusive; set only one")
@@ -1380,6 +1402,10 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	if tagsRegexRefused(c, req.Data.Attributes.VCSRepo) {
+		return
+	}
+
 	workspaceName := req.Data.Attributes.Name
 	description := req.Data.Attributes.Description
 	projectID := req.Data.Attributes.ProjectID
@@ -1487,7 +1513,7 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	}
 
 	finalAutoQueueRuns := false
-	if autoQueueRuns != nil {
+	if autoQueueRuns = autoQueueOnLink("", vcsRepository, autoQueueRuns); autoQueueRuns != nil {
 		finalAutoQueueRuns = *autoQueueRuns
 	}
 
@@ -1592,7 +1618,6 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	// Set VCS-specific fields from vcs-repo
 	if attrs.VCSRepo != nil {
 		workspace.VCSIngressSubmodules = attrs.VCSRepo.IngressSubmodules
-		workspace.VCSTagsRegex = attrs.VCSRepo.TagsRegex
 	}
 
 	// Set run timeout if provided (custom extension, not in TFE spec). Zero defers to the project,
@@ -1680,7 +1705,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
-	before := targetOf(workspace)
+	before, repositoryBefore := targetOf(workspace), workspace.VCSRepository
 	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
@@ -1728,6 +1753,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	}
 
 	// TFE-compatible: Handle vcs-repo nested attribute (go-tfe sends this on update)
+	if tagsRegexRefused(c, attrs.VCSRepo) {
+		return
+	}
 	if attrs.VCSRepo != nil && attrs.VCSRepo.Identifier != "" {
 		if attrs.VCSRepository == "" {
 			attrs.VCSRepository = attrs.VCSRepo.Identifier
@@ -1815,7 +1843,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Update auto-queue-runs
-	if attrs.AutoQueueRuns != nil {
+	if attrs.AutoQueueRuns = autoQueueOnLink(repositoryBefore, attrs.VCSRepository, attrs.AutoQueueRuns); attrs.AutoQueueRuns != nil {
 		if workspace.AutoQueueRuns != *attrs.AutoQueueRuns {
 			changes["auto_queue_runs"] = *attrs.AutoQueueRuns
 		}
@@ -1942,9 +1970,8 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	// Update VCS sub-fields from vcs-repo
 	if attrs.VCSRepo != nil {
 		workspace.VCSIngressSubmodules = attrs.VCSRepo.IngressSubmodules
-		if attrs.VCSRepo.TagsRegex != "" {
-			workspace.VCSTagsRegex = attrs.VCSRepo.TagsRegex
-		}
+		// Only an empty tags-regex gets here; it clears one stored before the setting was refused.
+		workspace.VCSTagsRegex = ""
 	}
 
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
@@ -2452,7 +2479,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
-	before := targetOf(workspace)
+	before, repositoryBefore := targetOf(workspace), workspace.VCSRepository
 
 	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
@@ -2477,6 +2504,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	// TFE-compatible: Handle vcs-repo nested attribute (go-tfe sends this)
+	if tagsRegexRefused(c, attrs.VCSRepo) {
+		return
+	}
 	if attrs.VCSRepo != nil && attrs.VCSRepo.Identifier != "" {
 		if attrs.VCSRepository == "" {
 			attrs.VCSRepository = attrs.VCSRepo.Identifier
@@ -2517,7 +2547,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	// tfe_workspace updates (go-tfe Workspaces.UpdateByID), so an attribute missing here is
 	// silently dropped on a 200 and the config drifts forever - keep it in sync with the
 	// by-name Update above. Covered by TestWorkspaceUpdateHandlersApplySameAttributes.
-	if attrs.AutoQueueRuns != nil {
+	if attrs.AutoQueueRuns = autoQueueOnLink(repositoryBefore, attrs.VCSRepository, attrs.AutoQueueRuns); attrs.AutoQueueRuns != nil {
 		workspace.AutoQueueRuns = *attrs.AutoQueueRuns
 	}
 
@@ -2643,9 +2673,8 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	// Update VCS sub-fields from vcs-repo
 	if attrs.VCSRepo != nil {
 		workspace.VCSIngressSubmodules = attrs.VCSRepo.IngressSubmodules
-		if attrs.VCSRepo.TagsRegex != "" {
-			workspace.VCSTagsRegex = attrs.VCSRepo.TagsRegex
-		}
+		// Only an empty tags-regex gets here; it clears one stored before the setting was refused.
+		workspace.VCSTagsRegex = ""
 	}
 
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
