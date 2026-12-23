@@ -12,6 +12,7 @@ package levelrefs
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -81,6 +82,17 @@ func TestChecker(t *testing.T) {
 	}
 	if _, _, err := c.IdentityBinding(orgB.ID, str(binding.ID.String())); err == nil {
 		t.Error("another organization's binding was accepted")
+	}
+	// Another organization's id reads the same as one that does not exist.
+	absent := uuid.NewString()
+	for name, check := range map[string]func(string) error{
+		"run image":        func(id string) error { _, _, err := c.RunImage(orgA.ID, models.RunImageKindTofu, &id); return err },
+		"identity binding": func(id string) error { _, _, err := c.IdentityBinding(orgB.ID, &id); return err },
+	} {
+		other := map[string]string{"run image": foreign.ID.String(), "identity binding": binding.ID.String()}[name]
+		if got, want := strings.ReplaceAll(check(other).Error(), other, absent), check(absent).Error(); got != want {
+			t.Errorf("%s: another organization's answers %q, an absent one %q", name, got, want)
+		}
 	}
 	if id, set, err := c.IdentityBinding(orgA.ID, str("")); err != nil || !set || id != nil {
 		t.Errorf("empty binding = %v %v %v, want cleared", id, set, err)

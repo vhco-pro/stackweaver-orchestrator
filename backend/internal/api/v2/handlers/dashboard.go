@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -29,6 +30,7 @@ type DashboardHandler struct {
 	rbacService   *rbac.Service
 	workspaceRepo *repository.WorkspaceRepository
 	projectRepo   *repository.ProjectRepository
+	orgResolver   middleware.OrgResolver
 }
 
 func NewDashboardHandler(
@@ -38,6 +40,7 @@ func NewDashboardHandler(
 	rbacService *rbac.Service,
 	workspaceRepo *repository.WorkspaceRepository,
 	projectRepo *repository.ProjectRepository,
+	orgResolver middleware.OrgResolver,
 ) *DashboardHandler {
 	return &DashboardHandler{
 		orgRepo:       orgRepo,
@@ -46,13 +49,16 @@ func NewDashboardHandler(
 		rbacService:   rbacService,
 		workspaceRepo: workspaceRepo,
 		projectRepo:   projectRepo,
+		orgResolver:   orgResolver,
 	}
 }
 
 // visibleOrgs returns the organizations the caller may see on the dashboard. A user sees every
 // organization they belong to. A token sees less: an organization token only the organization it
 // is bound to, and a team or project token only its subject's organization (rbac.UserInOrg), so
-// the cross-organization roll-up never lends a token its owner's other memberships.
+// the cross-organization roll-up never lends a token its owner's other memberships. A user token
+// also leaves out an organization that disables user tokens, unless the user owns it, as the org
+// wall does on that organization's own routes.
 func (h *DashboardHandler) visibleOrgs(c *gin.Context, userID uuid.UUID) ([]models.Organization, error) {
 	ctx := c.Request.Context()
 	orgs, err := h.orgRepo.WithContext(ctx).ListByUser(userID)
@@ -64,6 +70,9 @@ func (h *DashboardHandler) visibleOrgs(c *gin.Context, userID uuid.UUID) ([]mode
 	visible := make([]models.Organization, 0, len(orgs))
 	for _, org := range orgs {
 		if kind == models.APIKeyKindOrg && (!isBound || bound != org.ID) {
+			continue
+		}
+		if kind == models.APIKeyKindUser && !middleware.TokenMayReachOrg(c, h.orgResolver, org.ID) {
 			continue
 		}
 		in, err := rbac.UserInOrg(ctx, h.orgRepo, userID, org.ID)

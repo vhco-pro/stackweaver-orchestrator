@@ -221,10 +221,10 @@ func TestOrgWall_OrgBoundCrossOrgDenied(t *testing.T) {
 		tokenKind:  models.APIKeyKindOrg,
 		tokenOrgID: &boundOrg,
 		resolver:   &fakeResolver{org: targetOrg},
-		wantStatus: http.StatusForbidden,
+		wantStatus: http.StatusNotFound,
 	})
-	if code != http.StatusForbidden {
-		t.Fatalf("org-bound cross org: got %d, want 403", code)
+	if code != http.StatusNotFound {
+		t.Fatalf("org-bound cross org: got %d, want 404", code)
 	}
 }
 
@@ -244,7 +244,7 @@ func TestOrgWall_AgentTokenRotateIsOrgResolved(t *testing.T) {
 		want     int
 	}{
 		{"same-org write key", org, "write", http.StatusOK},
-		{"cross-org write key", other, "write", http.StatusForbidden},
+		{"cross-org write key", other, "write", http.StatusNotFound},
 		{"same-org read key", org, "read", http.StatusForbidden},
 		{"same-org runner:register key", org, "runner:register", http.StatusForbidden},
 	}
@@ -326,10 +326,10 @@ func TestOrgWall_UserBoundNonMemberDenied(t *testing.T) {
 		tokenKind:  models.APIKeyKindUser,
 		userID:     &user,
 		resolver:   &fakeResolver{org: org, member: false},
-		wantStatus: http.StatusForbidden,
+		wantStatus: http.StatusNotFound,
 	})
-	if code != http.StatusForbidden {
-		t.Fatalf("user-bound non-member: got %d, want 403", code)
+	if code != http.StatusNotFound {
+		t.Fatalf("user-bound non-member: got %d, want 404", code)
 	}
 }
 

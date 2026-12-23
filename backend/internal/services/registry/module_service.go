@@ -38,9 +38,10 @@ func NewModuleService(
 	}
 }
 
-// ModuleFilter resolves a namespace to its organization and returns the filter for a list or search.
-func (s *ModuleService) ModuleFilter(namespace, query, provider string, verified *bool) (repository.ModuleListFilter, error) {
-	f := repository.ModuleListFilter{Query: query, Provider: provider, Verified: verified}
+// ModuleFilter resolves a registry list or search request to its repository filter: the namespace,
+// when given, names the one organization to list.
+func (s *ModuleService) ModuleFilter(namespace, provider, query string, verified *bool) (repository.ModuleListFilter, error) {
+	f := repository.ModuleListFilter{Provider: provider, Verified: verified, Query: query}
 	if namespace != "" {
 		org, err := s.orgRepo.GetByName(namespace)
 		if err != nil {
@@ -49,11 +50,6 @@ func (s *ModuleService) ModuleFilter(namespace, query, provider string, verified
 		f.OrganizationID = &org.ID
 	}
 	return f, nil
-}
-
-// ModuleOwners returns the organizations owning a module that matches f.
-func (s *ModuleService) ModuleOwners(f repository.ModuleListFilter) ([]uuid.UUID, error) {
-	return s.moduleRepo.Owners(f)
 }
 
 // ListVisibleModules lists the modules matching f that belong to orgs, with the total of that set.

@@ -130,11 +130,11 @@ func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.W
 	p.CanQueueRun = has(rbac.PermissionRuns) && write
 	p.CanQueueDestroy = p.CanQueueRun && ws.AllowDestroyPlan
 	p.CanUpdateVariable = has(rbac.PermissionVariables) && write
-	p.CanUpdate = g.ManagesWorkspaces() || write
+	p.CanUpdate = g.IsWorkspaceAdmin(ws.ProjectID, ws.ID)
 	p.CanDestroy = p.CanUpdate
 	p.CanLock = has(rbac.PermissionWorkspaceLocking)
 	p.CanUnlock = p.CanLock
-	p.CanForceUnlock = g.IsWorkspaceAdmin(ws.ProjectID, ws.ID)
+	p.CanForceUnlock = p.CanUpdate
 }
 
 // grantsFor returns the caller's grants in the organization that owns the project, loading them

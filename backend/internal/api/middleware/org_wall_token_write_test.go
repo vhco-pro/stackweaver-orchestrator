@@ -54,8 +54,12 @@ func TestAuthorizeTokenOrgWrite(t *testing.T) {
 			if got := AuthorizeTokenOrgWrite(c, org); got != tc.want {
 				t.Fatalf("AuthorizeTokenOrgWrite = %v, want %v", got, tc.want)
 			}
-			if !tc.want && (rec.Code != http.StatusForbidden || !c.IsAborted()) {
-				t.Errorf("a refusal answered %d (aborted %v), want an aborted 403", rec.Code, c.IsAborted())
+			refusal := http.StatusForbidden
+			if tc.name == "a key bound to another organization" {
+				refusal = http.StatusNotFound
+			}
+			if !tc.want && (rec.Code != refusal || !c.IsAborted()) {
+				t.Errorf("a refusal answered %d (aborted %v), want an aborted %d", rec.Code, c.IsAborted(), refusal)
 			}
 		})
 	}

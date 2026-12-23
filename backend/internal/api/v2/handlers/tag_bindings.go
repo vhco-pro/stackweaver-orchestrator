@@ -169,11 +169,13 @@ func (h *TagBindingHandlerV2) authWorkspace(c *gin.Context, write bool) (*models
 		tagErr(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return nil, false
 	}
-	perm := rbac.PermissionWorkspaceRead
+	var ok bool
 	if write {
-		perm = rbac.PermissionWorkspaceWrite
+		// Tags are workspace settings, which need admin access.
+		ok, err = h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, ws.ID, ws.ProjectID)
+	} else {
+		ok, err = h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID, rbac.ResourceTypeTerraformWorkspace, ws.ID, rbac.PermissionWorkspaceRead, &ws.ProjectID)
 	}
-	ok, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID, rbac.ResourceTypeTerraformWorkspace, ws.ID, perm, &ws.ProjectID)
 	if err != nil {
 		tagErr(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return nil, false

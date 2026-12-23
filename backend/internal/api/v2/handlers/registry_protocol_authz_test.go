@@ -130,6 +130,7 @@ func TestRegistryProtocolReadAuthz(t *testing.T) {
 	})
 	router.GET("/v1/providers/:namespace", provH.ListProviders)
 	router.GET("/v1/providers/:namespace/:name", provH.GetProvider)
+	router.GET("/v1/providers/:namespace/:name/download/:os/:arch", provH.DownloadProvider)
 	router.GET("/v1/modules/:namespace/:name/:provider", modH.GetModule)
 
 	do := func(path, user string) *httptest.ResponseRecorder {
@@ -165,6 +166,26 @@ func TestRegistryProtocolReadAuthz(t *testing.T) {
 				t.Fatalf("%s: got %d, want %d. Body: %s", tc.name, w.Code, tc.want, w.Body.String())
 			}
 		})
+	}
+
+	// A caller who may not read an artifact is answered as if it did not exist, body included.
+	noVersions := &models.Provider{ID: uuid.New(), OrganizationID: orgA.ID, Name: "empty-prov", RegistryName: "private", Namespace: orgA.Name}
+	if err := db.Create(noVersions).Error; err != nil {
+		t.Fatalf("create provider without versions: %v", err)
+	}
+	missing := fmt.Sprintf("/v1/providers/%s/absent", orgA.Name)
+	for _, pair := range []struct{ name, existing, absent string }{
+		{"provider", privPath, missing},
+		{"provider download", privPath + "/download/linux/amd64", missing + "/download/linux/amd64"},
+		{"provider download without versions", fmt.Sprintf("/v1/providers/%s/%s/download/linux/amd64", orgA.Name, noVersions.Name), missing + "/download/linux/amd64"},
+		{"module", modPath, fmt.Sprintf("/v1/modules/%s/absent/aws", orgA.Name)},
+	} {
+		for caller, user := range map[string]string{"anonymous": "", "outsider": outsider.ID.String()} {
+			got, want := do(pair.existing, user), do(pair.absent, user)
+			if got.Code != want.Code || got.Body.String() != want.Body.String() {
+				t.Errorf("%s, %s: existing answers %d %s, absent %d %s", pair.name, caller, got.Code, got.Body.String(), want.Code, want.Body.String())
+			}
+		}
 	}
 
 	// List filtering: a namespaced list of org A shows the public provider to everyone but the

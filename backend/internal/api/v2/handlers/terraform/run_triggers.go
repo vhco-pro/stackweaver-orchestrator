@@ -3,9 +3,11 @@
 package terraform
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -44,14 +46,25 @@ func rtError(c *gin.Context, status int, title, detail string) {
 
 // checkWorkspacePermission returns true if the caller holds `perm` on the workspace.
 func (h *RunTriggerHandlerV2) checkWorkspacePermission(c *gin.Context, ws *models.Workspace, perm rbac.Permission) bool {
+	return h.checkWorkspace(c, func(ctx context.Context, userID uuid.UUID) (bool, error) {
+		return h.rbacService.CheckResourcePermission(ctx, userID, rbac.ResourceTypeTerraformWorkspace, ws.ID, perm, &ws.ProjectID)
+	})
+}
+
+// checkWorkspaceAdmin is checkWorkspacePermission for admin access.
+func (h *RunTriggerHandlerV2) checkWorkspaceAdmin(c *gin.Context, ws *models.Workspace) bool {
+	return h.checkWorkspace(c, func(ctx context.Context, userID uuid.UUID) (bool, error) {
+		return h.rbacService.CheckWorkspaceAdminPermission(ctx, userID, ws.ID, ws.ProjectID)
+	})
+}
+
+func (h *RunTriggerHandlerV2) checkWorkspace(c *gin.Context, check func(ctx context.Context, userID uuid.UUID) (bool, error)) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		rtError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return false
 	}
-	ok, err := h.rbacService.CheckResourcePermission(
-		c.Request.Context(), user.ID, rbac.ResourceTypeTerraformWorkspace, ws.ID, perm, &ws.ProjectID,
-	)
+	ok, err := check(c.Request.Context(), user.ID)
 	if err != nil {
 		rtError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false
@@ -104,8 +117,8 @@ func (h *RunTriggerHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Managing run triggers on the target requires write on the target workspace.
-	if !h.checkWorkspacePermission(c, target, rbac.PermissionWorkspaceWrite) {
+	// A workspace's run triggers are its settings, so managing them needs admin access to it.
+	if !h.checkWorkspaceAdmin(c, target) {
 		return
 	}
 
@@ -211,7 +224,7 @@ func (h *RunTriggerHandlerV2) Delete(c *gin.Context) {
 		rtError(c, http.StatusNotFound, "Not Found", "Target workspace not found")
 		return
 	}
-	if !h.checkWorkspacePermission(c, target, rbac.PermissionWorkspaceWrite) {
+	if !h.checkWorkspaceAdmin(c, target) {
 		return
 	}
 	if err := h.runTriggerRepo.Delete(rt.ID); err != nil {

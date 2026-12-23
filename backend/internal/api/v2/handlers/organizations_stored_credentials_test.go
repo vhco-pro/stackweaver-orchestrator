@@ -279,13 +279,13 @@ func TestOrganizationStoredCredentials_ThroughTheOrgWall(t *testing.T) {
 	}
 
 	// The owner may manage both organizations, so only the wall's binding of the token to its
-	// organization refuses these; its reason says so.
-	const wallDenial = "this token is scoped to a different organization"
-	if rec := call(http.MethodGet, f.orgA.Name, tokenB, ""); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), wallDenial) {
-		t.Errorf("another organization's token: GET = %d %s, want 403 %q", rec.Code, rec.Body.String(), wallDenial)
+	// organization refuses these, as it refuses an organization that does not exist.
+	const wallDenial = "resource not found"
+	if rec := call(http.MethodGet, f.orgA.Name, tokenB, ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), wallDenial) {
+		t.Errorf("another organization's token: GET = %d %s, want 404 %q", rec.Code, rec.Body.String(), wallDenial)
 	}
-	if rec := call(http.MethodPatch, f.orgA.Name, tokenB, patchBody(false)); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), wallDenial) || !stored() {
-		t.Errorf("another organization's token: PATCH = %d %s, stored %v; want 403 %q and true kept", rec.Code, rec.Body.String(), stored(), wallDenial)
+	if rec := call(http.MethodPatch, f.orgA.Name, tokenB, patchBody(false)); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), wallDenial) || !stored() {
+		t.Errorf("another organization's token: PATCH = %d %s, stored %v; want 404 %q and true kept", rec.Code, rec.Body.String(), stored(), wallDenial)
 	}
 
 	if rec := call(http.MethodPatch, f.orgA.Name, tokenA, patchBody(false)); rec.Code != http.StatusOK || stored() {

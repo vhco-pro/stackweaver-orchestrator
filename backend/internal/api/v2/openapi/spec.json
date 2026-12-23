@@ -11261,13 +11261,25 @@
           }
         }
       },
-      "get-v1-modules-namespace-error-404": {
+      "get-v1-modules-namespace-cf5435": {
         "type": "object",
         "properties": {
-          "errors": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "current_offset": {
+                "type": "integer"
+              },
+              "limit": {
+                "type": "integer"
+              }
+            }
+          },
+          "modules": {
             "type": "array",
             "items": {
-              "type": "string"
+              "type": "object",
+              "additionalProperties": true
             }
           }
         }
@@ -63932,15 +63944,15 @@
           }
         ],
         "responses": {
-          "404": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-v1-modules-namespace-error-404"
+                  "$ref": "#/components/schemas/get-v1-modules-namespace-cf5435"
                 }
               }
             },
-            "description": "Not Found"
+            "description": "Success"
           }
         },
         "summary": "GET /v1/modules/:namespace",

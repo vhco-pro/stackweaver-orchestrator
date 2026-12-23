@@ -145,7 +145,7 @@ func TestMembershipDelete_KeepsTeamTokensWorking(t *testing.T) {
 	if rec := f.do(t, teamToken, http.MethodGet, path, nil); rec.Code != http.StatusOK {
 		t.Errorf("GET %s with the team token = %d, want 200 (%s)", path, rec.Code, rec.Body.String())
 	}
-	if rec := f.do(t, userToken, http.MethodGet, path, nil); rec.Code != http.StatusForbidden {
-		t.Errorf("GET %s with the leaver's user token = %d, want 403 (%s)", path, rec.Code, rec.Body.String())
+	if rec := f.do(t, userToken, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("GET %s with the leaver's user token = %d, want 404 (%s)", path, rec.Code, rec.Body.String())
 	}
 }

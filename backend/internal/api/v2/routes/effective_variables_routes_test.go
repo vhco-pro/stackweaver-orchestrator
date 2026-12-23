@@ -77,6 +77,6 @@ func TestEffectiveVariables_RoutedTokenBoundary(t *testing.T) {
 		}
 	})
 	t.Run("a token bound to another organization is refused", func(t *testing.T) {
-		readStatus(t, f, otherOrgToken(t, f), path, http.StatusForbidden)
+		readStatus(t, f, otherOrgToken(t, f), path, http.StatusNotFound)
 	})
 }

@@ -395,6 +395,7 @@ func SetupV2Routes(
 	runnerRepo := repository.NewRunnerRepository(db)
 	agentPoolHandler := handlers.NewAgentPoolHandlerV2(agentPoolRepo, runnerRepo, orgRepo, authService, rbacService)
 	agentPoolHandler.SetPlatformAdmin(platformAdmin)
+	agentPoolHandler.SetOrgResolver(orgResolver)
 	hostedCapacityHandler := handlers.NewHostedCapacityHandler(orgRepo, agentPoolRepo, repository.NewRunRepository(db), authService, rbacService)
 	v2.GET("/organizations/:name/hosted-capacity", hostedCapacityHandler.Get)
 	// The syncs of the platform's control plane (#933, D2, D15).
@@ -1524,6 +1525,7 @@ func SetupV2Routes(
 		rbacService,
 		workspaceRepo,
 		projectRepo,
+		orgResolver,
 	)
 
 	dashboard := v2.Group("/dashboard")

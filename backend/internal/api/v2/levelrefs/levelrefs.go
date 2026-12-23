@@ -55,7 +55,7 @@ func (c *Checker) RunImage(org uuid.UUID, kind string, raw *string) (*uuid.UUID,
 		return nil, true, err
 	}
 	if img.OrganizationID != org {
-		return nil, true, fmt.Errorf("%w: the run image belongs to another organization", ErrInvalid)
+		return nil, true, fmt.Errorf("%w: no run image %s", ErrInvalid, *id)
 	}
 	if img.Kind != kind {
 		return nil, true, fmt.Errorf("%w: the run image is for %s jobs, not %s", ErrInvalid, img.Kind, kind)
@@ -82,7 +82,7 @@ func (c *Checker) IdentityBinding(org uuid.UUID, raw *string) (*uuid.UUID, bool,
 		return nil, true, err
 	}
 	if b.OrganizationID != org {
-		return nil, true, fmt.Errorf("%w: the identity binding belongs to another organization", ErrInvalid)
+		return nil, true, fmt.Errorf("%w: no identity binding %s", ErrInvalid, *id)
 	}
 	return id, true, nil
 }

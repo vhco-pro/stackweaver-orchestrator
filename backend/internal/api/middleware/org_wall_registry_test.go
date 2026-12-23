@@ -34,7 +34,7 @@ func TestOrgWall_OrganizationIdentityBindingsByScope(t *testing.T) {
 		want  int
 	}{
 		{"same organization", org, http.StatusOK},
-		{"another organization", other, http.StatusForbidden},
+		{"another organization", other, http.StatusNotFound},
 	} {
 		code := runWall(t, wallTestCase{
 			route:      "/api/v2/organizations/:name/identity-bindings",
@@ -70,7 +70,7 @@ func TestOrgWall_ScheduleUpcomingRoutesByScope(t *testing.T) {
 			want  int
 		}{
 			{"same organization", org, http.StatusOK},
-			{"another organization", other, http.StatusForbidden},
+			{"another organization", other, http.StatusNotFound},
 		} {
 			code := runWall(t, wallTestCase{
 				route:      r.route,

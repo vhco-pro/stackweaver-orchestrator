@@ -912,6 +912,17 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 		return
 	}
 
+	// A caller outside the organization is answered as for one that does not exist.
+	member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !member {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return
+	}
+
 	// Check if user has organization-level read-workspaces permission
 	hasOrgReadWorkspaces, err := h.rbacService.CheckOrgReadWorkspaces(c.Request.Context(), user.ID, org.ID)
 	if err != nil {
@@ -1316,7 +1327,7 @@ func (h *WorkspaceHandlerV2) GetByOrganizationAndName(c *gin.Context) {
 		return
 	}
 
-	if !h.authorizeWorkspaceRead(c, workspace) {
+	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceRead(c, workspace) {
 		return
 	}
 
@@ -1416,19 +1427,11 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	if projectID != nil {
 		// Validate project exists and belongs to organization.
 		//
-		// The two halves are reported separately on purpose. Collapsing them into one "invalid or
-		// does not belong" string sends readers hunting for a cross-organization authorization bug
-		// when the far more common cause is an ID that simply is not there any more - a stale
-		// fixture, a deleted project, a copied UUID from another environment. That ambiguity cost a
-		// full investigation once already; see
-		// docs/internal/bug-reports/platform/e2e-stale-seed-data-shadows-dev-defaults.md.
+		// Both cases get one answer, which names the organization that was searched: a stale ID reads
+		// as absent from it, and another organization's project is not confirmed to exist.
 		project, err := h.projectRepo.GetByID(*projectID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Project %s does not exist", projectID.String()))
-			return
-		}
-		if project.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Project %s belongs to a different organization than %s", projectID.String(), org.Name))
+		if err != nil || project.OrganizationID != org.ID {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Organization %s has no project %s", org.Name, projectID.String()))
 			return
 		}
 		finalProjectID = *projectID
@@ -1678,6 +1681,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	before := targetOf(workspace)
+	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceAdmin(c, workspace) {
+		return
+	}
 
 	var req UpdateWorkspaceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -1690,37 +1696,6 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return
-	}
-
-	// Verify user has permission to update workspace
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	// Check if user has permission to update workspace
-	// Check org-level permission first (admins have PermissionOrgManageWorkspaces)
-	hasOrgManage, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-
-	// If no org-level permission, check workspace-level permission (members with workspace access)
-	if !hasOrgManage {
-		// workspace.ID is already a string, so use it directly
-		hasWorkspaceWrite, err := h.rbacService.CheckWorkspacePermission(
-			c.Request.Context(),
-			user.ID,
-			workspace.ID,
-			rbac.PermissionWorkspaceWrite,
-			workspace.ProjectID,
-		)
-		if err != nil || !hasWorkspaceWrite {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins and members with workspace access can update workspaces")
-			return
-		}
 	}
 
 	// Update from JSON:API format (TFE-compatible)
@@ -2032,26 +2007,8 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// Check org-level permission first (admins have PermissionOrgManageWorkspaces)
-	hasOrgManage, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
-	}
-
-	// If no org-level permission, check workspace-level permission (members with workspace access)
-	if !hasOrgManage {
-		hasWorkspaceWrite, err := h.rbacService.CheckWorkspacePermission(
-			c.Request.Context(),
-			user.ID,
-			workspace.ID,
-			rbac.PermissionWorkspaceWrite,
-			workspace.ProjectID,
-		)
-		if err != nil || !hasWorkspaceWrite {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins and members with workspace access can delete workspaces")
-			return
-		}
 	}
 
 	// Check if workspace has active infrastructure (applied runs but no successful destroy)
@@ -2076,44 +2033,50 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// authorizeWorkspaceWriteByID authorizes the caller for a mutating action on a
-// workspace resolved by ID (the TFE-compatible by-ID routes). It mirrors the
-// org+name Update/Delete gate: organization admins (CheckOrgManageWorkspaces) OR
-// members with workspace write access (CheckWorkspacePermission). It writes the
-// JSON:API error response and returns false when the caller is unauthorized -
-// 401 (no auth), 403 (no permission), 500 (lookup failure). AUD-011: the by-ID
-// twins (DeleteByID/SafeDeleteByID/UpdateByID) previously performed no check, so
-// any authenticated user could destroy or reconfigure any workspace by UUID.
-func (h *WorkspaceHandlerV2) authorizeWorkspaceWriteByID(c *gin.Context, workspace *models.Workspace) bool {
+// authorizeWorkspaceAdmin gates changing a workspace's settings and deleting it on admin access to
+// it, as Terraform Enterprise does: the owners team, "Manage all workspaces", admin or maintain
+// access on its project, or admin access on the workspace. Write access is not enough: it runs,
+// applies, and edits variables and state. It writes the JSON:API error and returns false when
+// unauthorized - 401 (no auth), 403 (no permission), 500 (lookup failure).
+func (h *WorkspaceHandlerV2) authorizeWorkspaceAdmin(c *gin.Context, workspace *models.Workspace) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return false
 	}
+	isAdmin, err := h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !isAdmin {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Changing the settings of a workspace or deleting it requires admin access to the workspace")
+		return false
+	}
+	return true
+}
 
-	// Resolve the owning organization from the workspace's project so we can honor
-	// the org-admin shortcut the org+name handlers use.
+// knownToCaller answers a caller outside the workspace's organization as if the workspace did not
+// exist. The by-name routes check it before anything else, because names are easy to guess; a
+// member who lacks access is told so by the check that follows.
+func (h *WorkspaceHandlerV2) knownToCaller(c *gin.Context, workspace *models.Workspace) bool {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return false
+	}
 	project, err := h.projectRepo.GetByID(workspace.ProjectID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve workspace organization")
 		return false
 	}
-
-	hasOrgManage, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), user.ID, project.OrganizationID)
+	member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, project.OrganizationID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false
 	}
-	if hasOrgManage {
-		return true
-	}
-
-	// No org-level permission: fall back to workspace-level write access.
-	hasWorkspaceWrite, err := h.rbacService.CheckWorkspacePermission(
-		c.Request.Context(), user.ID, workspace.ID, rbac.PermissionWorkspaceWrite, workspace.ProjectID,
-	)
-	if err != nil || !hasWorkspaceWrite {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins and members with workspace access can modify workspaces")
+	if !member {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return false
 	}
 	return true
@@ -2149,7 +2112,7 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 		return
 	}
 
-	if !h.authorizeWorkspaceWriteByID(c, workspace) {
+	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
 
@@ -2226,7 +2189,7 @@ func (h *WorkspaceHandlerV2) SafeDeleteByID(c *gin.Context) {
 		return
 	}
 
-	if !h.authorizeWorkspaceWriteByID(c, workspace) {
+	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
 
@@ -2491,7 +2454,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 	before := targetOf(workspace)
 
-	if !h.authorizeWorkspaceWriteByID(c, workspace) {
+	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
 
