@@ -599,6 +599,20 @@ func (h *OrganizationHandlerV2) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
 }
 
+// writeOrganizationNameRefused answers a create or rename whose name another organization holds (409)
+// or held before (422, AUD-109), and reports whether err was one of those.
+func writeOrganizationNameRefused(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, repository.ErrOrganizationNameReserved):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Organization name is reserved and cannot be reused")
+	case errors.Is(err, repository.ErrOrganizationNameTaken), repository.IsUniqueViolation(err):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Organization with this name already exists")
+	default:
+		return false
+	}
+	return true
+}
+
 // Create creates a new organization
 // POST /api/v2/organizations
 func (h *OrganizationHandlerV2) Create(c *gin.Context) {
@@ -654,13 +668,6 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Check for duplicate name
-	existing, _ := h.orgRepo.GetByName(name)
-	if existing != nil {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Organization with this name already exists")
-		return
-	}
-
 	org := &models.Organization{
 		Name:                   name,
 		Description:            description,
@@ -685,10 +692,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	}
 
 	if err := h.orgRepo.Create(org); err != nil {
-		// AUD-109: a permanently-reserved name (previously used, now deleted) is a client error,
-		// not a server error - surface it as 422 so the caller knows to pick a different name.
-		if errors.Is(err, repository.ErrOrganizationNameReserved) {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Organization name is reserved and cannot be reused")
+		if writeOrganizationNameRefused(c, err) {
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create organization")
@@ -698,7 +702,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	// Create default teams: "owners" and "viewers"
 	if err := h.createDefaultTeams(org.ID); err != nil {
 		logger.Errorf("Failed to create default teams for org %s: %v", org.ID, err)
-		h.cleanupFailedOrgBootstrap(org.ID, org.Name) // AUD-023: don't leave a half-built org
+		h.cleanupFailedOrgBootstrap(org.ID) // AUD-023: don't leave a half-built org
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to create default teams: %v", err))
 		return
 	}
@@ -719,12 +723,12 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 			logger.Warnf("User %s is already a member of org %s; continuing bootstrap", user.ID, org.ID)
 		case strings.Contains(errStr, "foreign key") || strings.Contains(errStr, "violates foreign key constraint"):
 			logger.Errorf("Failed to add member %s to org %s: %v", user.ID, org.ID, err)
-			h.cleanupFailedOrgBootstrap(org.ID, org.Name) // AUD-023
+			h.cleanupFailedOrgBootstrap(org.ID) // AUD-023
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to add user to organization: user record not found. Please contact support.")
 			return
 		default:
 			logger.Errorf("Failed to add member %s to org %s: %v", user.ID, org.ID, err)
-			h.cleanupFailedOrgBootstrap(org.ID, org.Name) // AUD-023
+			h.cleanupFailedOrgBootstrap(org.ID) // AUD-023
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add member: %v", err))
 			return
 		}
@@ -734,13 +738,13 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	ownersTeam, err := h.teamRepo.GetByName(org.ID, "owners")
 	if err != nil {
 		logger.Errorf("Failed to find owners team for org %s: %v", org.ID, err)
-		h.cleanupFailedOrgBootstrap(org.ID, org.Name) // AUD-023
+		h.cleanupFailedOrgBootstrap(org.ID) // AUD-023
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to find owners team: %v", err))
 		return
 	}
 	if err := h.teamRepo.AddMember(ownersTeam.ID, user.ID); err != nil {
 		logger.Errorf("Failed to add member %s to owners team %s: %v", user.ID, ownersTeam.ID, err)
-		h.cleanupFailedOrgBootstrap(org.ID, org.Name) // AUD-023
+		h.cleanupFailedOrgBootstrap(org.ID) // AUD-023
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add creator to owners team: %v", err))
 		return
 	}
@@ -749,7 +753,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	// This ensures the creator has access to the default project via team project access
 	if err := h.createDefaultProject(org.ID, ownersTeam.ID); err != nil {
 		logger.Errorf("Failed to create default project for org %s: %v", org.ID, err)
-		h.cleanupFailedOrgBootstrap(org.ID, org.Name) // AUD-023
+		h.cleanupFailedOrgBootstrap(org.ID) // AUD-023
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to create default project: %v", err))
 		return
 	}
@@ -824,14 +828,6 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 
 	previousName := org.Name
 	if newName != "" {
-		// Check if new name conflicts with existing organization
-		if newName != org.Name {
-			existing, _ := h.orgRepo.GetByName(newName)
-			if existing != nil {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Organization with this name already exists")
-				return
-			}
-		}
 		org.Name = newName
 	}
 	if newDescription != "" {
@@ -895,12 +891,16 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 
 	// AUD-109: a rename passes the same permanent-reservation check as Create, so an
 	// org cannot be renamed onto a deleted org's name; same 422 as Create.
+	renamed := org.Name != previousName
 	if err := h.orgRepo.WithContext(c.Request.Context()).UpdateWithRename(org, previousName, supplied...); err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
-		if errors.Is(err, repository.ErrOrganizationNameReserved) {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Organization name is reserved and cannot be reused")
+		if writeOrganizationNameRefused(c, err) {
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) { // deleted since it was loaded
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update organization")
@@ -910,7 +910,7 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	// Record the committed update.
 	if h.recorder != nil {
 		changes := map[string]interface{}{}
-		if org.Name != previousName {
+		if renamed {
 			changes["name"] = newName
 		}
 		if newDescription != "" {
@@ -1079,41 +1079,8 @@ func (h *OrganizationHandlerV2) createDefaultProject(orgID, ownersTeamID uuid.UU
 // atomic. It also frees the reserved name (AUD-109) so the caller can retry with the same name.
 // Best-effort: it runs in its own transaction and only logs on failure, since the caller is already
 // returning an error to the client.
-func (h *OrganizationHandlerV2) cleanupFailedOrgBootstrap(orgID uuid.UUID, name string) {
-	if h.db == nil {
-		return
-	}
-	if err := h.db.Transaction(func(tx *gorm.DB) error {
-		// Remove bootstrap children first, then the org row, then release the name reservation.
-		var teamIDs []uuid.UUID
-		if err := tx.Model(&models.Team{}).Where("organization_id = ?", orgID).Pluck("id", &teamIDs).Error; err != nil {
-			return err
-		}
-		if len(teamIDs) > 0 {
-			if err := tx.Where("team_id IN ?", teamIDs).Delete(&models.TeamMember{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("team_id IN ?", teamIDs).Delete(&models.TeamOrganizationAccess{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("team_id IN ?", teamIDs).Delete(&models.TeamProjectAccess{}).Error; err != nil {
-				return err
-			}
-		}
-		if err := tx.Where("organization_id = ?", orgID).Delete(&models.Team{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("organization_id = ?", orgID).Delete(&models.OrganizationMember{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("organization_id = ?", orgID).Delete(&models.Project{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("name = ?", name).Delete(&models.ReservedOrganizationName{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&models.Organization{}, "id = ?", orgID).Error
-	}); err != nil {
+func (h *OrganizationHandlerV2) cleanupFailedOrgBootstrap(orgID uuid.UUID) {
+	if err := h.orgRepo.UndoCreate(orgID); err != nil {
 		logger.Errorf("Failed to clean up partially-created organization %s after a bootstrap error: %v", orgID, err)
 	}
 }

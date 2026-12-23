@@ -238,6 +238,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 			return err
 		}},
 		{name: "email_uniqueness", kind: bestEffort, run: ensureEmailUniqueness},
+		{name: "organization_name_uniqueness", kind: bestEffort, run: ensureOrganizationNameUniqueness},
 		{name: stepVariableSetsGlobal, kind: recorded, run: backfillVariableSetsGlobal},
 		{name: stepRunTriggersFiredAt, kind: recorded, run: m.backfillRunTriggers},
 		{name: "ansible_jobs_playbook_name", kind: mandatory, run: backfillJobPlaybookNames},
@@ -318,6 +319,18 @@ func ensureEmailUniqueness(db *gorm.DB) error {
 	if len(conflicts) > 0 {
 		logger.Warnf("users.email uniqueness stays case-sensitive: %d address(es) are held by more "+
 			"than one user row and need reconciling first: %s", len(conflicts), strings.Join(conflicts, ", "))
+	}
+	return nil
+}
+
+func ensureOrganizationNameUniqueness(db *gorm.DB) error {
+	conflicts, err := models.EnsureOrganizationNameUniqueness(db)
+	if err != nil {
+		return err
+	}
+	if len(conflicts) > 0 {
+		logger.Warnf("Organization names stay case-sensitive in the database: %d name(s) are held by more than one "+
+			"organization in different case; rename all but one of each: %s", len(conflicts), strings.Join(conflicts, ", "))
 	}
 	return nil
 }
