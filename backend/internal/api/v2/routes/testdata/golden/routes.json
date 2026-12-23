@@ -2324,7 +2324,6 @@
     {
       "method": "GET",
       "path": "/api/v2/runs/:id/logs",
-      "excluded": "needs the Redis log buffer and object storage, which the harness does not stand up",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetLogs-fm",
       "query": [
@@ -2337,7 +2336,6 @@
     {
       "method": "GET",
       "path": "/api/v2/runs/:id/logs/apply",
-      "excluded": "same log backend as /logs; recovers to a 500 with an empty body",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetApplyLogs-fm",
       "query": [
@@ -2358,7 +2356,6 @@
     {
       "method": "GET",
       "path": "/api/v2/runs/:id/logs/plan",
-      "excluded": "same log backend as /logs; recovers to a 500 with an empty body",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPlanLogs-fm",
       "query": [
@@ -3605,6 +3602,13 @@
       "path": "/livez",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/routes.probeHandlers.serveLivez-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/openapi/catalogue.json",
+      "excluded": "serves the committed client catalogue, which has its own drift check",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/openapi.CatalogueHandler"
     },
     {
       "method": "GET",

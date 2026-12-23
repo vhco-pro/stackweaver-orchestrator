@@ -29,7 +29,7 @@
             "can-force-execute": true
           },
           "plan-only": false,
-          "position-in-queue": "\u003cnumber\u003e",
+          "position-in-queue": "\u003cinteger\u003e",
           "refresh": true,
           "refresh-only": false,
           "source": "tfe-api",
@@ -90,7 +90,7 @@
             "can-force-execute": true
           },
           "plan-only": false,
-          "position-in-queue": "\u003cnumber\u003e",
+          "position-in-queue": "\u003cinteger\u003e",
           "refresh": true,
           "refresh-only": false,
           "source": "tfe-api",
@@ -151,7 +151,7 @@
             "can-force-execute": true
           },
           "plan-only": false,
-          "position-in-queue": "\u003cnumber\u003e",
+          "position-in-queue": "\u003cinteger\u003e",
           "refresh": true,
           "refresh-only": false,
           "source": "tfe-api",
@@ -212,7 +212,7 @@
             "can-force-execute": true
           },
           "plan-only": true,
-          "position-in-queue": "\u003cnumber\u003e",
+          "position-in-queue": "\u003cinteger\u003e",
           "refresh": true,
           "refresh-only": false,
           "source": "tfe-api",
@@ -252,12 +252,12 @@
     ],
     "meta": {
       "pagination": {
-        "current-page": "\u003cnumber\u003e",
+        "current-page": "\u003cinteger\u003e",
         "next-page": null,
-        "page-size": "\u003cnumber\u003e",
+        "page-size": "\u003cinteger\u003e",
         "prev-page": null,
-        "total-count": "\u003cnumber\u003e",
-        "total-pages": "\u003cnumber\u003e"
+        "total-count": "\u003cinteger\u003e",
+        "total-pages": "\u003cinteger\u003e"
       }
     }
   }

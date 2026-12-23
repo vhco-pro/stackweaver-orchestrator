@@ -34,6 +34,7 @@
 package routes_test
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -99,15 +100,14 @@ var goldenExclusions = map[string]string{
 	// and every regeneration of the spec would then churn a fixture that adds nothing: the
 	// document is already committed, diffable and gated by its own drift check.
 	"GET /openapi/stable.json": "serves the committed OpenAPI document, which has its own drift check",
+	// The client catalogue (#1218) is generated from these fixtures, so recording it would make
+	// every regeneration change a fixture; openapi-gen -check gates it like the document.
+	"GET /openapi/catalogue.json": "serves the committed client catalogue, which has its own drift check",
 
 	// DEV_INSECURE_KEY auto-generates an ephemeral RSA key pair per process, so the published
 	// modulus is different on every run. There is no stable body to record and nothing to
 	// normalise - the key material is opaque base64.
 	"GET /.well-known/jwks": "publishes an ephemeral per-process RSA key; the modulus differs every run",
-
-	"GET /api/v2/runs/:id/logs":       "needs the Redis log buffer and object storage, which the harness does not stand up",
-	"GET /api/v2/runs/:id/logs/plan":  "same log backend as /logs; recovers to a 500 with an empty body",
-	"GET /api/v2/runs/:id/logs/apply": "same log backend as /logs; recovers to a 500 with an empty body",
 
 	// Terminal state mutations on seeded data: recording these would destroy the fixture set
 	// mid-run and make every later route's response depend on test ordering.
@@ -252,7 +252,8 @@ var goldenErrorOverrides = map[string]goldenErrorOverride{
 var calendarDateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
 // blankTimeVarying replaces every number and every whole-string calendar date in a parsed
-// value with a placeholder, leaving keys, nesting, types and nulls intact.
+// value with a placeholder, leaving keys, nesting and nulls intact. A whole number becomes
+// "<integer>" and any other "<number>", so the generated schema keeps the numeric type.
 func blankTimeVarying(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -268,6 +269,11 @@ func blankTimeVarying(v any) any {
 		}
 		return out
 	case float64:
+		// The placeholder keeps the one thing the value said that the document needs: whether
+		// it was whole. openapi-gen types "<integer>" as integer and "<number>" as number.
+		if t == float64(int64(t)) {
+			return "<integer>"
+		}
 		return "<number>"
 	case string:
 		if calendarDateRe.MatchString(t) {
@@ -365,6 +371,34 @@ func seedGolden(t *testing.T, dbName string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("seed %s: %v\n%s", dbName, err, out)
 	}
+}
+
+// goldenRunLog is the log the harness puts in the Redis log buffer for the seeded run, so the
+// run log reads record a success (#1218): the client catalogue lists a read only when the
+// harness has recorded it succeeding with an API token. The router reads the buffer first
+// (RunHandlerV2.fetchPhaseLogs), so the harness needs no object storage for these reads.
+const goldenRunLog = "Initializing the backend...\nNo changes. Your infrastructure matches the configuration.\n"
+
+// seedGoldenRunLogs writes the plan and apply logs of a run into the log buffer the harness's
+// router reads, on the same Redis configuration, and removes them when the test ends.
+func seedGoldenRunLogs(t *testing.T, runID string) {
+	t.Helper()
+	if runID == "" {
+		t.Fatal("the seed has no run to give a log to")
+	}
+	ctx := context.Background()
+	q, err := queue.NewRedisQueueFromConfig(ctx, queue.ConfigFromEnv())
+	if err != nil {
+		t.Fatalf("connect to the log buffer's Redis: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Close() })
+	keys := []string{"run:logs:" + runID + ":plan", "run:logs:" + runID + ":apply"}
+	for _, key := range keys {
+		if err := q.Client().Set(ctx, key, goldenRunLog, 0).Err(); err != nil {
+			t.Fatalf("seed the run log %s: %v", key, err)
+		}
+	}
+	t.Cleanup(func() { _ = q.Client().Del(context.Background(), keys...).Err() })
 }
 
 // The schedules seedUpcomingRecording adds. Their names sort after every seeded schedule name,
@@ -1589,6 +1623,7 @@ func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoin
 
 func TestGoldenResponses(t *testing.T) {
 	h := setupGoldenHarness(t)
+	seedGoldenRunLogs(t, h.families["runs"])
 
 	routes := h.router.Routes()
 	sort.Slice(routes, func(i, j int) bool {

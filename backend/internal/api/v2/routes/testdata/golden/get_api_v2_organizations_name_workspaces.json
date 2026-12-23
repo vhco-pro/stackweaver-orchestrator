@@ -43,7 +43,7 @@
             "can-update-variable": true
           },
           "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
+          "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
           "setting-overwrites": {
             "agent-pool": false,
@@ -130,7 +130,7 @@
             "can-update-variable": true
           },
           "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
+          "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
           "setting-overwrites": {
             "agent-pool": false,
@@ -214,7 +214,7 @@
             "can-update-variable": true
           },
           "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
+          "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
           "setting-overwrites": {
             "agent-pool": false,
@@ -298,7 +298,7 @@
             "can-update-variable": true
           },
           "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
+          "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
           "setting-overwrites": {
             "agent-pool": false,
@@ -382,7 +382,7 @@
             "can-update-variable": true
           },
           "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
+          "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
           "setting-overwrites": {
             "agent-pool": false,
@@ -466,7 +466,7 @@
             "can-update-variable": true
           },
           "queue-all-runs": true,
-          "resource-count": "\u003cnumber\u003e",
+          "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
           "setting-overwrites": {
             "agent-pool": false,
@@ -667,12 +667,12 @@
     ],
     "meta": {
       "pagination": {
-        "current-page": "\u003cnumber\u003e",
+        "current-page": "\u003cinteger\u003e",
         "next-page": null,
-        "page-size": "\u003cnumber\u003e",
+        "page-size": "\u003cinteger\u003e",
         "prev-page": null,
-        "total-count": "\u003cnumber\u003e",
-        "total-pages": "\u003cnumber\u003e"
+        "total-count": "\u003cinteger\u003e",
+        "total-pages": "\u003cinteger\u003e"
       }
     }
   }

@@ -15,6 +15,7 @@ package openapi
 
 import (
 	_ "embed"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
@@ -79,6 +80,40 @@ func Handler(c *gin.Context) {
 	c.Data(http.StatusOK, "application/json; charset=utf-8", Spec)
 }
 
+// Catalogue is the client catalogue cmd/openapi-gen writes beside the document (#1218): every
+// API-token read with its inputs, pagination and, for the reads an AI may call, the fields it may
+// see. The CLI and the MCP server load it from here, so they always run against this API.
+//
+//go:embed catalogue.json
+var Catalogue []byte
+
+// catalogueETag is the catalogue's own fingerprint, quoted. The fingerprint is a SHA-256 of the
+// catalogue's contents, so it changes exactly when the catalogue does.
+var catalogueETag = func() string {
+	var head struct {
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := json.Unmarshal(Catalogue, &head); err != nil || head.Fingerprint == "" {
+		return ""
+	}
+	return `"` + head.Fingerprint + `"`
+}()
+
+// CatalogueHandler serves the client catalogue. It answers 304 to an If-None-Match that names
+// the current fingerprint, and asks every client to revalidate, so a client picks up an API
+// upgrade on its next load.
+func CatalogueHandler(c *gin.Context) {
+	c.Header("Cache-Control", "no-cache")
+	if catalogueETag != "" {
+		c.Header("ETag", catalogueETag)
+		if c.GetHeader("If-None-Match") == catalogueETag {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", Catalogue)
+}
+
 // RegisterRoutes mounts the document on the root router.
 //
 // It sits outside /api/v2 on purpose: routes under that prefix pass through the org-resolution
@@ -86,4 +121,5 @@ func Handler(c *gin.Context) {
 // route. A public discovery document has no organization to resolve.
 func RegisterRoutes(r *gin.Engine) {
 	r.GET("/openapi/stable.json", Handler)
+	r.GET("/openapi/catalogue.json", CatalogueHandler)
 }

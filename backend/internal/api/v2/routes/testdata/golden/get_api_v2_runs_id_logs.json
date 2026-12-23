@@ -1,0 +1,6 @@
+{
+  "method": "GET",
+  "path": "/api/v2/runs/:id/logs",
+  "status": 200,
+  "body": "Initializing the backend...\nNo changes. Your infrastructure matches the configuration.\n"
+}
