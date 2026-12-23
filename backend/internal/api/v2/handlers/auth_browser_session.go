@@ -153,6 +153,8 @@ func (p *AuthProxy) CreateBrowserSession(c *gin.Context) {
 		GivenName:     claims.GivenName,
 		FamilyName:    claims.FamilyName,
 		Picture:       claims.Picture,
+
+		OrganizationID: claims.OrganizationID,
 	}, accessToken)
 	if errors.Is(err, auth.ErrEmailNotVerified) {
 		jsonapi.WriteCodedError(c, http.StatusForbidden, auth.CodeEmailNotVerified, "Forbidden", auth.ErrEmailNotVerified.Error())

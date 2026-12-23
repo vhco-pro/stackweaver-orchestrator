@@ -96,6 +96,7 @@ type Service struct {
 	apiKeyService APIKeyVerifier
 	teamSyncer    TeamSyncer
 	adminSeeder   PlatformAdminSeeder
+	zitadel       ZitadelCaller
 	verifier      *ZitadelVerifier
 	issuer        string
 	clientID      string
@@ -149,6 +150,12 @@ func (s *Service) SetAPIKeyService(apiKeyService APIKeyVerifier) {
 // SetTeamSyncer sets the team sync service for automatic SSO team assignment
 func (s *Service) SetTeamSyncer(syncer TeamSyncer) {
 	s.teamSyncer = syncer
+}
+
+// SetZitadelCaller sets the connection a sign-in reads the user's login providers through. Without
+// one, no SSO groups are matched to teams.
+func (s *Service) SetZitadelCaller(z ZitadelCaller) {
+	s.zitadel = z
 }
 
 // SetPlatformAdminSeeder sets the service that applies the declared platform administrators at

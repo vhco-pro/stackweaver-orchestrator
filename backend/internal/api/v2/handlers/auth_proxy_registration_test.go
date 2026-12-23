@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -255,10 +256,52 @@ const unlinkedIntent = `{
 	"addHumanUser": {
 		"username": "ada@corp.example",
 		"profile": {"givenName": "Ada", "familyName": "Lovelace"},
-		"email": {"email": "ada@corp.example"},
+		"email": {"email": "ada@corp.example", "isVerified": true},
 		"idpLinks": [{"idpId": "idp-azure", "userId": "azure-sub-1", "userName": "ada@corp.example"}]
 	}
 }`
+
+// The address of a new SSO account is verified only when Zitadel reports that the identity
+// provider vouched for it. Otherwise Zitadel mails a code, which the person enters to continue;
+// return_code mode (development) hands the code back instead.
+func TestCreateUser_IntentEmailIsVerifiedOnlyWhenTheProviderSaysSo(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const address = "ada@corp.example"
+	for _, tc := range []struct {
+		name  string
+		email string
+		mode  NotificationMode
+		want  map[string]any
+	}{
+		{"vouched for", `{"email":"ada@corp.example","isVerified":true}`, NotificationModeEmail, map[string]any{"email": address, "isVerified": true}},
+		{"code to be sent", `{"email":"ada@corp.example","sendCode":{}}`, NotificationModeEmail, map[string]any{"email": address}},
+		{"not vouched for", `{"email":"ada@corp.example","isVerified":false}`, NotificationModeEmail, map[string]any{"email": address}},
+		{"not a boolean", `{"email":"ada@corp.example","isVerified":"true"}`, NotificationModeEmail, map[string]any{"email": address}},
+		{"return code mode", `{"email":"ada@corp.example","sendCode":{}}`, NotificationModeReturnCode, map[string]any{"email": address, "returnCode": map[string]any{}}},
+		{"return code mode, vouched for", `{"email":"ada@corp.example","isVerified":true}`, NotificationModeReturnCode, map[string]any{"email": address, "isVerified": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := intentFixture{
+				intentBody: `{"idpInformation":{"idpId":"idp-1","userId":"sub-1","userName":"ada"},
+					"addHumanUser":{"profile":{"givenName":"Ada","familyName":"L"},"email":` + tc.email + `,"idpLinks":[{"idpId":"idp-1","userId":"sub-1"}]}}`,
+				creationIdPs: "idp-1",
+			}
+			srv := intentZitadel(t, &f)
+			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: srv.URL, PAT: "pat", NotificationMode: tc.mode})
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = newTestRequestWithBody(http.MethodPost, "/auth/users/human", `{"idpIntentId":"intent-1","idpIntentToken":"intent-token","email":{"isVerified":true}}`)
+			proxy.CreateUser(c)
+
+			if w.Code != http.StatusCreated {
+				t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+			}
+			if !reflect.DeepEqual(f.created["email"], tc.want) {
+				t.Errorf("forwarded email = %v, want %v", f.created["email"], tc.want)
+			}
+		})
+	}
+}
 
 // Zitadel requires IDPLink.userName (1-200 characters) but leaves it out of the addHumanUser
 // suggestion for some IdP types; the proxy fills it from the IdP's user name, else the email.

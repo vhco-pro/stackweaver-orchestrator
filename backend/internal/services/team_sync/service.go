@@ -19,6 +19,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// ownersTeam is the name of the team that holds full control of an organization. Its members are
+// managed by hand: an SSO group stored on it has no effect.
+const ownersTeam = "owners"
+
 // Config holds the configuration for the TeamSyncService.
 type Config struct {
 	// Enabled controls whether automatic team sync is active.
@@ -69,6 +73,8 @@ func (s *Service) IsEnabled() bool {
 //  2. For each matching team: add user as member if not already (also ensure org membership)
 //  3. If RemoveFromNonSSOTeams is enabled: remove user from SSO-managed teams whose
 //     sso_team_id is no longer in the current ssoGroups
+//
+// The owners team is never touched.
 func (s *Service) SyncUserTeams(ctx context.Context, userID uuid.UUID, ssoGroups []string) error {
 	if !s.config.Enabled || len(ssoGroups) == 0 {
 		return nil
@@ -86,6 +92,10 @@ func (s *Service) SyncUserTeams(ctx context.Context, userID uuid.UUID, ssoGroups
 
 	// Add user to matching teams
 	for _, team := range matchingTeams {
+		if team.Name == ownersTeam {
+			logger.Warnf("TeamSync - Skipped the owners team of org %s: owners are managed by hand", team.OrganizationID)
+			continue
+		}
 		// Ensure org membership first
 		if err := s.ensureOrgMembership(userID, team.OrganizationID); err != nil {
 			logger.Errorf("TeamSync - Failed to ensure org membership for user %s in org %s: %v", userID, team.OrganizationID, err)
@@ -164,6 +174,9 @@ func (s *Service) removeFromStaleTeams(userID uuid.UUID, currentGroups []string)
 	for _, team := range ssoTeams {
 		if team.SSOTeamID == nil || *team.SSOTeamID == "" {
 			continue // Skip non-SSO teams (should not happen due to query, but be safe)
+		}
+		if team.Name == ownersTeam {
+			continue // Owners are managed by hand
 		}
 
 		if _, inGroups := groupSet[*team.SSOTeamID]; !inGroups {

@@ -192,6 +192,9 @@ type AuthProxyConfig struct {
 	// request and the redemption of its code.
 	LoginTransactions loginTransactionStore
 
+	// MethodChanges lets one change to how a user signs in run at a time. Without it none runs.
+	MethodChanges methodChangeLock
+
 	// SignIn provisions the user a verified browser sign-in names, and BrowserSessions starts and
 	// looks up the server-side session the browser's cookie points at.
 	SignIn          browserSignIn
@@ -1763,7 +1766,7 @@ func (p *AuthProxy) CreateSession(c *gin.Context) {
 
 	// If session was created successfully, store it in the cookie
 	if statusCode == http.StatusOK || statusCode == http.StatusCreated {
-		p.storeSessionFromResponse(c, respBody)
+		p.storeSessionFromResponse(c, "", respBody)
 	}
 
 	c.Data(statusCode, "application/json", respBody)
@@ -2366,9 +2369,10 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 		return
 	}
 
-	// Update the session token in the cookie (tokens change on every update)
+	// Update the session token in the cookie. Zitadel issues a new one on every update and no
+	// longer accepts the one before; its answer does not repeat the session id.
 	if statusCode == http.StatusOK {
-		p.storeSessionFromResponse(c, respBody)
+		p.storeSessionFromResponse(c, sessionID, respBody)
 	}
 
 	// F-sec-5/6: post-flight bookkeeping. Round 21 Finding 4 moved the
@@ -3133,7 +3137,16 @@ func (p *AuthProxy) registrationFromIntent(ctx context.Context, intentID, intent
 		return nil, http.StatusConflict, "an account with this email already exists; sign in with your password first"
 	}
 
-	body := map[string]any{"email": map[string]any{"email": address, "isVerified": true}}
+	// The address is verified only when Zitadel reports that the provider vouched for it.
+	// Otherwise Zitadel mails a code to it (its default), or in return_code mode (development only)
+	// hands the code back, and the account cannot sign in until the code is entered.
+	createEmail := map[string]any{"email": address}
+	if vouched, _ := email["isVerified"].(bool); vouched {
+		createEmail["isVerified"] = true
+	} else if p.config.NotificationMode == NotificationModeReturnCode {
+		createEmail["returnCode"] = map[string]any{}
+	}
+	body := map[string]any{"email": createEmail}
 	for _, key := range []string{"username", "profile", "idpLinks"} {
 		if v, ok := intent.AddHumanUser[key]; ok {
 			body[key] = v
@@ -3461,7 +3474,9 @@ func (p *AuthProxy) userScopedProxy(c *gin.Context, zitadelPath string) {
 // session that has only named a user has proven nothing about who is
 // asking, and the login name is public knowledge, so ownership alone would
 // let anyone enroll or verify authenticators on an account, or read its
-// record, by typing its login name. The reads are held to the same proof
+// record, by typing its login name. A write additionally takes what signing in takes, a second
+// factor or passkey once the user has one (sessionMayChangeMethods), and runs one at a time per
+// user (changeMethods). The reads are held to the same proof
 // because the login pages make them only after the password has been
 // verified (Password.tsx::checkForcedFlows runs after the password PATCH
 // succeeded). The verdict is fetched from Zitadel at request time rather
@@ -3523,8 +3538,22 @@ func (p *AuthProxy) userScopedProxyWithMethod(c *gin.Context, method, zitadelPat
 			respondError(c, http.StatusForbidden, "session has not verified a credential for this user")
 			return
 		}
+		if method != http.MethodGet {
+			p.changeMethods(c, targetUserID, zitadelPath, func() {
+				if !p.anySessionMayChangeMethods(c.Request.Context(), matchedReal, targetUserID) {
+					respondError(c, http.StatusForbidden, "sign in with your second factor or passkey before changing how you sign in")
+					return
+				}
+				p.forwardUserScoped(c, method, zitadelPath)
+			})
+			return
+		}
 	}
+	p.forwardUserScoped(c, method, zitadelPath)
+}
 
+// forwardUserScoped sends an authorized user-scoped request to Zitadel and answers with its answer.
+func (p *AuthProxy) forwardUserScoped(c *gin.Context, method, zitadelPath string) {
 	var reqBody map[string]any
 	if method != http.MethodGet {
 		if err := c.ShouldBindJSON(&reqBody); err != nil {
@@ -3681,6 +3710,10 @@ func (p *AuthProxy) VerifyInviteCode(c *gin.Context) {
 	p.verifyUserCode(c, userCodeInvite)
 }
 
+// codeSignInEnded names the refusal of a code whose user has no session in this browser. The login
+// page offers a new sign-in on it, which would not help with any other refusal.
+const codeSignInEnded = "sign_in_ended"
+
 // verifyUserCode checks an email or invite code for the user in :id. Both are gated the same
 // way: the session cross-user gate when a session cookie is present, the decoy short-circuit,
 // a per-user attempt limit, and one answer for every rejection. A verified user with no
@@ -3721,7 +3754,7 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 			}
 		}
 		if !matchedReal && matchedDecoy == nil {
-			respondError(c, http.StatusForbidden, "session does not authorize this user")
+			jsonapi.WriteCodedError(c, http.StatusForbidden, codeSignInEnded, "Forbidden", "session does not authorize this user")
 			return
 		}
 	}
@@ -4174,20 +4207,27 @@ func (p *AuthProxy) stripReturnCodeFlags(body map[string]any) {
 	}
 }
 
-// storeSessionFromResponse extracts sessionId and sessionToken from a Zitadel
-// session API response and stores them in the session cookie.
+// storeSessionFromResponse stores the session token of a Zitadel session API response in the
+// session cookie. sessionID is the session an update was for, and "" for a create, whose answer
+// names the new one.
 //
 // On create, the userId binding is fetched via a follow-up `getSession`
 // call (Zitadel's createSession response carries only id+token, no user
 // factor - and the binding is what userScopedProxy uses for DR-4). On
 // update, we preserve any existing UserID rather than overwriting; an
 // updateSession call doesn't change the bound user, only adds factors.
-func (p *AuthProxy) storeSessionFromResponse(c *gin.Context, respBody json.RawMessage) {
+func (p *AuthProxy) storeSessionFromResponse(c *gin.Context, sessionID string, respBody json.RawMessage) {
 	var resp struct {
 		SessionID    string `json:"sessionId"`
 		SessionToken string `json:"sessionToken"`
 	}
-	if err := json.Unmarshal(respBody, &resp); err != nil || resp.SessionID == "" {
+	if err := json.Unmarshal(respBody, &resp); err != nil {
+		return
+	}
+	if sessionID != "" {
+		resp.SessionID = sessionID
+	}
+	if resp.SessionID == "" || resp.SessionToken == "" {
 		return
 	}
 
@@ -4335,4 +4375,17 @@ type SessionsPassthroughResponse struct {
 // ResultPassthroughResponse wraps a proxied Zitadel result, for the same reason.
 type ResultPassthroughResponse struct {
 	Result any `json:"result"`
+}
+
+// anySessionMayChangeMethods reports whether at least one of the given cookie sessions may change
+// how userID signs in.
+func (p *AuthProxy) anySessionMayChangeMethods(ctx context.Context, entries []sessionEntry, userID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, finalizeCheckTimeout)
+	defer cancel()
+	for _, e := range entries {
+		if p.sessionMayChangeMethods(ctx, e.ID, userID) {
+			return true
+		}
+	}
+	return false
 }

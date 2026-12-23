@@ -41,7 +41,7 @@ func TestWorkItems_ReadFollowsTheTarget(t *testing.T) {
 	for name, project := range map[string]*models.Project{"readable": readable, "closed": closed} {
 		playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: project.ID, Name: "pb-" + f.sfx}
 		inventory := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: f.orgA.ID, ProjectID: &project.ID, Name: "inv-" + name + f.sfx}
-		workspace := &models.Workspace{ID: "ws-" + uuid.NewString()[:16], ProjectID: project.ID, Name: "ws-" + f.sfx}
+		workspace := &models.Workspace{ID: "ws-" + uuid.NewString()[:16], ProjectID: project.ID, Name: "ws-" + name + f.sfx}
 		run := &models.Run{ID: "run-" + uuid.NewString()[:16], WorkspaceID: workspace.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply}
 		for _, row := range []any{playbook, inventory, workspace, run} {
 			create(row)

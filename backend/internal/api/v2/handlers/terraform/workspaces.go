@@ -47,6 +47,8 @@ type WorkspaceHandlerV2 struct {
 	db                   *gorm.DB
 	// recorder writes the workspace's create, update and delete events; nil records nothing.
 	recorder coreaudit.Recorder
+	// nameChecked, set only by tests, runs after a request found its workspace name free.
+	nameChecked func()
 }
 
 func NewWorkspaceHandlerV2(
@@ -203,12 +205,37 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Wor
 		return false
 	case errors.As(err, &refused):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", refused.detail)
+	case repository.IsUniqueViolation(err): // another request took the name after workspaceNameFree
+		writeWorkspaceNameTaken(c)
 	case create:
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create workspace")
 	default:
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update workspace")
 	}
 	return false
+}
+
+// workspaceNameFree answers 409 and returns false when another workspace of the organization has the
+// name (#1461). Callers authorize the request first, so the answer tells a caller who may not make it
+// nothing. Two requests may both pass; the unique index then refuses the second.
+func (h *WorkspaceHandlerV2) workspaceNameFree(c *gin.Context, orgID uuid.UUID, name, except string) bool {
+	taken, err := h.workspaceRepo.NameTaken(orgID, name, except)
+	switch {
+	case err != nil:
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check the workspace name")
+	case taken:
+		writeWorkspaceNameTaken(c)
+	default:
+		if h.nameChecked != nil {
+			h.nameChecked()
+		}
+		return true
+	}
+	return false
+}
+
+func writeWorkspaceNameTaken(c *gin.Context) {
+	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace with this name already exists")
 }
 
 // CheckPoolAccess evaluates pool scoping rules against a workspace, by models.AgentPool.AllowsWorkspace,
@@ -1522,10 +1549,7 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		finalAutoApply = *autoApply
 	}
 
-	// Check for duplicate workspace name in project
-	existing, _ := h.workspaceRepo.GetByProjectAndName(finalProjectID, workspaceName)
-	if existing != nil {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace with this name already exists")
+	if !h.workspaceNameFree(c, org.ID, workspaceName, "") {
 		return
 	}
 
@@ -1734,11 +1758,8 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 
 	// Update name
 	if attrs.Name != "" {
-		// Check if new name conflicts with existing workspace in project
 		if attrs.Name != workspace.Name {
-			existing, _ := h.workspaceRepo.GetByProjectAndName(workspace.ProjectID, attrs.Name)
-			if existing != nil {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace with this name already exists")
+			if !h.workspaceNameFree(c, org.ID, attrs.Name, workspace.ID) {
 				return
 			}
 			changes["name"] = attrs.Name
@@ -2563,6 +2584,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 
 	// Update name
 	if attrs.Name != "" && attrs.Name != workspace.Name {
+		if project != nil && !h.workspaceNameFree(c, project.OrganizationID, attrs.Name, workspace.ID) {
+			return
+		}
 		workspace.Name = attrs.Name
 	}
 

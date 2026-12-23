@@ -47,7 +47,7 @@ func spVerifyPasskey(proxy *AuthProxy, userID string, cookies []*http.Cookie) *h
 
 func TestFirstPasskey_VerifiedUserWithoutMethodsRegistersOne(t *testing.T) {
 	zitadel := newSetPasswordZitadel()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: zitadel.server(t).URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(zitadel.server(t).URL)
 
 	check := liveCookies(spVerify(proxy, spNoMethods, spRightCode, nil))
 	if len(check) == 0 {
@@ -79,7 +79,7 @@ func TestFirstPasskey_VerifiedUserWithoutMethodsRegistersOne(t *testing.T) {
 // The session gate still applies to everyone else, and nothing reaches Zitadel.
 func TestFirstPasskey_RefusedWithoutTheUsersOwnFreshVerification(t *testing.T) {
 	zitadel := newSetPasswordZitadel()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: zitadel.server(t).URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(zitadel.server(t).URL)
 	now := time.Now()
 	check := func(userID string, expires time.Time) []*http.Cookie {
 		return []*http.Cookie{verificationCheckCookie(proxy.verificationCheckValue(userID, expires))}

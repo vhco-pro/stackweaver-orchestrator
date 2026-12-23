@@ -4,6 +4,10 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
@@ -19,6 +23,9 @@ type BrowserIdentity struct {
 	GivenName     string
 	FamilyName    string
 	Picture       string
+	// OrganizationID is the Zitadel organization the user belongs to, which decides the login
+	// providers offered to them.
+	OrganizationID string
 }
 
 // errNoVerifier means Zitadel verification is not initialized, so a sign-in cannot be checked.
@@ -38,6 +45,46 @@ func ssoGroups(claimsMap map[string]any) []string {
 		}
 	}
 	return groups
+}
+
+// loginProviderTimeout bounds the login provider read, which a sign-in waits for.
+const loginProviderTimeout = 5 * time.Second
+
+// oneLoginProvider returns nil when the login settings of Zitadel organization orgID list exactly
+// one identity provider. The sso_groups claim does not name the provider the groups came from, so
+// they are only usable where there is no other provider they could have come from. Anything else,
+// including a listing that cannot be read, is an error that says why.
+func (s *Service) oneLoginProvider(ctx context.Context, orgID string) error {
+	if s.zitadel == nil {
+		return failure.New("no connection to Zitadel to read the login providers")
+	}
+	if orgID == "" {
+		return failure.New("the ID token names no organization")
+	}
+	ctx, cancel := context.WithTimeout(ctx, loginProviderTimeout)
+	defer cancel()
+	status, body, err := s.zitadel.CallZitadel(ctx, http.MethodGet, "/v2/settings/login/idps?ctx.orgId="+url.QueryEscape(orgID), nil)
+	if err != nil {
+		return failure.Wrap("reading the login providers", err)
+	}
+	if status != http.StatusOK {
+		return failure.Status("reading the login providers: Zitadel answered", status)
+	}
+	var listed struct {
+		IdentityProviders []struct {
+			ID string `json:"id"`
+		} `json:"identityProviders"`
+	}
+	if err := json.Unmarshal(body, &listed); err != nil {
+		return failure.Wrap("decoding the login providers", err)
+	}
+	if n := len(listed.IdentityProviders); n != 1 {
+		return failure.Status("groups are matched to teams only when the user's organization is offered exactly one login provider; offered:", n)
+	}
+	if listed.IdentityProviders[0].ID == "" {
+		return failure.New("the login provider offered to the user's organization has no id")
+	}
+	return nil
 }
 
 // ProvisionBrowserUser turns a verified browser sign-in into the platform user. It refuses an
@@ -75,6 +122,10 @@ func (s *Service) ProvisionBrowserUser(ctx context.Context, id BrowserIdentity, 
 
 	if s.teamSyncer != nil && s.teamSyncer.IsEnabled() {
 		if groups := ssoGroups(claimsMap); len(groups) > 0 {
+			if err := s.oneLoginProvider(ctx, id.OrganizationID); err != nil {
+				logger.Warnf("auth: team sync skipped at sign-in for user %s: %s", user.ID, failure.Class(err))
+				return user, nil
+			}
 			if err := s.teamSyncer.SyncUserTeams(ctx, user.ID, groups); err != nil {
 				// Team sync never blocks sign-in, as on the token path.
 				logger.Errorf("auth: team sync at sign-in failed for user %s: %s", user.ID, failure.Class(err))

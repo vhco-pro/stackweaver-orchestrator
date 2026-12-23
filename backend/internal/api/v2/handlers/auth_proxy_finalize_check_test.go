@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,6 +23,7 @@ type finalizeZitadel struct {
 	methods      []string
 	finalized    bool
 	finalizePath string
+	finalizeBody string
 	methodsPath  string
 }
 
@@ -47,6 +49,8 @@ func (z *finalizeZitadel) serve(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v2/oidc/auth_requests/"):
 			z.finalized = true
 			z.finalizePath = r.URL.EscapedPath()
+			body, _ := io.ReadAll(r.Body)
+			z.finalizeBody = string(body)
 			_, _ = w.Write([]byte(`{"callbackUrl":"https://app.example/auth/callback?code=c&state=s"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -184,5 +188,34 @@ func TestFinalizeAuthRequest_TakesIdentifiersOnly(t *testing.T) {
 				t.Errorf("a user that is not an identifier reached %q", z.methodsPath)
 			}
 		})
+	}
+}
+
+// A login page that finishes a sign-in after another step does not carry the session token: the
+// proxy takes the current one from the session cookie.
+func TestFinalizeAuthRequest_TakesTheSessionTokenFromTheCookie(t *testing.T) {
+	z := &finalizeZitadel{session: factorsSession("password")}
+	srv := z.serve(t)
+	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: srv.URL, PAT: "pat"})
+	t.Cleanup(proxy.StopDecoyOrgIDsSweeper)
+	seed := httptest.NewRecorder()
+	seedCtx, _ := gin.CreateTestContext(seed)
+	seedCtx.Request = newTestRequest(http.MethodGet, "/")
+	proxy.writeSessionCookie(seedCtx, []sessionEntry{{ID: "sess-1", Token: "cookie-token", UserID: "user-1"}})
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = newTestRequestWithBody(http.MethodPost, "/auth/oidc/finalize",
+		`{"authRequestId":"oidc_abc","sessionId":"sess-1"}`)
+	for _, ck := range seed.Result().Cookies() {
+		c.Request.AddCookie(ck)
+	}
+	proxy.FinalizeAuthRequest(c)
+
+	if w.Code != http.StatusOK || !z.finalized {
+		t.Fatalf("want the auth request finalized (200), got %d finalized=%v: %s", w.Code, z.finalized, w.Body.String())
+	}
+	if want := `{"session":{"sessionId":"sess-1","sessionToken":"cookie-token"}}`; z.finalizeBody != want {
+		t.Errorf("sent %s, want %s", z.finalizeBody, want)
 	}
 }
