@@ -151,13 +151,12 @@ func (h *RegistryModuleHandler) GetModuleVersions(c *gin.Context) {
 	// Format according to Terraform Registry API spec
 	versionList := make([]ModuleVersionEntry, 0, len(versions))
 	for _, v := range versions {
-		submodules := []string{}
-		if v.Submodules != nil {
-			if submods, ok := v.Submodules["paths"].([]interface{}); ok {
-				for _, sm := range submods {
-					if smStr, ok := sm.(string); ok {
-						submodules = append(submodules, smStr)
-					}
+		submodules := []ModuleVersionSubmodule{}
+		stored, _ := v.Submodules["submodules"].([]any)
+		for _, sm := range stored {
+			if submodule, ok := sm.(map[string]any); ok {
+				if path, ok := submodule["path"].(string); ok {
+					submodules = append(submodules, ModuleVersionSubmodule{Path: path, Providers: []struct{}{}, Dependencies: []struct{}{}})
 				}
 			}
 		}

@@ -13,8 +13,16 @@ package handlers
 
 // ModuleVersionEntry is one version in a module's `versions` list.
 type ModuleVersionEntry struct {
-	Version    string   `json:"version"`
-	Submodules []string `json:"submodules"`
+	Version    string                   `json:"version"`
+	Submodules []ModuleVersionSubmodule `json:"submodules"`
+}
+
+// ModuleVersionSubmodule is one submodule of a listed version. OpenTofu and Terraform decode it into a
+// struct of these fields. What a submodule itself requires is not recorded, so those lists are empty.
+type ModuleVersionSubmodule struct {
+	Path         string     `json:"path"`
+	Providers    []struct{} `json:"providers"`
+	Dependencies []struct{} `json:"dependencies"`
 }
 
 // ModuleVersionsEntry is one module in the `modules` list of a versions listing.

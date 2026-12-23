@@ -22,6 +22,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/models"
@@ -32,7 +33,8 @@ import (
 const publishKeyID = "00112233445566AA"
 
 // publishRouter serves both publish routes for the owner of a new organization, which holds one
-// module, one provider and the key publishKeyID, behind a body limit of the given size.
+// module, one provider and the key publishKeyID, behind a body limit of the given size. It serves the
+// version list of the registry protocol too.
 func publishRouter(t *testing.T, limit int64) (router *gin.Engine, modulePath, providerPath string) {
 	t.Helper()
 	db := setupTestDB(t)
@@ -78,6 +80,9 @@ func publishRouter(t *testing.T, limit int64) (router *gin.Engine, modulePath, p
 	})
 	router.POST("/api/v2/organizations/:name/registry/modules/:module_name/:provider/versions", moduleHandler.PublishVersion)
 	router.POST("/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms", providerHandler.PublishProviderPlatform)
+	protocolHandler := NewRegistryModuleHandler(registry.NewModuleService(modules, versions, repository.NewModuleDownloadRepository(db), orgs, store),
+		authService, orgs, middleware.NewDBOrgResolver(db))
+	router.GET("/v1/modules/:namespace/:name/:provider/versions", protocolHandler.GetModuleVersions)
 	return router, "/api/v2/organizations/" + org.Name + "/registry/modules/limits/aws/versions",
 		"/api/v2/organizations/" + org.Name + "/registry-providers/private/" + org.Name + "/limits/versions/1.0.0/platforms"
 }
