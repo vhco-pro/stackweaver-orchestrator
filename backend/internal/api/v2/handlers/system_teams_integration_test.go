@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -115,6 +116,8 @@ func setupSystemTeams(t *testing.T) *systemTeamsFixture {
 	f.router.POST("/api/v2/organizations/:name/teams", teamH.Create)
 	f.router.PATCH("/api/v2/organizations/:name/teams/:teamName", teamH.Update)
 	f.router.PATCH("/api/v2/teams/:id", teamH.UpdateByID)
+	f.router.GET("/api/v2/teams/:id", teamH.GetByID)
+	f.router.GET("/api/v2/organizations/:name/teams", teamH.List)
 	f.router.DELETE("/api/v2/organization-memberships/:id", memberH.Delete)
 	f.router.DELETE("/api/v2/teams/:id/relationships/organization-memberships", teamMemberH.RemoveOrganizationMemberships)
 	f.router.DELETE("/api/v2/teams/:id/relationships/users", teamMemberH.RemoveUsers)
@@ -508,6 +511,74 @@ func TestTeamAccess_NeedsAdminOnTheTarget(t *testing.T) {
 	f.call(t, "manager", http.MethodPatch, devsPath, toAdmin, http.StatusOK)
 	f.call(t, "manager", http.MethodPatch, devsProjectPath, projectToAdmin, http.StatusOK)
 	f.call(t, "manager", http.MethodDelete, devsProjectPath, "", http.StatusNoContent)
+}
+
+// A team's permission flags say what the API lets the caller do to that team, so a client never
+// offers what the API then refuses. They are the same in the listing as on the team itself.
+func TestTeamPermissionFlags_MatchWhatTheAPIAllows(t *testing.T) {
+	f := setupSystemTeams(t)
+	// The developers' team may manage memberships, and one more user may change organization access.
+	if err := f.db.Create(&models.TeamOrganizationAccess{ID: uuid.New(), TeamID: f.teams["devs"].ID, ManageMembership: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	flags := func(membership, destroy, access, token, visibility bool) map[string]bool {
+		return map[string]bool{
+			"can-update-membership": membership, "can-destroy": destroy, "can-update-organization-access": access,
+			"can-update-api-token": token, "can-update-visibility": visibility,
+		}
+	}
+	check := func(as, team string, want map[string]bool) {
+		t.Helper()
+		type resource struct {
+			ID         string `json:"id"`
+			Attributes struct {
+				Permissions map[string]bool `json:"permissions"`
+			} `json:"attributes"`
+		}
+		id := f.teams[team].ID.String()
+		var one struct {
+			Data resource `json:"data"`
+		}
+		var list struct {
+			Data []resource `json:"data"`
+		}
+		for path, into := range map[string]any{"/api/v2/teams/" + id: &one, "/api/v2/organizations/" + f.org.Name + "/teams?page[size]=100": &list} {
+			code, body := storedAsSentCall(t, f.router, http.MethodGet, path, f.users[as].ID, "")
+			if code != http.StatusOK {
+				t.Fatalf("GET %s as %s = %d (%s)", path, as, code, body)
+			}
+			if err := json.Unmarshal(body, into); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !maps.Equal(one.Data.Attributes.Permissions, want) {
+			t.Errorf("%s on %s: %v, want %v", as, team, one.Data.Attributes.Permissions, want)
+		}
+		i := slices.IndexFunc(list.Data, func(r resource) bool { return r.ID == id })
+		if i < 0 || !maps.Equal(list.Data[i].Attributes.Permissions, want) {
+			t.Errorf("%s on %s in the listing: want %v", as, team, want)
+		}
+	}
+	none := flags(false, false, false, false, false)
+
+	check("owner", "owners", flags(true, false, false, true, true))
+	check("owner", "viewers", flags(true, false, true, true, true))
+	check("owner", "devs", flags(true, true, true, true, true))
+
+	check("manager", "owners", none)
+	check("manager", "viewers", flags(true, false, false, false, true))
+	check("manager", "devs", flags(true, true, false, false, true))
+
+	// Managing membership is about who is on a team, nothing else.
+	check("dev", "owners", none)
+	check("dev", "managers", flags(true, false, false, false, false))
+
+	// Managing organization access includes managing teams.
+	if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", f.teams["managers"].ID).Update("manage_organization_access", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("manager", "owners", none)
+	check("manager", "devs", flags(true, true, true, false, true))
 }
 
 // A team manager whose project access is custom with team management "manage" sets other teams'
