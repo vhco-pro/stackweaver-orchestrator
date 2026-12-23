@@ -626,16 +626,9 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 	// Find pending jobs for this runner's pool
 	pendingJobs := []PendingJob{}
 
-	// Determine available capacity: use explicit field if sent, otherwise derive from runner settings
+	// The launcher says how much it takes now, zero included: it holds back while it starts and while
+	// it cannot place jobs, and work reserved for it then waits although another launcher is free.
 	availableCapacity := req.AvailableCapacity
-	if availableCapacity == 0 && req.CurrentJobs == 0 {
-		// Runner didn't send available_capacity but has no current jobs - it has capacity
-		maxJobs := runner.MaxConcurrentJobs
-		if maxJobs <= 0 {
-			maxJobs = 1
-		}
-		availableCapacity = maxJobs - req.CurrentJobs
-	}
 
 	// A runner asked to drain is offered nothing and told so (D11).
 	draining := runner.DrainRequestedAt != nil
@@ -645,7 +638,18 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 
 	// Only query for jobs if runner has capacity
 	if availableCapacity > 0 {
-		pendingJobs = h.offers(c.Request.Context(), runner)
+		// The offers fill the runner up to its maximum, which is what it asks for unless it holds back.
+		// The jobs it runs are counted when the offers are made, since one may end during the wait.
+		offers := func() []PendingJob {
+			started := req.CurrentJobs
+			if claims := h.activeClaims(c.Request.Context(), runner.ID); claims != nil {
+				started = len(claims)
+			}
+			taking := *runner
+			taking.MaxConcurrentJobs = min(max(runner.MaxConcurrentJobs, 1), started+availableCapacity)
+			return h.offers(c.Request.Context(), &taking)
+		}
+		pendingJobs = offers()
 		// The long poll (#933, D3): with nothing to offer, hold the request until a wakeup for the
 		// runner's pool or the wait ends, then query again. The waiter is registered before the
 		// second query, so work that became offerable between the two is not missed; while it waits
@@ -653,7 +657,7 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		if len(pendingJobs) == 0 && req.WaitSeconds > 0 && h.wakeHub != nil {
 			wait := min(time.Duration(req.WaitSeconds)*time.Second, h.longPollMax)
 			woken, forget := h.wakeHub.Wait(wakeKey(runner))
-			if pendingJobs = h.offers(c.Request.Context(), runner); len(pendingJobs) == 0 {
+			if pendingJobs = offers(); len(pendingJobs) == 0 {
 				timer := time.NewTimer(wait)
 				select {
 				case <-woken:
@@ -671,7 +675,7 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 				if err := h.runnerRepo.UpdateHeartbeat(runnerID, status, req.CurrentJobs); err != nil {
 					logger.Warnf("heartbeat of runner %s after its wait: %v", runnerID, err)
 				}
-				pendingJobs = h.offers(c.Request.Context(), runner)
+				pendingJobs = offers()
 			} else {
 				forget()
 			}
@@ -940,7 +944,9 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 			EventData: map[string]interface{}{"stderr": line},
 			Stderr:    line,
 		}
-		_ = h.ansibleJobRepo.CreateEventNextCounter(event)
+		if !h.storeReportedEvent(c, outputJob, event) {
+			return
+		}
 		response.Status(c, http.StatusOK, "received")
 		return
 	}
@@ -954,15 +960,34 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 			Event:  "runner_output",
 			Stdout: line,
 		}
-		_ = h.ansibleJobRepo.CreateEventNextCounter(event)
+		if !h.storeReportedEvent(c, outputJob, event) {
+			return
+		}
 		response.Status(c, http.StatusOK, "received")
 		return
 	}
 
 	// Parse JSONL event and store as structured event
-	h.parseAndStoreAgentEvent(jobID, eventData, line)
+	if !h.parseAndStoreAgentEvent(c, outputJob, eventData, line) {
+		return
+	}
 
 	response.Status(c, http.StatusOK, "received")
+}
+
+// storeReportedEvent stores an event of the attempt job was authorized for. It writes the refusal and
+// returns false when that attempt is over; any other failure to store a line of output is logged and
+// does not stop the job.
+func (h *RunnerAgentHandler) storeReportedEvent(c *gin.Context, job *models.AnsibleJob, event *models.AnsibleJobEvent) bool {
+	err := h.ansibleJobRepo.CreateReportedEvent(job, event)
+	if errors.Is(err, repository.ErrClaimConflict) {
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the attempt is over")
+		return false
+	}
+	if err != nil {
+		logger.Warnf("storing the output of job %s: %v", job.ID, err)
+	}
+	return true
 }
 
 // capAnsibleOutput accounts n bytes of a job's output against the job log cap. Once the output
@@ -1092,7 +1117,12 @@ func (h *RunnerAgentHandler) JobEvents(c *gin.Context) {
 		Failed:    req.Failed,
 		Timestamp: time.Now().UTC(),
 	}
-	if err := h.ansibleJobRepo.CreateEventNextCounter(event); err != nil {
+	err = h.ansibleJobRepo.CreateReportedEvent(job, event)
+	if errors.Is(err, repository.ErrClaimConflict) {
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the attempt is over")
+		return
+	}
+	if err != nil {
 		logger.Errorf("Failed to store %s event for job %s: %v", req.Event, jobID, err)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
@@ -1101,13 +1131,18 @@ func (h *RunnerAgentHandler) JobEvents(c *gin.Context) {
 	response.Status(c, http.StatusOK, "received")
 }
 
-// parseAndStoreAgentEvent parses a JSONL event from a self-hosted runner and stores it
-func (h *RunnerAgentHandler) parseAndStoreAgentEvent(jobID uuid.UUID, eventData map[string]interface{}, rawLine string) {
+// parseAndStoreAgentEvent parses a JSONL event from a self-hosted runner and stores it. It returns
+// false when the attempt is over and the refusal is written (storeReportedEvent).
+func (h *RunnerAgentHandler) parseAndStoreAgentEvent(c *gin.Context, authorized *models.AnsibleJob, eventData map[string]interface{}, rawLine string) bool {
+	jobID := authorized.ID
 	// AUD-063: the counter is assigned atomically at insert time by CreateEventNextCounter, not
 	// read-then-incremented here where concurrent runner POSTs would collide.
 	event, stats, ok := ansible.ParseJSONLEvent(jobID, eventData, rawLine, time.Now())
 	if !ok {
-		return
+		return true
+	}
+	if !h.storeReportedEvent(c, authorized, event) {
+		return false
 	}
 	if stats != nil {
 		// The recap's totals are the job's stats; its host count is the authoritative one.
@@ -1124,7 +1159,7 @@ func (h *RunnerAgentHandler) parseAndStoreAgentEvent(jobID uuid.UUID, eventData 
 				"hosts_skipped", "hosts_unreachable", "hosts_rescued", "hosts_ignored")
 		}
 	}
-	_ = h.ansibleJobRepo.CreateEventNextCounter(event)
+	return true
 }
 
 // JobCompleteRequest is runnercontract.JobCompleteRequest, the shared runner wire contract.
@@ -1216,8 +1251,27 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		scoped := *h
 		scoped.db = tx
 		scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
+		// The call below starts a claim that is still waiting; only a started one can be unplaced.
+		if req.Unplaced && !slices.ContainsFunc(scoped.activeClaims(c.Request.Context(), runner.ID), func(claim runnercontract.ActiveClaim) bool {
+			return claim.JobID == id && claim.Attempt == req.Attempt
+		}) {
+			return repository.ErrClaimConflict
+		}
 		if _, err := scoped.startExpectedClaim(c.Request.Context(), id, runner.ID, expected); err != nil {
 			return err
+		}
+		if req.Unplaced {
+			kind, requeued, err := requeueUnplacedClaim(tx, id, req)
+			if err != nil {
+				return err
+			}
+			if requeued {
+				keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
+				if err := keys.RevokeJobTokens(kind, id); err != nil {
+					return err
+				}
+				return updateRunnerAfterClaim(tx, runner.ID)
+			}
 		}
 		// An admitted attempt's executor may hold its token, so the launcher key settles nothing;
 		// an unadmitted one is judged against its pool's policy as it stands now (#1276, D2).

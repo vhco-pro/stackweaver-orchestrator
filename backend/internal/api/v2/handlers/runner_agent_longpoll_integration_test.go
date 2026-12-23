@@ -61,7 +61,7 @@ func (f *agentPrepFixture) seedQueuedJob(t *testing.T) *models.AnsibleJob {
 func heartbeatWithWait(t *testing.T, r *gin.Engine, key string, runner *models.Runner, wait int) (runnercontract.HeartbeatResponse, time.Duration) {
 	t.Helper()
 	start := time.Now()
-	rec := runnerDo(t, r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online", WaitSeconds: wait})
+	rec := runnerDo(t, r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online", AvailableCapacity: 100, WaitSeconds: wait})
 	took := time.Since(start)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("heartbeat: %d (%s)", rec.Code, rec.Body.String())
@@ -156,7 +156,7 @@ func TestLongPoll_WaitersHoldNoDatabaseConnection(t *testing.T) {
 	var wg sync.WaitGroup
 	for range waiters {
 		wg.Go(func() {
-			runnerDo(t, r, "a1", http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), WaitSeconds: 600})
+			runnerDo(t, r, "a1", http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), AvailableCapacity: 100, WaitSeconds: 600})
 		})
 	}
 	deadline := time.Now().Add(5 * time.Minute)

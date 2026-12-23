@@ -106,7 +106,7 @@ func (f *workItemRunnerFixture) onPool(t *testing.T, item *models.WorkItem) *mod
 func (f *workItemRunnerFixture) offered(t *testing.T, key string) []string {
 	t.Helper()
 	runner := map[string]*models.Runner{"a1": f.runnerA1, "a2": f.runnerA2, "a3": f.runnerA3}[key]
-	rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online"})
+	rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online", AvailableCapacity: 100})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("heartbeat as %s: %d %s", key, rec.Code, rec.Body.String())
 	}
@@ -490,7 +490,7 @@ func TestWorkItemRunner_ConfigurationSnapshotGatesTheRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	offeredRuns := func() []string {
-		rec := runnerDo(t, f.r, "a2", http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA2.ID.String(), Status: "online"})
+		rec := runnerDo(t, f.r, "a2", http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA2.ID.String(), Status: "online", AvailableCapacity: 100})
 		var resp runnercontract.HeartbeatResponse
 		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 		var ids []string

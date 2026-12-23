@@ -25739,6 +25739,9 @@
           "status": {
             "type": "string"
           },
+          "unplaced": {
+            "type": "boolean"
+          },
           "work_result": {
             "type": "object",
             "nullable": true,

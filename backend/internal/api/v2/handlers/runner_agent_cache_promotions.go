@@ -46,7 +46,7 @@ func (h *RunnerAgentHandler) recordCachePromotions(c *gin.Context, kind models.J
 		entries = entries[:maxManifestEntries]
 	}
 	for _, e := range entries {
-		if !e.Kind.Valid() || e.Name == "" || len(e.Name) > 500 || len(e.Version) > 200 || len(e.Platform) > 50 {
+		if !e.Kind.Valid() || e.Name == "" || len(e.Name) > 500 || !e.ValidVersion() || len(e.Version) > 200 || len(e.Platform) > 50 {
 			continue
 		}
 		var cached int64

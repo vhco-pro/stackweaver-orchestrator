@@ -101,6 +101,8 @@ func setupClaimRouteFixture(t *testing.T) *claimRouteFixture {
 	group.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
 	group.POST("/heartbeat", middleware.RequireRunnerToken(), h.Heartbeat)
 	group.GET("/jobs/:id/status", h.GetJobStatus)
+	group.POST("/jobs/:id/output", h.JobOutput)
+	group.POST("/jobs/:id/events", h.JobEvents)
 	group.POST("/jobs/:id/complete", func(c *gin.Context) {
 		if fixture.beforeComplete != nil {
 			fixture.beforeComplete(c)
@@ -611,7 +613,7 @@ func TestRunnerStartRecovery_LegacyReservationCannotMintAnActiveToken(t *testing
 func TestRunnerStartRecovery_HeartbeatDistinguishesEmptyAndUnavailable(t *testing.T) {
 	t.Run("complete empty", func(t *testing.T) {
 		f := setupClaimRouteFixture(t)
-		rec := f.do(t, f.token, http.MethodPost, "/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), Status: "online"})
+		rec := f.do(t, f.token, http.MethodPost, "/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), Status: "online", AvailableCapacity: 100})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("empty heartbeat = HTTP %d", rec.Code)
 		}
