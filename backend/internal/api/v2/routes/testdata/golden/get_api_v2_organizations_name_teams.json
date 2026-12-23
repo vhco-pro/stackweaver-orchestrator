@@ -116,10 +116,10 @@
             "read-workspaces": true
           },
           "permissions": {
-            "can-destroy": true,
+            "can-destroy": false,
             "can-update-api-token": true,
             "can-update-membership": true,
-            "can-update-organization-access": true,
+            "can-update-organization-access": false,
             "can-update-visibility": true
           },
           "sso-team-id": null,
