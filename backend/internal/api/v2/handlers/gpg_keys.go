@@ -48,11 +48,24 @@ func NewGPGKeyHandler(
 	}
 }
 
-// tokenMayReach holds an API token to org as the /api/v2 wall does: its organization, its scope for
-// the request's method and the organization's user token policy. These routes live outside the
-// wall, so each handler asks once it knows the organization. It writes the error on refusal.
-func (h *GPGKeyHandler) tokenMayReach(c *gin.Context, org *models.Organization) bool {
-	return middleware.AuthorizeBodyResolvedOrg(c, h.orgResolver, func(middleware.OrgResolver) (uuid.UUID, error) { return org.ID, nil })
+// reachableOrg returns the organization a namespace names when the caller's token may reach it.
+// These routes are outside the org wall, so they apply its rules here: a token reads the same 404 for
+// an organization it is not in and for one that does not exist. It writes the refusal.
+func (h *GPGKeyHandler) reachableOrg(c *gin.Context, namespace string) (*models.Organization, bool) {
+	org, err := h.orgRepo.GetByName(namespace)
+	if !middleware.AuthorizeBodyResolvedOrg(c, h.orgResolver, func(middleware.OrgResolver) (uuid.UUID, error) {
+		if err != nil {
+			return uuid.Nil, err
+		}
+		return org.ID, nil
+	}) {
+		return nil, false
+	}
+	if err != nil {
+		gpgError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return nil, false
+	}
+	return org, true
 }
 
 // requireOrgManageProviders authorizes the caller to manage the org's registry
@@ -155,13 +168,8 @@ func (h *GPGKeyHandler) CreateGPGKey(c *gin.Context) {
 		return
 	}
 
-	org, err := h.orgRepo.GetByName(namespace)
-	if err != nil {
-		gpgError(c, http.StatusNotFound, "Not Found", "Organization not found")
-		return
-	}
-
-	if !h.tokenMayReach(c, org) || !h.requireOrgManageProviders(c, org) {
+	org, ok := h.reachableOrg(c, namespace)
+	if !ok || !h.requireOrgManageProviders(c, org) {
 		return
 	}
 
@@ -289,12 +297,8 @@ func (h *GPGKeyHandler) resolveKey(c *gin.Context) (*models.GPGKey, *models.Orga
 		return nil, nil, false
 	}
 
-	org, err := h.orgRepo.GetByName(c.Param("namespace"))
-	if err != nil {
-		gpgError(c, http.StatusNotFound, "Not Found", "Organization not found")
-		return nil, nil, false
-	}
-	if !h.tokenMayReach(c, org) {
+	org, ok := h.reachableOrg(c, c.Param("namespace"))
+	if !ok {
 		return nil, nil, false
 	}
 	key, err := h.gpgKeyRepo.GetByKeyID(org.ID, c.Param("key_id"))

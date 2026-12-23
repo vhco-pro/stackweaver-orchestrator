@@ -52,11 +52,6 @@ func (s *ProviderService) ProviderFilter(namespace, query string, verified *bool
 	return f, nil
 }
 
-// PrivateProviderOwners returns the organizations owning a non-public provider that matches f.
-func (s *ProviderService) PrivateProviderOwners(f repository.ProviderListFilter) ([]uuid.UUID, error) {
-	return s.providerRepo.PrivateOwners(f)
-}
-
 // ListVisibleProviders lists the providers matching f that are public or belong to privateOrgs, with
 // the total of that set.
 func (s *ProviderService) ListVisibleProviders(f repository.ProviderListFilter, privateOrgs []uuid.UUID, limit, offset int) ([]models.Provider, int64, error) {

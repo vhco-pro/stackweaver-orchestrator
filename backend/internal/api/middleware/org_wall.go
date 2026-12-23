@@ -193,7 +193,7 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 			// Resource (or org) does not exist. Return 404 rather than 403
 			// so the wall does not disclose the existence of resources in
 			// other tenants.
-			denyWall(c, http.StatusNotFound, "resource not found")
+			denyWall(c, http.StatusNotFound, outsideOrgDetail)
 			return
 		}
 
@@ -268,7 +268,7 @@ func AuthorizeBodyResolvedOrg(c *gin.Context, resolver OrgResolver, resolve func
 
 	targetOrg, err := resolve(resolver)
 	if err != nil {
-		denyWall(c, http.StatusNotFound, "resource not found")
+		denyWall(c, http.StatusNotFound, outsideOrgDetail)
 		return false
 	}
 	return authorizeResolvedOrg(c, resolver, kind, targetOrg, c.FullPath())
@@ -278,7 +278,7 @@ func AuthorizeBodyResolvedOrg(c *gin.Context, resolver OrgResolver, resolve func
 // api-key identity, by token kind:
 //
 //   - org-bound token  → the target org MUST equal the token's bound org, and the
-//     token's scope must permit the request's method. A mismatch is denied outright;
+//     token's scope must permit the request's method. Another org is answered as absent;
 //     there is deliberately no fallback to the key owner's RBAC, which is exactly the
 //     escalation authorizeQueueDepth documents having fixed for one route.
 //   - user-bound token → the user MUST be a member of the target org, subject to the
@@ -288,7 +288,7 @@ func AuthorizeBodyResolvedOrg(c *gin.Context, resolver OrgResolver, resolve func
 // org as resolved_org_id for downstream handlers.
 func authorizeResolvedOrg(c *gin.Context, resolver OrgResolver, kind string, targetOrg uuid.UUID, fullPath string) bool {
 	if detail := resolvedOrgDenial(c, resolver, kind, targetOrg, fullPath); detail != "" {
-		denyWall(c, http.StatusForbidden, detail)
+		denyWall(c, denialStatus(detail), detail)
 		return false
 	}
 	// Cache the resolved org for downstream handlers.
@@ -302,16 +302,41 @@ func authorizeResolvedOrg(c *gin.Context, resolver OrgResolver, kind string, tar
 // routes outside the /api/v2 wall that accept a token, such as the registry protocol, and for
 // filtering a listing across organizations.
 func TokenMayReachOrg(c *gin.Context, resolver OrgResolver, orgID uuid.UUID) bool {
+	_, detail := TokenOrgDenial(c, resolver, orgID)
+	return detail == ""
+}
+
+// TokenOrgDenial is TokenMayReachOrg with the wall's answer: the status and the reason it refuses the
+// request's api-key identity orgID with, and an empty reason when it does not. A 404 means that the
+// identity is outside the organization.
+func TokenOrgDenial(c *gin.Context, resolver OrgResolver, orgID uuid.UUID) (status int, detail string) {
 	kindVal, isToken := c.Get("token_kind")
 	if !isToken {
-		return true
+		return http.StatusOK, ""
 	}
 	if resolver == nil {
-		return false
+		return http.StatusForbidden, "this token may not access this endpoint"
 	}
 	kind, _ := kindVal.(string)
-	return resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()) == ""
+	if detail = resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()); detail == "" {
+		return http.StatusOK, ""
+	}
+	return denialStatus(detail), detail
 }
+
+// denialStatus is the status the wall refuses with for a reason of resolvedOrgDenial.
+func denialStatus(detail string) int {
+	if detail == outsideOrgDetail {
+		return http.StatusNotFound
+	}
+	return http.StatusForbidden
+}
+
+// outsideOrgDetail is the 404 for a resource or organization that does not exist, and for one that
+// belongs to an organization the identity is not in. The two answers are the same, so a token learns
+// nothing about other organizations. An identity of the organization that lacks scope, or that its
+// token policy refuses, gets a 403 with the reason.
+const outsideOrgDetail = "resource not found"
 
 // runnerRoutePrefix is the runner control plane, the only routes a launcher token works on.
 const runnerRoutePrefix = "/api/v2/runner/"
@@ -332,8 +357,10 @@ func isLauncherToken(c *gin.Context) bool {
 // resolvedOrgDenial is the wall's decision for a resolved org: "" when the identity may reach it,
 // otherwise the reason it may not.
 func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, targetOrg uuid.UUID, fullPath string) string {
+	// The wall refuses a launcher token before it resolves anything. A route outside the wall asks here
+	// after it found the resource, so any other answer than an absent resource's would confirm it.
 	if isLauncherToken(c) && !strings.HasPrefix(fullPath, runnerRoutePrefix) {
-		return launcherTokenRefusal
+		return outsideOrgDetail
 	}
 	switch kind {
 	case models.APIKeyKindStateRecovery:
@@ -341,17 +368,17 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		key, _ := raw.(*models.APIKey)
 		p, ok := apikey.ParseStateRecoveryPrincipal(key)
 		if !ok || p.OrganizationID != targetOrg {
-			return "this credential belongs to a different recovery workspace"
+			return outsideOrgDetail
 		}
 		if strings.HasPrefix(fullPath, "/api/v2/workspaces/:id") && c.Param("id") != p.WorkspaceID {
-			return "this credential belongs to a different recovery workspace"
+			return outsideOrgDetail
 		}
 	case models.APIKeyKindOrg:
 		boundVal, ok := c.Get("token_org_id")
 		boundOrg, _ := boundVal.(uuid.UUID)
 		if !ok || boundOrg != targetOrg {
 			logger.Warnf("org-wall: org-bound token (org %s) blocked from org %s on %s", boundOrg, targetOrg, fullPath)
-			return "this token is scoped to a different organization"
+			return outsideOrgDetail
 		}
 		// Token-side scope enforcement: a read-only token may not perform
 		// a mutating request even within its own org. A project/team-scoped
@@ -370,9 +397,13 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 			return "token is not associated with a user"
 		}
 		member, memberErr := resolver.UserInOrg(userID, targetOrg)
-		if memberErr != nil || !member {
+		if memberErr != nil {
+			logger.Warnf("org-wall: membership lookup failed for user %s in org %s on %s: %s", userID, targetOrg, fullPath, failure.Class(memberErr))
+			return "unable to verify your membership of this organization"
+		}
+		if !member {
 			logger.Warnf("org-wall: user-bound token (user %s) blocked from org %s on %s", userID, targetOrg, fullPath)
-			return "you are not a member of this organization"
+			return outsideOrgDetail
 		}
 		// tfe_organization user_tokens_enabled: an org may disable user-bound
 		// tokens entirely. Org owners stay exempt (anti-lockout - without an
@@ -422,7 +453,7 @@ func AuthorizeTokenOrgWrite(c *gin.Context, orgID uuid.UUID) bool {
 	}
 	boundVal, _ := c.Get("token_org_id")
 	if boundOrg, ok := boundVal.(uuid.UUID); !ok || boundOrg != orgID {
-		denyWall(c, http.StatusForbidden, "this token is scoped to a different organization")
+		denyWall(c, http.StatusNotFound, outsideOrgDetail)
 		return false
 	}
 	apiKey, _ := c.Get("api_key")

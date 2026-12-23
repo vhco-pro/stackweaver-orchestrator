@@ -208,8 +208,8 @@ func testActivities_OrgBoundTokenReadsOnlyItsOrganization(t *testing.T, f *token
 
 	// Naming organization B through a token bound to A is refused, by either route.
 	for _, path := range []string{"/activities?organization_id=" + f.orgB.ID.String(), "/activities/recent?organization_id=" + f.orgB.ID.String()} {
-		if code, ids := f.feed(t, path, f.orgA); code != http.StatusForbidden {
-			t.Errorf("token bound to A, %s = %d %v, want 403", path, code, ids)
+		if code, ids := f.feed(t, path, f.orgA); code != http.StatusNotFound {
+			t.Errorf("token bound to A, %s = %d %v, want 404", path, code, ids)
 		}
 	}
 }

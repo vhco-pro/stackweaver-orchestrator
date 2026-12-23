@@ -91,13 +91,8 @@ func (s *Service) LoadWorkspaceGrants(ctx context.Context, userID, organizationI
 // InOrganization reports whether the user belongs to the organization.
 func (g *WorkspaceGrants) InOrganization() bool { return g.inOrg }
 
-// ManagesWorkspaces answers CheckOrgManageWorkspaces. A project-scoped key holds no
-// organization-level permission.
-func (g *WorkspaceGrants) ManagesWorkspaces() bool {
-	return g.project == nil && g.ownerManagesWorkspaces()
-}
-
-// ownerManagesWorkspaces is ManagesWorkspaces before a project-scoped key's cap.
+// ownerManagesWorkspaces reports "Manage all workspaces" of the user, before a project-scoped
+// key's cap.
 func (g *WorkspaceGrants) ownerManagesWorkspaces() bool {
 	return g.inOrg && (g.owner || g.orgPerms[PermissionOrgManageWorkspaces])
 }

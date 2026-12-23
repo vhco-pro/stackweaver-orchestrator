@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -60,9 +61,9 @@ func registryCaller(c *gin.Context, authService *auth.Service) *models.User {
 
 // authorizeRegistryRead gates a registry-protocol read/download of an org-owned artifact.
 // A public artifact is always allowed. A private one requires a valid Bearer token whose user
-// belongs to the owning org: a missing/invalid token yields 401, and a valid token for a
-// non-member yields 404 - a non-member must not be able to confirm a private artifact exists.
-// On denial it writes the response and returns false; otherwise it returns true.
+// belongs to the owning org. On denial it answers as for an artifact that does not exist
+// (writeRegistryMissing), or with 403 and the reason to a member whose token the organization
+// refuses, and returns false; otherwise it returns true.
 func authorizeRegistryRead(c *gin.Context, authService *auth.Service, orgRepo *repository.OrganizationRepository, orgResolver middleware.OrgResolver, orgID uuid.UUID, public bool) bool {
 	if public {
 		return true
@@ -74,43 +75,80 @@ func authorizeRegistryRead(c *gin.Context, authService *auth.Service, orgRepo *r
 		if registryJobTokenFor(c, orgID) {
 			return true
 		}
-		jsonapi.WriteRegistryError(c, http.StatusUnauthorized, "authentication required for private registry")
+		writeRegistryMissing(c, authService)
 		return false
 	}
 	inOrg, err := rbac.UserInOrg(c.Request.Context(), orgRepo, user.ID, orgID)
-	if err != nil || !inOrg || !middleware.TokenMayReachOrg(c, orgResolver, orgID) {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Not found")
+	if err != nil || !inOrg {
+		writeRegistryMissing(c, authService)
 		return false
 	}
-	return true
+	switch status, detail := middleware.TokenOrgDenial(c, orgResolver, orgID); {
+	case detail == "":
+		return true
+	case status == http.StatusNotFound:
+		writeRegistryMissing(c, authService)
+	default:
+		jsonapi.WriteRegistryError(c, status, detail)
+	}
+	return false
 }
 
-// registryAccessibleOrgs returns the subset of orgIDs the (optional) caller may see private
-// artifacts for - the orgs they are a member of. Used to filter list/search results so private
-// entries never leak to callers who are not members. An anonymous caller gets an empty set.
-// Membership is checked once per distinct org.
-func registryAccessibleOrgs(c *gin.Context, authService *auth.Service, orgRepo *repository.OrganizationRepository, orgResolver middleware.OrgResolver, orgIDs []uuid.UUID) map[uuid.UUID]bool {
-	accessible := make(map[uuid.UUID]bool)
+// writeRegistryMissing is the one answer for an artifact that does not exist and for a private one
+// the caller may not read, so neither its status nor its body confirms that a private artifact
+// exists: 401 to a caller without a valid token, which is what makes a CLI ask for credentials,
+// and 404 to any other.
+func writeRegistryMissing(c *gin.Context, authService *auth.Service) {
+	if registryCaller(c, authService) == nil {
+		// A job's registry token authenticates without a user.
+		if _, authenticated := c.Get("api_key"); !authenticated {
+			jsonapi.WriteRegistryError(c, http.StatusUnauthorized, "authentication required for private registry")
+			return
+		}
+	}
+	jsonapi.WriteRegistryError(c, http.StatusNotFound, "Not found")
+}
+
+// registryAccessibleOrgs returns the organizations whose private artifacts the (optional) caller may
+// list: the ones they belong to that their token may reach. It starts from the caller's own
+// organizations, so a list costs the same however many others hold matching artifacts. An anonymous
+// caller gets none.
+func registryAccessibleOrgs(c *gin.Context, authService *auth.Service, orgRepo *repository.OrganizationRepository, orgResolver middleware.OrgResolver) ([]uuid.UUID, error) {
 	user := registryCaller(c, authService)
 	if user == nil {
-		for _, id := range orgIDs {
-			if registryJobTokenFor(c, id) {
-				accessible[id] = true
-			}
+		raw, _ := c.Get("api_key")
+		if key, ok := raw.(*models.APIKey); ok && key.OrganizationID != nil && registryJobTokenFor(c, *key.OrganizationID) {
+			return []uuid.UUID{*key.OrganizationID}, nil
 		}
-		return accessible
+		return nil, nil
 	}
-	checked := make(map[uuid.UUID]bool)
-	for _, id := range orgIDs {
-		if checked[id] {
-			continue
+	var candidates []uuid.UUID
+	if bound, ok := c.Get("token_org_id"); ok {
+		// A token bound to an organization reaches no other, and a team token acts as its team,
+		// whether or not the user who created it still belongs to the organization.
+		if id, ok := bound.(uuid.UUID); ok {
+			candidates = append(candidates, id)
 		}
-		checked[id] = true
-		if inOrg, err := rbac.UserInOrg(c.Request.Context(), orgRepo, user.ID, id); err == nil && inOrg && middleware.TokenMayReachOrg(c, orgResolver, id) {
-			accessible[id] = true
+	} else {
+		orgs, err := orgRepo.ListByUser(user.ID)
+		if err != nil {
+			return nil, fmt.Errorf("listing the caller's organizations: %w", err)
+		}
+		for i := range orgs {
+			candidates = append(candidates, orgs[i].ID)
 		}
 	}
-	return accessible
+	var accessible []uuid.UUID
+	for _, id := range candidates {
+		inOrg, err := rbac.UserInOrg(c.Request.Context(), orgRepo, user.ID, id)
+		if err != nil {
+			return nil, fmt.Errorf("checking the caller's membership of organization %s: %w", id, err)
+		}
+		if inOrg && middleware.TokenMayReachOrg(c, orgResolver, id) {
+			accessible = append(accessible, id)
+		}
+	}
+	return accessible, nil
 }
 
 // registryJobTokenFor reports whether the request authenticated with a job's registry token for

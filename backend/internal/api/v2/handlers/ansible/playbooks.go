@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -1804,7 +1805,8 @@ const recentTemplateRuns = 8
 // templateResources formats job templates with their recent runs. Template and job read grants
 // are independent, so a template's runs are shown only to a caller who may read the jobs of its
 // project, checked once per project; for anyone else recent-runs is null. Every template's runs
-// come from one query.
+// come from one query. The callback key launches the template, so it is shown only to a caller who
+// may change the template, with a token whose scope allows that too.
 func (h *PlaybookHandler) templateResources(c *gin.Context, userID uuid.UUID, templates []models.AnsibleJobTemplate) ([]jsonapi.Resource[JobTemplateAttributes], error) {
 	readsJobs := make(map[uuid.UUID]bool)
 	var visible []uuid.UUID
@@ -1830,6 +1832,23 @@ func (h *PlaybookHandler) templateResources(c *gin.Context, userID uuid.UUID, te
 	result := make([]jsonapi.Resource[JobTemplateAttributes], len(templates))
 	for i := range templates {
 		result[i] = formatJobTemplateResponse(&templates[i])
+		if templates[i].HostConfigKey != "" {
+			writes, err := h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), userID,
+				rbac.ResourceTypeAnsibleJobTemplate, templates[i].ID.String(), rbac.PermissionAnsibleJobTemplateWrite, &templates[i].ProjectID)
+			if err != nil {
+				return nil, fmt.Errorf("checking write access to job template %s: %w", templates[i].ID, err)
+			}
+			if writes {
+				project, err := h.projectRepo.GetByID(templates[i].ProjectID)
+				if err != nil {
+					return nil, fmt.Errorf("reading project %s of job template %s: %w", templates[i].ProjectID, templates[i].ID, err)
+				}
+				writes = middleware.TokenMayWriteOrg(c, project.OrganizationID)
+			}
+			if !writes {
+				result[i].Attributes.HostConfigKey = ""
+			}
+		}
 		if !readsJobs[templates[i].ProjectID] {
 			continue
 		}

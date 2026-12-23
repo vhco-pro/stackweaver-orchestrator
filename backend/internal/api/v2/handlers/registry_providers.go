@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage"
+	"gorm.io/gorm"
 )
 
 type RegistryProviderHandler struct {
@@ -48,22 +49,24 @@ func NewRegistryProviderHandler(
 	}
 }
 
-// listVisible lists the providers matching f that the caller may see: every public provider, and the
-// private providers of the organizations registryAccessibleOrgs grants (AUD-123). The count and the
-// page come from that same set, so paging never reveals a private provider the caller cannot see.
-func (h *RegistryProviderHandler) listVisible(c *gin.Context, f repository.ProviderListFilter, limit, offset int) ([]models.Provider, int64, error) {
-	owners, err := h.providerService.PrivateProviderOwners(f)
+// listVisible lists the providers of a namespace (or of all) that the caller may see: every public
+// provider, and the private providers of the organizations registryAccessibleOrgs grants (AUD-123).
+// The count and the page come from that same set, so paging never reveals a private provider the
+// caller cannot see.
+func (h *RegistryProviderHandler) listVisible(c *gin.Context, namespace, query string, verified *bool, limit, offset int) ([]models.Provider, int64, error) {
+	// Before the namespace, so that a failed lookup answers the same whether or not it exists.
+	accessible, err := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver)
 	if err != nil {
 		return nil, 0, err
 	}
-	accessible := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver, owners)
-	visible := make([]uuid.UUID, 0, len(accessible))
-	for id, ok := range accessible {
-		if ok {
-			visible = append(visible, id)
-		}
+	f, err := h.providerService.ProviderFilter(namespace, query, verified)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, 0, nil // an unknown namespace answers as one whose providers the caller cannot see
 	}
-	return h.providerService.ListVisibleProviders(f, visible, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	return h.providerService.ListVisibleProviders(f, accessible, limit, offset)
 }
 
 func (h *RegistryProviderHandler) authorizeProviderRead(c *gin.Context, provider *models.Provider) bool {
@@ -107,12 +110,7 @@ func (h *RegistryProviderHandler) ListProviders(c *gin.Context) {
 		limit = 15
 	}
 
-	f, err := h.providerService.ProviderFilter(namespace, "", verified)
-	var providers []models.Provider
-	var total int64
-	if err == nil {
-		providers, total, err = h.listVisible(c, f, limit, offset)
-	}
+	providers, total, err := h.listVisible(c, namespace, "", verified, limit, offset)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusInternalServerError, "Failed to list providers")
 		return
@@ -162,12 +160,7 @@ func (h *RegistryProviderHandler) SearchProviders(c *gin.Context) {
 		limit = 15
 	}
 
-	f, err := h.providerService.ProviderFilter(namespace, query, verified)
-	var providers []models.Provider
-	var total int64
-	if err == nil {
-		providers, total, err = h.listVisible(c, f, limit, offset)
-	}
+	providers, total, err := h.listVisible(c, namespace, query, verified, limit, offset)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusInternalServerError, "Failed to search providers")
 		return
@@ -193,7 +186,7 @@ func (h *RegistryProviderHandler) GetProviderVersions(c *gin.Context) {
 
 	provider, err := h.providerService.GetProvider(namespace, name)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !h.authorizeProviderRead(c, provider) {
@@ -231,7 +224,7 @@ func (h *RegistryProviderHandler) GetProvider(c *gin.Context) {
 
 	provider, err := h.providerService.GetProvider(namespace, name)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !h.authorizeProviderRead(c, provider) {
@@ -256,7 +249,7 @@ func (h *RegistryProviderHandler) GetProviderVersion(c *gin.Context) {
 
 	provider, err := h.providerService.GetProvider(namespace, name)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !h.authorizeProviderRead(c, provider) {
@@ -288,6 +281,14 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 	osParam := c.Param("os")
 	arch := c.Param("arch")
 
+	provider, err := h.providerService.GetProvider(namespace, name)
+	if err != nil {
+		writeRegistryMissing(c, h.authService)
+		return
+	}
+	if !h.authorizeProviderRead(c, provider) {
+		return
+	}
 	if version == "" {
 		latestVersion, err := h.providerService.GetLatestVersion(namespace, name)
 		if err != nil {
@@ -295,15 +296,6 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 			return
 		}
 		version = latestVersion.Version
-	}
-
-	provider, err := h.providerService.GetProvider(namespace, name)
-	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
-		return
-	}
-	if !h.authorizeProviderRead(c, provider) {
-		return
 	}
 	providerVersion, err := h.providerService.GetProviderVersion(namespace, name, version)
 	if err != nil {
@@ -379,7 +371,7 @@ func (h *RegistryProviderHandler) DownloadBinary(c *gin.Context) {
 
 	provider, err := h.providerService.GetProvider(namespace, name)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !h.authorizeArtifact(c, provider, namespace, name, version) {
@@ -423,7 +415,7 @@ func (h *RegistryProviderHandler) versionForShasums(c *gin.Context) (*models.Pro
 	namespace, name, version := c.Param("namespace"), c.Param("name"), c.Param("version")
 	provider, err := h.providerService.GetProvider(namespace, name)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
+		writeRegistryMissing(c, h.authService)
 		return nil, false
 	}
 	if !h.authorizeArtifact(c, provider, namespace, name, version) {
@@ -508,7 +500,7 @@ func (h *RegistryProviderHandler) GetProviderDownloadsSummary(c *gin.Context) {
 
 	provider, err := h.providerService.GetProvider(namespace, name)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !h.authorizeProviderRead(c, provider) {

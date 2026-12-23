@@ -414,6 +414,36 @@ func TestWorkspaceSSHKeyRelationship(t *testing.T) {
 	}
 }
 
+// Assigning a key needs admin access to the workspace, as every other change of its settings does, and
+// the manage VCS settings permission: neither is enough alone, and write access is not admin access.
+func TestWorkspaceSSHKeyRelationshipNeedsWorkspaceAdminAndVCSSettings(t *testing.T) {
+	f := setupGitCredFixture(t)
+	join := func(user, like uuid.UUID) {
+		t.Helper()
+		var m models.TeamMember
+		if err := f.db.First(&m, "user_id = ?", like).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Create(&models.TeamMember{ID: uuid.New(), TeamID: m.TeamID, UserID: user}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	assign := func(as uuid.UUID, caller string, want int) {
+		t.Helper()
+		rec := authzRequest(t, f.router, http.MethodPatch, "/api/v2/workspaces/"+f.workspaceA.ID+"/relationships/ssh-key", as,
+			map[string]any{"data": map[string]any{"type": "workspaces", "attributes": map[string]any{"id": nil}}})
+		if rec.Code != want {
+			t.Errorf("%s = %d, want %d (%s)", caller, rec.Code, want, rec.Body.String())
+		}
+	}
+	assign(f.wsAdmin.ID, "workspace admin", http.StatusForbidden)
+	assign(f.vcsManager.ID, "manage VCS settings", http.StatusForbidden)
+	join(f.vcsManager.ID, f.wsWriter.ID)
+	assign(f.vcsManager.ID, "manage VCS settings and workspace write", http.StatusForbidden)
+	join(f.vcsManager.ID, f.wsAdmin.ID)
+	assign(f.vcsManager.ID, "manage VCS settings and workspace admin", http.StatusOK)
+}
+
 // credentialBody is a create body of the given kind for the fixture's organization.
 func (f *gitCredFixture) credentialBody(t *testing.T, kind, name string) map[string]any {
 	t.Helper()

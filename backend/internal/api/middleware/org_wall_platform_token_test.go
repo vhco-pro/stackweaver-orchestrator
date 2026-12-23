@@ -41,9 +41,15 @@ func TestOrgWall_PlatformAdminTokenIsAPlainUserTokenInsideOrganizations(t *testi
 			if results["plain"] != results["platform"] {
 				t.Errorf("%s %s: plain user token %d, platform:admin token %d; want the same", method, rs.name, results["plain"], results["platform"])
 			}
-			wantDenied := rs.name == "non-member" || rs.name == "member, user tokens off"
-			if (results["platform"] == http.StatusForbidden) != wantDenied {
-				t.Errorf("%s %s: platform:admin token got %d", method, rs.name, results["platform"])
+			want := http.StatusOK
+			switch rs.name {
+			case "non-member":
+				want = http.StatusNotFound
+			case "member, user tokens off":
+				want = http.StatusForbidden
+			}
+			if results["platform"] != want {
+				t.Errorf("%s %s: platform:admin token got %d, want %d", method, rs.name, results["platform"], want)
 			}
 		}
 	}

@@ -208,6 +208,9 @@ func (h *RunImageHandler) Create(c *gin.Context) {
 	if !h.validate(c, r) {
 		return
 	}
+	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, r.OrganizationID, registryCredentialUse{}, runImageCredentialUse(r)) {
+		return
+	}
 	if err := h.db.Create(r).Error; err != nil {
 		if repository.IsUniqueViolation(err) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "the organization already has a run image of that name")
@@ -275,11 +278,22 @@ func (h *RunImageHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "a run image's kind cannot change; create another")
 		return
 	}
+	useBefore := runImageCredentialUse(r)
 	applyRunImageAttributes(r, &req)
 	if !h.validate(c, r) {
 		return
 	}
-	if err := repository.UpdateExisting(h.db, r, r.ID, "run image"); err != nil {
+	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, r.OrganizationID, useBefore, runImageCredentialUse(r)) {
+		return
+	}
+	err := updateWithCredentialUse(h.db.WithContext(c.Request.Context()), r.ID, useBefore, runImageCredentialUse, func(tx *gorm.DB) error {
+		return repository.UpdateExisting(tx, r, r.ID, "run image")
+	})
+	if err != nil {
+		if errors.Is(err, errCredentialUseChanged) {
+			writeCredentialUseChanged(c)
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run image not found")
 			return

@@ -3,13 +3,12 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 type RegistryModuleHandler struct {
@@ -62,7 +62,7 @@ func (h *RegistryModuleHandler) ListModules(c *gin.Context) {
 		limit = 15 // Default limit
 	}
 
-	modules, total, err := h.listVisible(c, namespace, "", provider, verified, limit, offset)
+	modules, total, err := h.listVisible(c, namespace, provider, "", verified, limit, offset)
 	if err != nil {
 		jsonapi.WriteRegistryLookupError(c, err, "module not found", "failed to list modules")
 		return
@@ -109,7 +109,7 @@ func (h *RegistryModuleHandler) SearchModules(c *gin.Context) {
 		limit = 15
 	}
 
-	modules, total, err := h.listVisible(c, namespace, query, provider, verified, limit, offset)
+	modules, total, err := h.listVisible(c, namespace, provider, query, verified, limit, offset)
 	if err != nil {
 		jsonapi.WriteRegistryLookupError(c, err, "module not found", "failed to list modules")
 		return
@@ -135,7 +135,7 @@ func (h *RegistryModuleHandler) GetModuleVersions(c *gin.Context) {
 
 	module, err := h.moduleService.GetModule(namespace, name, provider)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !authorizeRegistryRead(c, h.authService, h.orgRepo, h.orgResolver, module.OrganizationID, false) {
@@ -184,7 +184,7 @@ func (h *RegistryModuleHandler) GetModule(c *gin.Context) {
 
 	module, err := h.moduleService.GetModule(namespace, name, provider)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	// AUD-123: every module belongs to an org's private registry - gate on membership.
@@ -211,7 +211,7 @@ func (h *RegistryModuleHandler) GetModuleVersion(c *gin.Context) {
 
 	module, err := h.moduleService.GetModule(namespace, name, provider)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !authorizeRegistryRead(c, h.authService, h.orgRepo, h.orgResolver, module.OrganizationID, false) {
@@ -238,7 +238,7 @@ func (h *RegistryModuleHandler) DownloadModule(c *gin.Context) {
 
 	module, err := h.moduleService.GetModule(namespace, name, provider)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !authorizeRegistryRead(c, h.authService, h.orgRepo, h.orgResolver, module.OrganizationID, false) {
@@ -300,7 +300,7 @@ func (h *RegistryModuleHandler) DownloadModuleArchive(c *gin.Context) {
 	namespace, name, provider, version := c.Param("namespace"), c.Param("name"), c.Param("provider"), c.Param("version")
 	module, err := h.moduleService.GetModule(namespace, name, provider)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !verifyArtifactToken(c.Query("token"), moduleArchiveScope(namespace, name, provider, version)) &&
@@ -333,7 +333,7 @@ func (h *RegistryModuleHandler) GetModuleDownloadsSummary(c *gin.Context) {
 
 	module, err := h.moduleService.GetModule(namespace, name, provider)
 	if err != nil {
-		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module not found")
+		writeRegistryMissing(c, h.authService)
 		return
 	}
 	if !authorizeRegistryRead(c, h.authService, h.orgRepo, h.orgResolver, module.OrganizationID, false) {
@@ -365,20 +365,24 @@ func (h *RegistryModuleHandler) GetModuleDownloadsSummary(c *gin.Context) {
 	})
 }
 
-// listVisible lists the modules the caller may see: those of the organizations registryAccessibleOrgs
-// grants (AUD-123; every module is private to its organization). The count and the page come from
-// that same set, so paging describes only what the caller can read.
-func (h *RegistryModuleHandler) listVisible(c *gin.Context, namespace, query, provider string, verified *bool, limit, offset int) ([]models.Module, int64, error) {
-	f, err := h.moduleService.ModuleFilter(namespace, query, provider, verified)
+// listVisible lists the modules of a namespace (or of all) that the caller may see: those of the
+// organizations registryAccessibleOrgs grants, since every module is private to its organization
+// (AUD-123). The count and the page come from that same set, and a namespace that does not exist
+// answers as one the caller cannot see: with nothing.
+func (h *RegistryModuleHandler) listVisible(c *gin.Context, namespace, provider, query string, verified *bool, limit, offset int) ([]models.Module, int64, error) {
+	// Before the namespace, so that a failed lookup answers the same whether or not it exists.
+	accessible, err := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver)
 	if err != nil {
 		return nil, 0, err
 	}
-	owners, err := h.moduleService.ModuleOwners(f)
+	f, err := h.moduleService.ModuleFilter(namespace, provider, query, verified)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, 0, nil
+	}
 	if err != nil {
 		return nil, 0, err
 	}
-	accessible := registryAccessibleOrgs(c, h.authService, h.orgRepo, h.orgResolver, owners)
-	return h.moduleService.ListVisibleModules(f, slices.Collect(maps.Keys(accessible)), limit, offset)
+	return h.moduleService.ListVisibleModules(f, accessible, limit, offset)
 }
 
 // Helper functions

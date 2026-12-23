@@ -244,8 +244,8 @@ func TestVCSInstallation_OrgBoundKeyIsHeldToItsOrganizationAndScope(t *testing.T
 	for _, route := range vcsInstallRoutes {
 		t.Run("a key bound to another organization/"+route.name, func(t *testing.T) {
 			rec := f.do(t, route.method, vcsInstallPath(f.org.Name, route.suffix), elsewhere)
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("got %d, want 404.\nbody: %s", rec.Code, rec.Body.String())
 			}
 		})
 	}

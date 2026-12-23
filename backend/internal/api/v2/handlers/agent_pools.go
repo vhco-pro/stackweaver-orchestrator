@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -36,11 +37,16 @@ type AgentPoolHandlerV2 struct {
 	orgRepo       *repository.OrganizationRepository
 	authService   *auth.Service
 	rbacService   *rbac.Service
+	orgResolver   middleware.OrgResolver
 }
 
 // SetPlatformAdmin wires the platform administrator verdict the hosted pool's cap and group are
 // written under (#933, D9). Without it nobody writes them.
 func (h *AgentPoolHandlerV2) SetPlatformAdmin(s *platformadmin.Service) { h.platformAdmin = s }
+
+// SetOrgResolver wires the lookups behind an organization's token policy, which the routes that
+// resolve their organization here apply themselves. Without it they refuse every user token.
+func (h *AgentPoolHandlerV2) SetOrgResolver(r middleware.OrgResolver) { h.orgResolver = r }
 
 // NewAgentPoolHandlerV2 creates an AgentPoolHandlerV2.
 func NewAgentPoolHandlerV2(
@@ -715,6 +721,12 @@ func (h *AgentPoolHandlerV2) QueueDepth(c *gin.Context) {
 // when the caller is allowed neither.
 func (h *AgentPoolHandlerV2) authorizeQueueDepth(c *gin.Context, pool *models.AgentPool, poolID uuid.UUID) bool {
 	if method, _ := c.Get("auth_method"); method == "api_key" {
+		// A token that reaches nothing in the pool's organization gets the answer for a pool that
+		// does not exist.
+		if status, _ := middleware.TokenOrgDenial(c, h.orgResolver, pool.OrganizationID); status == http.StatusNotFound {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Agent pool not found")
+			return false
+		}
 		scopes, _ := c.Get("api_key_scopes")
 		scopeStrs, ok := scopes.([]string)
 		if !ok {
@@ -728,7 +740,12 @@ func (h *AgentPoolHandlerV2) authorizeQueueDepth(c *gin.Context, pool *models.Ag
 		}
 		if checker.IsUnrestricted() {
 			// An unrestricted key is its owner's general-purpose token, not a runner
-			// credential, so it is judged as its owner, the way the org wall treats it.
+			// credential, so it is judged as its owner, the way the org wall treats it, and
+			// held to the wall's rules for the organization, which this route is outside of.
+			if !middleware.TokenMayReachOrg(c, h.orgResolver, pool.OrganizationID) {
+				jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "This token may not be used in this organization")
+				return false
+			}
 			return h.requireManageAgentPools(c, pool.OrganizationID)
 		}
 		if !grantsRunnerRegister(checker, pool.OrganizationID) {

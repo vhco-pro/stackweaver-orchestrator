@@ -122,7 +122,8 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 		"project":      "/api/v2/projects/" + project.ID.String() + "/ansible-config",
 		"effective":    "/api/v2/organizations/" + org.Name + "/ansible-config/effective?project_id=" + project.ID.String(),
 	}
-	const ok, refused = http.StatusOK, http.StatusForbidden
+	// A token bound to another organization is told nothing about whether this one exists.
+	const ok, refused, absent = http.StatusOK, http.StatusForbidden, http.StatusNotFound
 	callers := []struct {
 		name  string
 		token string
@@ -140,7 +141,7 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 		},
 		{
 			"a token bound to another organization", orgToken(otherOrg.ID),
-			map[string]int{"organization": refused, "project": refused, "effective": refused},
+			map[string]int{"organization": absent, "project": absent, "effective": absent},
 		},
 		{
 			"a member with Ansible read", member(models.TeamOrganizationAccess{ReadAnsible: true}, ""),

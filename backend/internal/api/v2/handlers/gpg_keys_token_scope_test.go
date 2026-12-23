@@ -67,8 +67,8 @@ func TestGPGKeys_TokenHeldToItsOrganizationAndScope(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPost, base, create}, {http.MethodGet, one, ""}, {http.MethodPatch, one, "{}"}, {http.MethodDelete, one, ""},
 	} {
-		if rec := do(elsewhere, tc.method, tc.path, tc.body); rec.Code != http.StatusForbidden {
-			t.Errorf("%s %s with another organization's token = %d, want 403", tc.method, tc.path, rec.Code)
+		if rec := do(elsewhere, tc.method, tc.path, tc.body); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s with another organization's token = %d, want 404", tc.method, tc.path, rec.Code)
 		}
 	}
 	if rec := do(elsewhere, http.MethodGet, list, ""); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), key.KeyID) {

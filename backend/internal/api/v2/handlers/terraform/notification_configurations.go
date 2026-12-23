@@ -119,7 +119,8 @@ func formatNotificationConfig(nc *models.NotificationConfiguration) jsonapi.Reso
 	}
 }
 
-// authWorkspace loads a workspace and checks the caller's permission (read or write).
+// authWorkspace loads a workspace and checks the caller's permission: read access to see its
+// configurations, and admin access to manage them, as for the workspace's other settings.
 func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool) (*models.Workspace, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -131,11 +132,12 @@ func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, works
 		ncError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return nil, false
 	}
-	perm := rbac.PermissionWorkspaceRead
+	var ok bool
 	if write {
-		perm = rbac.PermissionWorkspaceWrite
+		ok, err = h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, ws.ID, ws.ProjectID)
+	} else {
+		ok, err = h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, rbac.PermissionWorkspaceRead, ws.ProjectID)
 	}
-	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, perm, ws.ProjectID)
 	if err != nil || !ok {
 		ncError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this workspace's notifications")
 		return nil, false

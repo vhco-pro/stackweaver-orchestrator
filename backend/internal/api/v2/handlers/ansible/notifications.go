@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -103,6 +105,48 @@ func formatNotificationTemplate(t *models.AnsibleNotificationTemplate) jsonapi.R
 	}
 }
 
+// readerConfigKeys are the configuration values of each channel type that a caller who may not change
+// the channel sees. The rest is left out: an email channel's account, sender and recipients, and
+// anything the type does not define.
+var readerConfigKeys = map[models.NotificationType][]string{
+	models.NotificationTypeWebhook: {"url", "method", "headers", "username", "skip_tls_verify"},
+	models.NotificationTypeEmail:   {"host", "port", "use_tls"},
+	models.NotificationTypeTeams:   {"url"},
+}
+
+// readerConfig is a channel's configuration as a caller who may not change the channel sees it.
+// Header values and the path and query of an address commonly carry the credential of the service
+// they reach, so headers keep their names only and an address its scheme and host.
+func readerConfig(kind models.NotificationType, config map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(config))
+	for _, key := range readerConfigKeys[kind] {
+		value, ok := config[key]
+		if !ok {
+			continue
+		}
+		switch key {
+		case "headers":
+			names := map[string]interface{}{}
+			if headers, ok := value.(map[string]interface{}); ok {
+				for name := range headers {
+					names[name] = ""
+				}
+			}
+			out[key] = names
+		case "url":
+			out[key] = ""
+			if raw, ok := value.(string); ok {
+				if u, err := url.Parse(raw); err == nil && u.Host != "" {
+					out[key] = u.Scheme + "://" + u.Host
+				}
+			}
+		default:
+			out[key] = value
+		}
+	}
+	return out
+}
+
 // The JSON:API resource types of the notification request documents.
 const (
 	notificationTemplatesType   = "ansible-notification-templates"
@@ -142,6 +186,17 @@ func (h *NotificationHandler) List(c *gin.Context) {
 	if org == nil {
 		return
 	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	manages, err := h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	manages = manages && middleware.TokenMayWriteOrg(c, org.ID)
 	templates, err := h.repo.ListByOrganization(org.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list notification templates")
@@ -149,7 +204,11 @@ func (h *NotificationHandler) List(c *gin.Context) {
 	}
 	data := make([]jsonapi.Resource[NotificationTemplateAttributes], 0, len(templates))
 	for i := range templates {
-		data = append(data, formatNotificationTemplate(&templates[i]))
+		resource := formatNotificationTemplate(&templates[i])
+		if !manages {
+			resource.Attributes.Config = readerConfig(templates[i].Type, resource.Attributes.Config)
+		}
+		data = append(data, resource)
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewFullPageMeta(len(data)))
 }

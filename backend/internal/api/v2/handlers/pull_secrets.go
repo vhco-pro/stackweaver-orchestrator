@@ -235,6 +235,9 @@ func (h *PullSecretHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
+	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, p.OrganizationID, registryCredentialUse{}, pullSecretCredentialUse(p)) {
+		return
+	}
 	if h.clash(c, p) {
 		return
 	}
@@ -299,7 +302,7 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("the pull Secret is declared outside Stackweaver (%s); change it where it is declared", p.ExternalManager))
 		return
 	}
-	nameBefore, refBefore := p.SecretName, p.Reference
+	nameBefore, refBefore, useBefore := p.SecretName, p.Reference, pullSecretCredentialUse(p)
 	if detail := applyPullSecretAttributes(p, &req); detail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
@@ -308,10 +311,25 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
+	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, p.OrganizationID, useBefore, pullSecretCredentialUse(p)) {
+		return
+	}
 	if (p.SecretName != nameBefore || p.Reference != refBefore) && h.clash(c, p) {
 		return
 	}
-	if err := h.pulls.Update(p); err != nil {
+	err := updateWithCredentialUse(h.db.WithContext(c.Request.Context()), p.ID, useBefore, pullSecretCredentialUse, func(tx *gorm.DB) error {
+		return repository.NewPullSecretRepository(tx).Update(p)
+	})
+	if err != nil {
+		if errors.Is(err, errCredentialUseChanged) {
+			writeCredentialUseChanged(c)
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			// Deleted since it was loaded.
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Pull Secret not found")
+			return
+		}
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}

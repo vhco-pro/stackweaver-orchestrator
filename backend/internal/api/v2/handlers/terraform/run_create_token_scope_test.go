@@ -183,12 +183,12 @@ func TestRunCreate_OrgBoundTokenCannotReachAnotherOrg(t *testing.T) {
 
 	w := f.postRun(t, models.APIKeyKindOrg, &f.orgB)
 
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("org-B-bound token creating a run in an org-A workspace: got %d, want 403.\nbody: %s",
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("org-B-bound token creating a run in an org-A workspace: got %d, want 404.\nbody: %s",
 			w.Code, w.Body.String())
 	}
 
-	// A 403 that still wrote the row would be no fix at all.
+	// A refusal that still wrote the row would be no fix at all.
 	_, after, err := f.runRepo.ListByWorkspace(f.workspace, 100, 0)
 	if err != nil {
 		t.Fatalf("count runs after: %v", err)

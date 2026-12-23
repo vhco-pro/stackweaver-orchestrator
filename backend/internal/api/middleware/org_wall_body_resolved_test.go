@@ -112,7 +112,7 @@ func TestAuthorizeBodyResolvedOrg(t *testing.T) {
 			tokenOrgID:    &orgA,
 			targetOrg:     orgB,
 			resolver:      &fakeResolver{},
-			wantStatus:    http.StatusForbidden,
+			wantStatus:    http.StatusNotFound,
 			wantHandlerOK: false,
 		},
 		{
@@ -157,7 +157,7 @@ func TestAuthorizeBodyResolvedOrg(t *testing.T) {
 			tokenKind:     models.APIKeyKindOrg,
 			targetOrg:     orgA,
 			resolver:      &fakeResolver{},
-			wantStatus:    http.StatusForbidden,
+			wantStatus:    http.StatusNotFound,
 			wantHandlerOK: false,
 		},
 		{
@@ -175,7 +175,7 @@ func TestAuthorizeBodyResolvedOrg(t *testing.T) {
 			userID:        &user,
 			targetOrg:     orgA,
 			resolver:      &fakeResolver{member: false},
-			wantStatus:    http.StatusForbidden,
+			wantStatus:    http.StatusNotFound,
 			wantHandlerOK: false,
 		},
 		{

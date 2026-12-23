@@ -31,7 +31,7 @@ func (r *AssignSSHKeyRequest) PrimaryType() (string, bool) {
 	return r.Data.Type, true
 }
 
-// AssignSSHKey handles PATCH /api/v2/workspaces/:id/relationships/ssh-key. It needs write access to
+// AssignSSHKey handles PATCH /api/v2/workspaces/:id/relationships/ssh-key. It needs admin access to
 // the workspace and the organization's manage VCS settings permission, and answers the workspace.
 func (h *WorkspaceHandlerV2) AssignSSHKey(c *gin.Context) {
 	workspace, err := h.workspaceRepo.GetByID(c.Param("id"))
@@ -39,7 +39,7 @@ func (h *WorkspaceHandlerV2) AssignSSHKey(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workspace not found")
 		return
 	}
-	if !h.authorizeWorkspaceWriteByID(c, workspace) {
+	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
 	project, err := h.projectRepo.GetByID(workspace.ProjectID)
@@ -59,7 +59,7 @@ func (h *WorkspaceHandlerV2) AssignSSHKey(c *gin.Context) {
 	}
 	if !canManage {
 		jsonapi.WriteError(c, http.StatusForbidden, jsonapi.TitleForbidden,
-			"Assigning an SSH key needs the organization's manage VCS settings permission as well as write access to the workspace")
+			"Assigning an SSH key needs the organization's manage VCS settings permission as well as admin access to the workspace")
 		return
 	}
 	var req AssignSSHKeyRequest

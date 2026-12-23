@@ -7,7 +7,7 @@
 //	can-queue-destroy    the same, and the workspace allows destroy plans
 //	can-update-variable  variable writes: the variables permission and write access
 //	can-read-settings    workspace read: membership of the organization
-//	can-update/destroy   workspace update and delete: "Manage workspaces", or write access
+//	can-update/destroy   workspace update and delete: admin access, as force-unlock
 //	can-lock/unlock      the lock permission
 //	can-force-unlock     force-unlock's admin check
 //
@@ -86,19 +86,18 @@ func (f *forceUnlockFixture) actionChecks(t *testing.T, userID uuid.UUID, ws *mo
 		return must(f.rbac.CheckResourcePermission(ctx, userID, rbac.ResourceTypeTerraformWorkspace, ws.ID, p, &ws.ProjectID))
 	}
 	queueRun := resource(rbac.PermissionRuns) && resource(rbac.PermissionWorkspaceWrite)
-	write := must(f.rbac.CheckOrgManageWorkspaces(ctx, userID, f.org.ID)) ||
-		must(f.rbac.CheckWorkspacePermission(ctx, userID, ws.ID, rbac.PermissionWorkspaceWrite, ws.ProjectID))
+	admin := must(f.rbac.CheckWorkspaceAdminPermission(ctx, userID, ws.ID, ws.ProjectID))
 	lock := must(f.rbac.CheckWorkspaceLockingPermission(ctx, userID, ws.ID, ws.ProjectID))
 	return map[string]bool{
 		"can-queue-run":       queueRun,
 		"can-queue-destroy":   queueRun && ws.AllowDestroyPlan,
 		"can-update-variable": must(f.rbac.CheckVariablePermission(ctx, userID, ws.ID, ws.ProjectID, "write")),
 		"can-read-settings":   must(f.orgRepo.UserInOrg(userID, f.org.ID)),
-		"can-update":          write,
-		"can-destroy":         write,
+		"can-update":          admin,
+		"can-destroy":         admin,
 		"can-lock":            lock,
 		"can-unlock":          lock,
-		"can-force-unlock":    must(f.rbac.CheckWorkspaceAdminPermission(ctx, userID, ws.ID, ws.ProjectID)),
+		"can-force-unlock":    admin,
 		"can-force-delete":    true,
 	}
 }
@@ -142,6 +141,7 @@ func TestWorkspacePermissions_ReflectTheCaller(t *testing.T) {
 	full["can-queue-destroy"] = false
 	writer := all(true)
 	writer["can-queue-destroy"], writer["can-force-unlock"] = false, false
+	writer["can-update"], writer["can-destroy"] = false, false
 	reader := all(false)
 	reader["can-read-settings"] = true
 	explicit := map[string]map[string]bool{

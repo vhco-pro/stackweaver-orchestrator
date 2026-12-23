@@ -146,7 +146,7 @@ func TestForceUnlockRoute_RequiresWorkspaceAdmin(t *testing.T) {
 	}{
 		{"a member with read access", f.member(t, "read"), http.StatusForbidden},
 		{"a member with write access", f.member(t, "write"), http.StatusForbidden},
-		{"a token bound to another organization", f.orgToken(t, other.ID), http.StatusForbidden},
+		{"a token bound to another organization", f.orgToken(t, other.ID), http.StatusNotFound},
 	}
 	for _, tc := range refused {
 		t.Run(tc.name+" is refused", func(t *testing.T) {

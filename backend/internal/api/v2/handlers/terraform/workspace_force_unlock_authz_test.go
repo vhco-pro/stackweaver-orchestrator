@@ -35,6 +35,7 @@ import (
 )
 
 type forceUnlockFixture struct {
+	handler     *WorkspaceHandlerV2
 	db          *gorm.DB
 	router      *gin.Engine
 	workspaceID string
@@ -162,10 +163,16 @@ func setupForceUnlockFixture(t *testing.T) *forceUnlockFixture {
 	router.POST("/api/v2/workspaces/:id/actions/force-unlock", h.ForceUnlock)
 	router.POST("/api/v2/workspaces/:id/actions/unlock", h.Unlock)
 	router.GET("/api/v2/workspaces/:id", h.GetByID)
+	router.PATCH("/api/v2/workspaces/:id", h.UpdateByID)
+	router.DELETE("/api/v2/workspaces/:id", h.DeleteByID)
+	router.POST("/api/v2/workspaces/:id/actions/safe-delete", h.SafeDeleteByID)
+	router.PATCH("/api/v2/organizations/:name/workspaces/:workspace_name", h.Update)
+	router.DELETE("/api/v2/organizations/:name/workspaces/:workspace_name", h.Delete)
+	router.POST("/api/v2/organizations/:name/workspaces/:workspace_name/actions/safe-delete", h.SafeDelete)
 	router.GET("/api/v2/organizations/:name/workspaces", h.ListByOrganization)
 
 	return &forceUnlockFixture{
-		db: db, router: router, workspaceID: workspace.ID, locker: users["project-write"], users: users,
+		handler: h, db: db, router: router, workspaceID: workspace.ID, locker: users["project-write"], users: users,
 		org: orgA, projectID: project.ID, rbac: rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo), orgRepo: orgRepo,
 	}
 }
