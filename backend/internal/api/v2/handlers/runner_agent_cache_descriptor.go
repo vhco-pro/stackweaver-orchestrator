@@ -140,7 +140,7 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, org uui
 	if err != nil {
 		return nil
 	}
-	files, err := cachedesc.ReadFromTarGz(limitReader(bytes.NewReader(snapshot), maxDescriptorSnapshotBytes), cachedesc.RequirementsFiles(job.PlaybookSnapshotPath), maxDescriptorFileBytes)
+	files, err := cachedesc.ReadSnapshotFiles(limitReader(bytes.NewReader(snapshot), maxDescriptorSnapshotBytes), cachedesc.RequirementsFiles(job.PlaybookSnapshotPath), maxDescriptorFileBytes)
 	if err != nil {
 		return nil
 	}
