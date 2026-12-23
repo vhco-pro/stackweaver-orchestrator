@@ -1235,6 +1235,11 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 	} else {
 		rels.AgentPool = &jsonapi.Relationship{}
 	}
+	if workspace.SSHKeyID != nil {
+		r := jsonapi.ToOne(*workspace.SSHKeyID, "ssh-keys")
+		r.Links = jsonapi.RelatedLink{Related: "/api/v2/ssh-keys/" + *workspace.SSHKeyID}
+		rels.SSHKey = &r
+	}
 	if workspace.Locked && workspace.LockedBy != nil {
 		r := jsonapi.ToOne(workspace.LockedBy.String(), "users")
 		r.Links = jsonapi.RelatedLink{Related: "/api/v2/users/" + workspace.LockedBy.String()}

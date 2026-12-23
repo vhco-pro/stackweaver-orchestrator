@@ -67,7 +67,9 @@ type RunnerAgentHandler struct {
 	ansibleConfigRepo *repository.AnsibleConfigRepository
 	inventoryService  *ansible.InventoryService
 	vcsRegistry       *vcs.ProviderRegistry
-	cryptoService     *crypto.CryptoService
+	// tokenMinter mints one-repository GitHub tokens for the git credential broker; nil uses vcsRegistry.
+	tokenMinter   RepositoryTokenMinter
+	cryptoService *crypto.CryptoService
 	// Terraform run support
 	variableService     *variable.Service
 	storageClient       storage.Client

@@ -983,7 +983,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 // familyTables maps a route's resource-family segment to the table its identifier lives in.
 // Identifiers are read as text so a single helper covers both the uuid primary keys and the
 // TFE-style prefixed string ones (ws-..., run-..., varset-...).
-var familyTables = map[string]string{
+var familyTables = map[string]string{ //nolint:gosec // route families and table names, not credentials
 	"workspaces":      "workspaces",
 	"projects":        "projects",
 	"runs":            "runs",
@@ -1027,6 +1027,10 @@ var familyTables = map[string]string{
 	"identity-bindings":  "identity_bindings",
 	"pull-secrets":       "pull_secrets",
 	"run-images":         "run_images",
+	// One seeded ssh-key credential serves both: the native routes read every kind, TFE's
+	// ssh-keys routes the ssh-key kind.
+	"git-credentials": "git_credentials",
+	"ssh-keys":        "git_credentials",
 }
 
 // orderColumn picks a deterministic sort key for a table.

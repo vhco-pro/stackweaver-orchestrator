@@ -308,6 +308,10 @@ type OrganizationPermissions struct {
 	CanManagePublicProviders bool `json:"can-manage-public-providers"`
 	CanCreateProject         bool `json:"can-create-project"`
 	CanManageAssessments     bool `json:"can-manage-assessments"`
+	// CanManageGitCredentials says whether the caller may manage Git credentials (manage VCS
+	// settings). Unlike the constants around it, it is per caller, on single-organization responses;
+	// lists report false. Its presence tells the UI that the API serves Git credentials.
+	CanManageGitCredentials  bool `json:"can-manage-git-credentials"`
 	CanReadAssessments       bool `json:"can-read-assessments"`
 	CanViewExplorer          bool `json:"can-view-explorer"`
 	CanDeployNoCodeModules   bool `json:"can-deploy-no-code-modules"`
@@ -592,7 +596,7 @@ func (h *OrganizationHandlerV2) Get(c *gin.Context) {
 	}
 
 	// TFE-compatible JSON:API response
-	jsonapi.WriteDocument(c, http.StatusOK, buildTFEOrganizationResponse(org, h.defaultProjectID(org)))
+	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
 }
 
 // Create creates a new organization
@@ -762,7 +766,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Return TFE-compatible JSON:API response
-	jsonapi.WriteDocument(c, http.StatusCreated, buildTFEOrganizationResponse(org, h.defaultProjectID(org)))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
 }
 
 // Update updates an organization by name
@@ -919,7 +923,7 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Return TFE-compatible JSON:API response
-	jsonapi.WriteDocument(c, http.StatusOK, buildTFEOrganizationResponse(org, h.defaultProjectID(org)))
+	jsonapi.WriteDocument(c, http.StatusOK, h.withCallerPermissions(c, buildTFEOrganizationResponse(org, h.defaultProjectID(org))))
 }
 
 // Delete deletes an organization by name
@@ -1296,4 +1300,21 @@ func (h *OrganizationHandlerV2) GetEffectivePermissions(c *gin.Context) {
 		Type:       "effective-permissions",
 		Attributes: result,
 	})
+}
+
+// withCallerPermissions sets the per-caller members of the permissions block on a single
+// organization's response. A failed check leaves them false, which hides the feature.
+func (h *OrganizationHandlerV2) withCallerPermissions(c *gin.Context, res jsonapi.Resource[OrganizationResponseAttributes]) jsonapi.Resource[OrganizationResponseAttributes] {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil || h.rbacService == nil {
+		return res
+	}
+	orgID, err := uuid.Parse(res.Attributes.ExternalID)
+	if err != nil {
+		return res
+	}
+	if ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, orgID); err == nil {
+		res.Attributes.Permissions.CanManageGitCredentials = ok
+	}
+	return res
 }

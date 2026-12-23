@@ -887,6 +887,48 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DashboardHandler).GetStats-fm"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v2/git-credentials/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).Delete-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/git-credentials/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).Get-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/git-credentials/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).Update-fm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/git-credentials/:id/relationships/projects",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).RevokeProjects-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/git-credentials/:id/relationships/projects",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).GrantProjects-fm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/git-credentials/:id/relationships/workspaces",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).RevokeWorkspaces-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/git-credentials/:id/relationships/workspaces",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).GrantWorkspaces-fm"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/github-app/installation/:id",
       "mutating": false,
@@ -1370,6 +1412,18 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/organizations/:name/git-credentials",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).List-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/:name/git-credentials",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).Create-fm"
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/organizations/:name/hosted-capacity",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*HostedCapacityHandler).Get-fm"
@@ -1592,6 +1646,18 @@
       "path": "/api/v2/organizations/:name/runs/queue",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetQueue-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/ssh-keys",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).ListSSHKeys-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/:name/ssh-keys",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).CreateSSHKey-fm"
     },
     {
       "method": "GET",
@@ -2158,6 +2224,18 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).JobEvents-fm"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v2/runner/jobs/:id/git-credential",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).CloseGitCredentialWindow-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/:id/git-credential",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).GitCredential-fm"
+    },
+    {
       "method": "POST",
       "path": "/api/v2/runner/jobs/:id/output",
       "mutating": true,
@@ -2174,6 +2252,18 @@
       "path": "/api/v2/runner/jobs/:id/plan",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).UploadPlan-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/runner/jobs/:id/plan-modules",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).DownloadPlanModules-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/:id/plan-modules",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).UploadPlanModules-fm"
     },
     {
       "method": "GET",
@@ -2472,6 +2562,24 @@
       "path": "/api/v2/settings/sessions/:sessionId",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/handlers.(*SessionsHandler).RevokeSession-fm"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/ssh-keys/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).DeleteSSHKey-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/ssh-keys/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).GetSSHKey-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/ssh-keys/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).UpdateSSHKey-fm"
     },
     {
       "method": "DELETE",
@@ -3070,6 +3178,12 @@
       "path": "/api/v2/workspaces/:id/platform-variables",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*VariableHandlerV2).GetPlatformVariableKeys-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/workspaces/:id/relationships/ssh-key",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).AssignSSHKey-fm"
     },
     {
       "method": "GET",

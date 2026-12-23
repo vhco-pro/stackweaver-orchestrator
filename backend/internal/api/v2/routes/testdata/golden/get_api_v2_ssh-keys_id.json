@@ -1,0 +1,17 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ssh-keys/:id",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "name": "modules-deploy-key"
+      },
+      "id": "\u003cid\u003e",
+      "links": {
+        "self": "/api/v2/ssh-keys/\u003cid\u003e"
+      },
+      "type": "ssh-keys"
+    }
+  }
+}

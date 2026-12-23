@@ -193,6 +193,7 @@
           "can-deploy-no-code-modules": false,
           "can-destroy": true,
           "can-manage-assessments": true,
+          "can-manage-git-credentials": true,
           "can-manage-policies": true,
           "can-manage-policy-overrides": true,
           "can-manage-projects": true,

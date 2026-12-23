@@ -1,5 +1,5 @@
-version: 18
-inputs: 3f01e5d32a40419fba3574ea6928347d46ef2b1a5777c013f3dcfa6c85fc5c0a
+version: 19
+inputs: e005544591b3572a3f5ef12cf6406f66efa5c3fd998a333612578a5722dc6dd1
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -563,6 +563,29 @@ column gcpo_id_c_configurations.project_number character varying(64) nullable=NO
 column gcpo_id_c_configurations.service_account_email character varying(512) nullable=NO
 column gcpo_id_c_configurations.updated_at timestamp with time zone nullable=YES
 column gcpo_id_c_configurations.workload_provider_name character varying(1024) nullable=NO
+column git_credential_projects.created_at timestamp with time zone nullable=YES
+column git_credential_projects.git_credential_id character varying(25) nullable=NO
+column git_credential_projects.project_id uuid nullable=NO
+column git_credential_windows.attempt bigint nullable=NO
+column git_credential_windows.closed_at timestamp with time zone nullable=NO
+column git_credential_windows.created_at timestamp with time zone nullable=YES
+column git_credential_windows.job_id character varying(64) nullable=NO
+column git_credential_workspaces.created_at timestamp with time zone nullable=YES
+column git_credential_workspaces.git_credential_id character varying(25) nullable=NO
+column git_credential_workspaces.workspace_id character varying(20) nullable=NO
+column git_credentials.created_at timestamp with time zone nullable=YES
+column git_credentials.encrypted_secret text nullable=NO default ''::text
+column git_credentials.global boolean nullable=NO default false
+column git_credentials.host character varying(255) nullable=NO default ''::character varying
+column git_credentials.id character varying(25) nullable=NO
+column git_credentials.kind character varying(20) nullable=NO
+column git_credentials.known_hosts text nullable=NO default ''::text
+column git_credentials.name character varying(255) nullable=NO
+column git_credentials.organization_id uuid nullable=NO
+column git_credentials.path_prefix character varying(1024) nullable=NO default ''::character varying
+column git_credentials.updated_at timestamp with time zone nullable=YES
+column git_credentials.username character varying(255) nullable=NO default ''::character varying
+column git_credentials.vcs_connection_id uuid nullable=YES
 column gpg_keys.ascii_armor text nullable=NO
 column gpg_keys.created_at timestamp with time zone nullable=YES
 column gpg_keys.created_by uuid nullable=YES
@@ -861,6 +884,8 @@ column runner_plan_artifacts.engine_sha256 character varying(64) nullable=NO def
 column runner_plan_artifacts.id uuid nullable=NO
 column runner_plan_artifacts.input_id uuid nullable=NO
 column runner_plan_artifacts.invocation_sha256 character varying(64) nullable=NO default ''::character varying
+column runner_plan_artifacts.modules_digest bytea nullable=YES
+column runner_plan_artifacts.modules_size_bytes bigint nullable=NO default 0
 column runner_plan_artifacts.run_id character varying(20) nullable=NO
 column runner_plan_artifacts.size_bytes bigint nullable=NO
 column runner_plan_inputs.attempt bigint nullable=NO
@@ -1362,6 +1387,7 @@ column workspaces.run_timeout bigint nullable=YES default 0
 column workspaces.source_name character varying(255) nullable=YES
 column workspaces.source_url text nullable=YES
 column workspaces.speculative_enabled boolean nullable=NO
+column workspaces.ssh_key_id character varying(25) nullable=YES
 column workspaces.state_generation bigint nullable=NO default 0
 column workspaces.state_publication_profile character varying(16) nullable=NO default 'standard'::character varying
 column workspaces.structured_run_output_enabled boolean nullable=NO
@@ -1528,6 +1554,15 @@ index CREATE INDEX idx_configuration_versions_upload_token ON public.configurati
 index CREATE INDEX idx_configuration_versions_workspace_id ON public.configuration_versions USING btree (workspace_id)
 index CREATE UNIQUE INDEX gcpo_id_c_configurations_pkey ON public.gcpo_id_c_configurations USING btree (id)
 index CREATE INDEX idx_gcpo_id_c_configurations_organization_id ON public.gcpo_id_c_configurations USING btree (organization_id)
+index CREATE UNIQUE INDEX git_credential_projects_pkey ON public.git_credential_projects USING btree (git_credential_id, project_id)
+index CREATE INDEX idx_git_credential_projects_project_id ON public.git_credential_projects USING btree (project_id)
+index CREATE UNIQUE INDEX git_credential_windows_pkey ON public.git_credential_windows USING btree (job_id, attempt)
+index CREATE UNIQUE INDEX git_credential_workspaces_pkey ON public.git_credential_workspaces USING btree (git_credential_id, workspace_id)
+index CREATE INDEX idx_git_credential_workspaces_workspace_id ON public.git_credential_workspaces USING btree (workspace_id)
+index CREATE UNIQUE INDEX git_credentials_pkey ON public.git_credentials USING btree (id)
+index CREATE UNIQUE INDEX idx_git_credential_org_name ON public.git_credentials USING btree (organization_id, name)
+index CREATE INDEX idx_git_credentials_organization_id ON public.git_credentials USING btree (organization_id)
+index CREATE INDEX idx_git_credentials_vcs_connection_id ON public.git_credentials USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX gpg_keys_pkey ON public.gpg_keys USING btree (id)
 index CREATE INDEX idx_gpg_keys_created_by ON public.gpg_keys USING btree (created_by)
 index CREATE INDEX idx_gpg_keys_key_id ON public.gpg_keys USING btree (key_id)
@@ -1723,6 +1758,7 @@ index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks US
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
 index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
+index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
 index CREATE INDEX idx_workspaces_vcs_connection_id ON public.workspaces USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX workspaces_pkey ON public.workspaces USING btree (id)
 constraint agent_pool_allowed_projects agent_pool_allowed_projects_pkey PRIMARY KEY (agent_pool_id, project_id)
@@ -1846,6 +1882,10 @@ constraint configuration_versions configuration_versions_pkey PRIMARY KEY (id)
 constraint configuration_versions fk_configuration_versions_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint gcpo_id_c_configurations fk_gcpo_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gcpo_id_c_configurations gcpo_id_c_configurations_pkey PRIMARY KEY (id)
+constraint git_credential_projects git_credential_projects_pkey PRIMARY KEY (git_credential_id, project_id)
+constraint git_credentials git_credentials_pkey PRIMARY KEY (id)
+constraint git_credential_windows git_credential_windows_pkey PRIMARY KEY (job_id, attempt)
+constraint git_credential_workspaces git_credential_workspaces_pkey PRIMARY KEY (git_credential_id, workspace_id)
 constraint gpg_keys fk_gpg_keys_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gpg_keys gpg_keys_pkey PRIMARY KEY (id)
 constraint identity_bindings identity_bindings_pkey PRIMARY KEY (id)
@@ -1895,6 +1935,8 @@ constraint runner_mutation_isolations ck_mutation_isolation_digest CHECK ((octet
 constraint runner_mutation_isolations runner_mutation_isolations_pkey PRIMARY KEY (hold_id)
 constraint runner_plan_artifacts ck_runner_plan_attempt_positive CHECK ((attempt > 0))
 constraint runner_plan_artifacts ck_runner_plan_digest CHECK ((octet_length(digest) = 32))
+constraint runner_plan_artifacts ck_runner_plan_modules_digest CHECK (((modules_digest IS NULL) OR (octet_length(modules_digest) = 32)))
+constraint runner_plan_artifacts ck_runner_plan_modules_size CHECK ((modules_size_bytes >= 0))
 constraint runner_plan_artifacts ck_runner_plan_size_positive CHECK ((size_bytes > 0))
 constraint runner_plan_artifacts fk_runner_plan_artifacts_input FOREIGN KEY (input_id) REFERENCES runner_plan_inputs(id) ON DELETE CASCADE
 constraint runner_plan_artifacts fk_runner_plan_artifacts_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
@@ -2597,6 +2639,29 @@ column gcpo_id_c_configurations.project_number character varying(64) nullable=NO
 column gcpo_id_c_configurations.service_account_email character varying(512) nullable=NO
 column gcpo_id_c_configurations.updated_at timestamp with time zone nullable=YES
 column gcpo_id_c_configurations.workload_provider_name character varying(1024) nullable=NO
+column git_credential_projects.created_at timestamp with time zone nullable=YES
+column git_credential_projects.git_credential_id character varying(25) nullable=NO
+column git_credential_projects.project_id uuid nullable=NO
+column git_credential_windows.attempt bigint nullable=NO
+column git_credential_windows.closed_at timestamp with time zone nullable=NO
+column git_credential_windows.created_at timestamp with time zone nullable=YES
+column git_credential_windows.job_id character varying(64) nullable=NO
+column git_credential_workspaces.created_at timestamp with time zone nullable=YES
+column git_credential_workspaces.git_credential_id character varying(25) nullable=NO
+column git_credential_workspaces.workspace_id character varying(20) nullable=NO
+column git_credentials.created_at timestamp with time zone nullable=YES
+column git_credentials.encrypted_secret text nullable=NO default ''::text
+column git_credentials.global boolean nullable=NO default false
+column git_credentials.host character varying(255) nullable=NO default ''::character varying
+column git_credentials.id character varying(25) nullable=NO
+column git_credentials.kind character varying(20) nullable=NO
+column git_credentials.known_hosts text nullable=NO default ''::text
+column git_credentials.name character varying(255) nullable=NO
+column git_credentials.organization_id uuid nullable=NO
+column git_credentials.path_prefix character varying(1024) nullable=NO default ''::character varying
+column git_credentials.updated_at timestamp with time zone nullable=YES
+column git_credentials.username character varying(255) nullable=NO default ''::character varying
+column git_credentials.vcs_connection_id uuid nullable=YES
 column gpg_keys.ascii_armor text nullable=NO
 column gpg_keys.created_at timestamp with time zone nullable=YES
 column gpg_keys.created_by uuid nullable=YES
@@ -2895,6 +2960,8 @@ column runner_plan_artifacts.engine_sha256 character varying(64) nullable=NO def
 column runner_plan_artifacts.id uuid nullable=NO
 column runner_plan_artifacts.input_id uuid nullable=NO
 column runner_plan_artifacts.invocation_sha256 character varying(64) nullable=NO default ''::character varying
+column runner_plan_artifacts.modules_digest bytea nullable=YES
+column runner_plan_artifacts.modules_size_bytes bigint nullable=NO default 0
 column runner_plan_artifacts.run_id character varying(20) nullable=NO
 column runner_plan_artifacts.size_bytes bigint nullable=NO
 column runner_plan_inputs.attempt bigint nullable=NO
@@ -3396,6 +3463,7 @@ column workspaces.run_timeout bigint nullable=YES default 0
 column workspaces.source_name character varying(255) nullable=YES
 column workspaces.source_url text nullable=YES
 column workspaces.speculative_enabled boolean nullable=NO
+column workspaces.ssh_key_id character varying(25) nullable=YES
 column workspaces.state_generation bigint nullable=NO default 0
 column workspaces.state_publication_profile character varying(16) nullable=NO default 'standard'::character varying
 column workspaces.structured_run_output_enabled boolean nullable=NO
@@ -3567,6 +3635,15 @@ index CREATE INDEX idx_configuration_versions_upload_token ON public.configurati
 index CREATE INDEX idx_configuration_versions_workspace_id ON public.configuration_versions USING btree (workspace_id)
 index CREATE UNIQUE INDEX gcpo_id_c_configurations_pkey ON public.gcpo_id_c_configurations USING btree (id)
 index CREATE INDEX idx_gcpo_id_c_configurations_organization_id ON public.gcpo_id_c_configurations USING btree (organization_id)
+index CREATE UNIQUE INDEX git_credential_projects_pkey ON public.git_credential_projects USING btree (git_credential_id, project_id)
+index CREATE INDEX idx_git_credential_projects_project_id ON public.git_credential_projects USING btree (project_id)
+index CREATE UNIQUE INDEX git_credential_windows_pkey ON public.git_credential_windows USING btree (job_id, attempt)
+index CREATE UNIQUE INDEX git_credential_workspaces_pkey ON public.git_credential_workspaces USING btree (git_credential_id, workspace_id)
+index CREATE INDEX idx_git_credential_workspaces_workspace_id ON public.git_credential_workspaces USING btree (workspace_id)
+index CREATE UNIQUE INDEX git_credentials_pkey ON public.git_credentials USING btree (id)
+index CREATE UNIQUE INDEX idx_git_credential_org_name ON public.git_credentials USING btree (organization_id, name)
+index CREATE INDEX idx_git_credentials_organization_id ON public.git_credentials USING btree (organization_id)
+index CREATE INDEX idx_git_credentials_vcs_connection_id ON public.git_credentials USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX gpg_keys_pkey ON public.gpg_keys USING btree (id)
 index CREATE INDEX idx_gpg_keys_created_by ON public.gpg_keys USING btree (created_by)
 index CREATE INDEX idx_gpg_keys_key_id ON public.gpg_keys USING btree (key_id)
@@ -3762,6 +3839,7 @@ index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks US
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
 index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
+index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
 index CREATE INDEX idx_workspaces_vcs_connection_id ON public.workspaces USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX workspaces_pkey ON public.workspaces USING btree (id)
 constraint agent_pool_allowed_projects agent_pool_allowed_projects_pkey PRIMARY KEY (agent_pool_id, project_id)
@@ -3886,6 +3964,10 @@ constraint configuration_versions configuration_versions_pkey PRIMARY KEY (id)
 constraint configuration_versions fk_configuration_versions_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint gcpo_id_c_configurations fk_gcpo_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gcpo_id_c_configurations gcpo_id_c_configurations_pkey PRIMARY KEY (id)
+constraint git_credential_projects git_credential_projects_pkey PRIMARY KEY (git_credential_id, project_id)
+constraint git_credentials git_credentials_pkey PRIMARY KEY (id)
+constraint git_credential_windows git_credential_windows_pkey PRIMARY KEY (job_id, attempt)
+constraint git_credential_workspaces git_credential_workspaces_pkey PRIMARY KEY (git_credential_id, workspace_id)
 constraint gpg_keys fk_gpg_keys_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gpg_keys gpg_keys_pkey PRIMARY KEY (id)
 constraint identity_bindings identity_bindings_pkey PRIMARY KEY (id)
@@ -3935,6 +4017,8 @@ constraint runner_mutation_isolations ck_mutation_isolation_digest CHECK ((octet
 constraint runner_mutation_isolations runner_mutation_isolations_pkey PRIMARY KEY (hold_id)
 constraint runner_plan_artifacts ck_runner_plan_attempt_positive CHECK ((attempt > 0))
 constraint runner_plan_artifacts ck_runner_plan_digest CHECK ((octet_length(digest) = 32))
+constraint runner_plan_artifacts ck_runner_plan_modules_digest CHECK (((modules_digest IS NULL) OR (octet_length(modules_digest) = 32)))
+constraint runner_plan_artifacts ck_runner_plan_modules_size CHECK ((modules_size_bytes >= 0))
 constraint runner_plan_artifacts ck_runner_plan_size_positive CHECK ((size_bytes > 0))
 constraint runner_plan_artifacts fk_runner_plan_artifacts_input FOREIGN KEY (input_id) REFERENCES runner_plan_inputs(id) ON DELETE CASCADE
 constraint runner_plan_artifacts fk_runner_plan_artifacts_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE

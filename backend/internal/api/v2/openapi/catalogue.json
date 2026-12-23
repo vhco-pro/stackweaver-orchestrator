@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "cbcd9f46e8dabc7bfa506b0d30c1cf1b05eda45d8e220453811719d6c95547a2",
+  "fingerprint": "f0cc6d5afafa4052cd7046694c64ebad9c87fb2712bdc0b465283e758a8c3582",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -1697,6 +1697,32 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-git-credentials-id",
+      "method": "GET",
+      "path": "/api/v2/git-credentials/{id}",
+      "summary": "GET /api/v2/git-credentials/:id",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/git-credentials-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-github-app-installations",
       "method": "GET",
       "path": "/api/v2/github-app/installations",
@@ -2714,6 +2740,32 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-organizations-name-git-credentials",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/git-credentials",
+      "summary": "GET /api/v2/organizations/:name/git-credentials",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/git-credentials-collection"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-organizations-name-hosted-capacity",
       "method": "GET",
       "path": "/api/v2/organizations/{name}/hosted-capacity",
@@ -3332,6 +3384,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/get-api-v2-organizations-name-runs-queue-1bb141"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-ssh-keys",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/ssh-keys",
+      "summary": "GET /api/v2/organizations/:name/ssh-keys",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ssh-keys-collection"
         }
       },
       "pagination": [],
@@ -4644,6 +4722,32 @@
       "pagination": [
         "page"
       ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-ssh-keys-id",
+      "method": "GET",
+      "path": "/api/v2/ssh-keys/{id}",
+      "summary": "GET /api/v2/ssh-keys/:id",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ssh-keys-response"
+        }
+      },
+      "pagination": [],
       "credentials": [
         "api-token"
       ],
@@ -6099,6 +6203,36 @@
       "reason": "not a read"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v2/git-credentials/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/git-credentials/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/git-credentials/{id}/relationships/projects",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/git-credentials/{id}/relationships/projects",
+      "reason": "not a read"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/git-credentials/{id}/relationships/workspaces",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/git-credentials/{id}/relationships/workspaces",
+      "reason": "not a read"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/github-app/installation/{id}",
       "reason": "no recorded success"
@@ -6300,6 +6434,11 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/organizations/{name}/git-credentials",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/organizations/{name}/oidc-configurations",
       "reason": "not a read"
     },
@@ -6371,6 +6510,11 @@
     {
       "method": "POST",
       "path": "/api/v2/organizations/{name}/run-images",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/{name}/ssh-keys",
       "reason": "not a read"
     },
     {
@@ -6639,6 +6783,16 @@
       "reason": "not a read"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v2/runner/jobs/{id}/git-credential",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/{id}/git-credential",
+      "reason": "not a read"
+    },
+    {
       "method": "POST",
       "path": "/api/v2/runner/jobs/{id}/output",
       "reason": "not a read"
@@ -6651,6 +6805,16 @@
     {
       "method": "POST",
       "path": "/api/v2/runner/jobs/{id}/plan",
+      "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/runner/jobs/{id}/plan-modules",
+      "reason": "launcher control plane; launchers call it with their own credentials"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/{id}/plan-modules",
       "reason": "not a read"
     },
     {
@@ -6826,6 +6990,16 @@
     {
       "method": "DELETE",
       "path": "/api/v2/settings/sessions/{sessionId}",
+      "reason": "not a read"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/ssh-keys/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/ssh-keys/{id}",
       "reason": "not a read"
     },
     {
@@ -7161,6 +7335,11 @@
     {
       "method": "POST",
       "path": "/api/v2/workspaces/{id}/notification-configurations",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/workspaces/{id}/relationships/ssh-key",
       "reason": "not a read"
     },
     {
@@ -14153,6 +14332,275 @@
         }
       }
     },
+    "git-credentials-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "global": {
+                    "type": "boolean"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "known-hosts": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "path-prefix": {
+                    "type": "string"
+                  },
+                  "secret-set": {
+                    "type": "boolean"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "projects": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  },
+                  "vcs-connection": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "workspaces": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "git-credentials-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "created-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "global": {
+                  "type": "boolean"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "known-hosts": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "path-prefix": {
+                  "type": "string"
+                },
+                "secret-set": {
+                  "type": "boolean"
+                },
+                "updated-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "username": {
+                  "type": "string"
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "organization": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "projects": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "vcs-connection": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "nullable": true
+                    }
+                  }
+                },
+                "workspaces": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "hosted-capacities-response": {
       "type": "object",
       "properties": {
@@ -15395,6 +15843,9 @@
                       "can-manage-assessments": {
                         "type": "boolean"
                       },
+                      "can-manage-git-credentials": {
+                        "type": "boolean"
+                      },
                       "can-manage-policies": {
                         "type": "boolean"
                       },
@@ -15669,6 +16120,9 @@
                       "type": "boolean"
                     },
                     "can-manage-assessments": {
+                      "type": "boolean"
+                    },
+                    "can-manage-git-credentials": {
                       "type": "boolean"
                     },
                     "can-manage-policies": {
@@ -18616,6 +19070,105 @@
                       }
                     }
                   }
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "ssh-keys-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {
+                "type": "object",
+                "properties": {
+                  "self": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ssh-keys-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "links": {
+              "type": "object",
+              "properties": {
+                "self": {
+                  "type": "string"
                 }
               }
             },
@@ -22008,6 +22561,30 @@
                           "format": "uuid"
                         },
                         "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "ssh-key": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "links": {
+                      "type": "object",
+                      "properties": {
+                        "related": {
                           "type": "string"
                         }
                       }

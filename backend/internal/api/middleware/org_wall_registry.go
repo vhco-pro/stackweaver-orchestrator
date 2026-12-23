@@ -26,6 +26,7 @@ var (
 	rStateVersion           = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByStateVersionID(v) }
 	rVariable               = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableID(v) }
 	rVariableSet            = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableSetID(v) }
+	rGitCredential          = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByGitCredentialID(v) }
 	rTeam                   = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTeamID(v) }
 	rTeamWorkspaceAccess    = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTeamWorkspaceAccessID(v) }
 	rTeamProjectAccess      = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTeamProjectAccessID(v) }
@@ -195,6 +196,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/workspaces/:workspace_name/actions/safe-delete": orgByName(),
 	"/api/v2/terraform/workspaces/:id":                                           resource("id", rWorkspace),
 	"/api/v2/workspaces/:id":                                                     resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/relationships/ssh-key":                               resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/tag-bindings":                                        resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/notification-configurations":                         resource("id", rWorkspace),
 	"/api/v2/notification-configurations/:id":                                    resource("id", rNotificationConfig),
@@ -302,11 +304,17 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/varsets/:id/relationships/projects":          orgByName(),
 	"/api/v2/organizations/:name/varsets/:id/relationships/vars":              orgByName(),
 	"/api/v2/organizations/:name/varsets/:id/relationships/vars/:variable_id": orgByName(),
-	"/api/v2/varsets/:id":                                 varset(),
-	"/api/v2/varsets/:id/relationships/workspaces":        varset(),
-	"/api/v2/varsets/:id/relationships/projects":          varset(),
-	"/api/v2/varsets/:id/relationships/vars":              varset(),
-	"/api/v2/varsets/:id/relationships/vars/:variable_id": varset(),
+	"/api/v2/organizations/:name/git-credentials":                             orgByName(),
+	"/api/v2/git-credentials/:id":                                             resource("id", rGitCredential),
+	"/api/v2/git-credentials/:id/relationships/workspaces":                    resource("id", rGitCredential),
+	"/api/v2/git-credentials/:id/relationships/projects":                      resource("id", rGitCredential),
+	"/api/v2/organizations/:name/ssh-keys":                                    orgByName(),
+	"/api/v2/ssh-keys/:id":                                                    resource("id", rGitCredential),
+	"/api/v2/varsets/:id":                                                     varset(),
+	"/api/v2/varsets/:id/relationships/workspaces":                            varset(),
+	"/api/v2/varsets/:id/relationships/projects":                              varset(),
+	"/api/v2/varsets/:id/relationships/vars":                                  varset(),
+	"/api/v2/varsets/:id/relationships/vars/:variable_id":                     varset(),
 
 	// --- VCS connections ---
 	"/api/v2/organizations/:name/vcs-connections":                                                 orgByName(),
@@ -356,11 +364,13 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/runner/jobs/:id/start":          agnostic(),
 	"/api/v2/runner/jobs/:id/token":          agnostic(),
 	"/api/v2/runner/jobs/:id/plan":           agnostic(),
+	"/api/v2/runner/jobs/:id/plan-modules":   agnostic(),
 	"/api/v2/runner/jobs/:id/blob/*name":     agnostic(),
 	"/api/v2/runner/jobs/:id/output":         agnostic(),
 	"/api/v2/runner/jobs/:id/complete":       agnostic(),
 	"/api/v2/runner/jobs/:id/state":          agnostic(),
 	"/api/v2/runner/jobs/:id/admit-mutation": agnostic(),
+	"/api/v2/runner/jobs/:id/git-credential": agnostic(),
 	"/api/v2/runner/jobs/:id/reattach":       agnostic(),
 	"/api/v2/runner/jobs/:id/settle-failure": agnostic(),
 	"/api/v2/runner/jobs/:id/artifacts":      agnostic(),

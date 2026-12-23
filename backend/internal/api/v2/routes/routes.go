@@ -1014,6 +1014,30 @@ func SetupV2Routes(
 		}
 	}
 
+	// Git credentials for private git module sources (#1384): native routes; TFE's ssh-keys routes
+	// serve the ssh-key kind of the same records.
+	gitCredentialRepo := repository.NewGitCredentialRepository(db)
+	gitCredentialHandler := handlers.NewGitCredentialHandler(gitCredentialRepo, orgRepo, vcsConnectionRepo, authService, rbacService, variableService, svcaudit.New(db))
+	v2.GET("/organizations/:name/git-credentials", gitCredentialHandler.List)
+	v2.POST("/organizations/:name/git-credentials", gitCredentialHandler.Create)
+	v2.GET("/organizations/:name/ssh-keys", gitCredentialHandler.ListSSHKeys)
+	v2.POST("/organizations/:name/ssh-keys", gitCredentialHandler.CreateSSHKey)
+	v2.GET("/ssh-keys/:id", gitCredentialHandler.GetSSHKey)
+	v2.PATCH("/ssh-keys/:id", gitCredentialHandler.UpdateSSHKey)
+	v2.DELETE("/ssh-keys/:id", gitCredentialHandler.DeleteSSHKey)
+	// TFE: PATCH /api/v2/workspaces/:id/relationships/ssh-key (go-tfe AssignSSHKey / UnassignSSHKey)
+	v2.PATCH("/workspaces/:id/relationships/ssh-key", workspaceHandler.AssignSSHKey)
+	gitCredentials := v2.Group("/git-credentials")
+	{
+		gitCredentials.GET("/:id", gitCredentialHandler.Get)
+		gitCredentials.PATCH("/:id", gitCredentialHandler.Update)
+		gitCredentials.DELETE("/:id", gitCredentialHandler.Delete)
+		gitCredentials.POST("/:id/relationships/workspaces", gitCredentialHandler.GrantWorkspaces)
+		gitCredentials.DELETE("/:id/relationships/workspaces", gitCredentialHandler.RevokeWorkspaces)
+		gitCredentials.POST("/:id/relationships/projects", gitCredentialHandler.GrantProjects)
+		gitCredentials.DELETE("/:id/relationships/projects", gitCredentialHandler.RevokeProjects)
+	}
+
 	// TFE spec: /api/v2/varsets/:varset_id (direct access without organization prefix)
 	varsetsById := v2.Group("/varsets")
 	{
@@ -1117,6 +1141,7 @@ func SetupV2Routes(
 
 	// VCS Connections
 	vcsConnectionHandler := handlers.NewVCSConnectionHandlerV2(vcsConnectionRepo, orgRepo, authService, vcsRegistry, rbacService)
+	vcsConnectionHandler.SetGitCredentialRepository(repository.NewGitCredentialRepository(db))
 
 	// Initialize Registry Components (needed for webhook handler and publishing routes)
 	moduleRepo := repository.NewModuleRepository(db)
@@ -1697,12 +1722,18 @@ func SetupV2Routes(
 			// JobComplete admits only bound failed-start reports from launcher keys.
 			runnerAuthed.POST("/jobs/:id/complete", runnerAgentHandler.JobComplete)
 			runnerAuthed.POST("/jobs/:id/state", middleware.JobData(), runnerAgentHandler.UploadState)
+			// Git credentials for private module sources during tofu init (#1384); DELETE closes the window.
+			runnerAuthed.POST("/jobs/:id/git-credential", middleware.JobData(), middleware.MaxBodyBytes(16<<10), runnerAgentHandler.GitCredential)
+			runnerAuthed.DELETE("/jobs/:id/git-credential", middleware.JobData(), runnerAgentHandler.CloseGitCredentialWindow)
 			runnerAuthed.POST("/jobs/:id/admit-mutation", middleware.JobData(), middleware.MaxBodyBytes(runnercontract.MaxMutationAdmissionBodyBytes), runnerAgentHandler.AdmitMutation)
 			runnerAuthed.POST("/jobs/:id/reattach", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), runnerAgentHandler.ReattachMutation)
 			runnerAuthed.POST("/jobs/:id/settle-failure", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), runnerAgentHandler.SettleMutationFailure)
 			// The saved plan of a run's plan phase, applied as is by its apply phase (#933, D2).
 			runnerAuthed.POST("/jobs/:id/plan", middleware.JobData(), runnerAgentHandler.UploadPlan)
 			runnerAuthed.GET("/jobs/:id/plan", middleware.JobData(), runnerAgentHandler.DownloadPlan)
+			// The modules a plan phase installed, bound to its saved plan for guarded apply (#1384).
+			runnerAuthed.POST("/jobs/:id/plan-modules", middleware.JobData(), runnerAgentHandler.UploadPlanModules)
+			runnerAuthed.GET("/jobs/:id/plan-modules", middleware.JobData(), runnerAgentHandler.DownloadPlanModules)
 			// Large artifacts use claim-scoped replay with validators or legacy one-fetch delivery.
 			runnerAuthed.GET("/jobs/:id/blob/*name", middleware.JobData(), runnerAgentHandler.GetJobBlob)
 			runnerAuthed.GET("/jobs/:id/artifacts", middleware.JobData(), runnerAgentHandler.GetJobArtifacts)

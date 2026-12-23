@@ -1,0 +1,13 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/jobs/:id/plan-modules",
+  "request": {
+    "content_type": "application/x-tar",
+    "binary": true
+  },
+  "status": 200,
+  "response": {
+    "sha256": "ba0810c81bbb6135dfdce7c75381bf879abee7600b9277c848398c5ba75055a9",
+    "size_bytes": 28
+  }
+}

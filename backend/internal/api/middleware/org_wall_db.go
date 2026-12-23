@@ -3,6 +3,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -25,6 +26,7 @@ type dbOrgResolver struct {
 	stateVersion     *repository.StateVersionRepository
 	variable         *repository.VariableRepository
 	variableSet      *repository.VariableSetRepository
+	gitCredential    *repository.GitCredentialRepository
 	team             *repository.TeamRepository
 	agentPool        *repository.AgentPoolRepository
 	runner           *repository.RunnerRepository
@@ -70,6 +72,7 @@ func NewDBOrgResolver(db *gorm.DB) OrgResolver {
 		stateVersion:     repository.NewStateVersionRepository(db),
 		variable:         repository.NewVariableRepository(db),
 		variableSet:      repository.NewVariableSetRepository(db),
+		gitCredential:    repository.NewGitCredentialRepository(db),
 		team:             repository.NewTeamRepository(db),
 		agentPool:        repository.NewAgentPoolRepository(db),
 		runner:           repository.NewRunnerRepository(db),
@@ -292,6 +295,15 @@ func (r *dbOrgResolver) ByVariableID(id string) (uuid.UUID, error) {
 		return uuid.Nil, err
 	}
 	return r.orgByWorkspaceStr(v.WorkspaceID)
+}
+
+// ByGitCredentialID resolves a git credential or TFE SSH key to its organization.
+func (r *dbOrgResolver) ByGitCredentialID(id string) (uuid.UUID, error) {
+	c, err := r.gitCredential.GetByID(context.Background(), id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return c.OrganizationID, nil
 }
 
 func (r *dbOrgResolver) ByVariableSetID(id string) (uuid.UUID, error) {
