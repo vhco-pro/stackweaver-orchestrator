@@ -413,6 +413,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/ansible/inventories/:id/launch-pools",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*LaunchPoolsHandler).ForInventory-fm"
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/ansible/inventories/:id/sources",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*InventorySourceHandler).List-fm",
@@ -2011,6 +2017,12 @@
         "page[number]",
         "page[size]"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/projects/:id/ansible/launch-pools",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*LaunchPoolsHandler).ForProject-fm"
     },
     {
       "method": "GET",

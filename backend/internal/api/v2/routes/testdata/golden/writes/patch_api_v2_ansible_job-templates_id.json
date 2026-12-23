@@ -54,6 +54,14 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "ask-diff-mode-on-launch": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "ask-job-type-on-launch": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "become-enabled": {
                   "type": "boolean",
                   "nullable": true
@@ -85,6 +93,10 @@
                 },
                 "job-slice-count": {
                   "type": "integer",
+                  "nullable": true
+                },
+                "job-type": {
+                  "type": "string",
                   "nullable": true
                 },
                 "launch-on-webhook": {
@@ -227,6 +239,8 @@
       "attributes": {
         "allow-callbacks": true,
         "allow-simultaneous": true,
+        "ask-diff-mode-on-launch": false,
+        "ask-job-type-on-launch": false,
         "become-enabled": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
@@ -239,6 +253,7 @@
         "host-config-key": "\u003csecret\u003e",
         "identity-binding-id": "\u003cuuid\u003e",
         "job-slice-count": 1,
+        "job-type": "run",
         "launch-on-webhook": false,
         "limit": "webservers",
         "name": "baseline-compliance",

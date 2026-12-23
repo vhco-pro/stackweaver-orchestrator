@@ -1,5 +1,5 @@
-version: 20
-inputs: 47ddb90a0502644f64a7b891e61ebf6fc09f7cb213e030b16a0927443c980986
+version: 21
+inputs: d61cf7f9e247f7c1bdbde7542fcd91583da2115786d68e54bfb082911835119b
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -184,6 +184,8 @@ column ansible_job_template_variables.value text nullable=NO
 column ansible_job_templates.agent_pool_id uuid nullable=YES
 column ansible_job_templates.allow_callbacks boolean nullable=YES default false
 column ansible_job_templates.allow_simultaneous boolean nullable=YES default false
+column ansible_job_templates.ask_diff_mode_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_job_type_on_launch boolean nullable=NO default false
 column ansible_job_templates.become_enabled boolean nullable=YES default false
 column ansible_job_templates.created_at timestamp with time zone nullable=YES
 column ansible_job_templates.description text nullable=YES
@@ -196,6 +198,7 @@ column ansible_job_templates.id uuid nullable=NO default uuid_generate_v4()
 column ansible_job_templates.identity_binding_id uuid nullable=YES
 column ansible_job_templates.inventory_id uuid nullable=NO
 column ansible_job_templates.job_slice_count bigint nullable=YES default 1
+column ansible_job_templates.job_type character varying(16) nullable=NO default 'run'::character varying
 column ansible_job_templates.launch_on_webhook boolean nullable=YES default false
 column ansible_job_templates.limit character varying(500) nullable=YES
 column ansible_job_templates.name character varying(255) nullable=NO
@@ -211,6 +214,7 @@ column ansible_job_templates.timeout_seconds bigint nullable=YES default 0
 column ansible_job_templates.updated_at timestamp with time zone nullable=YES
 column ansible_job_templates.verbosity bigint nullable=YES default 0
 column ansible_jobs.agent_pool_id uuid nullable=YES
+column ansible_jobs.agent_pool_source character varying(16) nullable=NO default ''::character varying
 column ansible_jobs.ansible_version character varying(50) nullable=YES
 column ansible_jobs.attempt bigint nullable=NO default 0
 column ansible_jobs.become_enabled boolean nullable=YES default false
@@ -2249,6 +2253,8 @@ column ansible_job_template_variables.value text nullable=NO
 column ansible_job_templates.agent_pool_id uuid nullable=YES
 column ansible_job_templates.allow_callbacks boolean nullable=YES default false
 column ansible_job_templates.allow_simultaneous boolean nullable=YES default false
+column ansible_job_templates.ask_diff_mode_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_job_type_on_launch boolean nullable=NO default false
 column ansible_job_templates.become_enabled boolean nullable=YES default false
 column ansible_job_templates.created_at timestamp with time zone nullable=YES
 column ansible_job_templates.description text nullable=YES
@@ -2261,6 +2267,7 @@ column ansible_job_templates.id uuid nullable=NO default uuid_generate_v4()
 column ansible_job_templates.identity_binding_id uuid nullable=YES
 column ansible_job_templates.inventory_id uuid nullable=NO
 column ansible_job_templates.job_slice_count bigint nullable=YES default 1
+column ansible_job_templates.job_type character varying(16) nullable=NO default 'run'::character varying
 column ansible_job_templates.launch_on_webhook boolean nullable=YES default false
 column ansible_job_templates.limit character varying(500) nullable=YES
 column ansible_job_templates.name character varying(255) nullable=NO
@@ -2276,6 +2283,7 @@ column ansible_job_templates.timeout_seconds bigint nullable=YES default 0
 column ansible_job_templates.updated_at timestamp with time zone nullable=YES
 column ansible_job_templates.verbosity bigint nullable=YES default 0
 column ansible_jobs.agent_pool_id uuid nullable=YES
+column ansible_jobs.agent_pool_source character varying(16) nullable=NO default ''::character varying
 column ansible_jobs.ansible_version character varying(50) nullable=YES
 column ansible_jobs.attempt bigint nullable=NO default 0
 column ansible_jobs.become_enabled boolean nullable=YES default false

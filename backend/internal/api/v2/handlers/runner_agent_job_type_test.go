@@ -2,9 +2,9 @@
 
 // A job's type reaches ansible-playbook (#1376): the artifacts the API serves for a stored job
 // carry its type, and the executor that reads them runs a check job with --check and a syntax job
-// with --syntax-check. The runner rework dropped the type on the way, so a check job ran the play
-// for real. This test joins the real artifacts endpoint to the real executor; only
-// ansible-playbook is a stub that records its arguments.
+// with --syntax-check, and diff mode adds -D. The runner rework dropped the type on the way, so a
+// check job ran the play for real. This test joins the real artifacts endpoint to the real
+// executor; only ansible-playbook is a stub that records its arguments.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Every row is created under a
 // unique name and removed by primary key (see setupAgentPrepFixture). Run with:
@@ -92,19 +92,22 @@ func TestRunnerJobType_ReachesAnsiblePlaybook(t *testing.T) {
 	f.publishFixtureSnapshot(t, pb, store, playbookTarball(t))
 
 	cases := []struct {
+		name    string
 		jobType models.AnsibleJobType
+		diff    bool
 		want    []string
 		absent  []string
 	}{
-		{jobType: models.AnsibleJobTypeCheck, want: []string{"--check"}, absent: []string{"--syntax-check"}},
-		{jobType: models.AnsibleJobTypeSyntax, want: []string{"--syntax-check"}, absent: []string{"--check"}},
-		{jobType: models.AnsibleJobTypeRun, absent: []string{"--check", "--syntax-check"}},
+		{name: "check", jobType: models.AnsibleJobTypeCheck, want: []string{"--check"}, absent: []string{"--syntax-check", "-D"}},
+		{name: "check with diff mode", jobType: models.AnsibleJobTypeCheck, diff: true, want: []string{"--check", "-D"}, absent: []string{"--syntax-check"}},
+		{name: "syntax", jobType: models.AnsibleJobTypeSyntax, want: []string{"--syntax-check"}, absent: []string{"--check"}},
+		{name: "run", jobType: models.AnsibleJobTypeRun, absent: []string{"--check", "--syntax-check", "-D"}},
 	}
 	for _, tc := range cases {
-		t.Run(string(tc.jobType), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			_ = os.Remove(filepath.Join(stubDir, "args"))
 			job := f.seedSnapshotJob(t, pb, f.runnerA1)
-			if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).Update("job_type", tc.jobType).Error; err != nil {
+			if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).Updates(map[string]any{"job_type": tc.jobType, "diff_mode": tc.diff}).Error; err != nil {
 				t.Fatal(err)
 			}
 

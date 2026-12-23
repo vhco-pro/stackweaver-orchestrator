@@ -72,7 +72,10 @@ type JobAttributes struct {
 	ModuleArgs string `json:"module-args,omitempty"`
 
 	AgentPoolName string `json:"agent-pool-name,omitempty"`
-	RunnerName    string `json:"runner-name,omitempty"`
+	// AgentPoolSource is the setting the job's pool came from: job, template, project,
+	// organization or hosted; empty for a job created before it was stored (#1376).
+	AgentPoolSource models.AgentPoolSource `json:"agent-pool-source"`
+	RunnerName      string                 `json:"runner-name,omitempty"`
 
 	// Placement is where the job's latest attempt ran (#933, D4, AC77), read-only.
 	Placement placement.Attributes `json:"placement"`
@@ -272,30 +275,35 @@ type PlaybookRelationships struct {
 // JobTemplateAttributes is the ansible-job-templates attribute block. `enabled` inverts the
 // stored Disabled flag on the wire.
 type JobTemplateAttributes struct {
-	Name              string                    `json:"name"`
-	Description       string                    `json:"description"`
-	ExtraVars         models.InventoryVariables `json:"extra-vars"`
-	Limit             string                    `json:"limit"`
-	Tags              string                    `json:"tags"`
-	SkipTags          string                    `json:"skip-tags"`
-	Verbosity         int                       `json:"verbosity"`
-	Forks             int                       `json:"forks"`
-	BecomeEnabled     bool                      `json:"become-enabled"`
-	DiffMode          bool                      `json:"diff-mode"`
-	ScheduleEnabled   bool                      `json:"schedule-enabled"`
-	ScheduleCron      string                    `json:"schedule-cron"`
-	Enabled           bool                      `json:"enabled"`
-	TimeoutSeconds    int                       `json:"timeout-seconds"`
-	RunImageID        *string                   `json:"run-image-id"`
-	IdentityBindingID *string                   `json:"identity-binding-id"`
-	AllowSimultaneous bool                      `json:"allow-simultaneous"`
-	RetentionDays     *int                      `json:"retention-days"`
-	JobSliceCount     int                       `json:"job-slice-count"`
-	AllowCallbacks    bool                      `json:"allow-callbacks"`
-	LaunchOnWebhook   bool                      `json:"launch-on-webhook"`
-	HostConfigKey     string                    `json:"host-config-key"`
-	CreatedAt         string                    `json:"created-at"`
-	UpdatedAt         string                    `json:"updated-at"`
+	Name          string                    `json:"name"`
+	Description   string                    `json:"description"`
+	ExtraVars     models.InventoryVariables `json:"extra-vars"`
+	Limit         string                    `json:"limit"`
+	Tags          string                    `json:"tags"`
+	SkipTags      string                    `json:"skip-tags"`
+	Verbosity     int                       `json:"verbosity"`
+	Forks         int                       `json:"forks"`
+	BecomeEnabled bool                      `json:"become-enabled"`
+	DiffMode      bool                      `json:"diff-mode"`
+	// JobType is how the template's jobs run, run or check, and the two ask-on-launch flags let a
+	// launch choose another job type or diff mode (#1376).
+	JobType             models.AnsibleJobType `json:"job-type"`
+	AskJobTypeOnLaunch  bool                  `json:"ask-job-type-on-launch"`
+	AskDiffModeOnLaunch bool                  `json:"ask-diff-mode-on-launch"`
+	ScheduleEnabled     bool                  `json:"schedule-enabled"`
+	ScheduleCron        string                `json:"schedule-cron"`
+	Enabled             bool                  `json:"enabled"`
+	TimeoutSeconds      int                   `json:"timeout-seconds"`
+	RunImageID          *string               `json:"run-image-id"`
+	IdentityBindingID   *string               `json:"identity-binding-id"`
+	AllowSimultaneous   bool                  `json:"allow-simultaneous"`
+	RetentionDays       *int                  `json:"retention-days"`
+	JobSliceCount       int                   `json:"job-slice-count"`
+	AllowCallbacks      bool                  `json:"allow-callbacks"`
+	LaunchOnWebhook     bool                  `json:"launch-on-webhook"`
+	HostConfigKey       string                `json:"host-config-key"`
+	CreatedAt           string                `json:"created-at"`
+	UpdatedAt           string                `json:"updated-at"`
 	// RecentRuns is the template's eight newest runs, newest first, a sliced launch counted once.
 	// Null for a caller who may read the template but not the jobs of its project.
 	RecentRuns *[]TemplateRunAttributes `json:"recent-runs"`
