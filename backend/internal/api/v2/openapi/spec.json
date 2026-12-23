@@ -966,6 +966,9 @@
                     "azure-client-id": {
                       "type": "string"
                     },
+                    "azure-subscription-id": {
+                      "type": "string"
+                    },
                     "azure-tenant-id": {
                       "type": "string"
                     },
@@ -1085,6 +1088,9 @@
                 "type": "object",
                 "properties": {
                   "azure-client-id": {
+                    "type": "string"
+                  },
+                  "azure-subscription-id": {
                     "type": "string"
                   },
                   "azure-tenant-id": {
@@ -13722,6 +13728,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "azure-subscription-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "azure-tenant-id": {
                     "type": "string",
                     "nullable": true
@@ -20882,6 +20892,9 @@
                     "type": "string"
                   },
                   "azure-client-secret": {
+                    "type": "string"
+                  },
+                  "azure-subscription-id": {
                     "type": "string"
                   },
                   "azure-tenant-id": {

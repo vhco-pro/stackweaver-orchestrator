@@ -130,6 +130,9 @@ func setupCredentialDelete(t *testing.T) *credentialDeleteFixture {
 		c.Next()
 	})
 	// The paths and parameter names of ansible_routes.go.
+	f.router.POST("/organizations/:name/ansible/credentials", credentials.Create)
+	f.router.GET("/ansible/credentials/:id", credentials.Get)
+	f.router.PATCH("/ansible/credentials/:id", credentials.Update)
 	f.router.DELETE("/ansible/credentials/:id", credentials.Delete)
 	f.router.DELETE("/ansible/inventories/:id", inventories.Delete)
 	f.router.DELETE("/ansible/playbooks/:id", playbooks.DeletePlaybook)
