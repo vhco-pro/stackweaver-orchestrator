@@ -25,7 +25,6 @@ type dbOrgResolver struct {
 	stateVersion     *repository.StateVersionRepository
 	variable         *repository.VariableRepository
 	variableSet      *repository.VariableSetRepository
-	variableSetVar   *repository.VariableSetVariableRepository
 	team             *repository.TeamRepository
 	agentPool        *repository.AgentPoolRepository
 	runner           *repository.RunnerRepository
@@ -71,7 +70,6 @@ func NewDBOrgResolver(db *gorm.DB) OrgResolver {
 		stateVersion:     repository.NewStateVersionRepository(db),
 		variable:         repository.NewVariableRepository(db),
 		variableSet:      repository.NewVariableSetRepository(db),
-		variableSetVar:   repository.NewVariableSetVariableRepository(db),
 		team:             repository.NewTeamRepository(db),
 		agentPool:        repository.NewAgentPoolRepository(db),
 		runner:           repository.NewRunnerRepository(db),
@@ -298,18 +296,6 @@ func (r *dbOrgResolver) ByVariableID(id string) (uuid.UUID, error) {
 
 func (r *dbOrgResolver) ByVariableSetID(id string) (uuid.UUID, error) {
 	vs, err := r.variableSet.GetByID(id)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return vs.OrganizationID, nil
-}
-
-func (r *dbOrgResolver) ByVariableSetVariableID(id string) (uuid.UUID, error) {
-	vsv, err := r.variableSetVar.GetByID(id)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	vs, err := r.variableSet.GetByID(vsv.VariableSetID)
 	if err != nil {
 		return uuid.Nil, err
 	}

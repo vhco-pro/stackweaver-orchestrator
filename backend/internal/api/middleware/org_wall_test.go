@@ -46,7 +46,6 @@ func (f *fakeResolver) ByConfigVersionID(string) (uuid.UUID, error)          { r
 func (f *fakeResolver) ByStateVersionID(string) (uuid.UUID, error)           { return f.resolve() }
 func (f *fakeResolver) ByVariableID(string) (uuid.UUID, error)               { return f.resolve() }
 func (f *fakeResolver) ByVariableSetID(string) (uuid.UUID, error)            { return f.resolve() }
-func (f *fakeResolver) ByVariableSetVariableID(string) (uuid.UUID, error)    { return f.resolve() }
 func (f *fakeResolver) ByTeamID(string) (uuid.UUID, error)                   { return f.resolve() }
 func (f *fakeResolver) ByTeamWorkspaceAccessID(string) (uuid.UUID, error)    { return f.resolve() }
 func (f *fakeResolver) ByTeamProjectAccessID(string) (uuid.UUID, error)      { return f.resolve() }
@@ -278,6 +277,26 @@ func TestOrgWall_ResolveNotFoundReturns404(t *testing.T) {
 	})
 	if code != http.StatusNotFound {
 		t.Fatalf("unresolvable resource: got %d, want 404", code)
+	}
+}
+
+// A token no variable set answers to gets the same answer for one that exists as for one that does not.
+func TestOrgWall_VarsetAnswersAsMissing(t *testing.T) {
+	org, user := uuid.New(), uuid.New()
+	for _, kind := range []string{models.APIKeyKindJob, models.APIKeyKindHosted, models.APIKeyKindStateRecovery, models.APIKeyKindUser} {
+		for name, resolver := range map[string]*fakeResolver{
+			"existing": {org: org},
+			"missing":  {err: errors.New("record not found")},
+		} {
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				if code := runWall(t, wallTestCase{
+					route: "/api/v2/varsets/:id/relationships/vars", reqPath: "/api/v2/varsets/varset-1/relationships/vars",
+					method: method, tokenKind: kind, tokenOrgID: &org, userID: &user, resolver: resolver,
+				}); code != http.StatusNotFound {
+					t.Errorf("%s token, %s on a %s set = %d, want 404", kind, method, name, code)
+				}
+			}
+		}
 	}
 }
 
