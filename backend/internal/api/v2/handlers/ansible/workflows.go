@@ -211,7 +211,7 @@ func extraVarsColumn(attr string) (datatypes.JSON, error) {
 // not nil, and reports whether the handler may go on.
 //
 // The checks are the services' (for a workflow, a node or an edge the engine's
-// CheckWorkflowReferents, CheckNodeReferents and CheckEdgeNodes; for a job the job service's
+// CheckWorkflowReferents, CheckNodeReferents, CheckNodeOverrides and CreateEdge; for a job the job service's
 // launch): the service is what later acts on a stored reference with no caller to authorize, so
 // it owns the rule and applies the same one again at the point of use. A row the caller may not
 // name is their input and answers 400 with the service's sentence, which is the same for a row
@@ -743,6 +743,9 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 	if !referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, node), "Failed to create node") {
 		return
 	}
+	if !referentsAccepted(c, h.engine.CheckNodeOverrides(node), "Failed to create node") {
+		return
+	}
 
 	if err := h.workflowRepo.CreateNode(node); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to create node")
@@ -1069,12 +1072,8 @@ func (h *WorkflowHandler) CreateEdge(c *gin.Context) {
 
 	// An edge joins two nodes of the workflow in the URL. The foreign keys only ask that the two
 	// rows exist, so an edge could be hung on a node of any other workflow.
-	if !referentsAccepted(c, h.engine.CheckEdgeNodes(c.Request.Context(), edge), "Failed to create edge") {
-		return
-	}
-
-	if err := h.workflowRepo.CreateEdge(edge); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to create edge")
+	// The engine refuses an edge that closes a cycle too.
+	if !referentsAccepted(c, h.engine.CreateEdge(c.Request.Context(), edge), "Failed to create edge") {
 		return
 	}
 

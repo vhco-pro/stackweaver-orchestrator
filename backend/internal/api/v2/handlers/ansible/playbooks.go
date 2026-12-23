@@ -1181,12 +1181,16 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		return
 	}
 
-	if err := h.templateRepo.Create(template); err != nil {
+	if err := h.templateRepo.CreateWithCredentials(c.Request.Context(), template, credentialIDs); err != nil {
+		var conflict *repository.CredentialSetConflictError
+		if errors.As(err, &conflict) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", conflict.Error())
+			return
+		}
+		logger.Warnf("Creating job template %q: %v", template.Name, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create job template")
 		return
 	}
-
-	h.applyTemplateCredentials(c, template, credentialIDs)
 
 	h.writeSavedTemplate(c, user.ID, http.StatusCreated, template)
 }
@@ -1722,32 +1726,6 @@ func (h *PlaybookHandler) templateReferentsAccepted(c *gin.Context, projectID uu
 }
 
 // formatJobTemplateResponse formats a job template for JSON:API response
-// applyTemplateCredentials replaces a template's credential set with the given
-// IDs, enforcing the AWX one-credential-per-type rule via AttachCredential.
-//
-// The set is the template's only record of what it runs with, so a rejected
-// credential is a real error rather than something to log past - but the
-// template row itself is already saved by the time this runs, so a failure is
-// reported without unwinding it. Callers pass the parsed relationship IDs, and
-// have held them to the template's organization first (templateReferentsAccepted):
-// nothing here compares organizations.
-func (h *PlaybookHandler) applyTemplateCredentials(c *gin.Context, template *models.AnsibleJobTemplate, credentialIDs []uuid.UUID) {
-	if h.credentialRepo == nil || len(credentialIDs) == 0 {
-		return
-	}
-	for _, id := range credentialIDs {
-		cred, err := h.credentialRepo.GetByID(id)
-		if err != nil {
-			logger.Warnf("Failed to load credential %s for template %s: %v", id, template.ID, err)
-			continue
-		}
-		if err := h.templateRepo.AttachCredential(template.ID, cred); err != nil {
-			logger.Warnf("Failed to attach credential %s to template %s: %v", id, template.ID, err)
-		}
-	}
-	_ = c
-}
-
 func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Resource[JobTemplateAttributes] {
 	relationships := JobTemplateRelationships{
 		Project:   jsonapi.ToOne(template.ProjectID.String(), "projects"),

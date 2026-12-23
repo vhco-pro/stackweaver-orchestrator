@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -135,7 +136,7 @@ func TestEffectiveVariables_OwnerSeesTheMergeWithSecretsMasked(t *testing.T) {
 
 // TestEffectiveVariables_AFailedSetReadIsIncomplete (AC-04): when the project-owned variable set
 // query fails, the preview says it is incomplete and still shows the organization's set, and a
-// launch's merge keeps what it read.
+// launch's merge fails, so no job starts without the variables that could not be read.
 func TestEffectiveVariables_AFailedSetReadIsIncomplete(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	f.effectiveVariablesRoute()
@@ -166,11 +167,11 @@ func TestEffectiveVariables_AFailedSetReadIsIncomplete(t *testing.T) {
 	svc := variable.NewServiceWithTemplateVariables(repository.NewVariableRepository(f.db), repository.NewVariableSetRepository(f.db), nil,
 		repository.NewAnsibleJobTemplateVariableRepository(f.db), []byte("0123456789abcdef0123456789abcdef"))
 	merged, _, err := svc.GetVariablesForAnsibleJob(context.Background(), tpl.ProjectID, &tpl.ID, nil, nil, nil, &tpl.InventoryID, &tpl.PlaybookID)
-	if err != nil {
-		t.Fatalf("a launch's merge failed on the read error: %v", err)
+	if err == nil {
+		t.Fatalf("a launch's merge = %v, want the read error", merged)
 	}
-	if merged["owner"] != "ops" {
-		t.Errorf("a launch's merge lost the set it read: %v", merged)
+	if !strings.Contains(err.Error(), "project variable sets down") {
+		t.Errorf("a launch's merge failed with %v, want the read error", err)
 	}
 }
 

@@ -81,10 +81,11 @@ func (h *VCSAppInstallationHandlerV2) SetTemplateLauncher(templateRepo *reposito
 }
 
 // launchWebhookTemplates launches every enabled template of the playbook that
-// opted into webhook launches. Best-effort: failures are logged and never fail
-// the webhook delivery. Returns the number of launched jobs.
-func (h *VCSAppInstallationHandlerV2) launchWebhookTemplates(playbookID uuid.UUID, playbookName, repo, branch string) int {
-	if h.templateRepo == nil || h.webhookJobService == nil {
+// opted into webhook launches. The jobs wait for capture, the snapshot the push requested, and run
+// it; without one nothing launches, because a job would run the code the push replaced. Best-effort:
+// failures are logged and never fail the webhook delivery. Returns the number of launched jobs.
+func (h *VCSAppInstallationHandlerV2) launchWebhookTemplates(playbookID uuid.UUID, playbookName, repo, branch string, capture *models.WorkItem) int {
+	if h.templateRepo == nil || h.webhookJobService == nil || capture == nil {
 		return 0
 	}
 	templates, err := h.templateRepo.ListWebhookLaunchByPlaybook(playbookID)
@@ -95,7 +96,8 @@ func (h *VCSAppInstallationHandlerV2) launchWebhookTemplates(playbookID uuid.UUI
 	launched := 0
 	for i := range templates {
 		template := &templates[i]
-		job, err := h.webhookJobService.LaunchFromTemplate(context.Background(), template.ID, nil, nil)
+		job, err := h.webhookJobService.LaunchFromTemplateWithOverrides(context.Background(), template.ID,
+			coreansible.TemplateLaunchOverrides{PlaybookCapture: capture.ID}, nil)
 		if err != nil {
 			logger.Warnf("Webhook launch: template %q failed to launch: %v", template.Name, err)
 			continue
@@ -212,14 +214,18 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	return true
 }
 
-// requestPlaybookSync requests the webhook-triggered snapshot of a playbook as a work item.
-func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlaybook) {
+// requestPlaybookSync requests the webhook-triggered snapshot of a playbook and returns its work
+// item, or nil when none was requested, which it logs.
+func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlaybook) *models.WorkItem {
 	if h.workItems == nil {
-		return
+		return nil
 	}
-	if _, err := h.workItems.RequestPlaybookSnapshot(context.Background(), pb, "webhook"); err != nil {
-		logger.Errorf("Error requesting a sync of playbook %s: %v", pb.ID, err)
+	item, err := h.workItems.RequestPlaybookSnapshot(context.Background(), pb, "webhook")
+	if err != nil {
+		logger.Errorf("Error requesting a sync of playbook %s, whose webhook templates do not launch: %v", pb.ID, err)
+		return nil
 	}
+	return item
 }
 
 // inventoryConnection loads the VCS connection an inventory names, within the inventory's
@@ -547,8 +553,7 @@ func (h *VCSAppInstallationHandlerV2) syncAnsibleOnADOPush(repositoryName, branc
 			pb := playbook
 			syncedPlaybooks++
 			attribution.tally(reached, pb.VCSConnectionID).playbooks++
-			h.requestPlaybookSync(&pb)
-			h.launchWebhookTemplates(pb.ID, pb.Name, repositoryName, branchName)
+			h.launchWebhookTemplates(pb.ID, pb.Name, repositoryName, branchName, h.requestPlaybookSync(&pb))
 		}
 	}
 	return syncedInventories, syncedPlaybooks
@@ -1424,8 +1429,7 @@ func (h *VCSAppInstallationHandlerV2) syncAnsibleOnGitHubPush(repositoryFullName
 		logger.Infof("Triggering sync for playbook: %s (ID: %s)", playbook.Name, playbook.ID)
 		syncedPlaybooks++
 		attribution.tally(reached, playbook.VCSConnectionID).playbooks++
-		h.requestPlaybookSync(&playbook)
-		h.launchWebhookTemplates(playbook.ID, playbook.Name, repositoryFullName, branchName)
+		h.launchWebhookTemplates(playbook.ID, playbook.Name, repositoryFullName, branchName, h.requestPlaybookSync(&playbook))
 	}
 	return syncedInventories, syncedPlaybooks
 }

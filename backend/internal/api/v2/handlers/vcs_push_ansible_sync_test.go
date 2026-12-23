@@ -115,6 +115,106 @@ func lastEvent(t *testing.T, f *installationWebhookFixture, repo string) models.
 	return ev
 }
 
+// githubPush delivers a push to main of repo that changed the given paths.
+func githubPush(t *testing.T, f *installationWebhookFixture, repo string, installation int64, changed ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"ref": "refs/heads/main", "after": "0123456789abcdef0123456789abcdef01234567",
+		"repository":   map[string]any{"full_name": repo, "id": 1},
+		"installation": map[string]any{"id": installation},
+		"commits": []map[string]any{{
+			"id": "0123456789abcdef0123456789abcdef01234567", "modified": changed,
+			"author": map[string]any{"name": "acceptance", "email": "acceptance@example.test"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal push: %v", err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v2/vcs-connections/github/webhook", bytes.NewReader(payload))
+	c.Request.Header.Set("X-GitHub-Event", "push")
+	c.Request.Header.Set("X-Hub-Signature-256", githubSign(payload, f.secret))
+	f.handler.HandleInstallationWebhook(c)
+	c.Writer.WriteHeaderNow()
+	return w
+}
+
+// A push launches the templates that opted in on the commit it pushed: the job waits for the capture
+// the push requested, although the playbook has a published snapshot of the commit before it (P-03).
+func TestGitHubPush_WebhookLaunchRunsThePushedCommit(t *testing.T) {
+	for _, mode := range []string{models.PlaybookSourceModeCached, models.PlaybookSourceModeFresh} {
+		t.Run(mode, func(t *testing.T) {
+			f := setupInstallationWebhook(t)
+			q := pushHandler(f)
+			org := f.organization(t)
+			installation := f.installation(t)
+			conn := &models.VCSConnection{
+				ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub,
+				InstallationID: strconv.FormatInt(installation, 10), AccountName: "acme",
+			}
+			repo := "acme/webhook-launch-" + uuid.NewString()[:8]
+			playbook, _ := ansibleOnlyRepo(t, f, q, org, conn, repo)
+
+			inventory := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, Name: "hosts-" + uuid.NewString()[:8], Type: models.InventoryTypeStatic}
+			template := &models.AnsibleJobTemplate{
+				ID: uuid.New(), ProjectID: playbook.ProjectID, PlaybookID: playbook.ID, InventoryID: inventory.ID,
+				Name: "deploy-" + uuid.NewString()[:8], LaunchOnWebhook: true, Forks: 5,
+			}
+			previous := &models.PlaybookSnapshotUpload{
+				ID: uuid.New(), PlaybookID: playbook.ID, WorkItemID: "wi-" + uuid.NewString()[:8], Attempt: 1, Sequence: 0,
+				Commit: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SizeBytes: 1, SHA256: "0",
+			}
+			t.Cleanup(func() {
+				f.db.Delete(&models.AnsibleJob{}, "template_id = ?", template.ID)
+				f.db.Delete(&models.AnsibleJobTemplate{}, "id = ?", template.ID)
+				f.db.Delete(&models.AnsibleInventory{}, "id = ?", inventory.ID)
+				f.db.Model(playbook).Update("published_snapshot_id", nil)
+				f.db.Delete(&models.PlaybookSnapshotUpload{}, "id = ?", previous.ID)
+			})
+			for _, row := range []any{inventory, template, previous} {
+				if err := f.db.Create(row).Error; err != nil {
+					t.Fatalf("seed %T: %v", row, err)
+				}
+			}
+			if err := f.db.Model(playbook).Updates(map[string]any{
+				"source_mode": mode, "published_snapshot_id": previous.ID, "published_snapshot_source": playbook.SnapshotSource(),
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+			templates := repository.NewAnsibleJobTemplateRepository(f.db)
+			jobs := coreansible.NewJobService(repository.NewAnsibleJobRepository(f.db), repository.NewAnsiblePlaybookRepository(f.db),
+				repository.NewAnsibleInventoryRepository(f.db), templates, repository.NewProjectRepository(f.db), nil)
+			jobs.SetWorkItems(f.handler.workItems)
+			f.handler.SetTemplateLauncher(templates, jobs)
+
+			if w := githubPush(t, f, repo, installation, "playbooks/site.yml"); w.Code != http.StatusOK {
+				t.Fatalf("delivery = %d (%s), want 200", w.Code, w.Body.String())
+			}
+			var capture models.WorkItem
+			if err := f.db.First(&capture, "playbook_id = ?", playbook.ID).Error; err != nil {
+				t.Fatalf("loading the push's capture: %v", err)
+			}
+			var job models.AnsibleJob
+			if err := f.db.First(&job, "template_id = ?", template.ID).Error; err != nil {
+				t.Fatalf("loading the launched job: %v", err)
+			}
+			if capture.TriggeredBy != "webhook" || job.PlaybookCaptureWorkItemID != capture.ID {
+				t.Errorf("the job waits for capture %q, want %q, the push's own", job.PlaybookCaptureWorkItemID, capture.ID)
+			}
+			if job.PlaybookSnapshotUploadID != nil || job.QueuedAt != nil {
+				t.Errorf("the job is fixed on snapshot %v and queued at %v, want it held until the capture ends", job.PlaybookSnapshotUploadID, job.QueuedAt)
+			}
+
+			// Without a capture, a launch would run the code the push replaced.
+			if n := f.handler.launchWebhookTemplates(playbook.ID, playbook.Name, repo, "main", nil); n != 0 {
+				t.Errorf("%d job(s) launched without a capture, want none", n)
+			}
+		})
+	}
+}
+
 func TestGitHubPush_SyncsAnsibleWithoutAWorkspace(t *testing.T) {
 	f := setupInstallationWebhook(t)
 	q := pushHandler(f)
@@ -129,27 +229,7 @@ func TestGitHubPush_SyncsAnsibleWithoutAWorkspace(t *testing.T) {
 
 	push := func(t *testing.T, changed ...string) *httptest.ResponseRecorder {
 		t.Helper()
-		payload, err := json.Marshal(map[string]any{
-			"ref": "refs/heads/main", "after": "0123456789abcdef0123456789abcdef01234567",
-			"repository":   map[string]any{"full_name": repo, "id": 1},
-			"installation": map[string]any{"id": installation},
-			"commits": []map[string]any{{
-				"id": "0123456789abcdef0123456789abcdef01234567", "modified": changed,
-				"author": map[string]any{"name": "acceptance", "email": "acceptance@example.test"},
-			}},
-		})
-		if err != nil {
-			t.Fatalf("marshal push: %v", err)
-		}
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-			"/api/v2/vcs-connections/github/webhook", bytes.NewReader(payload))
-		c.Request.Header.Set("X-GitHub-Event", "push")
-		c.Request.Header.Set("X-Hub-Signature-256", githubSign(payload, f.secret))
-		f.handler.HandleInstallationWebhook(c)
-		c.Writer.WriteHeaderNow()
-		return w
+		return githubPush(t, f, repo, installation, changed...)
 	}
 
 	t.Run("a push to the tracked paths syncs the playbook and the inventory", func(t *testing.T) {

@@ -344,6 +344,7 @@ func TestWorkflowNodeCreate_RefusesWhatItCannotStore(t *testing.T) {
 		t.Fatalf("seeding the credential: %v", err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", credential.ID).Delete(&models.AnsibleCredential{}) })
+	attachTemplateCredential(t, f.db, f.templateID, credential)
 
 	countNodes := func(t *testing.T) int64 {
 		t.Helper()

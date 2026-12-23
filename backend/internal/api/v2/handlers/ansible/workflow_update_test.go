@@ -106,8 +106,9 @@ func setupWorkflowUpdate(t *testing.T) *workflowUpdateFixture {
 		workflowRepo, orgRepo, projectRepo,
 		auth.NewService(repository.NewUserRepository(db)),
 		rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo),
-		// The engine checks what a create names; nothing here launches, so it needs no services.
-		ansiblesvc.NewWorkflowEngineService(workflowRepo, nil, nil, nil, nil),
+		// The engine checks what a create names, for which it reads job templates; nothing launches.
+		ansiblesvc.NewWorkflowEngineService(workflowRepo, nil, ansiblesvc.NewJobService(
+			nil, nil, nil, repository.NewAnsibleJobTemplateRepository(db), projectRepo, nil), nil, nil),
 	)
 	router := storedAsSentRouter()
 	router.POST("/api/v2/organizations/:name/ansible/workflows", h.Create)
