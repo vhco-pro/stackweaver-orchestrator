@@ -71,6 +71,10 @@ type VCSAppInstallationHandlerV2 struct {
 	// prWorkspacesLoaded, when set, sees the workspaces a pull request delivery loaded, before the
 	// delivery filters and captures them. Only tests set it (#1212).
 	prWorkspacesLoaded func(workspaces []models.Workspace)
+
+	// captureTimeout bounds the creation of one delivered run; zero means defaultCaptureTimeout.
+	// Only tests set it.
+	captureTimeout time.Duration
 }
 
 // SetTemplateLauncher wires webhook-triggered template launches. Optional;
@@ -490,28 +494,32 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 	branchName := wp.Branch
 	committer := wp.Committer
 
+	var queued, failed []models.Workspace
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
-		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		switch {
 		case err != nil:
 			logger.Errorf("Azure DevOps push: %v", err)
+			failed = append(failed, ws)
+			continue
 		case !created:
 			logger.Infof("Azure DevOps push: workspace %s already has a run at %s", ws.ID, commitHash)
 		default:
 			logger.Infof("Created run %s for workspace %s (ADO push, commit %s)", run.ID, ws.ID, commitHash)
 		}
+		queued = append(queued, ws)
 	}
 
 	// Sync inventories and playbooks for the repo and branch, whether or not a workspace matched.
 	attribution := h.adoAttribution(wp.Organization)
 	reached := tallies{}
-	attribution.addWorkspaces(reached, filteredWorkspaces)
+	attribution.addWorkspaces(reached, queued, failed)
 	syncedInventories, syncedPlaybooks := h.syncAnsibleOnADOPush(wp.Repository, branchName, wp.Organization, wp.ChangedFiles, attribution, reached)
 
-	_, eventMessage := pushEventSummary(filteredWorkspaces, syncedPlaybooks, syncedInventories)
+	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, playbooks: syncedPlaybooks, inventories: syncedInventories})
 	h.recordAttributed(attribution, reached, pushTallySummary,
 		"push", "azure_devops", wp.Repository, branchName, commitHash, http.StatusOK, string(payload))
 
@@ -582,7 +590,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 	}
 
 	// Find workspaces that match the target (base) branch with speculative plans enabled
-	workspaces, err := h.workspaceRepo.FindByVCSRepositoryAndBranch(wp.Repository, wp.BaseBranch)
+	workspaces, err := h.workspaceRepo.ListSpeculativeByVCSRepositoryAndBranch(wp.Repository, wp.BaseBranch)
 	if err != nil {
 		logger.Errorf("Error finding workspaces for %s/%s: %v", wp.Repository, wp.BaseBranch, err)
 		response.Message(c, http.StatusOK, fmt.Sprintf("No workspaces found: %v", err))
@@ -592,15 +600,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		h.prWorkspacesLoaded(workspaces)
 	}
 	// AUD-102 (ADO residual): only trigger workspaces connected through THIS delivery's ADO org.
-	workspaces = h.filterWorkspacesByADOOrg(workspaces, wp.Organization)
-
-	// Filter to workspaces with speculative plans enabled
-	filteredWorkspaces := make([]models.Workspace, 0, len(workspaces))
-	for _, ws := range workspaces {
-		if ws.SpeculativeEnabled {
-			filteredWorkspaces = append(filteredWorkspaces, ws)
-		}
-	}
+	filteredWorkspaces := h.filterWorkspacesByADOOrg(workspaces, wp.Organization)
 
 	if len(filteredWorkspaces) == 0 {
 		h.recordAttributed(h.adoAttribution(wp.Organization), nil, fixedSummary("ignored", "No workspaces with speculative plans enabled"),
@@ -610,6 +610,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 	}
 
 	// Path-based filtering using changed files (if available)
+	var untriggered []models.Workspace
 	if len(wp.ChangedFiles) > 0 {
 		pathFiltered := make([]models.Workspace, 0, len(filteredWorkspaces))
 		for _, ws := range filteredWorkspaces {
@@ -619,9 +620,11 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		}
 		// tfe_organization send_passing_statuses_for_untriggered_speculative_plans (ADO): skipped
 		// workspaces still get a passing PR status when their org opts in.
-		h.postUntriggeredPassingStatusesADO(context.Background(),
-			splitUntriggeredWorkspaces(filteredWorkspaces, pathFiltered), wp.PRNumber)
+		untriggered = splitUntriggeredWorkspaces(filteredWorkspaces, pathFiltered)
 		if len(pathFiltered) == 0 {
+			h.inBackground("passing statuses", func() {
+				h.postUntriggeredPassingStatusesADO(context.Background(), untriggered, wp.PRNumber)
+			})
 			h.recordAttributed(h.adoAttribution(wp.Organization), nil,
 				fixedSummary("ignored", "No workspace with speculative plans enabled matches the changed files"),
 				"pull_request", "azure_devops", wp.Repository, wp.BaseBranch, wp.Commit, http.StatusOK, string(payload))
@@ -635,18 +638,21 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 
 	commitHash := wp.Commit
 
+	var queued, failed []models.Workspace
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
 		// The source branch's head is fetched by its ref: a pull request's commit need not be on the
 		// workspace's branch.
-		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{
+		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{
 			commit: commitHash, fetchRef: "refs/heads/" + wp.HeadBranch, committer: wp.Committer,
 			sourceBranch: wp.HeadBranch, prNumber: wp.PRNumber, speculative: true,
 		}, h.supersedeSpeculative(&ws, wp.HeadBranch, wp.PRNumber))
 		if err != nil {
 			logger.Errorf("Azure DevOps PR #%d: %v", wp.PRNumber, err)
+			failed = append(failed, ws)
 			continue
 		}
+		queued = append(queued, ws)
 		if !created {
 			logger.Infof("Azure DevOps PR #%d: workspace %s already has a run at %s", wp.PRNumber, ws.ID, commitHash)
 			continue
@@ -729,13 +735,18 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		}(ws, run, vcsConn)
 	}
 
+	// Every run is queued before the statuses that need none: each is a call to Azure DevOps.
+	h.inBackground("passing statuses", func() {
+		h.postUntriggeredPassingStatusesADO(context.Background(), untriggered, wp.PRNumber)
+	})
+
 	adoPRAttribution := h.adoAttribution(wp.Organization)
 	adoPRReached := tallies{}
-	adoPRAttribution.addWorkspaces(adoPRReached, filteredWorkspaces)
+	adoPRAttribution.addWorkspaces(adoPRReached, queued, failed)
 	h.recordAttributed(adoPRAttribution, adoPRReached, pullRequestTallySummary(wp.PRNumber),
 		"pull_request", "azure_devops", wp.Repository, wp.BaseBranch, commitHash, http.StatusOK, string(payload))
 
-	response.Message(c, http.StatusOK, fmt.Sprintf("Azure DevOps PR event processed: %d workspace(s) queued for speculative plans", len(filteredWorkspaces)))
+	response.Message(c, http.StatusOK, fmt.Sprintf("Azure DevOps PR event processed: %d workspace(s) queued for speculative plans", len(queued)))
 }
 
 // adoConnectionTrusted reports whether a delivery from the Azure DevOps organization adoOrg may
@@ -1354,29 +1365,33 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 		}
 	}
 
+	var queued, failed []models.Workspace
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
 		// TFE-compatible: a VCS push runs plan and apply, after cancelling the workspace's other
 		// pending plan-and-apply runs (the same auto-cancel a UI-triggered run applies).
-		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		switch {
 		case err != nil:
 			logger.Errorf("GitHub push: %v", err)
+			failed = append(failed, ws)
+			continue
 		case !created:
 			logger.Infof("GitHub push: workspace %s already has a run at %s", ws.ID, commitHash)
 		default:
 			logger.Infof("Created plan-and-apply run %s for workspace %s from commit %s", run.ID, ws.ID, commitHash)
 		}
+		queued = append(queued, ws)
 	}
 
 	attribution := h.installationAttribution(installationID)
 	reached := tallies{}
-	attribution.addWorkspaces(reached, filteredWorkspaces)
+	attribution.addWorkspaces(reached, queued, failed)
 	syncedInventories, syncedPlaybooks := h.syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID, commitsForCheck, attribution, reached)
 
-	_, eventMessage := pushEventSummary(filteredWorkspaces, syncedPlaybooks, syncedInventories)
+	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, playbooks: syncedPlaybooks, inventories: syncedInventories})
 	h.recordAttributed(attribution, reached, pushTallySummary,
 		"push", "github", repositoryFullName, branchName, commitHash, http.StatusOK, string(payload))
 
@@ -1457,7 +1472,8 @@ func pushEventSummary(workspaces []models.Workspace, syncedPlaybooks, syncedInve
 
 // pushTallySummary is pushEventSummary over one organization's tally.
 func pushTallySummary(e *orgTally) (string, string) {
-	return pushEventSummary(e.workspaces, e.playbooks, e.inventories)
+	status, message := pushEventSummary(e.workspaces, e.playbooks, e.inventories)
+	return e.withFailures(status, message)
 }
 
 // pullRequestTallySummary is the webhook-event status and message for a pull request in one
@@ -1466,13 +1482,13 @@ func pushTallySummary(e *orgTally) (string, string) {
 func pullRequestTallySummary(prNumber int) func(*orgTally) (string, string) {
 	return func(e *orgTally) (string, string) {
 		if len(e.workspaces) == 0 {
-			return "ignored", fmt.Sprintf("PR #%d: no workspace triggered", prNumber)
+			return e.withFailures("ignored", fmt.Sprintf("PR #%d: no workspace triggered", prNumber))
 		}
 		names := make([]string, 0, len(e.workspaces))
 		for _, ws := range e.workspaces {
 			names = append(names, ws.Name)
 		}
-		return "success", fmt.Sprintf("PR #%d: %d workspace(s) triggered: %s", prNumber, len(e.workspaces), strings.Join(names, ", "))
+		return e.withFailures("success", fmt.Sprintf("PR #%d: %d workspace(s) triggered: %s", prNumber, len(e.workspaces), strings.Join(names, ", ")))
 	}
 }
 
@@ -1545,7 +1561,7 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 
 	// Find workspaces that match this repository and base branch (target branch)
 	// Only trigger speculative plans for workspaces connected to the target branch
-	workspaces, err := h.workspaceRepo.FindByVCSRepositoryAndBranch(repositoryFullName, baseBranch)
+	workspaces, err := h.workspaceRepo.ListSpeculativeByVCSRepositoryAndBranch(repositoryFullName, baseBranch)
 	if err != nil {
 		logger.Errorf("Error finding workspaces for repository %s, branch %s: %v", repositoryFullName, baseBranch, err)
 		ignored(fmt.Sprintf("No workspaces found or error: %v", err))
@@ -1555,21 +1571,7 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		h.prWorkspacesLoaded(workspaces)
 	}
 	// AUD-102: only workspaces connected through THIS delivery's installation.
-	workspaces = h.filterWorkspacesByInstallation(workspaces, strconv.FormatInt(prEvent.Installation.ID, 10))
-
-	if len(workspaces) == 0 {
-		logger.Infof("No workspaces found for repository %s, branch %s", repositoryFullName, baseBranch)
-		ignored("No workspaces found for this repository and branch")
-		return
-	}
-
-	// Filter workspaces that have speculative plans enabled
-	filteredWorkspaces := make([]models.Workspace, 0)
-	for _, ws := range workspaces {
-		if ws.SpeculativeEnabled {
-			filteredWorkspaces = append(filteredWorkspaces, ws)
-		}
-	}
+	filteredWorkspaces := h.filterWorkspacesByInstallation(workspaces, strconv.FormatInt(prEvent.Installation.ID, 10))
 
 	if len(filteredWorkspaces) == 0 {
 		logger.Infof("No workspaces with speculative plans enabled for repository %s, branch %s", repositoryFullName, baseBranch)
@@ -1577,18 +1579,19 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		return
 	}
 
-	logger.Infof("Found %d workspace(s) for PR #%d (filtered from %d total)", len(filteredWorkspaces), prNumber, len(workspaces))
+	logger.Infof("Found %d workspace(s) for PR #%d", len(filteredWorkspaces), prNumber)
 
 	// The files this delivery's revision changes, from GitHub's API with the delivering
 	// installation's token, decide which workspaces' paths are affected (#938). They are read for
 	// the delivered commit, so a pull request that moved on meanwhile does not change them. Without
 	// a complete list every workspace is triggered.
-	changedFiles := h.pullRequestFiles(c.Request.Context(), strconv.FormatInt(prEvent.Installation.ID, 10),
+	changedFiles := h.pullRequestFiles(context.WithoutCancel(c.Request.Context()), strconv.FormatInt(prEvent.Installation.ID, 10),
 		repositoryFullName, prEvent.PullRequest.Base.SHA, headSHA)
 
 	// Filter workspaces based on changed files and their WorkingDirectory paths (GitOps-style filtering)
 	// This prevents unnecessary plan runs for workspaces whose code wasn't changed
 	finalFilteredWorkspaces := make([]models.Workspace, 0)
+	var untriggered []models.Workspace
 	// nil is no list; an empty list is a complete answer that matches only workspaces with file
 	// triggers disabled.
 	if changedFiles != nil {
@@ -1603,9 +1606,11 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		}
 		// tfe_organization send_passing_statuses_for_untriggered_speculative_plans: workspaces the
 		// path filter skipped still get a passing status when their org opts in.
-		h.postUntriggeredPassingStatuses(context.Background(),
-			splitUntriggeredWorkspaces(filteredWorkspaces, finalFilteredWorkspaces), headSHA)
+		untriggered = splitUntriggeredWorkspaces(filteredWorkspaces, finalFilteredWorkspaces)
 		if len(finalFilteredWorkspaces) == 0 {
+			h.inBackground("passing statuses", func() {
+				h.postUntriggeredPassingStatuses(context.Background(), untriggered, headSHA)
+			})
 			logger.Infof("No workspaces match the changed files for PR #%d (found %d workspace(s) but none match path filters)", prNumber, len(filteredWorkspaces))
 			// The count would cover every organization the installation reaches, so the recorded
 			// event, which each organization reads, carries none.
@@ -1621,17 +1626,20 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		logger.Infof("Could not determine changed files for PR #%d, triggering all %d workspaces with speculative enabled", prNumber, len(filteredWorkspaces))
 	}
 
+	var queued, failed []models.Workspace
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
 		// A pull request's head is fetched by its pull request ref.
-		run, created, err := h.queueCapturedRun(c.Request.Context(), &ws, captureSpec{
+		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{
 			commit: headSHA, fetchRef: fmt.Sprintf("refs/pull/%d/head", prNumber), committer: prEvent.PullRequest.User.Login,
 			sourceBranch: headBranch, prNumber: prNumber, speculative: true,
 		}, h.supersedeSpeculative(&ws, headBranch, prNumber))
 		if err != nil {
 			logger.Errorf("GitHub PR #%d: %v", prNumber, err)
+			failed = append(failed, ws)
 			continue
 		}
+		queued = append(queued, ws)
 		if !created {
 			logger.Infof("GitHub PR #%d: workspace %s already has a run at %s", prNumber, ws.ID, headSHA)
 			continue
@@ -1746,13 +1754,18 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		}(ws, run, vcsConn)
 	}
 
+	// Every run is queued before the statuses that need none: each is a call to GitHub.
+	h.inBackground("passing statuses", func() {
+		h.postUntriggeredPassingStatuses(context.Background(), untriggered, headSHA)
+	})
+
 	prAttribution := h.installationAttribution(strconv.FormatInt(prEvent.Installation.ID, 10))
 	prReached := tallies{}
-	prAttribution.addWorkspaces(prReached, filteredWorkspaces)
+	prAttribution.addWorkspaces(prReached, queued, failed)
 	h.recordAttributed(prAttribution, prReached, pullRequestTallySummary(prNumber),
 		"pull_request", "github", repositoryFullName, headBranch, headSHA, http.StatusOK, string(payload))
 
-	response.Message(c, http.StatusOK, fmt.Sprintf("Pull request event processed: %d workspace(s) queued for speculative plans", len(filteredWorkspaces)))
+	response.Message(c, http.StatusOK, fmt.Sprintf("Pull request event processed: %d workspace(s) queued for speculative plans", len(queued)))
 }
 
 // pullRequestFiles returns the files a pull request delivery changes, read from GitHub's Compare two

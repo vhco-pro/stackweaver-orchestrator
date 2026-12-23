@@ -1,9 +1,13 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/security/gitargs"
@@ -18,6 +22,32 @@ type captureSpec struct {
 	sourceBranch string
 	prNumber     int
 	speculative  bool
+}
+
+// defaultCaptureTimeout bounds the creation of one delivered run, its wait for the workspace's
+// capture lock and for a database connection included.
+const defaultCaptureTimeout = 15 * time.Second
+
+// queueDeliveredRun is queueCapturedRun for a webhook request. The sender stops waiting for an
+// answer after some seconds (GitHub after 10) and does not send the delivery again, so the capture
+// outlives the request. Its own timeout keeps a workspace whose lock is held from taking the runs
+// of the delivery's other workspaces with it, or holding a connection for good.
+func (h *VCSAppInstallationHandlerV2) queueDeliveredRun(c *gin.Context, ws *models.Workspace, s captureSpec, supersede func(*gorm.DB, *repository.RunRepository, *repository.ConfigurationVersionRepository)) (run *models.Run, created bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), cmp.Or(h.captureTimeout, defaultCaptureTimeout))
+	defer cancel()
+	return h.queueCapturedRun(ctx, ws, s, supersede)
+}
+
+// inBackground runs work the delivery's answer does not wait for.
+func (h *VCSAppInstallationHandlerV2) inBackground(what string, work func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.Errorf("PANIC in the background work of a webhook delivery (%s): %v", what, r)
+			}
+		}()
+		work()
+	}()
 }
 
 // queueCapturedRun creates ws's run for a webhook delivery together with a configuration version
