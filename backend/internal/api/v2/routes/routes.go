@@ -1207,7 +1207,7 @@ func SetupV2Routes(
 			modules.GET("/:module_name/:provider", registryPublishingHandler.GetModule)
 			modules.DELETE("/:module_name/:provider", registryPublishingHandler.DeleteModule)
 			modules.GET("/:module_name/:provider/versions", registryPublishingHandler.ListModuleVersions)
-			modules.POST("/:module_name/:provider/versions", registryPublishingHandler.PublishVersion)
+			modules.POST("/:module_name/:provider/versions", middleware.MaxBodyBytes(handlers.MaxModuleUploadBytes), registryPublishingHandler.PublishVersion)
 			modules.DELETE("/:module_name/:provider/versions/:version", registryPublishingHandler.DeleteModuleVersion)
 		}
 	}
@@ -1470,7 +1470,7 @@ func SetupV2Routes(
 		orgRegistryProviders.GET("", providerResourceHandler.ListProviders)
 		orgRegistryProviders.GET("/:registry_name/:namespace/:provider_name", providerResourceHandler.GetProvider)
 		orgRegistryProviders.DELETE("/:registry_name/:namespace/:provider_name", providerResourceHandler.DeleteProvider)
-		orgRegistryProviders.POST("/:registry_name/:namespace/:provider_name/versions/:version/platforms", providerPublishingHandler.PublishProviderPlatform)
+		orgRegistryProviders.POST("/:registry_name/:namespace/:provider_name/versions/:version/platforms", middleware.MaxBodyBytes(handlers.MaxProviderUploadBytes), providerPublishingHandler.PublishProviderPlatform)
 	}
 	// go-tfe read/delete-by-id form.
 	registryProvidersByID := v2.Group("/registry-providers")

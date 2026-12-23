@@ -3,13 +3,14 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -625,27 +626,24 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 		}
 		defer releasePlaybookSnapshotSlot()
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, limit))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			detail := "the snapshot exceeds the size limit"
-			if snapshotOfPlaybook {
-				detail = oversizedPlaybookSnapshot
-			}
-			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", detail)
+	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	if snapshotOfModule {
+		// The publisher unpacks a module on disk, so its archive goes there too.
+		file, size, err := spoolSnapshot(body)
+		defer closeSpool(file)
+		if !acceptSnapshotBody(c, size, err, "the snapshot exceeds the size limit") {
 			return
 		}
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "reading the snapshot failed")
+		h.publishModuleSnapshot(c, item, commit, file)
 		return
 	}
-	if len(data) == 0 {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the snapshot is empty")
-		return
+	data, err := io.ReadAll(body)
+	oversized := "the snapshot exceeds the size limit"
+	if snapshotOfPlaybook {
+		oversized = oversizedPlaybookSnapshot
 	}
-	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
-	if snapshotOfModule {
-		h.publishModuleSnapshot(c, item, commit, data)
+	if !acceptSnapshotBody(c, int64(len(data)), err, oversized) {
 		return
 	}
 	if snapshotOfRun {
@@ -660,11 +658,57 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	response.Status(c, http.StatusOK, "stored")
 }
 
+// acceptSnapshotBody answers a snapshot body that could not be read whole, or is empty, and returns
+// false for it.
+func acceptSnapshotBody(c *gin.Context, size int64, err error, oversized string) bool {
+	var tooLarge *http.MaxBytesError
+	var file *fs.PathError
+	switch {
+	case errors.As(err, &tooLarge):
+		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", oversized)
+	case errors.As(err, &file): // of the temporary file: the body is no file
+		logger.Errorf("storing a snapshot upload: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "storing the snapshot failed")
+	case err != nil:
+		logger.Warnf("reading a snapshot upload: %v", err)
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "reading the snapshot failed")
+	case size == 0:
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the snapshot is empty")
+	default:
+		return true
+	}
+	return false
+}
+
+// spoolSnapshot copies a snapshot to a temporary file and returns it rewound, with its size. The
+// caller passes the file to closeSpool, also after an error.
+func spoolSnapshot(body io.Reader) (*os.File, int64, error) {
+	file, err := os.CreateTemp("", "snapshot-*")
+	if err != nil {
+		return nil, 0, fmt.Errorf("creating a temporary file: %w", err)
+	}
+	size, err := io.Copy(file, body)
+	if err != nil {
+		return file, size, err
+	}
+	_, err = file.Seek(0, io.SeekStart)
+	return file, size, err
+}
+
+func closeSpool(file *os.File) {
+	if file == nil {
+		return
+	}
+	if err := errors.Join(file.Close(), os.Remove(file.Name())); err != nil {
+		logger.Warnf("removing the temporary file %s: %v", file.Name(), err)
+	}
+}
+
 // publishModuleSnapshot publishes the module version a module_tag_snapshot captured (#938). The
 // commit is recorded on the work item only once the version is published, which is what its
 // completion checks. A version that exists, whether an alias tag's capture or a manual upload
 // published it first, answers 409 and publishes nothing.
-func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.WorkItem, commit string, data []byte) {
+func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.WorkItem, commit string, snapshot io.Reader) {
 	if h.modulePublisher == nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Module publishing is not configured")
 		return
@@ -679,7 +723,7 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 	// archive. The commit, the completion's proof, is recorded in that transaction too, so a
 	// version exists exactly when its proof does.
 	conflict := ""
-	version, err := h.modulePublisher.PublishCapturedVersion(c.Request.Context(), *item.ModuleID, item.RequestedRef, commit, bytes.NewReader(data),
+	version, err := h.modulePublisher.PublishCapturedVersion(c.Request.Context(), *item.ModuleID, item.RequestedRef, commit, snapshot,
 		func(tx *gorm.DB) error {
 			var locked models.WorkItem
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "runner_id", "attempt").First(&locked, "id = ?", item.ID).Error; err != nil {
@@ -696,6 +740,9 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 		return
 	case errors.Is(err, registry.ErrVersionExists):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
+	case errors.Is(err, registry.ErrArchiveTooLarge):
+		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", err.Error())
 		return
 	case err != nil:
 		logger.Errorf("publishing the capture of work item %s: %v", item.ID, err)
