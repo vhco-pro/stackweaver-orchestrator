@@ -182,6 +182,7 @@ func (f *workItemRunnerFixture) removeConnectionThroughTheAPI(t *testing.T, conn
 		rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))
 	router := gin.New()
 	router.Use(testUserAuth())
+	h.SetGitCredentialRepository(repository.NewGitCredentialRepository(f.db))
 	router.DELETE("/api/v2/vcs-connections/:id", h.Delete)
 	return func() int {
 		req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/v2/vcs-connections/"+conn.ID.String(), nil)

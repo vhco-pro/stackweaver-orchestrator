@@ -28,6 +28,8 @@ import (
 )
 
 type VCSConnectionHandlerV2 struct {
+	// gitCredentialRepo finds the Git credentials that mint from a connection, which block its delete.
+	gitCredentialRepo *repository.GitCredentialRepository
 	vcsConnectionRepo *repository.VCSConnectionRepository
 	orgRepo           *repository.OrganizationRepository
 	authService       *auth.Service
@@ -335,6 +337,24 @@ func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
+	// A github-app Git credential mints its tokens from this connection (#1384): refuse rather than
+	// leave it pointing at nothing.
+	if h.gitCredentialRepo == nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check the connection's Git credentials")
+		return
+	}
+	if users, err := h.gitCredentialRepo.ReferencingConnection(c.Request.Context(), id); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check the connection's Git credentials")
+		return
+	} else if len(users) > 0 {
+		names := make([]string, len(users))
+		for i := range users {
+			names[i] = users[i].Name
+		}
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict,
+			"Git credentials mint tokens from this connection: "+strings.Join(names, ", ")+". Delete them or point them at another connection first.")
+		return
+	}
 	if err := h.vcsConnectionRepo.Delete(id); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete VCS connection")
 		return
@@ -759,4 +779,10 @@ func writeVCSFiles(c *gin.Context, files []string) {
 		data = append(data, jsonapi.Resource[VCSFileAttributes]{ID: f, Type: "vcs-files"})
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewProviderListMeta(len(files)))
+}
+
+// SetGitCredentialRepository sets the repository Delete checks for Git credentials that mint from a
+// connection (#1384).
+func (h *VCSConnectionHandlerV2) SetGitCredentialRepository(r *repository.GitCredentialRepository) {
+	h.gitCredentialRepo = r
 }

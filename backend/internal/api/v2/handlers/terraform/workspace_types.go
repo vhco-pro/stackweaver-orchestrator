@@ -136,6 +136,8 @@ type WorkspaceRelationships struct {
 	CurrentRun           *jsonapi.Relationship     `json:"current-run,omitempty"`
 	TagBindings          *jsonapi.ManyRelationship `json:"tag-bindings,omitempty"`
 	EffectiveTagBindings *jsonapi.ManyRelationship `json:"effective-tag-bindings,omitempty"`
+	// SSHKey is TFE's ssh-key relationship, present only while a key is assigned.
+	SSHKey *jsonapi.Relationship `json:"ssh-key,omitempty"`
 	// CurrentAssessmentResult is the latest finished assessment, {"data": null} without one; reads set
 	// it (#1387).
 	CurrentAssessmentResult *jsonapi.Relationship `json:"current-assessment-result,omitempty"`

@@ -1,0 +1,60 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ssh-keys/:id",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "name": "golden-write-renamed-key"
+        },
+        "type": "ssh-keys"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "value": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.SSHKeyRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "name": "golden-write-renamed-key"
+      },
+      "id": "\u003cid\u003e",
+      "links": {
+        "self": "/api/v2/ssh-keys/\u003cid\u003e"
+      },
+      "type": "ssh-keys"
+    }
+  }
+}

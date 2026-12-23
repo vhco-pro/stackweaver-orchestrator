@@ -58,6 +58,10 @@ var byDesign = map[string]string{
 	"GET /api/v2/runner/jobs/{id}/artifacts":         "the runner control plane",
 	"GET /api/v2/runner/jobs/{id}/playbook-snapshot": "the runner control plane",
 	"POST /api/v2/runner/jobs/{id}/snapshot":         "the runner control plane",
+	"POST /api/v2/runner/jobs/{id}/git-credential":   "the runner control plane",
+	"DELETE /api/v2/runner/jobs/{id}/git-credential": "the runner control plane, 204 No Content",
+	"POST /api/v2/runner/jobs/{id}/plan-modules":     "the runner control plane",
+	"GET /api/v2/runner/jobs/{id}/plan-modules":      "the runner control plane, the modules archive itself",
 
 	// Webhook receivers, in the format the sender defines.
 	"POST /api/v2/vcs-connections/azure-devops/webhook": "Azure DevOps service hook deliveries",

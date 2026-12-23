@@ -117,6 +117,12 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 	sum := sha256.Sum256(plan)
 	attempt := max(run.Attempt, 1)
 	repo := repository.NewRunRepository(h.db)
+	// The modules archive the plan phase staged finalizes with the plan, or the upload fails (#1384).
+	modulesDigest, modulesSize, err := h.stagedPlanModules(ctx, run, c.GetHeader(runnercontract.PlanModulesHeader))
+	if err != nil {
+		writeRunnerPlanError(c, err)
+		return
+	}
 	input, foundInput, err := repo.RunnerPlanInput(ctx, run.ID, attempt)
 	if err != nil {
 		writeRunnerPlanError(c, err)
@@ -133,7 +139,8 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 	}
 	if found && artifact.Attempt == attempt {
 		if artifact.SizeBytes != int64(len(plan)) || !bytes.Equal(artifact.Digest, sum[:]) ||
-			artifact.InvocationSHA256 != invocation || artifact.EngineSHA256 != engine {
+			artifact.InvocationSHA256 != invocation || artifact.EngineSHA256 != engine ||
+			artifact.ModulesSizeBytes != modulesSize || !bytes.Equal(artifact.ModulesDigest, modulesDigest) {
 			writeRunnerPlanError(c, repository.ErrClaimConflict)
 			return
 		}
@@ -144,7 +151,7 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 	} else {
 		artifact = models.RunnerPlanArtifact{
 			ID: uuid.New(), RunID: run.ID, Attempt: attempt, InputID: input.ID, Digest: sum[:], SizeBytes: int64(len(plan)),
-			InvocationSHA256: invocation, EngineSHA256: engine,
+			InvocationSHA256: invocation, EngineSHA256: engine, ModulesDigest: modulesDigest, ModulesSizeBytes: modulesSize,
 		}
 		if err := h.writeRunnerPlan(ctx, &artifact, plan); err != nil {
 			writeRunnerPlanError(c, err)
@@ -167,6 +174,7 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 			logger.Warnf("disposing the unused saved plan for run %s: %v", run.ID, err)
 		}
 	}
+	h.disposeStagedPlanModules(ctx, &selected)
 	response.Status(c, http.StatusOK, "stored")
 }
 
@@ -298,6 +306,7 @@ func (h *RunnerAgentHandler) planDescriptor(ctx context.Context, run *models.Run
 		return &runnercontract.PlanDescriptor{
 			Path: planFilePath(run.ID), SizeBytes: artifact.SizeBytes, SHA256: hex.EncodeToString(artifact.Digest),
 			StateInput: describeRunnerPlanInput(&artifact.Input), InvocationSHA256: artifact.InvocationSHA256, EngineSHA256: artifact.EngineSHA256,
+			Modules: planModulesRef(&artifact),
 		}, nil
 	}
 	objects, err := h.storageClient.List(ctx, planFileKey(run.ID))
@@ -320,4 +329,12 @@ func describeRunnerPlanInput(input *models.RunnerPlanInput) *runnercontract.Plan
 		descriptor.SHA256 = hex.EncodeToString(input.StateDigest)
 	}
 	return descriptor
+}
+
+// planModulesRef describes the modules archive bound to a finalized plan, or nil when it has none.
+func planModulesRef(artifact *models.RunnerPlanArtifact) *runnercontract.BlobRef {
+	if artifact.ModulesDigest == nil {
+		return nil
+	}
+	return &runnercontract.BlobRef{Path: planModulesPath(artifact.RunID), SizeBytes: artifact.ModulesSizeBytes, SHA256: hex.EncodeToString(artifact.ModulesDigest)}
 }

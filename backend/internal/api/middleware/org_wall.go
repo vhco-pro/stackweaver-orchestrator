@@ -46,6 +46,7 @@ type OrgResolver interface {
 	ByStateVersionID(id string) (uuid.UUID, error)
 	ByVariableID(id string) (uuid.UUID, error)
 	ByVariableSetID(id string) (uuid.UUID, error)
+	ByGitCredentialID(id string) (uuid.UUID, error)
 	ByTeamID(id string) (uuid.UUID, error)
 	ByTeamWorkspaceAccessID(id string) (uuid.UUID, error)
 	ByTeamProjectAccessID(id string) (uuid.UUID, error)

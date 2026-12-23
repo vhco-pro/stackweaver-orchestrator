@@ -197,3 +197,14 @@ func TestFormatRunForInclusion_Basic(t *testing.T) {
 		t.Errorf("status = %v, want applied", resp.Attributes.Status)
 	}
 }
+
+func TestFormatWorkspaceResponse_SSHKeyOnlyWhileAssigned(t *testing.T) {
+	if rels := formatWorkspaceResponse(&models.Workspace{ID: "ws-nokey", Name: "n"}).Relationships; rels.SSHKey != nil {
+		t.Fatalf("a workspace without a key carries ssh-key %+v", rels.SSHKey)
+	}
+	key := "sshkey-0123456789abcdef"
+	rels := formatWorkspaceResponse(&models.Workspace{ID: "ws-key", Name: "k", SSHKeyID: &key}).Relationships
+	if rels.SSHKey == nil || rels.SSHKey.Data == nil || rels.SSHKey.Data.ID != key || rels.SSHKey.Data.Type != "ssh-keys" {
+		t.Fatalf("ssh-key relationship = %+v, want %s of type ssh-keys", rels.SSHKey, key)
+	}
+}

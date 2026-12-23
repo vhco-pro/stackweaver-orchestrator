@@ -5474,6 +5474,116 @@
           }
         }
       },
+      "delete-api-v2-git-credentials-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-git-credentials-id-relationships-projects-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-git-credentials-id-relationships-projects-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "delete-api-v2-git-credentials-id-relationships-workspaces-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-git-credentials-id-relationships-workspaces-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "delete-api-v2-identity-bindings-id-error-404": {
         "type": "object",
         "properties": {
@@ -6062,6 +6172,28 @@
           }
         }
       },
+      "delete-api-v2-runner-jobs-id-git-credential-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-runners-id-error-404": {
         "type": "object",
         "properties": {
@@ -6129,6 +6261,28 @@
         }
       },
       "delete-api-v2-settings-sessions-sessionId-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-ssh-keys-id-error-404": {
         "type": "object",
         "properties": {
           "errors": {
@@ -9118,6 +9272,28 @@
           }
         }
       },
+      "get-api-v2-runner-jobs-id-plan-modules-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-runner-jobs-id-playbook-snapshot-error-403": {
         "type": "object",
         "properties": {
@@ -11462,6 +11638,275 @@
           }
         }
       },
+      "git-credentials-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "global": {
+                      "type": "boolean"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "known-hosts": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path-prefix": {
+                      "type": "string"
+                    },
+                    "secret-set": {
+                      "type": "boolean"
+                    },
+                    "updated-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "username": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "projects": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        }
+                      }
+                    },
+                    "vcs-connection": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "workspaces": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "git-credentials-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "global": {
+                    "type": "boolean"
+                  },
+                  "host": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "known-hosts": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "path-prefix": {
+                    "type": "string"
+                  },
+                  "secret-set": {
+                    "type": "boolean"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "projects": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "vcs-connection": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "workspaces": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "gpg-keys-response": {
         "type": "object",
         "properties": {
@@ -12911,6 +13356,9 @@
                         "can-manage-assessments": {
                           "type": "boolean"
                         },
+                        "can-manage-git-credentials": {
+                          "type": "boolean"
+                        },
                         "can-manage-policies": {
                           "type": "boolean"
                         },
@@ -13185,6 +13633,9 @@
                         "type": "boolean"
                       },
                       "can-manage-assessments": {
+                        "type": "boolean"
+                      },
+                      "can-manage-git-credentials": {
                         "type": "boolean"
                       },
                       "can-manage-policies": {
@@ -14932,6 +15383,152 @@
             }
           }
         }
+      },
+      "patch-api-v2-git-credentials-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-git-credentials-id-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "global": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "host": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "kind": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "known-hosts": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "path-prefix": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "private-key": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "token": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "username": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "projects": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  },
+                  "vcs-connection": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  },
+                  "workspaces": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
       },
       "patch-api-v2-identity-bindings-id-error-404": {
         "type": "object",
@@ -16768,6 +17365,58 @@
           }
         }
       },
+      "patch-api-v2-ssh-keys-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ssh-keys-id-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "value": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "patch-api-v2-task-results-id-callback-error-401": {
         "type": "object",
         "properties": {
@@ -17574,6 +18223,53 @@
             }
           }
         }
+      },
+      "patch-api-v2-workspaces-id-relationships-ssh-key-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-workspaces-id-relationships-ssh-key-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
       },
       "patch-api-v2-workspaces-id-relationships-team-access-access_id-error-404": {
         "type": "object",
@@ -20518,6 +21214,94 @@
           }
         }
       },
+      "post-api-v2-git-credentials-id-relationships-projects-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-git-credentials-id-relationships-projects-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "post-api-v2-git-credentials-id-relationships-workspaces-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-git-credentials-id-relationships-workspaces-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "post-api-v2-notification-configurations-id-actions-verify-error-404": {
         "type": "object",
         "properties": {
@@ -22391,6 +23175,152 @@
           }
         }
       },
+      "post-api-v2-organizations-name-git-credentials-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-git-credentials-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "global": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "host": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "kind": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "known-hosts": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "path-prefix": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "private-key": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "token": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "username": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "projects": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  },
+                  "vcs-connection": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  },
+                  "workspaces": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "post-api-v2-organizations-name-oidc-configurations-error-404": {
         "type": "object",
         "properties": {
@@ -22896,6 +23826,58 @@
             }
           }
         }
+      },
+      "post-api-v2-organizations-name-ssh-keys-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ssh-keys-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "value": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-organizations-name-tasks-error-404": {
         "type": "object",
@@ -24820,6 +25802,61 @@
           }
         }
       },
+      "post-api-v2-runner-jobs-id-git-credential-36e18a": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-git-credential-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-git-credential-request": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "path",
+          "protocol"
+        ]
+      },
       "post-api-v2-runner-jobs-id-output-0fcec5": {
         "type": "object",
         "properties": {
@@ -24984,6 +26021,39 @@
         }
       },
       "post-api-v2-runner-jobs-id-plan-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-plan-modules-2fc434": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-plan-modules-error-403": {
         "type": "object",
         "properties": {
           "errors": {
@@ -31782,6 +32852,105 @@
           }
         }
       },
+      "ssh-keys-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "links": {
+                  "type": "object",
+                  "properties": {
+                    "self": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ssh-keys-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {
+                "type": "object",
+                "properties": {
+                  "self": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "state-versions-response": {
         "type": "object",
         "properties": {
@@ -35553,6 +36722,30 @@
                             "format": "uuid"
                           },
                           "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "ssh-key": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "links": {
+                        "type": "object",
+                        "properties": {
+                          "related": {
                             "type": "string"
                           }
                         }
@@ -42305,6 +43498,346 @@
         }
       }
     },
+    "/api/v2/git-credentials/{id}": {
+      "delete": {
+        "description": "Takes no request body.",
+        "operationId": "delete-api-v2-git-credentials-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-git-credentials-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/git-credentials/:id",
+        "tags": [
+          "git-credentials"
+        ]
+      },
+      "get": {
+        "operationId": "get-api-v2-git-credentials-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/git-credentials-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/git-credentials/:id",
+        "tags": [
+          "git-credentials"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-git-credentials-id",
+          "pagination": []
+        }
+      },
+      "patch": {
+        "operationId": "patch-api-v2-git-credentials-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "known-hosts": "git.example.invalid ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGIXVT2Y15Km8ECjVbLqqgNvBzLyeMLvbOMuOzLvHo7v",
+                    "path-prefix": "platform/modules"
+                  },
+                  "type": "git-credentials"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-git-credentials-id-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/git-credentials-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-git-credentials-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/git-credentials/:id",
+        "tags": [
+          "git-credentials"
+        ]
+      }
+    },
+    "/api/v2/git-credentials/{id}/relationships/projects": {
+      "delete": {
+        "operationId": "delete-api-v2-git-credentials-id-relationships-projects",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "id": "\u003cuuid\u003e",
+                    "type": "projects"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/delete-api-v2-git-credentials-id-relationships-projects-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-git-credentials-id-relationships-projects-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/git-credentials/:id/relationships/projects",
+        "tags": [
+          "git-credentials"
+        ]
+      },
+      "post": {
+        "operationId": "post-api-v2-git-credentials-id-relationships-projects",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "id": "\u003cuuid\u003e",
+                    "type": "projects"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-git-credentials-id-relationships-projects-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-git-credentials-id-relationships-projects-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/git-credentials/:id/relationships/projects",
+        "tags": [
+          "git-credentials"
+        ]
+      }
+    },
+    "/api/v2/git-credentials/{id}/relationships/workspaces": {
+      "delete": {
+        "operationId": "delete-api-v2-git-credentials-id-relationships-workspaces",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "id": "\u003cid\u003e",
+                    "type": "workspaces"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/delete-api-v2-git-credentials-id-relationships-workspaces-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-git-credentials-id-relationships-workspaces-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/git-credentials/:id/relationships/workspaces",
+        "tags": [
+          "git-credentials"
+        ]
+      },
+      "post": {
+        "operationId": "post-api-v2-git-credentials-id-relationships-workspaces",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": [
+                  {
+                    "id": "\u003cid\u003e",
+                    "type": "workspaces"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-git-credentials-id-relationships-workspaces-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-git-credentials-id-relationships-workspaces-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/git-credentials/:id/relationships/workspaces",
+        "tags": [
+          "git-credentials"
+        ]
+      }
+    },
     "/api/v2/github-app/installation/{id}": {
       "get": {
         "operationId": "get-api-v2-github-app-installation-id",
@@ -45904,6 +47437,128 @@
         ]
       }
     },
+    "/api/v2/organizations/{name}/git-credentials": {
+      "get": {
+        "operationId": "get-api-v2-organizations-name-git-credentials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/git-credentials-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/organizations/:name/git-credentials",
+        "tags": [
+          "git-credentials"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-organizations-name-git-credentials",
+          "pagination": []
+        }
+      },
+      "post": {
+        "operationId": "post-api-v2-organizations-name-git-credentials",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "global": false,
+                    "host": "git.example.com",
+                    "kind": "https-token",
+                    "name": "golden-write-modules-token",
+                    "path-prefix": "platform",
+                    "token": "\u003csecret\u003e",
+                    "username": "deploy"
+                  },
+                  "relationships": {
+                    "projects": {
+                      "data": [
+                        {
+                          "id": "\u003cuuid\u003e",
+                          "type": "projects"
+                        }
+                      ]
+                    },
+                    "workspaces": {
+                      "data": [
+                        {
+                          "id": "\u003cid\u003e",
+                          "type": "workspaces"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "git-credentials"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-organizations-name-git-credentials-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/git-credentials-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-git-credentials-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/git-credentials",
+        "tags": [
+          "git-credentials"
+        ]
+      }
+    },
     "/api/v2/organizations/{name}/hosted-capacity": {
       "get": {
         "operationId": "get-api-v2-organizations-name-hosted-capacity",
@@ -47732,6 +49387,105 @@
           "key": "get-api-v2-organizations-name-runs-queue",
           "pagination": []
         }
+      }
+    },
+    "/api/v2/organizations/{name}/ssh-keys": {
+      "get": {
+        "operationId": "get-api-v2-organizations-name-ssh-keys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ssh-keys-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/organizations/:name/ssh-keys",
+        "tags": [
+          "ssh-keys"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-organizations-name-ssh-keys",
+          "pagination": []
+        }
+      },
+      "post": {
+        "operationId": "post-api-v2-organizations-name-ssh-keys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "name": "golden-write-deploy-key",
+                    "value": "\u003csecret\u003e"
+                  },
+                  "type": "ssh-keys"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-organizations-name-ssh-keys-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ssh-keys-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ssh-keys-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/ssh-keys",
+        "tags": [
+          "ssh-keys"
+        ]
       }
     },
     "/api/v2/organizations/{name}/tasks": {
@@ -51998,6 +53752,96 @@
         ]
       }
     },
+    "/api/v2/runner/jobs/{id}/git-credential": {
+      "delete": {
+        "description": "Takes no request body.",
+        "operationId": "delete-api-v2-runner-jobs-id-git-credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-runner-jobs-id-git-credential-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "DELETE /api/v2/runner/jobs/:id/git-credential",
+        "tags": [
+          "runner"
+        ]
+      },
+      "post": {
+        "operationId": "post-api-v2-runner-jobs-id-git-credential",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "host": "git.example.com",
+                "path": "platform/modules/network.git",
+                "protocol": "https"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-git-credential-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-git-credential-36e18a"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-git-credential-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/runner/jobs/:id/git-credential",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
     "/api/v2/runner/jobs/{id}/output": {
       "post": {
         "operationId": "post-api-v2-runner-jobs-id-output",
@@ -52132,6 +53976,88 @@
           }
         },
         "summary": "POST /api/v2/runner/jobs/:id/plan",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
+    "/api/v2/runner/jobs/{id}/plan-modules": {
+      "get": {
+        "operationId": "get-api-v2-runner-jobs-id-plan-modules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-plan-modules-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/v2/runner/jobs/:id/plan-modules",
+        "tags": [
+          "runner"
+        ]
+      },
+      "post": {
+        "operationId": "post-api-v2-runner-jobs-id-plan-modules",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/x-tar": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "A binary body. Its content is not described here.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-plan-modules-2fc434"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-plan-modules-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/runner/jobs/:id/plan-modules",
         "tags": [
           "runner"
         ]
@@ -54042,6 +55968,137 @@
         "summary": "DELETE /api/v2/settings/sessions/:sessionId",
         "tags": [
           "settings"
+        ]
+      }
+    },
+    "/api/v2/ssh-keys/{id}": {
+      "delete": {
+        "description": "Takes no request body.",
+        "operationId": "delete-api-v2-ssh-keys-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ssh-keys-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/ssh-keys/:id",
+        "tags": [
+          "ssh-keys"
+        ]
+      },
+      "get": {
+        "operationId": "get-api-v2-ssh-keys-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ssh-keys-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/ssh-keys/:id",
+        "tags": [
+          "ssh-keys"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-ssh-keys-id",
+          "pagination": []
+        }
+      },
+      "patch": {
+        "operationId": "patch-api-v2-ssh-keys-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "name": "golden-write-renamed-key"
+                  },
+                  "type": "ssh-keys"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-ssh-keys-id-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ssh-keys-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ssh-keys-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/ssh-keys/:id",
+        "tags": [
+          "ssh-keys"
         ]
       }
     },
@@ -58338,6 +60395,66 @@
           "key": "get-api-v2-workspaces-id-platform-variables",
           "pagination": []
         }
+      }
+    },
+    "/api/v2/workspaces/{id}/relationships/ssh-key": {
+      "patch": {
+        "operationId": "patch-api-v2-workspaces-id-relationships-ssh-key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "id": "\u003cid\u003e"
+                  },
+                  "type": "workspaces"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-workspaces-id-relationships-ssh-key-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspaces-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-relationships-ssh-key-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/workspaces/:id/relationships/ssh-key",
+        "tags": [
+          "workspaces"
+        ]
       }
     },
     "/api/v2/workspaces/{id}/relationships/team-access": {
