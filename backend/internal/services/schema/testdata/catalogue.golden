@@ -1,5 +1,5 @@
-version: 19
-inputs: e005544591b3572a3f5ef12cf6406f66efa5c3fd998a333612578a5722dc6dd1
+version: 20
+inputs: 47ddb90a0502644f64a7b891e61ebf6fc09f7cb213e030b16a0927443c980986
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -1590,6 +1590,7 @@ index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notificatio
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
+index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
 index CREATE INDEX idx_playbook_snapshot_uploads_playbook_id ON public.playbook_snapshot_uploads USING btree (playbook_id)
 index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook_snapshot_uploads USING btree (work_item_id)
@@ -3671,6 +3672,7 @@ index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notificatio
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
+index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
 index CREATE INDEX idx_playbook_snapshot_uploads_playbook_id ON public.playbook_snapshot_uploads USING btree (playbook_id)
 index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook_snapshot_uploads USING btree (work_item_id)
