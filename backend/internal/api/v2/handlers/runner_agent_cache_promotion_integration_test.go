@@ -50,7 +50,7 @@ func (f *agentPrepFixture) promotionRouter(store *snapshotStore) (*gin.Engine, *
 
 func (f *agentPrepFixture) heartbeatPromotions(t *testing.T, r *gin.Engine, key string, runner *models.Runner) runnercontract.HeartbeatResponse {
 	t.Helper()
-	rec := runnerDo(t, r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online"})
+	rec := runnerDo(t, r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online", AvailableCapacity: 100})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("heartbeat: %d %s", rec.Code, rec.Body.String())
 	}

@@ -68,7 +68,7 @@ func (f *workItemRunnerFixture) fetchingRun(t *testing.T, commit, fetchRef strin
 func (f *workItemRunnerFixture) offeredTo(t *testing.T, key string) []string {
 	t.Helper()
 	runner := map[string]*models.Runner{"a1": f.runnerA1, "a2": f.runnerA2}[key]
-	rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online"})
+	rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: runner.ID.String(), Status: "online", AvailableCapacity: 100})
 	var resp runnercontract.HeartbeatResponse
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	var ids []string

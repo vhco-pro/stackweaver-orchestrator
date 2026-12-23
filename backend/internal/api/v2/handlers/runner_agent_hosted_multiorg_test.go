@@ -97,7 +97,7 @@ func (f *hostedRunnerFixture) hostedOrgRun(t *testing.T, name string) (orgID uui
 
 func (f *hostedRunnerFixture) offers(t *testing.T, key string) []string {
 	t.Helper()
-	rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runner.ID.String(), Status: "online"})
+	rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runner.ID.String(), Status: "online", AvailableCapacity: 100})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("heartbeat as %s: %d (%s)", key, rec.Code, rec.Body.String())
 	}
@@ -162,7 +162,7 @@ func TestHostedRunner_RefusedAcrossTheHostedBoundary(t *testing.T) {
 
 	// A token whose kind does not fit its runner is refused by RunnerAuth itself.
 	for _, key := range []string{"hosted-as-org", "customer-as-hosted"} {
-		rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: uuid.NewString(), Status: "online"})
+		rec := runnerDo(t, f.r, key, http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: uuid.NewString(), Status: "online", AvailableCapacity: 100})
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("heartbeat with %s = %d, want 403", key, rec.Code)
 		}

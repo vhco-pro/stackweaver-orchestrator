@@ -57,6 +57,62 @@ func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.Jo
 	}
 }
 
+// maxUnplacedAttempts is how many attempts a job gets when launchers report that they cannot place
+// it. A launcher doubles its pause after each, so a job outlasts some 25 minutes of a full or
+// failing cluster on a pool's only launcher.
+const maxUnplacedAttempts = 10
+
+// requeueUnplacedClaim returns a job its launcher could not place to its pool, for another attempt,
+// and reports whether it did: never an apply, not after the last attempt, and no Ansible job with
+// events, which has run whatever its launcher says. The launcher's key
+// carries the report, so an executor cannot give itself another attempt. Like failStartedClaim it
+// runs under the parent start lock.
+func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.JobType, bool, error) {
+	switch {
+	case req.Attempt >= maxUnplacedAttempts || req.Phase == "apply":
+		return "", false, nil
+	case isWorkItem(id):
+		items := repository.NewWorkItemRepository(tx)
+		item, err := items.GetByID(id)
+		if err != nil {
+			return "", false, err
+		}
+		return models.JobTypeWorkItem, true, items.Requeue(item, req.ErrorMessage)
+	case strings.HasPrefix(id, "run-"):
+		var run models.Run
+		if err := tx.First(&run, "id = ?", id).Error; err != nil {
+			return "", false, err
+		}
+		if err := tx.Model(&models.Run{}).Where("id = ?", run.ID).
+			Updates(map[string]any{"status": models.RunStatusPending, "runner_id": nil, "dispatched_at": nil, "started_at": nil}).Error; err != nil {
+			return "", false, err
+		}
+		return models.JobTypeTofuRun, true, repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID)
+	default:
+		jobID, err := uuid.Parse(id)
+		if err != nil {
+			return "", false, errInvalidRunnerJobID
+		}
+		var events int64
+		if err := tx.Model(&models.AnsibleJobEvent{}).Where("job_id = ?", jobID).Count(&events).Error; err != nil {
+			return "", false, err
+		}
+		if events > 0 {
+			return "", false, nil
+		}
+		executions := repository.NewRunnerJobExecutionRepository(tx)
+		execution, err := executions.GetByJobID(jobID)
+		if err != nil {
+			return "", false, err
+		}
+		if err := executions.UpdateStatus(execution.ID, models.JobExecutionStatusFailed, req.ErrorMessage); err != nil {
+			return "", false, err
+		}
+		return models.JobTypeAnsibleJob, true, tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).
+			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil}).Error
+	}
+}
+
 // updateRunnerAfterClaim counts reservations as well as active work across all engines.
 // The runner lock makes the subsequent count observe earlier committed outcomes.
 // Its conditional update preserves an offline or errored launcher's state.
