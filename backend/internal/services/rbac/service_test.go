@@ -572,7 +572,7 @@ func TestGetPermissionsFromWorkspaceAccess(t *testing.T) {
 			},
 		},
 		{
-			name: "Write has all except SentinelMocks",
+			name: "Write has all except SentinelMocks and RunTasks",
 			workspaceAccess: &models.TeamWorkspaceAccess{
 				ID: uuid.New(), TeamID: uuid.New(), Access: &writeAccess,
 			},
@@ -580,9 +580,9 @@ func TestGetPermissionsFromWorkspaceAccess(t *testing.T) {
 				PermissionWorkspaceRead, PermissionWorkspaceWrite,
 				PermissionRunRead, PermissionRunWrite,
 				PermissionVariables, PermissionStateVersions, PermissionRuns,
-				PermissionWorkspaceLocking, PermissionRunTasks,
+				PermissionWorkspaceLocking,
 			},
-			mustNotHaveAny: []Permission{PermissionSentinelMocks},
+			mustNotHaveAny: []Permission{PermissionSentinelMocks, PermissionRunTasks},
 		},
 		{
 			name: "Plan has read + plan, no write",
