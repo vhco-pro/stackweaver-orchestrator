@@ -92,6 +92,9 @@ func (h *RunnerAgentHandler) authorizeRunnerForRunReport(c *gin.Context, run *mo
 	return h.authorizeRunnerForRunAs(c, run, true, runFinished(run) && run.Status != models.RunStatusCancelled)
 }
 
+// runOrganizationKey holds the organization of the run a request was authorized for.
+const runOrganizationKey = "runner_run_organization"
+
 func (h *RunnerAgentHandler) authorizeRunnerForRunAs(c *gin.Context, run *models.Run, requireAssigned, finished bool) bool {
 	runner, ok := callingRunner(c)
 	if !ok {
@@ -103,6 +106,7 @@ func (h *RunnerAgentHandler) authorizeRunnerForRunAs(c *gin.Context, run *models
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to resolve run organization")
 		return false
 	}
+	c.Set(runOrganizationKey, orgID)
 	// Every run that reaches a runner carries a pool (the hosted one by default, #933 D9), so a
 	// run without one is no runner's business, as a pool-less Ansible job is not.
 	if !h.authorizePool(c, runner, orgID, poolID, run.RunnerID, "run") {

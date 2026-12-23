@@ -2958,6 +2958,10 @@ func TestVerifyEmail_MismatchedSessionGets403(t *testing.T) {
 	if w.Code != http.StatusForbidden {
 		t.Errorf("mismatched-session probe must 403; got %d: %s", w.Code, w.Body.String())
 	}
+	// The login page starts over on this code alone: Zitadel can answer 403 too.
+	if !strings.Contains(w.Body.String(), `"code":"sign_in_ended"`) {
+		t.Errorf("the refusal does not name itself: %s", w.Body.String())
+	}
 }
 
 // Round 25 Wave 6 (item 30 / R25b F1 follow-on): per-userId rate cap

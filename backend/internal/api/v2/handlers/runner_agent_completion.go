@@ -445,7 +445,7 @@ func (h *RunnerAgentHandler) finalizeCompletedClaim(ctx context.Context, effect 
 		line := "\n" + cancelMarker + "\n"
 		var err error
 		if h.logBuffer != nil {
-			_, err = h.logBuffer.AppendCapped(ctx, effect.id, effect.phase, line, h.jobLogLimits())
+			_, err = h.logBuffer.AppendCapped(ctx, effect.organization, effect.id, effect.phase, line, h.jobLogLimits())
 		} else if h.storageClient != nil {
 			_, err = logbuffer.AppendStorageLogCapped(ctx, h.storageClient, effect.id, effect.phase, line, h.jobLogLimits())
 		}

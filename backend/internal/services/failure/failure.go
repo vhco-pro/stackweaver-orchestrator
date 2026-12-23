@@ -45,7 +45,8 @@ func (r *reason) Unwrap() error { return r.cause }
 // New returns an error that says text, which must be a constant.
 func New(text string) error { return &reason{text: text} }
 
-// Status returns an error that says text, which must be a constant, and the HTTP status answered.
+// Status returns an error that says text, which must be a constant, and a number: the HTTP status
+// answered, or a count.
 func Status(text string, status int) error {
 	return &reason{text: text + " " + strconv.Itoa(status)}
 }
