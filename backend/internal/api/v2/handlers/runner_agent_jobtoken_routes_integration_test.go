@@ -26,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/variable"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 )
@@ -62,6 +63,7 @@ func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, auth
 		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db), nil, nil, nil)
 	}
 	f.jobDataStore = h.storageClient.(*snapshotStore)
+	h.stateService = state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), h.storageClient, nil, cs)
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
 		authed.POST("/deregister", middleware.RequireRunnerToken(), h.Deregister)

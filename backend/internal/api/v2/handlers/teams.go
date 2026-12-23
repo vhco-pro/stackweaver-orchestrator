@@ -315,19 +315,27 @@ func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) 
 	}
 }
 
-// calculateTeamPermissions calculates team permissions based on user's team memberships in organization
-// Roles are deprecated - all permissions now come from team memberships
-func (h *TeamHandlerV2) calculateTeamPermissions(ctx context.Context, userID, orgID uuid.UUID) TeamPermissions {
-	// The rights follow manage-teams, except organization access, which has a permission of its own.
-	hasPermission, err := h.rbacService.CheckOrgManageTeams(ctx, userID, orgID)
-	granted := err == nil && hasPermission
-	manageAccess, err := h.rbacService.CheckOrgManageOrganizationAccess(ctx, userID, orgID)
+// calculateTeamPermissions says what the caller may do to the team, by the rules the write handlers
+// apply: allowTeamUpdate, organizationAccessChange, the delete handlers,
+// TeamMemberHandlerV2.requireTeamMembershipManagement and TeamTokenHandlerV2.resolveTeamOwner. A
+// check that fails grants nothing.
+func (h *TeamHandlerV2) calculateTeamPermissions(ctx context.Context, userID, orgID uuid.UUID, teamName string) TeamPermissions {
+	may := func(check func(context.Context, uuid.UUID, uuid.UUID) (bool, error)) bool {
+		allowed, err := check(ctx, userID, orgID)
+		return err == nil && allowed
+	}
+	owner := may(h.rbacService.IsOrgOwner)
+	if teamName == models.TeamNameOwners {
+		// Only an owner changes the owners team, and nobody deletes it or changes what it may do.
+		return TeamPermissions{CanUpdateMembership: owner, CanUpdateAPIToken: owner, CanUpdateVisibility: owner}
+	}
+	manageTeams := may(h.rbacService.CheckOrgManageTeams)
 	return TeamPermissions{
-		CanUpdateMembership:         granted,
-		CanDestroy:                  granted,
-		CanUpdateOrganizationAccess: err == nil && manageAccess,
-		CanUpdateAPIToken:           granted,
-		CanUpdateVisibility:         granted,
+		CanUpdateMembership:         may(h.rbacService.CheckOrgManageMembership),
+		CanDestroy:                  manageTeams && !models.IsSystemTeamName(teamName),
+		CanUpdateOrganizationAccess: may(h.rbacService.CheckOrgManageOrganizationAccess),
+		CanUpdateAPIToken:           owner,
+		CanUpdateVisibility:         manageTeams,
 	}
 }
 
@@ -380,7 +388,7 @@ func (h *TeamHandlerV2) List(c *gin.Context) {
 	data := make([]*TeamResource, len(teams))
 	for i := range teams {
 		// Calculate permissions for this team
-		permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID)
+		permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID, teams[i].Name)
 		teamResp := formatTeamResponse(&teams[i], orgName)
 		// Override permissions in response
 		teamResp.Attributes.Permissions = permissions
@@ -414,7 +422,7 @@ func (h *TeamHandlerV2) Get(c *gin.Context) {
 	}
 
 	// Calculate permissions
-	permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID)
+	permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID, team.Name)
 	teamResp := formatTeamResponse(team, orgName)
 	teamResp.Attributes.Permissions = permissions
 
@@ -544,7 +552,7 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Calculate permissions (user is admin since they created the team)
-	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID)
+	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, team.Name)
 	teamResp := formatTeamResponse(team, orgName)
 	teamResp.Attributes.Permissions = permissions
 
@@ -733,7 +741,7 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Calculate permissions
-	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID)
+	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, team.Name)
 	teamResp := formatTeamResponse(team, orgName)
 	teamResp.Attributes.Permissions = permissions
 
@@ -831,7 +839,7 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 	}
 
 	// Calculate permissions
-	permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID)
+	permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID, team.Name)
 	teamResp := formatTeamResponse(team, org.Name)
 	teamResp.Attributes.Permissions = permissions
 
@@ -1054,7 +1062,7 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	// Calculate permissions
-	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID)
+	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, team.Name)
 	teamResp := formatTeamResponse(team, org.Name)
 	teamResp.Attributes.Permissions = permissions
 
