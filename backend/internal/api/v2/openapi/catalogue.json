@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "70812747b433439e6b6745e046c711399016f66d40cb11ca4ac53f292f53d3ce",
+  "fingerprint": "cbcd9f46e8dabc7bfa506b0d30c1cf1b05eda45d8e220453811719d6c95547a2",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -8491,6 +8491,9 @@
                   "azure-client-id": {
                     "type": "string"
                   },
+                  "azure-subscription-id": {
+                    "type": "string"
+                  },
                   "azure-tenant-id": {
                     "type": "string"
                   },
@@ -8610,6 +8613,9 @@
               "type": "object",
               "properties": {
                 "azure-client-id": {
+                  "type": "string"
+                },
+                "azure-subscription-id": {
                   "type": "string"
                 },
                 "azure-tenant-id": {

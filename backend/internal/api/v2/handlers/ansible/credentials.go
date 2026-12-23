@@ -47,23 +47,24 @@ type CreateCredentialRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name               string `json:"name" binding:"required"`
-			Description        string `json:"description"`
-			Type               string `json:"credential-type" binding:"required"`
-			Username           string `json:"username"`
-			SSHPrivateKey      string `json:"ssh-private-key"` //nolint:gosec // G117: credential field
-			SSHPassphrase      string `json:"ssh-passphrase"`
-			Password           string `json:"password"`              //nolint:gosec // G117: credential field
-			VaultPassword      string `json:"vault-password"`        //nolint:gosec // G117: credential field
-			BecomePassword     string `json:"become-password"`       //nolint:gosec // G117: credential field
-			AWSAccessKeyID     string `json:"aws-access-key-id"`     //nolint:gosec // G117: credential field
-			AWSSecretAccessKey string `json:"aws-secret-access-key"` //nolint:gosec // G117: credential field
-			AzureTenantID      string `json:"azure-tenant-id"`
-			AzureClientID      string `json:"azure-client-id"`
-			AzureClientSecret  string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
-			GCPServiceAccount  string `json:"gcp-service-account"`
-			SSHPort            int    `json:"ssh-port"`
-			SSHBecomeUser      string `json:"ssh-become-user"`
+			Name                string `json:"name" binding:"required"`
+			Description         string `json:"description"`
+			Type                string `json:"credential-type" binding:"required"`
+			Username            string `json:"username"`
+			SSHPrivateKey       string `json:"ssh-private-key"` //nolint:gosec // G117: credential field
+			SSHPassphrase       string `json:"ssh-passphrase"`
+			Password            string `json:"password"`              //nolint:gosec // G117: credential field
+			VaultPassword       string `json:"vault-password"`        //nolint:gosec // G117: credential field
+			BecomePassword      string `json:"become-password"`       //nolint:gosec // G117: credential field
+			AWSAccessKeyID      string `json:"aws-access-key-id"`     //nolint:gosec // G117: credential field
+			AWSSecretAccessKey  string `json:"aws-secret-access-key"` //nolint:gosec // G117: credential field
+			AzureTenantID       string `json:"azure-tenant-id"`
+			AzureClientID       string `json:"azure-client-id"`
+			AzureClientSecret   string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
+			AzureSubscriptionID string `json:"azure-subscription-id"`
+			GCPServiceAccount   string `json:"gcp-service-account"`
+			SSHPort             int    `json:"ssh-port"`
+			SSHBecomeUser       string `json:"ssh-become-user"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project struct {
@@ -81,22 +82,23 @@ type UpdateCredentialRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name               *string `json:"name"`
-			Description        *string `json:"description"`
-			Username           *string `json:"username"`
-			SSHPrivateKey      *string `json:"ssh-private-key"` //nolint:gosec // G117: credential field
-			SSHPassphrase      *string `json:"ssh-passphrase"`
-			Password           *string `json:"password"`              //nolint:gosec // G117: credential field
-			VaultPassword      *string `json:"vault-password"`        //nolint:gosec // G117: credential field
-			BecomePassword     *string `json:"become-password"`       //nolint:gosec // G117: credential field
-			AWSAccessKeyID     *string `json:"aws-access-key-id"`     //nolint:gosec // G117: credential field
-			AWSSecretAccessKey *string `json:"aws-secret-access-key"` //nolint:gosec // G117: credential field
-			AzureTenantID      *string `json:"azure-tenant-id"`
-			AzureClientID      *string `json:"azure-client-id"`
-			AzureClientSecret  *string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
-			GCPServiceAccount  *string `json:"gcp-service-account"`
-			SSHPort            *int    `json:"ssh-port"`
-			SSHBecomeUser      *string `json:"ssh-become-user"`
+			Name                *string `json:"name"`
+			Description         *string `json:"description"`
+			Username            *string `json:"username"`
+			SSHPrivateKey       *string `json:"ssh-private-key"` //nolint:gosec // G117: credential field
+			SSHPassphrase       *string `json:"ssh-passphrase"`
+			Password            *string `json:"password"`              //nolint:gosec // G117: credential field
+			VaultPassword       *string `json:"vault-password"`        //nolint:gosec // G117: credential field
+			BecomePassword      *string `json:"become-password"`       //nolint:gosec // G117: credential field
+			AWSAccessKeyID      *string `json:"aws-access-key-id"`     //nolint:gosec // G117: credential field
+			AWSSecretAccessKey  *string `json:"aws-secret-access-key"` //nolint:gosec // G117: credential field
+			AzureTenantID       *string `json:"azure-tenant-id"`
+			AzureClientID       *string `json:"azure-client-id"`
+			AzureClientSecret   *string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
+			AzureSubscriptionID *string `json:"azure-subscription-id"`
+			GCPServiceAccount   *string `json:"gcp-service-account"`
+			SSHPort             *int    `json:"ssh-port"`
+			SSHBecomeUser       *string `json:"ssh-become-user"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project struct {
@@ -160,6 +162,24 @@ func (h *CredentialHandler) List(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatCredentialsResponse(credentials), jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
+// validSubscriptionID reports whether a credential of the type may store the Azure subscription ID,
+// and answers 400 when not. Any type may leave it empty. Only an Azure credential may set it, to a
+// UUID as Azure shows it: Azure would refuse any other value with an error that names no field.
+func validSubscriptionID(c *gin.Context, credType models.CredentialType, id string) bool {
+	if id == "" {
+		return true
+	}
+	if credType != models.CredentialTypeAzure {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "azure-subscription-id applies only to a credential of type azure")
+		return false
+	}
+	if len(id) == 36 && uuid.Validate(id) == nil {
+		return true
+	}
+	jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "azure-subscription-id must be a UUID such as 00000000-0000-0000-0000-000000000000, without spaces")
+	return false
+}
+
 // Create creates a new credential
 // POST /api/v2/organizations/:name/ansible/credentials
 func (h *CredentialHandler) Create(c *gin.Context) {
@@ -205,6 +225,9 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential type")
 		return
 	}
+	if !validSubscriptionID(c, credType, req.Data.Attributes.AzureSubscriptionID) {
+		return
+	}
 
 	// Parse project ID if provided, otherwise use default project
 	var projectID *uuid.UUID
@@ -242,25 +265,26 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 	}
 
 	input := ansible.CreateCredentialInput{
-		OrganizationID:     org.ID,
-		ProjectID:          projectID,
-		Name:               req.Data.Attributes.Name,
-		Description:        req.Data.Attributes.Description,
-		Type:               credType,
-		Username:           req.Data.Attributes.Username,
-		SSHPrivateKey:      req.Data.Attributes.SSHPrivateKey,
-		SSHPassphrase:      req.Data.Attributes.SSHPassphrase,
-		Password:           req.Data.Attributes.Password,
-		VaultPassword:      req.Data.Attributes.VaultPassword,
-		BecomePassword:     req.Data.Attributes.BecomePassword,
-		AWSAccessKeyID:     req.Data.Attributes.AWSAccessKeyID,
-		AWSSecretAccessKey: req.Data.Attributes.AWSSecretAccessKey,
-		AzureTenantID:      req.Data.Attributes.AzureTenantID,
-		AzureClientID:      req.Data.Attributes.AzureClientID,
-		AzureClientSecret:  req.Data.Attributes.AzureClientSecret,
-		GCPServiceAccount:  req.Data.Attributes.GCPServiceAccount,
-		SSHPort:            req.Data.Attributes.SSHPort,
-		SSHBecomeUser:      req.Data.Attributes.SSHBecomeUser,
+		OrganizationID:      org.ID,
+		ProjectID:           projectID,
+		Name:                req.Data.Attributes.Name,
+		Description:         req.Data.Attributes.Description,
+		Type:                credType,
+		Username:            req.Data.Attributes.Username,
+		SSHPrivateKey:       req.Data.Attributes.SSHPrivateKey,
+		SSHPassphrase:       req.Data.Attributes.SSHPassphrase,
+		Password:            req.Data.Attributes.Password,
+		VaultPassword:       req.Data.Attributes.VaultPassword,
+		BecomePassword:      req.Data.Attributes.BecomePassword,
+		AWSAccessKeyID:      req.Data.Attributes.AWSAccessKeyID,
+		AWSSecretAccessKey:  req.Data.Attributes.AWSSecretAccessKey,
+		AzureTenantID:       req.Data.Attributes.AzureTenantID,
+		AzureClientID:       req.Data.Attributes.AzureClientID,
+		AzureClientSecret:   req.Data.Attributes.AzureClientSecret,
+		AzureSubscriptionID: req.Data.Attributes.AzureSubscriptionID,
+		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
+		SSHPort:             req.Data.Attributes.SSHPort,
+		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
 	}
 
 	credential, err := h.credentialService.CreateCredential(input)
@@ -414,6 +438,10 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if sub := req.Data.Attributes.AzureSubscriptionID; sub != nil && !validSubscriptionID(c, existingCredential.Type, *sub) {
+		return
+	}
+
 	// Parse project ID if provided
 	var projectID *uuid.UUID
 	if req.Data.Relationships.Project.Data != nil {
@@ -435,23 +463,24 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 	}
 
 	input := ansible.UpdateCredentialInput{
-		ProjectID:          projectID,
-		Name:               req.Data.Attributes.Name,
-		Description:        req.Data.Attributes.Description,
-		Username:           req.Data.Attributes.Username,
-		SSHPrivateKey:      req.Data.Attributes.SSHPrivateKey,
-		SSHPassphrase:      req.Data.Attributes.SSHPassphrase,
-		Password:           req.Data.Attributes.Password,
-		VaultPassword:      req.Data.Attributes.VaultPassword,
-		BecomePassword:     req.Data.Attributes.BecomePassword,
-		AWSAccessKeyID:     req.Data.Attributes.AWSAccessKeyID,
-		AWSSecretAccessKey: req.Data.Attributes.AWSSecretAccessKey,
-		AzureTenantID:      req.Data.Attributes.AzureTenantID,
-		AzureClientID:      req.Data.Attributes.AzureClientID,
-		AzureClientSecret:  req.Data.Attributes.AzureClientSecret,
-		GCPServiceAccount:  req.Data.Attributes.GCPServiceAccount,
-		SSHPort:            req.Data.Attributes.SSHPort,
-		SSHBecomeUser:      req.Data.Attributes.SSHBecomeUser,
+		ProjectID:           projectID,
+		Name:                req.Data.Attributes.Name,
+		Description:         req.Data.Attributes.Description,
+		Username:            req.Data.Attributes.Username,
+		SSHPrivateKey:       req.Data.Attributes.SSHPrivateKey,
+		SSHPassphrase:       req.Data.Attributes.SSHPassphrase,
+		Password:            req.Data.Attributes.Password,
+		VaultPassword:       req.Data.Attributes.VaultPassword,
+		BecomePassword:      req.Data.Attributes.BecomePassword,
+		AWSAccessKeyID:      req.Data.Attributes.AWSAccessKeyID,
+		AWSSecretAccessKey:  req.Data.Attributes.AWSSecretAccessKey,
+		AzureTenantID:       req.Data.Attributes.AzureTenantID,
+		AzureClientID:       req.Data.Attributes.AzureClientID,
+		AzureClientSecret:   req.Data.Attributes.AzureClientSecret,
+		AzureSubscriptionID: req.Data.Attributes.AzureSubscriptionID,
+		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
+		SSHPort:             req.Data.Attributes.SSHPort,
+		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
 	}
 
 	var credential *models.AnsibleCredential
@@ -552,20 +581,21 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 		ID:   cred.ID.String(),
 		Type: "ansible-credentials",
 		Attributes: CredentialAttributes{
-			Name:              cred.Name,
-			Description:       cred.Description,
-			CredentialType:    cred.Type,
-			Username:          cred.Username,
-			AzureTenantID:     cred.AzureTenantID,
-			AzureClientID:     cred.AzureClientID,
-			SSHPort:           cred.SSHPort,
-			SSHBecomeUser:     cred.SSHBecomeUser,
-			HasSSHPrivateKey:  cred.HasSSHPrivateKey,
-			HasPassword:       cred.HasPassword,
-			HasVaultPassword:  cred.HasVaultPassword,
-			HasBecomePassword: cred.HasBecomePassword,
-			CreatedAt:         jsonapi.FormatTime(cred.CreatedAt),
-			UpdatedAt:         jsonapi.FormatTime(cred.UpdatedAt),
+			Name:                cred.Name,
+			Description:         cred.Description,
+			CredentialType:      cred.Type,
+			Username:            cred.Username,
+			AzureTenantID:       cred.AzureTenantID,
+			AzureClientID:       cred.AzureClientID,
+			AzureSubscriptionID: cred.AzureSubscriptionID,
+			SSHPort:             cred.SSHPort,
+			SSHBecomeUser:       cred.SSHBecomeUser,
+			HasSSHPrivateKey:    cred.HasSSHPrivateKey,
+			HasPassword:         cred.HasPassword,
+			HasVaultPassword:    cred.HasVaultPassword,
+			HasBecomePassword:   cred.HasBecomePassword,
+			CreatedAt:           jsonapi.FormatTime(cred.CreatedAt),
+			UpdatedAt:           jsonapi.FormatTime(cred.UpdatedAt),
 		},
 		Relationships: CredentialRelationships{
 			Organization: jsonapi.ToOne(cred.OrganizationID.String(), "organizations"),

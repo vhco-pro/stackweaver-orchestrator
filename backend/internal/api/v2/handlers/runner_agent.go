@@ -1941,6 +1941,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			if len(credIDs) > 0 && response.EnvironmentVars == nil {
 				response.EnvironmentVars = map[string]string{}
 			}
+			azureCredentials := 0
 			for _, id := range credIDs {
 				cred, err := h.credentialRepo.GetByID(id)
 				if err != nil {
@@ -1969,6 +1970,15 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 						response.EnvironmentVars["AWS_SECRET_ACCESS_KEY"] = v
 					}
 				case models.CredentialTypeAzure:
+					azureCredentials++
+					// A direct launch accepts several Azure credentials. The last one counts whole, so
+					// its service principal never runs in the subscription of another.
+					for _, name := range []string{
+						"AZURE_TENANT_ID", "AZURE_TENANT", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_SECRET",
+						"AZURE_SUBSCRIPTION_ID", "ARM_SUBSCRIPTION_ID",
+					} {
+						delete(response.EnvironmentVars, name)
+					}
 					if cred.AzureTenantID != "" {
 						response.EnvironmentVars["AZURE_TENANT_ID"] = cred.AzureTenantID
 						response.EnvironmentVars["AZURE_TENANT"] = cred.AzureTenantID
@@ -1979,6 +1989,12 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 					if v := decrypt(cred.AzureClientSecret); v != "" {
 						response.EnvironmentVars["AZURE_CLIENT_SECRET"] = v
 						response.EnvironmentVars["AZURE_SECRET"] = v
+					}
+					// azure.azcollection drops an environment credential without a subscription for
+					// a module that needs one (#928); ARM_ is the name OpenTofu's azurerm reads.
+					if cred.AzureSubscriptionID != "" {
+						response.EnvironmentVars["AZURE_SUBSCRIPTION_ID"] = cred.AzureSubscriptionID
+						response.EnvironmentVars["ARM_SUBSCRIPTION_ID"] = cred.AzureSubscriptionID
 					}
 				case models.CredentialTypeGCP:
 					if v := decrypt(cred.GCPServiceAccount); v != "" {
@@ -1994,6 +2010,12 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				case models.CredentialTypeRegistry:
 					// Never served to a job: only the launcher pulls a run image with it (#933, D6).
 				}
+			}
+			// Without a client ID the job would fall back to the organization's Azure identity, or its
+			// machine's, in a subscription that none of the attached credentials named.
+			if azureCredentials > 1 && response.EnvironmentVars["AZURE_CLIENT_ID"] == "" {
+				refuseWithoutIdentity(c, jobIDStr, errors.New("the job has several Azure credentials, and the one it would use has no client ID: attach only the Azure credential you intend to use, and make sure it has a client ID"))
+				return
 			}
 		}
 

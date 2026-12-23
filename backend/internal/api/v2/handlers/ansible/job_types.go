@@ -657,20 +657,21 @@ type FindOrCreateMeta struct {
 // CredentialAttributes is the ansible-credentials attribute block. Sensitive values are
 // never included; the has-* booleans report only whether one is stored.
 type CredentialAttributes struct {
-	Name              string                `json:"name"`
-	Description       string                `json:"description"`
-	CredentialType    models.CredentialType `json:"credential-type"`
-	Username          string                `json:"username"`
-	AzureTenantID     string                `json:"azure-tenant-id"`
-	AzureClientID     string                `json:"azure-client-id"`
-	SSHPort           int                   `json:"ssh-port"`
-	SSHBecomeUser     string                `json:"ssh-become-user"`
-	HasSSHPrivateKey  bool                  `json:"has-ssh-private-key"`
-	HasPassword       bool                  `json:"has-password"`
-	HasVaultPassword  bool                  `json:"has-vault-password"`
-	HasBecomePassword bool                  `json:"has-become-password"`
-	CreatedAt         string                `json:"created-at"`
-	UpdatedAt         string                `json:"updated-at"`
+	Name                string                `json:"name"`
+	Description         string                `json:"description"`
+	CredentialType      models.CredentialType `json:"credential-type"`
+	Username            string                `json:"username"`
+	AzureTenantID       string                `json:"azure-tenant-id"`
+	AzureClientID       string                `json:"azure-client-id"`
+	AzureSubscriptionID string                `json:"azure-subscription-id"`
+	SSHPort             int                   `json:"ssh-port"`
+	SSHBecomeUser       string                `json:"ssh-become-user"`
+	HasSSHPrivateKey    bool                  `json:"has-ssh-private-key"`
+	HasPassword         bool                  `json:"has-password"`
+	HasVaultPassword    bool                  `json:"has-vault-password"`
+	HasBecomePassword   bool                  `json:"has-become-password"`
+	CreatedAt           string                `json:"created-at"`
+	UpdatedAt           string                `json:"updated-at"`
 }
 
 // CredentialRelationships is the single organization relationship of a credential.
