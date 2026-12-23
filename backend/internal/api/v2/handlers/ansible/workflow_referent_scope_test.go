@@ -327,7 +327,8 @@ func TestWorkflowReferents_OwnOrganizationIsAccepted(t *testing.T) {
 			t.Errorf("stored project %s and inventory %v, want %s and %s", row.ProjectID, row.InventoryID, f.project, f.inventory)
 		}
 	})
-	t.Run("a node naming its organization's job template, inventory and credential", func(t *testing.T) {
+	t.Run("a node naming its job template's inventory and credential", func(t *testing.T) {
+		attachTemplateCredential(t, f.db, f.template, &models.AnsibleCredential{ID: uuid.MustParse(f.credential)})
 		code, body := storedAsSentCall(t, f.router, http.MethodPost, node.path, f.admin,
 			workflowDocument(t, node.resourceType, node.attrs(), map[string]string{
 				"job-template": f.template, "inventory": f.inventory, "credential": f.credential,
@@ -361,6 +362,43 @@ func TestWorkflowReferents_OwnOrganizationIsAccepted(t *testing.T) {
 		if row.SourceNodeID.String() != f.nodeA || row.TargetNodeID.String() != f.nodeB || row.Condition != models.WorkflowEdgeOnSuccess {
 			t.Errorf("stored edge %s -> %s (%s), want %s -> %s (on_success)", row.SourceNodeID, row.TargetNodeID, row.Condition, f.nodeA, f.nodeB)
 		}
+	})
+}
+
+// attachTemplateCredential adds a credential to a job template's set for the length of the test.
+func attachTemplateCredential(t *testing.T, db *gorm.DB, templateID string, credential *models.AnsibleCredential) {
+	t.Helper()
+	template := models.AnsibleJobTemplate{ID: uuid.MustParse(templateID)}
+	if err := db.Model(&template).Omit("Credentials.*").Association("Credentials").Append(credential); err != nil {
+		t.Fatalf("attaching the credential to the template: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Model(&template).Association("Credentials").Clear() })
+}
+
+// A workflow cannot change a template's credentials, and its nodes cannot wait for each other, so
+// neither is stored.
+func TestWorkflowGraph_WhatNoRunCanDoIsRefused(t *testing.T) {
+	f := setupReferentScope(t)
+	_, node, edge := f.writes()
+	refused := func(t *testing.T, w referentWrite, attrs map[string]any, relationships map[string]string, names string) {
+		t.Helper()
+		before := w.rows(t)
+		code, body := storedAsSentCall(t, f.router, http.MethodPost, w.path, f.admin, workflowDocument(t, w.resourceType, attrs, relationships))
+		if code != http.StatusBadRequest || !bytes.Contains(body, []byte(names)) {
+			t.Errorf("status %d (%s), want 400 naming the %s", code, body, names)
+		}
+		if after := w.rows(t); after != before {
+			t.Errorf("the refused request left %d row(s) behind", after-before)
+		}
+	}
+	t.Run("a credential the job template does not use", func(t *testing.T) {
+		refused(t, node, node.attrs(), map[string]string{"job-template": f.template, "credential": f.credential}, "credential")
+	})
+	t.Run("an edge that closes a cycle", func(t *testing.T) {
+		code, body := storedAsSentCall(t, f.router, http.MethodPost, edge.path, f.admin,
+			workflowDocument(t, edge.resourceType, edge.attrs(), map[string]string{"source-node": f.nodeA, "target-node": f.nodeB}))
+		createdResource(t, code, body)
+		refused(t, edge, edge.attrs(), map[string]string{"source-node": f.nodeB, "target-node": f.nodeA}, "cycle")
 	})
 }
 

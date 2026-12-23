@@ -477,6 +477,10 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		credentialIDs = append(credentialIDs, cid)
 	}
 
+	if !referentsAccepted(c, h.jobService.CheckNamedCredentials(c.Request.Context(), projectID, credentialIDs), "Failed to launch job") {
+		return
+	}
+
 	createdBy := &user.ID
 
 	input := ansible.LaunchJobInput{

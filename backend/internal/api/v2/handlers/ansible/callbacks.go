@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -106,7 +107,9 @@ func (h *ProvisioningCallbackHandler) Handle(c *gin.Context) {
 	}
 	job, err := h.jobService.LaunchJob(c.Request.Context(), input)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		// The caller holds only the template's key: the service's sentence, which can name a
+		// variable, is logged and not echoed.
+		apierror.Internal(c, "Failed to launch job", err)
 		return
 	}
 	logger.Infof("Provisioning callback: launched job %s for host %s (template %s)", job.ID, hostName, template.Name)
