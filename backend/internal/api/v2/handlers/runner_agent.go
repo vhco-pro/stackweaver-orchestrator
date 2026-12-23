@@ -880,7 +880,8 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 			var firstDrop bool
 			var appendErr error
 			if h.logBuffer != nil {
-				firstDrop, appendErr = h.logBuffer.AppendCapped(ctx, jobIDStr, phase, req.Output, h.jobLogLimits())
+				organization := c.MustGet(runOrganizationKey).(uuid.UUID) //nolint:forcetypeassert // set by the authorization above
+				firstDrop, appendErr = h.logBuffer.AppendCapped(ctx, organization, jobIDStr, phase, req.Output, h.jobLogLimits())
 			} else {
 				firstDrop, appendErr = logbuffer.AppendStorageLogCapped(ctx, h.storageClient, jobIDStr, phase, req.Output, h.jobLogLimits())
 			}
