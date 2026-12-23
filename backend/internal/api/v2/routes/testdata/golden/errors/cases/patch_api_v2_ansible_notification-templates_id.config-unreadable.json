@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/notification-templates/:id",
+  "case": "config-unreadable",
+  "summary": "The config has a value of the wrong type, or gives a setting more than once.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "config.headers.X-Source has a value of the wrong type",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}
