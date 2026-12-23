@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "f0cc6d5afafa4052cd7046694c64ebad9c87fb2712bdc0b465283e758a8c3582",
+  "fingerprint": "a589c25a0e3c30f8bbd5def44b3b97e6462d5ab0267d85d1a62ac6b4d50f679e",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -807,6 +807,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/get-api-v2-ansible-inventories-id-json-710cec"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-ansible-inventories-id-launch-pools",
+      "method": "GET",
+      "path": "/api/v2/ansible/inventories/{id}/launch-pools",
+      "summary": "GET /api/v2/ansible/inventories/:id/launch-pools",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-launch-pools-collection"
         }
       },
       "pagination": [],
@@ -4137,6 +4163,32 @@
       "pagination": [
         "page"
       ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-projects-id-ansible-launch-pools",
+      "method": "GET",
+      "path": "/api/v2/projects/{id}/ansible/launch-pools",
+      "summary": "GET /api/v2/projects/:id/ansible/launch-pools",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-launch-pools-collection"
+        }
+      },
+      "pagination": [],
       "credentials": [
         "api-token"
       ],
@@ -9616,6 +9668,12 @@
                   "allow-simultaneous": {
                     "type": "boolean"
                   },
+                  "ask-diff-mode-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-job-type-on-launch": {
+                    "type": "boolean"
+                  },
                   "become-enabled": {
                     "type": "boolean"
                   },
@@ -9647,6 +9705,9 @@
                   },
                   "job-slice-count": {
                     "type": "integer"
+                  },
+                  "job-type": {
+                    "type": "string"
                   },
                   "launch-on-webhook": {
                     "type": "boolean"
@@ -9833,6 +9894,12 @@
                 "allow-simultaneous": {
                   "type": "boolean"
                 },
+                "ask-diff-mode-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-job-type-on-launch": {
+                  "type": "boolean"
+                },
                 "become-enabled": {
                   "type": "boolean"
                 },
@@ -9876,6 +9943,9 @@
                 },
                 "job-slice-count": {
                   "type": "integer"
+                },
+                "job-type": {
+                  "type": "string"
                 },
                 "launch-on-webhook": {
                   "type": "boolean"
@@ -10065,6 +10135,9 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "agent-pool-source": {
+                    "type": "string"
+                  },
                   "ansible-version": {
                     "type": "string"
                   },
@@ -10379,6 +10452,12 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "agent-pool-name": {
+                  "type": "string"
+                },
+                "agent-pool-source": {
+                  "type": "string"
+                },
                 "ansible-version": {
                   "type": "string"
                 },
@@ -10584,6 +10663,23 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "agent-pool": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "created-by": {
                   "type": "object",
                   "properties": {
@@ -10690,6 +10786,75 @@
             },
             "type": {
               "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "ansible-launch-pools-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "default": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "default-source": {
+              "type": "string"
+            },
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
             }
           }
         }

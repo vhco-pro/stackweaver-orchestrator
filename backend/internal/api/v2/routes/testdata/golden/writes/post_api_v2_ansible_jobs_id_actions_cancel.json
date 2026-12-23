@@ -8,6 +8,8 @@
   "response": {
     "data": {
       "attributes": {
+        "agent-pool-name": "hosted",
+        "agent-pool-source": "hosted",
         "ansible-version": "",
         "become-enabled": false,
         "created-at": "\u003ctimestamp\u003e",
@@ -68,6 +70,12 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "agent-pool": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "agent-pools"
+          }
+        },
         "created-by": {
           "data": {
             "id": "\u003cuuid\u003e",

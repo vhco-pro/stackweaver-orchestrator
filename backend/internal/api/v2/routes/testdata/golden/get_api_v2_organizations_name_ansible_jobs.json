@@ -6,6 +6,7 @@
     "data": [
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -97,6 +98,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -181,6 +183,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -272,6 +275,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -363,6 +367,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -447,6 +452,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -531,6 +537,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -622,6 +629,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -713,6 +721,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -797,6 +806,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -881,6 +891,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -972,6 +983,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1056,6 +1068,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1140,6 +1153,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1224,6 +1238,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1308,6 +1323,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1392,6 +1408,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1476,6 +1493,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1560,6 +1578,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
@@ -1644,6 +1663,7 @@
       },
       {
         "attributes": {
+          "agent-pool-source": "",
           "ansible-version": "",
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",

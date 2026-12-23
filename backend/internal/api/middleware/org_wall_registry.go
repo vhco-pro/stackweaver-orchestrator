@@ -395,6 +395,7 @@ var wallRegistry = map[string]routeEntry{
 	// --- ansible: inventories ---
 	"/api/v2/organizations/:name/ansible/inventories":                 orgByName(),
 	"/api/v2/ansible/inventories/:id":                                 resource("id", rAnsibleInventory),
+	"/api/v2/ansible/inventories/:id/launch-pools":                    resource("id", rAnsibleInventory),
 	"/api/v2/ansible/inventories/:id/actions/sync":                    resource("id", rAnsibleInventory),
 	"/api/v2/ansible/inventories/:id/ini":                             resource("id", rAnsibleInventory),
 	"/api/v2/ansible/inventories/:id/json":                            resource("id", rAnsibleInventory),
@@ -448,6 +449,7 @@ var wallRegistry = map[string]routeEntry{
 	// --- ansible: job templates ---
 	"/api/v2/organizations/:name/ansible/job-templates":     orgByName(),
 	"/api/v2/projects/:id/ansible/job-templates":            resource("id", rProject),
+	"/api/v2/projects/:id/ansible/launch-pools":             resource("id", rProject),
 	"/api/v2/ansible/job-templates/:id":                     resource("id", rAnsibleJobTemplate),
 	"/api/v2/ansible/job-templates/:id/effective-settings":  resource("id", rAnsibleJobTemplate),
 	"/api/v2/ansible/job-templates/:id/effective-variables": resource("id", rAnsibleJobTemplate),

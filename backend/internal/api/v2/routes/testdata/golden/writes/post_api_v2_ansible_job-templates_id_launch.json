@@ -24,9 +24,17 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "diff-mode": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "extra-vars": {
                   "type": "object",
                   "additionalProperties": true
+                },
+                "job-type": {
+                  "type": "string",
+                  "nullable": true
                 },
                 "limit": {
                   "type": "string",
@@ -56,6 +64,7 @@
   "response": {
     "data": {
       "attributes": {
+        "agent-pool-source": "hosted",
         "ansible-version": "",
         "become-enabled": false,
         "created-at": "\u003ctimestamp\u003e",
@@ -117,6 +126,12 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "agent-pool": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "agent-pools"
+          }
+        },
         "created-by": {
           "data": {
             "id": "\u003cuuid\u003e",

@@ -1,0 +1,110 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+package ansible
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/core/services/ansible"
+)
+
+// launchAccepted answers a launch's service error the same way on every launch endpoint (#1376): a
+// pool the launch may not use, a referent of another organization or another refused input is 400
+// with the service's sentence, an identity binding the pool does not offer is 422 with its sentence,
+// a disabled template is 409, and anything else is logged and answered with failure. It returns true
+// when err is nil.
+func launchAccepted(c *gin.Context, err error, failure string) bool {
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, ansible.ErrIdentityNotOffered):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+	case errors.Is(err, ansible.ErrPoolNotFound), errors.Is(err, ansible.ErrPoolNotUsable), errors.Is(err, ansible.ErrInvalidInput):
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	case errors.Is(err, ansible.ErrTemplateDisabled):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
+	case errors.Is(err, ansible.ErrJobPlaybookDeleted):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobPlaybookDeletedDetail)
+	default:
+		apierror.Internal(c, failure, err)
+	}
+	return false
+}
+
+// launchRefusalIsSafeToEcho reports whether err is a launch refusal whose sentence names only the
+// pool, the project, the identity binding or the template's state, so a caller holding only a
+// template's key may read it (#1376).
+func launchRefusalIsSafeToEcho(err error) bool {
+	return errors.Is(err, ansible.ErrIdentityNotOffered) || errors.Is(err, ansible.ErrPoolNotFound) ||
+		errors.Is(err, ansible.ErrPoolNotUsable) || errors.Is(err, ansible.ErrTemplateDisabled)
+}
+
+// unreadMember names the first member of data.attributes or data.relationships in raw that the
+// launch does not read, or returns "" when there is none (#1376). A launch body is a closed set: a
+// misspelled mode such as job_type would otherwise be dropped and the job run for real. A present,
+// non-null attributes or relationships member that is not an object is named too, as
+// data.attributes or data.relationships: skipping the check for it would let such a body through
+// with its attributes unread. A body that is not a JSON object is left to the decoder that follows.
+func unreadMember(raw []byte, attributes, relationships []string) string {
+	var doc struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Data == nil {
+		return ""
+	}
+	// The decoder that follows matches member names as encoding/json does, case-insensitively, so
+	// every key that names attributes or relationships in any case is checked.
+	for _, key := range sortedKeys(doc.Data) {
+		var name string
+		var read []string
+		switch {
+		case strings.EqualFold(key, "attributes"):
+			name, read = "attributes", attributes
+		case strings.EqualFold(key, "relationships"):
+			name, read = "relationships", relationships
+		default:
+			continue
+		}
+		member := doc.Data[key]
+		if string(member) == "null" {
+			continue
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(member, &fields) != nil {
+			return "data." + name
+		}
+		for _, field := range sortedKeys(fields) {
+			if !slices.Contains(read, field) {
+				return "data." + name + "." + field
+			}
+		}
+	}
+	return ""
+}
+
+func sortedKeys(m map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// writeUnreadMember answers a body with a member the launch does not read.
+func writeUnreadMember(c *gin.Context, member string, read []string) {
+	if member == "data.attributes" || member == "data.relationships" {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, member+" must be an object")
+		return
+	}
+	jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
+		fmt.Sprintf("%s is not a member this launch reads; it reads %v", member, read))
+}

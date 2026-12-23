@@ -494,6 +494,14 @@ func SetupAnsibleRoutes(
 	// Ad hoc commands (AWX-style "Run Command")
 	// POST /api/v2/ansible/inventories/:id/actions/run-command
 	v2.POST("/ansible/inventories/:id/actions/run-command", adHocHandler.RunCommand)
+
+	// The pools an Ansible launch may use, for a project and for the project a Run Command on an
+	// inventory runs under (#1376).
+	// GET /api/v2/projects/:id/ansible/launch-pools
+	// GET /api/v2/ansible/inventories/:id/launch-pools
+	launchPoolsHandler := ansibleHandlers.NewLaunchPoolsHandler(db, authService, rbacService)
+	v2.GET("/projects/:id/ansible/launch-pools", launchPoolsHandler.ForProject)
+	v2.GET("/ansible/inventories/:id/launch-pools", launchPoolsHandler.ForInventory)
 	// GET /api/v2/organizations/:name/ansible/adhoc-modules (effective allowlist)
 	v2.GET("/organizations/:name/ansible/adhoc-modules", adHocHandler.ListModules)
 

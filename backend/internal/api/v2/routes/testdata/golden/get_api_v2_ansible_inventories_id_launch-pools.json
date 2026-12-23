@@ -1,0 +1,47 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ansible/inventories/:id/launch-pools",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "default": false,
+          "kind": "customer",
+          "name": "build-agents"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "ansible-launch-pools"
+      },
+      {
+        "attributes": {
+          "default": false,
+          "kind": "customer",
+          "name": "production-agents"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "ansible-launch-pools"
+      },
+      {
+        "attributes": {
+          "default": true,
+          "kind": "hosted",
+          "name": "Hosted capacity"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "ansible-launch-pools"
+      }
+    ],
+    "meta": {
+      "default-source": "hosted",
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 3,
+        "prev-page": null,
+        "total-count": 3,
+        "total-pages": 1
+      }
+    }
+  }
+}

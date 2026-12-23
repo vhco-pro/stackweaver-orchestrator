@@ -97,6 +97,23 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "agent-pool": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "credentials": {
                   "type": "object",
                   "properties": {
@@ -181,6 +198,7 @@
   "response": {
     "data": {
       "attributes": {
+        "agent-pool-source": "hosted",
         "ansible-version": "",
         "become-enabled": true,
         "created-at": "\u003ctimestamp\u003e",
@@ -241,6 +259,12 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "agent-pool": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "agent-pools"
+          }
+        },
         "created-by": {
           "data": {
             "id": "\u003cuuid\u003e",

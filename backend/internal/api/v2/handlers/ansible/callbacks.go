@@ -93,7 +93,7 @@ func (h *ProvisioningCallbackHandler) Handle(c *gin.Context) {
 		InventoryID:   template.InventoryID,
 		TemplateID:    &template.ID,
 		Name:          "Callback: " + template.Name + " (" + hostName + ")",
-		JobType:       models.AnsibleJobTypeRun,
+		JobType:       ansible.TemplateJobType(template),
 		ExtraVars:     models.JobExtraVars(template.ExtraVars),
 		Limit:         hostName, // callbacks only configure the requesting host
 		Tags:          template.Tags,
@@ -101,15 +101,20 @@ func (h *ProvisioningCallbackHandler) Handle(c *gin.Context) {
 		Verbosity:     template.Verbosity,
 		Forks:         template.Forks,
 		CredentialIDs: templateCredentialIDs,
-		AgentPoolID:   template.AgentPoolID,
+		// The pool resolves as for every template launch: the template's, else the project's or
+		// the organization's default, else hosted capacity (#1376).
 		BecomeEnabled: template.BecomeEnabled,
 		DiffMode:      template.DiffMode,
 	}
 	job, err := h.jobService.LaunchJob(c.Request.Context(), input)
-	if err != nil {
+	if err != nil && !launchRefusalIsSafeToEcho(err) {
 		// The caller holds only the template's key: the service's sentence, which can name a
 		// variable, is logged and not echoed.
 		apierror.Internal(c, "Failed to launch job", err)
+		return
+	}
+	// The pool and identity refusals name only the pool, the project and the binding (#1376).
+	if !launchAccepted(c, err, "Failed to launch the provisioning callback's job") {
 		return
 	}
 	logger.Infof("Provisioning callback: launched job %s for host %s (template %s)", job.ID, hostName, template.Name)

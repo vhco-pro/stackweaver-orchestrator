@@ -97,9 +97,25 @@ type LaunchJobRequest struct {
 					Type string `json:"type"`
 				} `json:"data"`
 			} `json:"credentials,omitempty"`
+			// AgentPool is a pool the launch names (#1376); without it the job takes the project's or
+			// the organization's agent-mode default, else hosted capacity.
+			AgentPool struct {
+				Data *struct {
+					ID   string `json:"id"`
+					Type string `json:"type"`
+				} `json:"data"`
+			} `json:"agent-pool,omitempty"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
+
+// launchJobAttributes and launchJobRelationships are the members an ad hoc playbook launch reads;
+// any other member is refused (#1376).
+var (
+	launchJobAttributes    = []string{"name", "job-type", "extra-vars", "limit", "tags", "skip-tags", "verbosity", "forks", "become-enabled", "diff-mode", "ansible-version"}
+	launchJobRelationships = []string{"project", "playbook", "inventory", "credentials", "agent-pool"}
+	templateLaunchAttrs    = []string{"extra-vars", "limit", "tags", "skip-tags", "job-type", "diff-mode"}
+)
 
 // ansibleJobsType is the JSON:API resource type a launch document carries: a launch creates a job.
 const ansibleJobsType = "ansible-jobs"
@@ -124,15 +140,19 @@ type LaunchFromTemplateAttributes struct {
 	Limit     *string             `json:"limit"`
 	Tags      *string             `json:"tags"`
 	SkipTags  *string             `json:"skip-tags"`
+	// JobType and DiffMode replace the template's for this launch; a value other than the
+	// template's needs its ask-on-launch flag (#1376).
+	JobType  *string `json:"job-type"`
+	DiffMode *bool   `json:"diff-mode"`
 }
 
 // flatLaunchKeys are the override names as top-level members of the body, in the snake_case
 // spelling and the dash-case one. A launch has never read them there, so a body carrying one is
 // refused rather than launched without the values its sender believes it set.
-var flatLaunchKeys = []string{"extra_vars", "extra-vars", "limit", "tags", "skip_tags", "skip-tags"}
+var flatLaunchKeys = []string{"extra_vars", "extra-vars", "limit", "tags", "skip_tags", "skip-tags", "job_type", "job-type", "diff_mode", "diff-mode"}
 
-const flatLaunchKeysDetail = "top-level fields are not accepted: extra_vars, limit, tags, skip_tags; " +
-	"use data.attributes (extra-vars, limit, tags, skip-tags)"
+const flatLaunchKeysDetail = "top-level fields are not accepted: extra_vars, limit, tags, skip_tags, job_type, diff_mode; " +
+	"use data.attributes (extra-vars, limit, tags, skip-tags, job-type, diff-mode)"
 
 // decodeLaunchFromTemplateRequest reads the optional launch body. On a rejection it writes the
 // 400 itself and returns false.
@@ -174,6 +194,10 @@ func decodeLaunchFromTemplateRequest(c *gin.Context) (ansible.TemplateLaunchOver
 		return none, true
 	}
 
+	if member := unreadMember(raw, templateLaunchAttrs, nil); member != "" {
+		writeUnreadMember(c, member, templateLaunchAttrs)
+		return none, false
+	}
 	var req LaunchFromTemplateRequest
 	if err := binding.JSON.BindBody(raw, &req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
@@ -189,12 +213,18 @@ func decodeLaunchFromTemplateRequest(c *gin.Context) (ansible.TemplateLaunchOver
 	}
 
 	attrs := req.Data.Attributes
-	return ansible.TemplateLaunchOverrides{
+	overrides := ansible.TemplateLaunchOverrides{
 		ExtraVars: attrs.ExtraVars,
 		Limit:     attrs.Limit,
 		Tags:      attrs.Tags,
 		SkipTags:  attrs.SkipTags,
-	}, true
+		DiffMode:  attrs.DiffMode,
+	}
+	if attrs.JobType != nil {
+		jobType := models.AnsibleJobType(*attrs.JobType)
+		overrides.JobType = &jobType
+	}
+	return overrides, true
 }
 
 // ListByProject lists all jobs for a project
@@ -416,8 +446,17 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		return
 	}
 
+	raw, err := c.GetRawData()
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "request body could not be read")
+		return
+	}
+	if member := unreadMember(raw, launchJobAttributes, launchJobRelationships); member != "" {
+		writeUnreadMember(c, member, append(append([]string{}, launchJobAttributes...), launchJobRelationships...))
+		return
+	}
 	var req LaunchJobRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := binding.JSON.BindBody(raw, &req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
@@ -477,6 +516,17 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		credentialIDs = append(credentialIDs, cid)
 	}
 
+	// The pool the launch names; the service checks that the project may use it (#1376).
+	var agentPoolID *uuid.UUID
+	if ref := req.Data.Relationships.AgentPool.Data; ref != nil {
+		id, err := uuid.Parse(ref.ID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, ansible.ErrPoolNotFound.Error())
+			return
+		}
+		agentPoolID = &id
+	}
+
 	if !referentsAccepted(c, h.jobService.CheckNamedCredentials(c.Request.Context(), projectID, credentialIDs), "Failed to launch job") {
 		return
 	}
@@ -496,6 +546,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		Verbosity:      req.Data.Attributes.Verbosity,
 		Forks:          req.Data.Attributes.Forks,
 		CredentialIDs:  credentialIDs,
+		AgentPoolID:    agentPoolID,
 		BecomeEnabled:  req.Data.Attributes.BecomeEnabled,
 		DiffMode:       req.Data.Attributes.DiffMode,
 		AnsibleVersion: req.Data.Attributes.AnsibleVersion,
@@ -503,13 +554,9 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	}
 
 	job, err := h.jobService.LaunchJob(context.Background(), input)
-	if errors.Is(err, ansible.ErrTemplateDisabled) {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
-		return
-	}
-	// A credential the job may not name is the caller's input and answers 400 with the service's
-	// sentence. AUD-063: any other service error is logged, not echoed.
-	if !referentsAccepted(c, err, "Failed to launch job") {
+	// A credential or pool the job may not name answers 400 with the service's sentence, an
+	// identity its pool does not offer 422. AUD-063: any other service error is logged, not echoed.
+	if !launchAccepted(c, err, "Failed to launch job") {
 		return
 	}
 
@@ -665,13 +712,7 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 	createdBy := &user.ID
 
 	job, err := h.jobService.RelaunchJob(context.Background(), id, createdBy)
-	if errors.Is(err, ansible.ErrJobPlaybookDeleted) {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobPlaybookDeletedDetail)
-		return
-	}
-	if err != nil {
-		// AUD-063: don't echo the raw service error to the client.
-		apierror.Internal(c, "Failed to relaunch job", err)
+	if !launchAccepted(c, err, "Failed to relaunch job") {
 		return
 	}
 
@@ -945,13 +986,7 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 	createdBy := &user.ID
 
 	job, err := h.jobService.LaunchFromTemplateWithOverrides(context.Background(), id, overrides, createdBy)
-	if err != nil {
-		if errors.Is(err, ansible.ErrTemplateDisabled) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
-			return
-		}
-		// AUD-063: don't echo the raw service error to the client.
-		apierror.Internal(c, "Failed to launch job from template", err)
+	if !launchAccepted(c, err, "Failed to launch job from template") {
 		return
 	}
 
@@ -1072,6 +1107,7 @@ func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 		r := jsonapi.ToOne(job.CreatedBy.String(), "users")
 		relationships.CreatedBy = &r
 	}
+	attributes.AgentPoolSource = job.AgentPoolSource
 	if job.AgentPoolID != nil {
 		r := jsonapi.ToOne(job.AgentPoolID.String(), "agent-pools")
 		relationships.AgentPool = &r

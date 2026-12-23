@@ -109,19 +109,43 @@ func (h *PlaybookHandler) SetAgentPoolRepo(repo *repository.AgentPoolRepository)
 
 // validateAgentPoolInOrg verifies the referenced agent pool belongs to orgID -
 // a template carrying another org's pool would route every launch (manual,
-// scheduled, webhook, workflow) onto that org's self-hosted runners. Writes a
-// 400 response and returns false when the pool is missing or foreign.
-func (h *PlaybookHandler) validateAgentPoolInOrg(c *gin.Context, poolID, orgID uuid.UUID) bool {
+// scheduled, webhook, workflow) onto that org's self-hosted runners - and that it
+// lets the template's project use it, which every launch checks again (#1376).
+// Writes a 400 response and returns false when the pool is missing, foreign or not
+// usable by the project.
+func (h *PlaybookHandler) validateAgentPoolInOrg(c *gin.Context, poolID, orgID, projectID uuid.UUID) bool {
 	if h.agentPoolRepo == nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Agent pool validation unavailable")
 		return false
 	}
-	pool, err := h.agentPoolRepo.GetCustomerByID(poolID, false)
+	pool, err := h.agentPoolRepo.GetCustomerByID(poolID, true)
 	if err != nil || pool.OrganizationID != orgID {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Agent pool not found in this organization")
 		return false
 	}
+	if !pool.AllowsInventory(&projectID) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request",
+			fmt.Sprintf("agent pool %q does not let the template's project use it; choose a pool the project may use, or add the project to the pool's allowed projects", pool.Name))
+		return false
+	}
 	return true
+}
+
+// templateJobType reads a template's job-type attribute: run or check, run when empty (#1376). It
+// writes a 422 naming the attribute and returns false for any other value.
+func templateJobType(c *gin.Context, sent string) (models.AnsibleJobType, bool) {
+	switch models.AnsibleJobType(sent) {
+	case "", models.AnsibleJobTypeRun:
+		return models.AnsibleJobTypeRun, true
+	case models.AnsibleJobTypeCheck:
+		return models.AnsibleJobTypeCheck, true
+	case models.AnsibleJobTypeSyntax, models.AnsibleJobTypeAdHoc:
+		// A job of a template is a run or a check, as AWX's job templates; syntax checks and ad hoc
+		// commands are launched directly.
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+		fmt.Sprintf("job-type %q is not a job template's job type; use run or check", sent))
+	return "", false
 }
 
 // normalizeSourceMode validates the requested playbook source mode, defaulting to
@@ -258,18 +282,22 @@ type CreateJobTemplateRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name            string                    `json:"name"`
-			Description     string                    `json:"description"`
-			ExtraVars       models.InventoryVariables `json:"extra-vars"`
-			Limit           string                    `json:"limit"`
-			Tags            string                    `json:"tags"`
-			SkipTags        string                    `json:"skip-tags"`
-			Verbosity       int                       `json:"verbosity"`
-			Forks           int                       `json:"forks"`
-			BecomeEnabled   bool                      `json:"become-enabled"`
-			DiffMode        bool                      `json:"diff-mode"`
-			ScheduleEnabled bool                      `json:"schedule-enabled"`
-			ScheduleCron    string                    `json:"schedule-cron"`
+			Name          string                    `json:"name"`
+			Description   string                    `json:"description"`
+			ExtraVars     models.InventoryVariables `json:"extra-vars"`
+			Limit         string                    `json:"limit"`
+			Tags          string                    `json:"tags"`
+			SkipTags      string                    `json:"skip-tags"`
+			Verbosity     int                       `json:"verbosity"`
+			Forks         int                       `json:"forks"`
+			BecomeEnabled bool                      `json:"become-enabled"`
+			DiffMode      bool                      `json:"diff-mode"`
+			// JobType is run or check, run when empty; the two flags default to off (#1376).
+			JobType             string `json:"job-type"`
+			AskJobTypeOnLaunch  bool   `json:"ask-job-type-on-launch"`
+			AskDiffModeOnLaunch bool   `json:"ask-diff-mode-on-launch"`
+			ScheduleEnabled     bool   `json:"schedule-enabled"`
+			ScheduleCron        string `json:"schedule-cron"`
 			// Lifecycle controls; Enabled is a pointer so an omitted field keeps
 			// the default (enabled) without a zero-value footgun.
 			Enabled           *bool `json:"enabled"`
@@ -326,23 +354,27 @@ type UpdateJobTemplateRequest struct {
 		Type       string `json:"type"`
 		ID         string `json:"id"`
 		Attributes struct {
-			Name              *string                    `json:"name,omitempty"`
-			Description       *string                    `json:"description,omitempty"`
-			ExtraVars         *models.InventoryVariables `json:"extra-vars,omitempty"`
-			Limit             *string                    `json:"limit,omitempty"`
-			Tags              *string                    `json:"tags,omitempty"`
-			SkipTags          *string                    `json:"skip-tags,omitempty"`
-			Verbosity         *int                       `json:"verbosity,omitempty"`
-			Forks             *int                       `json:"forks,omitempty"`
-			BecomeEnabled     *bool                      `json:"become-enabled,omitempty"`
-			DiffMode          *bool                      `json:"diff-mode,omitempty"`
-			ScheduleEnabled   *bool                      `json:"schedule-enabled,omitempty"`
-			ScheduleCron      *string                    `json:"schedule-cron,omitempty"`
-			Enabled           *bool                      `json:"enabled,omitempty"`
-			TimeoutSeconds    *int                       `json:"timeout-seconds,omitempty"`
-			RunImageID        *string                    `json:"run-image-id,omitempty"`
-			IdentityBindingID *string                    `json:"identity-binding-id,omitempty"`
-			AllowSimultaneous *bool                      `json:"allow-simultaneous,omitempty"`
+			Name          *string                    `json:"name,omitempty"`
+			Description   *string                    `json:"description,omitempty"`
+			ExtraVars     *models.InventoryVariables `json:"extra-vars,omitempty"`
+			Limit         *string                    `json:"limit,omitempty"`
+			Tags          *string                    `json:"tags,omitempty"`
+			SkipTags      *string                    `json:"skip-tags,omitempty"`
+			Verbosity     *int                       `json:"verbosity,omitempty"`
+			Forks         *int                       `json:"forks,omitempty"`
+			BecomeEnabled *bool                      `json:"become-enabled,omitempty"`
+			DiffMode      *bool                      `json:"diff-mode,omitempty"`
+			// JobType and the two ask-on-launch flags (#1376).
+			JobType             *string `json:"job-type,omitempty"`
+			AskJobTypeOnLaunch  *bool   `json:"ask-job-type-on-launch,omitempty"`
+			AskDiffModeOnLaunch *bool   `json:"ask-diff-mode-on-launch,omitempty"`
+			ScheduleEnabled     *bool   `json:"schedule-enabled,omitempty"`
+			ScheduleCron        *string `json:"schedule-cron,omitempty"`
+			Enabled             *bool   `json:"enabled,omitempty"`
+			TimeoutSeconds      *int    `json:"timeout-seconds,omitempty"`
+			RunImageID          *string `json:"run-image-id,omitempty"`
+			IdentityBindingID   *string `json:"identity-binding-id,omitempty"`
+			AllowSimultaneous   *bool   `json:"allow-simultaneous,omitempty"`
 			// A negative value clears the override (inherit the org setting).
 			RetentionDays   *int  `json:"retention-days,omitempty"`
 			JobSliceCount   *int  `json:"job-slice-count,omitempty"`
@@ -1131,7 +1163,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid agent pool ID")
 			return
 		}
-		if !h.validateAgentPoolInOrg(c, apid, org.ID) {
+		if !h.validateAgentPoolInOrg(c, apid, org.ID, projectID) {
 			return
 		}
 		agentPoolID = &apid
@@ -1139,6 +1171,10 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 
 	if detail := settings.CheckRunTimeout("timeout-seconds", req.Data.Attributes.TimeoutSeconds); detail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		return
+	}
+	jobType, ok := templateJobType(c, req.Data.Attributes.JobType)
+	if !ok {
 		return
 	}
 	if !h.templateReferentsAccepted(c, projectID, &playbookID, &inventoryID, credentialIDs, "Failed to create job template") {
@@ -1160,6 +1196,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		Forks:             req.Data.Attributes.Forks,
 		BecomeEnabled:     req.Data.Attributes.BecomeEnabled,
 		DiffMode:          req.Data.Attributes.DiffMode,
+		JobType:           jobType,
 		ScheduleEnabled:   req.Data.Attributes.ScheduleEnabled,
 		ScheduleCron:      req.Data.Attributes.ScheduleCron,
 		TimeoutSeconds:    req.Data.Attributes.TimeoutSeconds,
@@ -1170,6 +1207,8 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	if req.Data.Attributes.Enabled != nil {
 		template.Disabled = !*req.Data.Attributes.Enabled
 	}
+	template.AskJobTypeOnLaunch = req.Data.Attributes.AskJobTypeOnLaunch
+	template.AskDiffModeOnLaunch = req.Data.Attributes.AskDiffModeOnLaunch
 
 	if template.Forks == 0 {
 		template.Forks = 5
@@ -1437,6 +1476,29 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			template.DiffMode = *attrs.DiffMode
 			set("diff_mode", template.DiffMode)
 		}
+		if attrs.JobType != nil {
+			// An update names the job type it sets: an empty one is refused, never read as the
+			// create default, which would turn a check template into a run template (#1376).
+			if *attrs.JobType == "" {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+					`job-type "" is not a job template's job type; use run or check`)
+				return nil, errUpdateAnswered
+			}
+			jobType, ok := templateJobType(c, *attrs.JobType)
+			if !ok {
+				return nil, errUpdateAnswered
+			}
+			template.JobType = jobType
+			set("job_type", template.JobType)
+		}
+		if attrs.AskJobTypeOnLaunch != nil {
+			template.AskJobTypeOnLaunch = *attrs.AskJobTypeOnLaunch
+			set("ask_job_type_on_launch", template.AskJobTypeOnLaunch)
+		}
+		if attrs.AskDiffModeOnLaunch != nil {
+			template.AskDiffModeOnLaunch = *attrs.AskDiffModeOnLaunch
+			set("ask_diff_mode_on_launch", template.AskDiffModeOnLaunch)
+		}
 		if attrs.ScheduleEnabled != nil {
 			template.ScheduleEnabled = *attrs.ScheduleEnabled
 			set("schedule_enabled", template.ScheduleEnabled)
@@ -1514,7 +1576,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			template.AgentPoolID = nil
 			set("agent_pool_id", nil)
 		} else if newPoolID != nil {
-			if !b.validateAgentPoolInOrg(c, *newPoolID, template.Project.OrganizationID) {
+			if !b.validateAgentPoolInOrg(c, *newPoolID, template.Project.OrganizationID, template.ProjectID) {
 				return nil, errUpdateAnswered
 			}
 			template.AgentPoolID = newPoolID
@@ -1748,30 +1810,33 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 		ID:   template.ID.String(),
 		Type: "ansible-job-templates",
 		Attributes: JobTemplateAttributes{
-			Name:              template.Name,
-			Description:       template.Description,
-			ExtraVars:         template.ExtraVars,
-			Limit:             template.Limit,
-			Tags:              template.Tags,
-			SkipTags:          template.SkipTags,
-			Verbosity:         template.Verbosity,
-			Forks:             template.Forks,
-			BecomeEnabled:     template.BecomeEnabled,
-			DiffMode:          template.DiffMode,
-			ScheduleEnabled:   template.ScheduleEnabled,
-			ScheduleCron:      template.ScheduleCron,
-			Enabled:           !template.Disabled,
-			TimeoutSeconds:    template.TimeoutSeconds,
-			RunImageID:        levelrefs.UUIDString(template.RunImageID),
-			IdentityBindingID: levelrefs.UUIDString(template.IdentityBindingID),
-			AllowSimultaneous: template.AllowSimultaneous,
-			RetentionDays:     template.RetentionDays,
-			JobSliceCount:     template.JobSliceCount,
-			AllowCallbacks:    template.AllowCallbacks,
-			LaunchOnWebhook:   template.LaunchOnWebhook,
-			HostConfigKey:     template.HostConfigKey,
-			CreatedAt:         jsonapi.FormatTime(template.CreatedAt),
-			UpdatedAt:         jsonapi.FormatTime(template.UpdatedAt),
+			Name:                template.Name,
+			Description:         template.Description,
+			ExtraVars:           template.ExtraVars,
+			Limit:               template.Limit,
+			Tags:                template.Tags,
+			SkipTags:            template.SkipTags,
+			Verbosity:           template.Verbosity,
+			Forks:               template.Forks,
+			BecomeEnabled:       template.BecomeEnabled,
+			DiffMode:            template.DiffMode,
+			JobType:             ansible.TemplateJobType(template),
+			AskJobTypeOnLaunch:  template.AskJobTypeOnLaunch,
+			AskDiffModeOnLaunch: template.AskDiffModeOnLaunch,
+			ScheduleEnabled:     template.ScheduleEnabled,
+			ScheduleCron:        template.ScheduleCron,
+			Enabled:             !template.Disabled,
+			TimeoutSeconds:      template.TimeoutSeconds,
+			RunImageID:          levelrefs.UUIDString(template.RunImageID),
+			IdentityBindingID:   levelrefs.UUIDString(template.IdentityBindingID),
+			AllowSimultaneous:   template.AllowSimultaneous,
+			RetentionDays:       template.RetentionDays,
+			JobSliceCount:       template.JobSliceCount,
+			AllowCallbacks:      template.AllowCallbacks,
+			LaunchOnWebhook:     template.LaunchOnWebhook,
+			HostConfigKey:       template.HostConfigKey,
+			CreatedAt:           jsonapi.FormatTime(template.CreatedAt),
+			UpdatedAt:           jsonapi.FormatTime(template.UpdatedAt),
 		},
 		Relationships: relationships,
 	}

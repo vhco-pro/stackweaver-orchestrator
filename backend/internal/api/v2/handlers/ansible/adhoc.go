@@ -15,6 +15,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
 )
 
 // AdHocHandler serves AWX-style ad hoc commands: run a single module against
@@ -123,17 +124,12 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found in this organization")
 			return
 		}
-	case inventory.ProjectID != nil:
-		projectID = *inventory.ProjectID
 	default:
-		// Org-scoped inventory: run under the org's default project (mirrors
-		// how inventory creation resolves a project).
-		defaultProject, err := h.projectRepo.GetByOrganizationAndName(inventory.OrganizationID, "default")
+		projectID, err = adHocLaunchProject(h.projectRepo, inventory)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "project-id is required: this inventory is org-scoped and the organization has no default project")
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", errNoDefaultProject.Error())
 			return
 		}
-		projectID = defaultProject.ID
 	}
 
 	// RBAC: dedicated ad hoc permission (AWX adhoc_role), distinct from
@@ -198,18 +194,14 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		credentialIDs = append(credentialIDs, id)
 	}
 
+	// A named pool, which the service holds to the organization and to the project's use of it,
+	// in the transaction that creates the job (#1376). With none, the command takes the project's
+	// or the organization's agent-mode default, else hosted capacity.
 	var agentPoolID *uuid.UUID
 	if attrs.AgentPoolID != "" {
 		id, err := uuid.Parse(attrs.AgentPoolID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid agent-pool-id")
-			return
-		}
-		// Org boundary: the pool must belong to the inventory's org, or the
-		// command would be routed to another organization's runners.
-		pool, err := h.agentPoolRepo.GetCustomerByID(id, false)
-		if err != nil || pool.OrganizationID != inventory.OrganizationID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Agent pool not found in this organization")
 			return
 		}
 		agentPoolID = &id
@@ -229,16 +221,11 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		ExtraVars:     attrs.ExtraVars,
 		CreatedBy:     &user.ID,
 	})
-	// The service holds the project and the credentials to the inventory's organization once
-	// more, since it is what a relaunch goes through with no handler in front of it, and
-	// rejects them as ErrInvalidInput, which answers 400 with its sentence. Anything else is
-	// logged and answered with an operator-authored message.
-	if errors.Is(err, ansible.ErrInvalidInput) {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return
-	}
-	if err != nil {
-		apierror.Internal(c, "Failed to launch ad hoc command", err)
+	// The service holds the project, the credentials and the pool to the inventory's
+	// organization once more, since it is what a relaunch goes through with no handler in front
+	// of it; launchAccepted answers its refusals. Anything else is logged and answered with an
+	// operator-authored message.
+	if !launchAccepted(c, err, "Failed to launch ad hoc command") {
 		return
 	}
 
@@ -274,4 +261,26 @@ func (h *AdHocHandler) ListModules(c *gin.Context) {
 			Modules: AdHocModules(org),
 		},
 	})
+}
+
+// errNoDefaultProject refuses a command on an organization-scoped inventory whose organization has
+// no project named "default" and whose request names no project.
+var errNoDefaultProject = errors.New("project-id is required: this inventory is org-scoped and the organization has no default project")
+
+// adHocLaunchProject is the project a Run Command on inventory runs under when the request names
+// none: the inventory's own project, else, for an organization-scoped inventory, the organization's
+// project named "default", as inventory creation resolves one. The launch-pools read of an inventory
+// answers for the same project (#1376).
+func adHocLaunchProject(projectRepo *repository.ProjectRepository, inventory *models.AnsibleInventory) (uuid.UUID, error) {
+	if inventory.ProjectID != nil {
+		return *inventory.ProjectID, nil
+	}
+	project, err := projectRepo.GetByOrganizationAndName(inventory.OrganizationID, "default")
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return uuid.Nil, errNoDefaultProject
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return project.ID, nil
 }

@@ -7,6 +7,8 @@
       "attributes": {
         "allow-callbacks": false,
         "allow-simultaneous": false,
+        "ask-diff-mode-on-launch": false,
+        "ask-job-type-on-launch": false,
         "become-enabled": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "",
@@ -17,6 +19,7 @@
         "host-config-key": "",
         "identity-binding-id": null,
         "job-slice-count": 1,
+        "job-type": "run",
         "launch-on-webhook": false,
         "limit": "",
         "name": "baseline-compliance",
