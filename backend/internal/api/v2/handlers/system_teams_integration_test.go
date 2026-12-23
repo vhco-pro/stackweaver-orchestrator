@@ -13,6 +13,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"testing"
@@ -507,4 +508,127 @@ func TestTeamAccess_NeedsAdminOnTheTarget(t *testing.T) {
 	f.call(t, "manager", http.MethodPatch, devsPath, toAdmin, http.StatusOK)
 	f.call(t, "manager", http.MethodPatch, devsProjectPath, projectToAdmin, http.StatusOK)
 	f.call(t, "manager", http.MethodDelete, devsProjectPath, "", http.StatusNoContent)
+}
+
+// A team manager whose project access is custom with team management "manage" sets other teams'
+// access up to what they hold on the project themselves. They may lower or remove access that goes
+// beyond it, and raise none, their own team's included. A project admin is not limited.
+func TestTeamProjectAccess_IsCappedAtTheCallersOwn(t *testing.T) {
+	f := setupSystemTeams(t)
+	custom := func(edit map[string]any) map[string]any {
+		row := map[string]any{"access": "custom", "project_settings": "read", "project_teams": "manage", "workspace_runs": "plan", "workspace_variables": "read"}
+		maps.Copy(row, edit)
+		return row
+	}
+	// give replaces a team's access to the project and returns its path.
+	give := func(team string, columns map[string]any) string {
+		t.Helper()
+		if err := f.db.Where("team_id = ?", f.teams[team].ID).Delete(&models.TeamProjectAccess{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		row := &models.TeamProjectAccess{ID: uuid.New(), TeamID: f.teams[team].ID, ProjectID: f.project.ID}
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Model(row).Updates(columns).Error; err != nil {
+			t.Fatal(err)
+		}
+		return "/api/v2/team-projects/" + row.ID.String()
+	}
+	level := func(access string) string {
+		return storedAsSentDocument(t, "team-projects", map[string]any{"access": access})
+	}
+	// The API wants both blocks of a custom access; the least of each unless the case raises it.
+	edit := func(project, workspace map[string]any) string {
+		p := map[string]any{"settings": "read"}
+		w := map[string]any{"runs": "read"}
+		maps.Copy(p, project)
+		maps.Copy(w, workspace)
+		return storedAsSentDocument(t, "team-projects", map[string]any{"access": "custom", "project-access": p, "workspace-access": w})
+	}
+	const patch, remove = http.MethodPatch, http.MethodDelete
+
+	own := give("managers", custom(nil))
+	for _, access := range []string{"admin", "maintain", "write", "read"} {
+		f.call(t, "manager", patch, own, level(access), http.StatusForbidden)
+	}
+	// One step above what the caller holds, in each kind of permission.
+	f.call(t, "manager", patch, own, edit(nil, map[string]any{"runs": "apply"}), http.StatusForbidden)
+	f.call(t, "manager", patch, own, edit(nil, map[string]any{"variables": "write"}), http.StatusForbidden)
+	f.call(t, "manager", patch, own, edit(nil, map[string]any{"state-versions": "read-outputs"}), http.StatusForbidden)
+	f.call(t, "manager", patch, own, edit(nil, map[string]any{"locking": true}), http.StatusForbidden)
+	f.call(t, "manager", patch, own, edit(map[string]any{"settings": "update"}, nil), http.StatusForbidden)
+	var stored models.TeamProjectAccess
+	if err := f.db.First(&stored, "team_id = ?", f.teams["managers"].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if *stored.Access != "custom" || *stored.WorkspaceRuns != "plan" || *stored.WorkspaceVariables != "read" || stored.WorkspaceStateVersions != nil {
+		t.Errorf("a refused request changed the caller's own access: %+v", stored)
+	}
+
+	// Another team: up to the caller's own access, and down from beyond it.
+	devs := give("devs", map[string]any{"access": "custom", "workspace_runs": "read"})
+	f.call(t, "manager", patch, devs, edit(nil, map[string]any{"runs": "plan"}), http.StatusOK)
+	f.call(t, "manager", patch, devs, edit(nil, map[string]any{"runs": "apply"}), http.StatusForbidden)
+	devs = give("devs", map[string]any{"access": "admin"})
+	f.call(t, "manager", patch, devs, level("write"), http.StatusOK)
+	f.call(t, "manager", patch, devs, level("maintain"), http.StatusForbidden)
+	f.call(t, "manager", patch, devs, level("read"), http.StatusOK)
+	f.call(t, "manager", patch, devs, level("write"), http.StatusForbidden)
+	devs = give("devs", map[string]any{"access": "admin"})
+	f.call(t, "manager", remove, devs, "", http.StatusNoContent)
+
+	grant := func(access string) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"data": map[string]any{
+			"type": "team-projects", "attributes": map[string]any{"access": access},
+			"relationships": map[string]any{
+				"team":    map[string]any{"data": map[string]any{"type": "teams", "id": f.teams["devs"].ID.String()}},
+				"project": map[string]any{"data": map[string]any{"type": "projects", "id": f.project.ID.String()}},
+			},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	f.call(t, "manager", http.MethodPost, "/api/v2/team-projects", grant("read"), http.StatusForbidden)
+
+	// What another of the caller's teams holds counts too.
+	if err := f.db.Create(&models.TeamMember{ID: uuid.New(), TeamID: f.teams["viewers"].ID, UserID: f.users["manager"].ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	give("viewers", map[string]any{"access": "read"})
+	f.call(t, "manager", http.MethodPost, "/api/v2/team-projects", grant("read"), http.StatusCreated)
+
+	// Write access and every custom permission together are still neither maintain nor admin.
+	give("viewers", map[string]any{"access": "write"})
+	own = give("managers", custom(map[string]any{
+		"project_settings": "delete", "project_variable_sets": "write", "workspace_runs": "apply", "workspace_sentinel_mocks": "read",
+		"workspace_state_versions": "write", "workspace_variables": "write", "workspace_create": true, "workspace_locking": true,
+		"workspace_move": true, "workspace_delete": true, "workspace_run_tasks": true,
+	}))
+	f.call(t, "manager", patch, own, level("admin"), http.StatusForbidden)
+	f.call(t, "manager", patch, own, level("maintain"), http.StatusForbidden)
+	devs = give("devs", map[string]any{"access": "read"})
+	f.call(t, "manager", patch, devs, level("write"), http.StatusOK)
+
+	// Organization-wide access counts: reading and managing every workspace.
+	give("viewers", map[string]any{"access": "custom"})
+	give("managers", custom(nil))
+	devs = give("devs", map[string]any{"access": "custom", "workspace_runs": "read"})
+	f.call(t, "manager", patch, devs, edit(nil, map[string]any{"runs": "apply"}), http.StatusForbidden)
+	if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", f.teams["managers"].ID).Update("manage_workspaces", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, "manager", patch, devs, edit(nil, map[string]any{"runs": "apply", "variables": "write"}), http.StatusOK)
+	f.call(t, "manager", patch, devs, level("admin"), http.StatusForbidden)
+	if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", f.teams["managers"].ID).Update("manage_workspaces", false).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// A project admin is not limited.
+	give("managers", map[string]any{"access": "admin"})
+	devs = give("devs", map[string]any{"access": "read"})
+	f.call(t, "manager", patch, devs, level("admin"), http.StatusOK)
 }

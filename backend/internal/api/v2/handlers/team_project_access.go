@@ -629,6 +629,9 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Create access entry
+	if !h.mayGrant(c, user.ID, accessEntry) {
+		return
+	}
 	if err := h.teamRepo.CreateProjectAccess(accessEntry); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create team project access")
 		return
@@ -947,6 +950,9 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	// Update access entry
+	if !h.mayGrant(c, user.ID, access) {
+		return
+	}
 	if err := h.teamRepo.UpdateProjectAccess(access); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team project access")
 		return
@@ -1014,4 +1020,19 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// mayGrant holds a caller who is not a project admin to the access they have themselves (see
+// rbac.Service.CheckProjectAccessGrant). It writes the JSON:API error and returns false on a refusal.
+func (h *TeamProjectAccessHandlerV2) mayGrant(c *gin.Context, userID uuid.UUID, result *models.TeamProjectAccess) bool {
+	allowed, err := h.rbacService.CheckProjectAccessGrant(c.Request.Context(), userID, result)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You can give a team only the access you have on this project yourself")
+		return false
+	}
+	return true
 }
