@@ -3,17 +3,13 @@
 package ansible
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"path"
 	"strings"
 	"time"
 
@@ -21,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/executor/cachedesc"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -245,27 +242,16 @@ func (h *PlaybookHandler) GetPlaybookSnapshotFile(c *gin.Context) {
 
 // archiveFile extracts one file from a snapshot's tar.gz, refusing one over maxSnapshotFileBytes.
 func archiveFile(data []byte, file string) ([]byte, error) {
-	gz, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("opening the snapshot archive: %w", err)
+	files, err := cachedesc.ReadSnapshotFiles(bytes.NewReader(data), []string{file}, maxSnapshotFileBytes)
+	switch {
+	case errors.Is(err, cachedesc.ErrFileTooLarge):
+		return nil, errSnapshotFileTooLarge
+	case err != nil:
+		return nil, fmt.Errorf("reading the snapshot: %w", err)
 	}
-	defer func() { _ = gz.Close() }()
-	want := path.Clean(strings.TrimPrefix(file, "/"))
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("the snapshot holds no %s", want)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("reading the snapshot archive: %w", err)
-		}
-		if hdr.Typeflag != tar.TypeReg || path.Clean(hdr.Name) != want {
-			continue
-		}
-		if hdr.Size > maxSnapshotFileBytes {
-			return nil, errSnapshotFileTooLarge
-		}
-		return io.ReadAll(io.LimitReader(tr, maxSnapshotFileBytes))
+	content, ok := files[file]
+	if !ok {
+		return nil, fmt.Errorf("the snapshot holds no %s", file)
 	}
+	return content, nil
 }
