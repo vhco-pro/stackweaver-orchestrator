@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,15 @@ func NewWorkflowHandler(
 		rbacService:  rbacService,
 		engine:       engine,
 	}
+}
+
+// checkWorkflowPermission reports whether the user holds permission on the workflow. A workflow
+// keeps no project once its project is deleted, so its organization's access decides then.
+func (h *WorkflowHandler) checkWorkflowPermission(ctx context.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow, permission rbac.Permission) (bool, error) {
+	if workflow.ProjectID == uuid.Nil {
+		return h.rbacService.CheckOrgAnsiblePermission(ctx, userID, workflow.OrganizationID, permission)
+	}
+	return h.rbacService.CheckAnsibleResourcePermission(ctx, userID, rbac.ResourceTypeAnsibleJobTemplate, workflow.ID.String(), permission, &workflow.ProjectID)
 }
 
 // ============================================================================
@@ -423,14 +433,7 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateRead,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateRead)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -480,14 +483,7 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -583,14 +579,7 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -634,14 +623,7 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -777,14 +759,7 @@ func (h *WorkflowHandler) ListNodes(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateRead,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateRead)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -836,14 +811,7 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -967,14 +935,7 @@ func (h *WorkflowHandler) DeleteNode(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -1018,14 +979,7 @@ func (h *WorkflowHandler) CreateEdge(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -1102,14 +1056,7 @@ func (h *WorkflowHandler) ListEdges(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateRead,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateRead)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -1161,14 +1108,7 @@ func (h *WorkflowHandler) DeleteEdge(c *gin.Context) {
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJobTemplate,
-		workflow.ID.String(),
-		rbac.PermissionAnsibleJobTemplateWrite,
-		&workflow.ProjectID,
-	)
+	hasPermission, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
