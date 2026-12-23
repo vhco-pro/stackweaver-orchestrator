@@ -356,13 +356,10 @@ func (h *RegistryPublishingHandler) ListModules(c *gin.Context) {
 		var publishedAt time.Time
 		var downloads int
 
-		// Load versions for this module
-		versions, err := h.moduleVersionRepo.ListByModule(m.ID)
-		if err == nil && len(versions) > 0 {
-			// Versions are already sorted by published_at DESC in the repository
-			latestVersion = versions[0].Version
-			publishedAt = versions[0].PublishedAt
-			downloads = versions[0].Downloads
+		if len(m.Versions) > 0 { // newest first
+			latestVersion = m.Versions[0].Version
+			publishedAt = m.Versions[0].PublishedAt
+			downloads = m.Versions[0].Downloads
 		}
 
 		published := jsonapi.FormatTime(publishedAt)

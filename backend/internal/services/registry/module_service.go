@@ -67,14 +67,15 @@ func (s *ModuleService) GetModule(namespace, name, provider string) (*models.Mod
 	return s.moduleRepo.GetByOrganizationAndName(org.ID, name, provider)
 }
 
-// GetModuleVersions gets all versions for a module
+// GetModuleVersions gets all versions for a module, with their submodules but without their README and
+// the rest of their metadata
 func (s *ModuleService) GetModuleVersions(namespace, name, provider string) ([]models.ModuleVersion, error) {
 	module, err := s.GetModule(namespace, name, provider)
 	if err != nil {
 		return nil, err
 	}
 
-	return s.moduleVersionRepo.ListByModule(module.ID)
+	return s.moduleVersionRepo.ListSubmodulesByModule(module.ID)
 }
 
 // GetLatestVersion gets the latest version for a module
