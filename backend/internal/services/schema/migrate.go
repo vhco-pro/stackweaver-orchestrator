@@ -208,6 +208,7 @@ const (
 	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
 	stepNameAuditIntegrity      = "audit_integrity"
+	stepWorkspaceNames          = "workspace_names_in_organization"
 )
 
 // sequence is the migration, in order. Mandatory and recorded steps stop the migration on error;
@@ -220,6 +221,9 @@ func (m *migration) sequence(ctx context.Context) []step {
 		}},
 		{name: "legacy_composite_indexes", kind: bestEffort, run: rebuildLegacyIndexes},
 		{name: stepNameAutoMigrate, kind: mandatory, run: models.AutoMigrate},
+		// A workspace name is unique in its organization (#1461). The index cannot be declared on the
+		// model, because AutoMigrate would create it before the duplicates have their new names.
+		{name: stepWorkspaceNames, kind: recorded, run: renameDuplicateWorkspaces},
 		{name: stepNameCancelLegacySyncs, kind: mandatory, run: func(db *gorm.DB) error {
 			return ansible.CancelLegacySyncs(ctx, db)
 		}},
@@ -307,6 +311,20 @@ func RecordedStepNames() []string {
 		}
 	}
 	return names
+}
+
+// renameDuplicateWorkspaces makes workspace names unique in their organization and logs each rename,
+// because a cloud trust or an automation that names a renamed workspace has to follow it.
+func renameDuplicateWorkspaces(db *gorm.DB) error {
+	renames, err := models.EnsureWorkspaceNamesInOrganization(db)
+	if err != nil {
+		return err
+	}
+	for _, r := range renames {
+		logger.Warnf("Renamed workspace %s of organization %s, project %s, from %q to %q: another workspace of the organization has that name",
+			r.WorkspaceID, r.OrganizationID, r.ProjectID, r.OldName, r.NewName)
+	}
+	return nil
 }
 
 func ensureEmailUniqueness(db *gorm.DB) error {

@@ -60,23 +60,19 @@ func (p *AuthProxy) sessionMayFinalize(ctx context.Context, sessionID string) (b
 	if sessionExpired(session.ExpirationDate) {
 		return false, "the session has expired"
 	}
-	passkey := f.WebAuthN.VerifiedAt != "" && f.WebAuthN.UserVerified
-	if f.Password.VerifiedAt == "" && f.Intent.VerifiedAt == "" && !passkey {
+	if !f.primaryCredentialVerified() {
 		return false, "no primary credential verified"
 	}
-	if passkey {
+	if f.passkeyVerified() {
 		return true, ""
 	}
 
-	enrolled, ok := p.enrolledSecondFactors(ctx, f.User.ID)
+	methods, ok := p.authenticationMethods(ctx, f.User.ID)
 	if !ok {
 		return false, "reading the user's authentication methods failed"
 	}
-	if len(enrolled) > 0 {
-		if (enrolled["AUTHENTICATION_METHOD_TYPE_TOTP"] && f.TOTP.VerifiedAt != "") ||
-			(enrolled["AUTHENTICATION_METHOD_TYPE_OTP_EMAIL"] && f.OTPEmail.VerifiedAt != "") ||
-			(enrolled["AUTHENTICATION_METHOD_TYPE_OTP_SMS"] && f.OTPSMS.VerifiedAt != "") ||
-			(enrolled["AUTHENTICATION_METHOD_TYPE_U2F"] && f.WebAuthN.VerifiedAt != "") {
+	if hasSecondFactor(methods) {
+		if f.enrolledSecondFactorVerified(methods) {
 			return true, ""
 		}
 		return false, "an enrolled second factor is not verified"
@@ -110,8 +106,68 @@ func (p *AuthProxy) fetchFinalizeSession(ctx context.Context, sessionID string) 
 	return parsed.Session, true
 }
 
-// enrolledSecondFactors returns the second-factor method types the user has enrolled.
-func (p *AuthProxy) enrolledSecondFactors(ctx context.Context, userID string) (map[string]bool, bool) {
+// passkeyMethod is a passkey, as Zitadel's ListAuthenticationMethodTypes names it.
+const passkeyMethod = "AUTHENTICATION_METHOD_TYPE_PASSKEY"
+
+// passkeyVerified reports whether the session verified a passkey, which is multi-factor by itself.
+func (f sessionFactors) passkeyVerified() bool {
+	return f.WebAuthN.VerifiedAt != "" && f.WebAuthN.UserVerified
+}
+
+// primaryCredentialVerified reports whether the session verified a credential a sign-in can start
+// from: a password, an identity provider or a passkey.
+func (f sessionFactors) primaryCredentialVerified() bool {
+	return f.Password.VerifiedAt != "" || f.Intent.VerifiedAt != "" || f.passkeyVerified()
+}
+
+// enrolledSecondFactorVerified reports whether the session verified a second factor of a kind
+// listed in methods.
+func (f sessionFactors) enrolledSecondFactorVerified(methods map[string]bool) bool {
+	return (methods["AUTHENTICATION_METHOD_TYPE_TOTP"] && f.TOTP.VerifiedAt != "") ||
+		(methods["AUTHENTICATION_METHOD_TYPE_OTP_EMAIL"] && f.OTPEmail.VerifiedAt != "") ||
+		(methods["AUTHENTICATION_METHOD_TYPE_OTP_SMS"] && f.OTPSMS.VerifiedAt != "") ||
+		(methods["AUTHENTICATION_METHOD_TYPE_U2F"] && f.WebAuthN.VerifiedAt != "")
+}
+
+// hasSecondFactor reports whether methods lists a second factor.
+func hasSecondFactor(methods map[string]bool) bool {
+	for m := range methods {
+		if secondFactorMethods[m] {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionMayChangeMethods reports whether a session has authenticated its user well enough to
+// change how that user signs in. It takes what signing in takes: a primary credential and, once
+// the user has a second factor or a passkey, one of those as well. A user who has neither sets up
+// the first one on the primary credential alone, which is what a login policy that requires MFA
+// asks of them. It fails closed when a read fails.
+func (p *AuthProxy) sessionMayChangeMethods(ctx context.Context, sessionID, userID string) bool {
+	session, ok := p.fetchFinalizeSession(ctx, sessionID)
+	if !ok || sessionExpired(session.ExpirationDate) {
+		return false
+	}
+	f := session.Factors
+	if f.User.ID != userID || !f.primaryCredentialVerified() {
+		return false
+	}
+	if f.passkeyVerified() {
+		return true
+	}
+	methods, ok := p.authenticationMethods(ctx, userID)
+	if !ok {
+		return false
+	}
+	if hasSecondFactor(methods) {
+		return f.enrolledSecondFactorVerified(methods)
+	}
+	return !methods[passkeyMethod]
+}
+
+// authenticationMethods returns the authentication method types the user has enrolled.
+func (p *AuthProxy) authenticationMethods(ctx context.Context, userID string) (map[string]bool, bool) {
 	body, status, err := p.proxyJSON(ctx, http.MethodGet, zitadelUserPath(userID)+"/authentication_methods", nil)
 	if err != nil || status != http.StatusOK {
 		return nil, false
@@ -122,13 +178,11 @@ func (p *AuthProxy) enrolledSecondFactors(ctx context.Context, userID string) (m
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, false
 	}
-	enrolled := map[string]bool{}
+	methods := map[string]bool{}
 	for _, m := range parsed.AuthMethodTypes {
-		if secondFactorMethods[m] {
-			enrolled[m] = true
-		}
+		methods[m] = true
 	}
-	return enrolled, true
+	return methods, true
 }
 
 // mfaPolicy reads the login policy that applies to the user's organization.

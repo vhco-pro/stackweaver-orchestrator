@@ -147,10 +147,22 @@ func (p *AuthProxy) firstPasskey(c *gin.Context, userID, zitadelPath string, fie
 	if !p.firstAuthenticatorProof(c, userID) {
 		return false
 	}
+	p.changeMethods(c, userID, zitadelPath, func() {
+		// Asked again under the lock: a change that just finished may have added a method.
+		if !p.firstAuthenticatorProof(c, userID) {
+			respondError(c, http.StatusForbidden, "sign in before changing how you sign in")
+			return
+		}
+		p.forwardFirstPasskey(c, zitadelPath, fields, completes)
+	})
+	return true
+}
+
+func (p *AuthProxy) forwardFirstPasskey(c *gin.Context, zitadelPath string, fields []string, completes bool) {
 	var body map[string]any
 	if err := c.ShouldBindJSON(&body); err != nil {
 		respondError(c, http.StatusBadRequest, "invalid request body")
-		return true
+		return
 	}
 	forward := map[string]any{}
 	for _, f := range fields {
@@ -161,13 +173,12 @@ func (p *AuthProxy) firstPasskey(c *gin.Context, userID, zitadelPath string, fie
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelPath, forward)
 	if err != nil {
 		respondError(c, http.StatusBadGateway, "failed to complete request with identity provider")
-		return true
+		return
 	}
 	if completes && statusCode == http.StatusOK {
 		p.clearVerificationCheckCookie(c)
 	}
 	c.Data(statusCode, "application/json", respBody)
-	return true
 }
 
 // withAuthenticatorSetupRequired adds `"authenticatorSetupRequired": true` to a JSON object

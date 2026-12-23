@@ -1,5 +1,5 @@
-version: 21
-inputs: d61cf7f9e247f7c1bdbde7542fcd91583da2115786d68e54bfb082911835119b
+version: 22
+inputs: e4cc19023b7ddb343b189b6e3cc2ed5ec65b5396bae0148541aeddf09fdc0b36
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -1383,6 +1383,7 @@ column workspaces.locked_by uuid nullable=YES
 column workspaces.locked_reason text nullable=YES
 column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
+column workspaces.organization_id uuid nullable=YES
 column workspaces.project_id uuid nullable=NO
 column workspaces.queue_all_runs boolean nullable=NO
 column workspaces.resource_count bigint nullable=YES default 0
@@ -1761,6 +1762,7 @@ index CREATE UNIQUE INDEX idx_workspace_task ON public.workspace_tasks USING btr
 index CREATE INDEX idx_workspace_tasks_task_id ON public.workspace_tasks USING btree (task_id)
 index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks USING btree (workspace_id)
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
+index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name)
 index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
@@ -2058,11 +2060,14 @@ trigger CREATE TRIGGER audit_logs_chain_head AFTER INSERT ON public.audit_logs F
 trigger CREATE TRIGGER audit_logs_no_delete BEFORE DELETE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
 trigger CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
 trigger CREATE TRIGGER audit_logs_no_update BEFORE UPDATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER projects_organization_fixed BEFORE UPDATE OF organization_id ON public.projects FOR EACH ROW WHEN ((old.organization_id IS DISTINCT FROM new.organization_id)) EXECUTE FUNCTION projects_keep_organization()
 trigger CREATE TRIGGER stackweaver_queue_state_object_disposal AFTER DELETE ON public.state_versions FOR EACH ROW EXECUTE FUNCTION queue_state_object_disposal()
 trigger CREATE TRIGGER stackweaver_state_object_binding_immutable BEFORE UPDATE OF workspace_id, version, size, publication_id, object_digest ON public.state_versions FOR EACH ROW EXECUTE FUNCTION refuse_state_object_binding_change()
 trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DELETE OR UPDATE OF workspace_id, id, version ON public.state_versions FOR EACH ROW EXECUTE FUNCTION bump_workspace_state_generation()
+trigger CREATE TRIGGER workspaces_organization BEFORE INSERT OR UPDATE OF project_id, organization_id ON public.workspaces FOR EACH ROW EXECUTE FUNCTION workspaces_set_organization()
 extension plpgsql
 extension uuid-ossp
+step workspace_names_in_organization
 step variable_sets_global
 step runs_run_triggers_fired_at
 step ansible_jobs_queued_at
@@ -3464,6 +3469,7 @@ column workspaces.locked_by uuid nullable=YES
 column workspaces.locked_reason text nullable=YES
 column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
+column workspaces.organization_id uuid nullable=YES
 column workspaces.project_id uuid nullable=NO
 column workspaces.queue_all_runs boolean nullable=NO
 column workspaces.resource_count bigint nullable=YES default 0
@@ -3847,6 +3853,7 @@ index CREATE UNIQUE INDEX idx_workspace_task ON public.workspace_tasks USING btr
 index CREATE INDEX idx_workspace_tasks_task_id ON public.workspace_tasks USING btree (task_id)
 index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks USING btree (workspace_id)
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
+index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name)
 index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
@@ -4146,11 +4153,14 @@ trigger CREATE TRIGGER audit_logs_no_delete BEFORE DELETE ON public.audit_logs F
 trigger CREATE TRIGGER audit_logs_no_truncate BEFORE TRUNCATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
 trigger CREATE TRIGGER audit_logs_no_update BEFORE UPDATE ON public.audit_logs FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
 trigger CREATE TRIGGER audit_logs_legacy_read_only BEFORE INSERT OR DELETE OR UPDATE OR TRUNCATE ON public.audit_logs_legacy FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_append_only()
+trigger CREATE TRIGGER projects_organization_fixed BEFORE UPDATE OF organization_id ON public.projects FOR EACH ROW WHEN ((old.organization_id IS DISTINCT FROM new.organization_id)) EXECUTE FUNCTION projects_keep_organization()
 trigger CREATE TRIGGER stackweaver_queue_state_object_disposal AFTER DELETE ON public.state_versions FOR EACH ROW EXECUTE FUNCTION queue_state_object_disposal()
 trigger CREATE TRIGGER stackweaver_state_object_binding_immutable BEFORE UPDATE OF workspace_id, version, size, publication_id, object_digest ON public.state_versions FOR EACH ROW EXECUTE FUNCTION refuse_state_object_binding_change()
 trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DELETE OR UPDATE OF workspace_id, id, version ON public.state_versions FOR EACH ROW EXECUTE FUNCTION bump_workspace_state_generation()
+trigger CREATE TRIGGER workspaces_organization BEFORE INSERT OR UPDATE OF project_id, organization_id ON public.workspaces FOR EACH ROW EXECUTE FUNCTION workspaces_set_organization()
 extension plpgsql
 extension uuid-ossp
+step workspace_names_in_organization
 step variable_sets_global
 step runs_run_triggers_fired_at
 step ansible_jobs_queued_at

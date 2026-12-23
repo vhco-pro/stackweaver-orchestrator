@@ -859,6 +859,7 @@ func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth
 		BFFClientSecret:    bffSecret,
 		DefaultRedirectURI: "http://localhost:5173/auth/callback",
 		LoginTransactions:  browserSessions,
+		MethodChanges:      auth.NewMethodChangeLock(db),
 		BrowserSessions:    sessions,
 	}
 	// The route-coverage test builds the router with no auth service, only to list its routes.

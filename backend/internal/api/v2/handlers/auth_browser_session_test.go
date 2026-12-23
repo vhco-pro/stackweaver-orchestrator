@@ -278,7 +278,7 @@ func TestCreateBrowserSession_SignsIn(t *testing.T) {
 	if s.ZitadelSID != "sid-1" || s.OrganizationID != "org-1" || s.Email != "ada@example.com" {
 		t.Errorf("session record wrong: %+v", s)
 	}
-	if h.signIn.accessToken != "access-token-value" || !h.signIn.identity.EmailVerified || h.signIn.identity.Subject != "user-1" {
+	if h.signIn.accessToken != "access-token-value" || !h.signIn.identity.EmailVerified || h.signIn.identity.Subject != "user-1" || h.signIn.identity.OrganizationID != "org-1" {
 		t.Errorf("provisioning got the wrong sign-in: %+v", h.signIn)
 	}
 

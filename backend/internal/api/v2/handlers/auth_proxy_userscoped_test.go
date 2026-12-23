@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -22,10 +23,15 @@ type userScopedUpstream struct {
 	calls         []string
 	sessionStatus int
 	factors       map[string]any
+	// methods is what authentication_methods lists; methodsStatus its status.
+	methods       []string
+	methodsStatus int
+	// expiration is the session's expirationDate, "" for none.
+	expiration string
 }
 
 func newUserScopedUpstream(factors map[string]any) *userScopedUpstream {
-	return &userScopedUpstream{sessionStatus: http.StatusOK, factors: factors}
+	return &userScopedUpstream{sessionStatus: http.StatusOK, factors: factors, methodsStatus: http.StatusOK}
 }
 
 func (u *userScopedUpstream) handler() http.HandlerFunc {
@@ -39,8 +45,12 @@ func (u *userScopedUpstream) handler() http.HandlerFunc {
 			w.WriteHeader(u.sessionStatus)
 			body, _ := json.Marshal(map[string]any{"session": map[string]any{
 				"id":      strings.TrimPrefix(r.URL.Path, "/v2/sessions/"),
-				"factors": u.factors,
+				"factors": u.factors, "expirationDate": u.expiration,
 			}})
+			_, _ = w.Write(body)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/authentication_methods"):
+			w.WriteHeader(u.methodsStatus)
+			body, _ := json.Marshal(map[string]any{"authMethodTypes": u.methods})
 			_, _ = w.Write(body)
 		case strings.HasPrefix(r.URL.Path, "/v2/users/"):
 			w.WriteHeader(http.StatusOK)
@@ -130,7 +140,7 @@ func TestUserScopedProxy_WriteRefusesSessionThatOnlyNamedTheUser(t *testing.T) {
 			upstream := newUserScopedUpstream(userOnlyFactors("aaa"))
 			server := httptest.NewServer(upstream.handler())
 			defer server.Close()
-			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+			proxy := newMethodChangingProxy(server.URL)
 			cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 			w := callUserScoped(proxy, route.handler(proxy), http.MethodPost, "aaa", route.name, route.params, cookies)
@@ -145,19 +155,34 @@ func TestUserScopedProxy_WriteRefusesSessionThatOnlyNamedTheUser(t *testing.T) {
 	}
 }
 
-func TestUserScopedProxy_WriteAcceptsAnyVerifiedCredentialFactor(t *testing.T) {
-	for _, factor := range []string{"password", "webAuthN", "intent", "totp", "otpSms", "otpEmail"} {
-		t.Run(factor, func(t *testing.T) {
-			upstream := newUserScopedUpstream(withVerified(userOnlyFactors("aaa"), factor))
+// passkeyVerified adds a WebAuthn factor whose authenticator verified the user.
+func passkeyVerified(factors map[string]any) map[string]any {
+	out := withVerified(factors, "webAuthN")
+	out["webAuthN"].(map[string]any)["userVerified"] = true
+	return out
+}
+
+// A user with nothing but their primary credential sets up a further factor on that credential:
+// this is the setup a login policy that requires MFA asks for.
+func TestUserScopedProxy_WriteAcceptsThePrimaryCredentialWhenNothingElseIsEnrolled(t *testing.T) {
+	named := userOnlyFactors("aaa")
+	for name, factors := range map[string]map[string]any{
+		"password": withVerified(named, "password"),
+		"intent":   withVerified(named, "intent"),
+		"passkey":  passkeyVerified(named),
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream := newUserScopedUpstream(factors)
+			upstream.methods = []string{"AUTHENTICATION_METHOD_TYPE_PASSWORD", "AUTHENTICATION_METHOD_TYPE_IDP"}
 			server := httptest.NewServer(upstream.handler())
 			defer server.Close()
-			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+			proxy := newMethodChangingProxy(server.URL)
 			cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 			w := callUserScoped(proxy, proxy.RegisterTOTP, http.MethodPost, "aaa", "totp", nil, cookies)
 
 			if w.Code != http.StatusOK {
-				t.Fatalf("a session with a verified %s factor must be forwarded, got %d: %s", factor, w.Code, w.Body.String())
+				t.Fatalf("a session with a verified %s must be forwarded, got %d: %s", name, w.Code, w.Body.String())
 			}
 			if !upstream.received("POST /v2/users/aaa/totp") {
 				t.Errorf("the write must reach Zitadel once the session has proven a credential")
@@ -169,6 +194,65 @@ func TestUserScopedProxy_WriteAcceptsAnyVerifiedCredentialFactor(t *testing.T) {
 	}
 }
 
+// Changing sign-in methods takes what signing in takes: once a second factor or a passkey is
+// enrolled, the session must have verified it, on every write route.
+func TestUserScopedProxy_WriteNeedsTheEnrolledFactor(t *testing.T) {
+	const (
+		password = "AUTHENTICATION_METHOD_TYPE_PASSWORD"
+		totp     = "AUTHENTICATION_METHOD_TYPE_TOTP"
+		u2f      = "AUTHENTICATION_METHOD_TYPE_U2F"
+		otpEmail = "AUTHENTICATION_METHOD_TYPE_OTP_EMAIL"
+		passkey  = "AUTHENTICATION_METHOD_TYPE_PASSKEY"
+	)
+	named := userOnlyFactors("aaa")
+	withPassword := withVerified(named, "password")
+	expired := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	for _, tc := range []struct {
+		name          string
+		methods       []string
+		factors       map[string]any
+		methodsStatus int
+		expiration    string
+		want          int
+	}{
+		{name: "password only, TOTP enrolled", methods: []string{password, totp}, factors: withPassword, want: http.StatusForbidden},
+		{name: "password only, security key enrolled", methods: []string{password, u2f}, factors: withPassword, want: http.StatusForbidden},
+		{name: "password only, passkey enrolled", methods: []string{password, passkey}, factors: withPassword, want: http.StatusForbidden},
+		{name: "identity provider only, TOTP enrolled", methods: []string{totp}, factors: withVerified(named, "intent"), want: http.StatusForbidden},
+		{name: "a factor that is not enrolled", methods: []string{password, totp}, factors: withVerified(withPassword, "otpEmail"), want: http.StatusForbidden},
+		{name: "a second factor without a primary credential", methods: []string{password, otpEmail}, factors: withVerified(named, "otpEmail"), want: http.StatusForbidden},
+		{name: "unreadable methods", factors: withPassword, methodsStatus: http.StatusInternalServerError, want: http.StatusForbidden},
+		{name: "an expired session", methods: []string{password}, factors: withPassword, expiration: expired, want: http.StatusForbidden},
+		{name: "password and TOTP", methods: []string{password, totp}, factors: withVerified(withPassword, "totp"), want: http.StatusOK},
+		{name: "password and security key", methods: []string{password, u2f}, factors: withVerified(withPassword, "webAuthN"), want: http.StatusOK},
+		{name: "password and TOTP, passkey enrolled too", methods: []string{password, totp, passkey}, factors: withVerified(withPassword, "totp"), want: http.StatusOK},
+		{name: "passkey", methods: []string{password, totp, passkey}, factors: passkeyVerified(named), want: http.StatusOK},
+	} {
+		for _, route := range userScopedWriteRoutes {
+			t.Run(tc.name+"/"+route.name, func(t *testing.T) {
+				upstream := newUserScopedUpstream(tc.factors)
+				upstream.methods, upstream.expiration = tc.methods, tc.expiration
+				if tc.methodsStatus != 0 {
+					upstream.methodsStatus = tc.methodsStatus
+				}
+				server := httptest.NewServer(upstream.handler())
+				defer server.Close()
+				proxy := newMethodChangingProxy(server.URL)
+				cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
+
+				w := callUserScoped(proxy, route.handler(proxy), http.MethodPost, "aaa", route.name, route.params, cookies)
+
+				if w.Code != tc.want {
+					t.Fatalf("got %d, want %d: %s", w.Code, tc.want, w.Body.String())
+				}
+				if got := upstream.received("POST /v2/users/"); got != (tc.want == http.StatusOK) {
+					t.Errorf("the write reached Zitadel = %v", got)
+				}
+			})
+		}
+	}
+}
+
 // An empty verifiedAt is how Zitadel encodes "not verified" for a factor that is present
 // in the response; it must count as nothing proven.
 func TestUserScopedProxy_WriteRefusesFactorWithoutVerifiedAt(t *testing.T) {
@@ -177,7 +261,7 @@ func TestUserScopedProxy_WriteRefusesFactorWithoutVerifiedAt(t *testing.T) {
 	upstream := newUserScopedUpstream(factors)
 	server := httptest.NewServer(upstream.handler())
 	defer server.Close()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(server.URL)
 	cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 	w := callUserScoped(proxy, proxy.RegisterTOTP, http.MethodPost, "aaa", "totp", nil, cookies)
@@ -192,7 +276,7 @@ func TestUserScopedProxy_WriteRefusedWhenZitadelNoLongerKnowsTheSession(t *testi
 	upstream.sessionStatus = http.StatusNotFound
 	server := httptest.NewServer(upstream.handler())
 	defer server.Close()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(server.URL)
 	cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 	w := callUserScoped(proxy, proxy.RegisterTOTP, http.MethodPost, "aaa", "totp", nil, cookies)
@@ -218,7 +302,7 @@ func TestUserScopedProxy_WriteAcceptsAnyVerifiedSessionBoundToTheUser(t *testing
 		upstream.handler()(w, r)
 	}))
 	defer server.Close()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(server.URL)
 	cookies := seedCookie(t, proxy, []sessionEntry{
 		{ID: "unverified", Token: "t1", UserID: "aaa"},
 		{ID: "verified", Token: "t2", UserID: "aaa"},
@@ -228,6 +312,42 @@ func TestUserScopedProxy_WriteAcceptsAnyVerifiedSessionBoundToTheUser(t *testing
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("the verified session must carry the write, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// Once a second factor is enrolled, the same holds for the session that verified it.
+func TestUserScopedProxy_WriteAcceptsAnySessionWithTheEnrolledFactor(t *testing.T) {
+	upstream := newUserScopedUpstream(nil)
+	upstream.methods = []string{"AUTHENTICATION_METHOD_TYPE_PASSWORD", "AUTHENTICATION_METHOD_TYPE_TOTP"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream.factors = withVerified(userOnlyFactors("aaa"), "password")
+		if r.URL.Path == "/v2/sessions/both" {
+			upstream.factors = withVerified(upstream.factors, "totp")
+		}
+		upstream.handler()(w, r)
+	}))
+	defer server.Close()
+	proxy := newMethodChangingProxy(server.URL)
+	cookies := seedCookie(t, proxy, []sessionEntry{{ID: "password", Token: "t1", UserID: "aaa"}, {ID: "both", Token: "t2", UserID: "aaa"}})
+
+	if w := callUserScoped(proxy, proxy.RegisterU2F, http.MethodPost, "aaa", "u2f", nil, cookies); w.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200: %s", w.Code, w.Body.String())
+	}
+}
+
+// The cookie says whose session it is, and Zitadel decides.
+func TestUserScopedProxy_WriteRefusesASessionZitadelGivesToSomeoneElse(t *testing.T) {
+	upstream := newUserScopedUpstream(withVerified(userOnlyFactors("bbb"), "password"))
+	server := httptest.NewServer(upstream.handler())
+	defer server.Close()
+	proxy := newMethodChangingProxy(server.URL)
+	cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t", UserID: "aaa"}})
+
+	if w := callUserScoped(proxy, proxy.RegisterTOTP, http.MethodPost, "aaa", "totp", nil, cookies); w.Code != http.StatusForbidden {
+		t.Errorf("got %d, want 403: %s", w.Code, w.Body.String())
+	}
+	if upstream.received("POST /v2/users/") {
+		t.Error("the write must not reach Zitadel")
 	}
 }
 
@@ -251,7 +371,7 @@ func TestUserScopedProxy_ReadRefusesSessionThatOnlyNamedTheUser(t *testing.T) {
 			upstream := newUserScopedUpstream(userOnlyFactors("aaa"))
 			server := httptest.NewServer(upstream.handler())
 			defer server.Close()
-			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+			proxy := newMethodChangingProxy(server.URL)
 			cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 			w := callUserScoped(proxy, read.handler(proxy), http.MethodGet, "aaa", read.suffix, nil, cookies)
@@ -272,7 +392,7 @@ func TestUserScopedProxy_ReadForwardsOnceACredentialIsVerified(t *testing.T) {
 			upstream := newUserScopedUpstream(withVerified(userOnlyFactors("aaa"), "password"))
 			server := httptest.NewServer(upstream.handler())
 			defer server.Close()
-			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+			proxy := newMethodChangingProxy(server.URL)
 			cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 			w := callUserScoped(proxy, read.handler(proxy), http.MethodGet, "aaa", read.suffix, nil, cookies)
@@ -295,7 +415,7 @@ func TestUserScopedProxy_DecoyIsIndistinguishableFromUnverifiedRealSession(t *te
 	upstream := newUserScopedUpstream(userOnlyFactors("aaa"))
 	server := httptest.NewServer(upstream.handler())
 	defer server.Close()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(server.URL)
 
 	loginName := "ghost@example.com"
 	decoyUserID := deriveDecoySnowflake(proxy.decoySecret, "user:"+loginName)
@@ -370,7 +490,7 @@ func TestChangePassword_RefusesBodyWithoutProof(t *testing.T) {
 			upstream := newUserScopedUpstream(nil)
 			server := httptest.NewServer(upstream.handler())
 			defer server.Close()
-			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+			proxy := newMethodChangingProxy(server.URL)
 
 			w := changePassword(proxy, "aaa", tc.body)
 
@@ -396,7 +516,7 @@ func TestChangePassword_ForwardsBodyThatCarriesProof(t *testing.T) {
 			upstream := newUserScopedUpstream(nil)
 			server := httptest.NewServer(upstream.handler())
 			defer server.Close()
-			proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+			proxy := newMethodChangingProxy(server.URL)
 
 			w := changePassword(proxy, "aaa", tc.body)
 
@@ -420,7 +540,7 @@ func TestChangePassword_RefusalMatchesUnknownUserAnswer(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":5,"message":"Errors.User.NotFound (QUERY-3M9fs)"}`))
 	}))
 	defer unknownUpstream.Close()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: unknownUpstream.URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(unknownUpstream.URL)
 
 	unknown := changePassword(proxy, "111111111111111111", `{"verificationCode":"123456","newPassword":{"password":"NewPass1!"}}`)
 	noProof := changePassword(proxy, "aaa", `{"newPassword":{"password":"NewPass1!"}}`)
@@ -437,7 +557,7 @@ func TestUserScopedProxy_ForcedSecondFactorSetupAfterPassword(t *testing.T) {
 	upstream := newUserScopedUpstream(withVerified(userOnlyFactors("aaa"), "password"))
 	server := httptest.NewServer(upstream.handler())
 	defer server.Close()
-	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: server.URL, PAT: "pat"})
+	proxy := newMethodChangingProxy(server.URL)
 	cookies := seedCookie(t, proxy, []sessionEntry{{ID: "s1", Token: "t1", UserID: "aaa"}})
 
 	if w := callUserScoped(proxy, proxy.RegisterTOTP, http.MethodPost, "aaa", "totp", nil, cookies); w.Code != http.StatusOK {
