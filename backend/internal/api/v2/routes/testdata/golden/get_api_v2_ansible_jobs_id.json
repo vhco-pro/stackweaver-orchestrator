@@ -13,6 +13,7 @@
         "error-message": "",
         "exit-code": null,
         "extra-vars": {},
+        "extra-vars-withheld": false,
         "finished-at": "\u003ctimestamp\u003e",
         "forks": "\u003cinteger\u003e",
         "has-warnings": false,

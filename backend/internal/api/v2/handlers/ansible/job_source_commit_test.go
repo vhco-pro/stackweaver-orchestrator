@@ -16,7 +16,7 @@ import (
 func TestJobResourceReportsItsSourceCommit(t *testing.T) {
 	for _, tc := range []struct{ name, commit string }{{"template job", "4f2c9e1"}, {"ad hoc job", ""}} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw, err := json.Marshal(formatJobResponse(&models.AnsibleJob{ID: uuid.New(), SourceCommit: tc.commit}))
+			raw, err := json.Marshal(formatJobResponse(&models.AnsibleJob{ID: uuid.New(), SourceCommit: tc.commit}, variableSetReads{}))
 			if err != nil {
 				t.Fatal(err)
 			}

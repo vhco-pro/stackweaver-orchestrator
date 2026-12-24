@@ -2405,6 +2405,9 @@
                       "type": "object",
                       "additionalProperties": true
                     },
+                    "extra-vars-withheld": {
+                      "type": "boolean"
+                    },
                     "finished-at": {
                       "type": "string",
                       "format": "date-time",
@@ -2744,6 +2747,9 @@
                         "format": "uuid"
                       }
                     }
+                  },
+                  "extra-vars-withheld": {
+                    "type": "boolean"
                   },
                   "finished-at": {
                     "type": "string",

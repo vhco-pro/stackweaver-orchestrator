@@ -81,6 +81,7 @@
         "error-message": "",
         "exit-code": null,
         "extra-vars": {},
+        "extra-vars-withheld": false,
         "finished-at": null,
         "forks": 10,
         "has-warnings": false,

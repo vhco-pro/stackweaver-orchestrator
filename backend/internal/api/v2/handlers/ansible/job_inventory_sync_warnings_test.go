@@ -17,7 +17,7 @@ import (
 
 func encodeJobAttributes(t *testing.T, job *models.AnsibleJob) map[string]any {
 	t.Helper()
-	raw, err := json.Marshal(formatJobResponse(job))
+	raw, err := json.Marshal(formatJobResponse(job, variableSetReads{organization: true, project: true}))
 	if err != nil {
 		t.Fatalf("encoding job: %v", err)
 	}
