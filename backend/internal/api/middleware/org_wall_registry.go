@@ -24,6 +24,7 @@ var (
 	rTaskResultOutcome      = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByTaskResultOutcomeID(v) }
 	rConfigVersion          = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByConfigVersionID(v) }
 	rStateVersion           = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByStateVersionID(v) }
+	rStateVersionOutput     = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByStateVersionOutputID(v) }
 	rVariable               = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableID(v) }
 	rVariableSet            = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByVariableSetID(v) }
 	rGitCredential          = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByGitCredentialID(v) }
@@ -296,6 +297,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/state-versions/:id":          resource("id", rStateVersion),
 	"/api/v2/state-versions/:id/download": resource("id", rStateVersion),
 	"/api/v2/state-versions/:id/outputs":  resource("id", rStateVersion),
+	"/api/v2/state-version-outputs/:id":   resource("id", rStateVersionOutput),
 
 	// --- variable sets ---
 	"/api/v2/organizations/:name/varsets":                                     orgByName(),

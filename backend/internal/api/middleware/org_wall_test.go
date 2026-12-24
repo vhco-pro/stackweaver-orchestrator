@@ -44,6 +44,7 @@ func (f *fakeResolver) ByTaskResultID(string) (uuid.UUID, error)             { r
 func (f *fakeResolver) ByTaskResultOutcomeID(string) (uuid.UUID, error)      { return f.resolve() }
 func (f *fakeResolver) ByConfigVersionID(string) (uuid.UUID, error)          { return f.resolve() }
 func (f *fakeResolver) ByStateVersionID(string) (uuid.UUID, error)           { return f.resolve() }
+func (f *fakeResolver) ByStateVersionOutputID(string) (uuid.UUID, error)     { return f.resolve() }
 func (f *fakeResolver) ByVariableID(string) (uuid.UUID, error)               { return f.resolve() }
 func (f *fakeResolver) ByVariableSetID(string) (uuid.UUID, error)            { return f.resolve() }
 func (f *fakeResolver) ByGitCredentialID(string) (uuid.UUID, error)          { return f.resolve() }

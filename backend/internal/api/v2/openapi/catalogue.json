@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "a589c25a0e3c30f8bbd5def44b3b97e6462d5ab0267d85d1a62ac6b4d50f679e",
+  "fingerprint": "349163b79b04e11d0a0460df70f8409882f74259fe57c4c2ba670785061c7dd9",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -7053,6 +7053,11 @@
       "method": "PATCH",
       "path": "/api/v2/ssh-keys/{id}",
       "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/state-version-outputs/{id}",
+      "reason": "no recorded success"
     },
     {
       "method": "DELETE",

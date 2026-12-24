@@ -48,7 +48,7 @@ type RunHandlerV2 struct {
 	rbacService       *rbac.Service
 	stateVersionRepo  *repository.StateVersionRepository
 	stateOutputRepo   *repository.StateVersionOutputRepository
-	cryptoSvc         *crypto.CryptoService // decrypts sensitive output values at rest (#95); nil = disabled
+	cryptoSvc         *crypto.CryptoService // opens the private plan artifact, encrypted at rest; nil = disabled
 	taskStageRepo     *repository.TaskStageRepository
 	taskResultRepo    *repository.TaskResultRepository
 	taskPlanRepo      *repository.RunTaskRepository
@@ -970,7 +970,7 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 
-	outputs := materializedOutputs(h.stateOutputRepo, version, true, h.cryptoSvc)
+	outputs := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
 	jsonapi.WriteDocument(c, http.StatusOK, outputs)
 }
 

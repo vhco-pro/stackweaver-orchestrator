@@ -943,6 +943,8 @@ func SetupV2Routes(
 		stateVersionsById.DELETE("/:id", stateVersionHandler.Delete)
 	}
 
+	v2.GET("/state-version-outputs/:id", stateVersionHandler.GetOutput)
+
 	// Get encryption key for variables. Fails loud on a missing/insecure key
 	// (AUD-013); DEV_INSECURE_KEY=1 is the local-dev escape hatch.
 	variableEncryptionKeyBytes := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY"))
