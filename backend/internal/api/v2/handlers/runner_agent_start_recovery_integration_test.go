@@ -588,11 +588,10 @@ func TestRunnerStartRecovery_LegacyReservationCannotMintAnActiveToken(t *testing
 	if err := f.db.Model(&models.Run{}).Where("id = ?", id).Update("claim_recovery", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	runs := repository.NewRunRepository(f.db)
 	if err := f.db.Model(&models.Run{}).Where("id = ?", id).Updates(map[string]any{"dispatched_at": nil, "runner_id": nil}).Error; err != nil {
 		t.Fatal(err)
 	}
-	reserved, err := runs.ReserveForRunner(f.runnerA1.ID, f.poolA, 1)
+	reserved, err := repository.ReserveFromPool(f.db, f.runnerA1.ID, f.poolA, 1, repository.RunnerEngines{Tofu: true})
 	if err != nil || len(reserved) != 1 {
 		t.Fatalf("reserve previously released apply: count=%d error=%v", len(reserved), err)
 	}

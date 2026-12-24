@@ -164,8 +164,9 @@ func runExecutor(ctx context.Context, proxyURL, token, runnerID, runID string) e
 		}
 	}
 	stopped := errors.Is(context.Cause(jobCtx), executor.ErrJobStopped)
-	// The completion is reported on a context of its own, as tofuexec reports it.
-	reportCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	// The completion is reported on a context of its own and with the budget tofuexec gives it. A
+	// shorter one leaves so few attempts that now and then one of the jobs meets release N each time.
+	reportCtx, done := context.WithTimeout(context.WithoutCancel(ctx), executor.ControlRetryBudget)
 	defer done()
 	if err := c.Complete(reportCtx, runID, runnercontract.JobCompleteRequest{Status: "completed"}); err != nil {
 		return executorRun{err: fmt.Errorf("complete: %w", err), stoppedInFlight: stopped}

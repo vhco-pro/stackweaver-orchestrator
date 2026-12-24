@@ -134,7 +134,7 @@ func TestFindPendingJobs_CapacityCapsOffering(t *testing.T) {
 		seedPendingAnsibleJob(t, h, poolID)
 	}
 
-	offered, err := h.findPendingJobsForRunner(t.Context(), runner)
+	offered, err := h.findPendingJobsForRunner(t.Context(), runner, runner.MaxConcurrentJobs)
 	if err != nil {
 		t.Fatalf("findPendingJobsForRunner: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestFindPendingJobs_CapacityCapsOffering(t *testing.T) {
 	// the kind harness: 2 agents, 3 slices, one slice pending on an online runner until
 	// the spec timed out. This assertion previously expected 0, which conflated "no new
 	// work" with "nothing at all" and encoded the starvation as intended behaviour.
-	offered, err = h.findPendingJobsForRunner(t.Context(), runner)
+	offered, err = h.findPendingJobsForRunner(t.Context(), runner, runner.MaxConcurrentJobs)
 	if err != nil {
 		t.Fatalf("findPendingJobsForRunner (full): %v", err)
 	}
@@ -195,11 +195,11 @@ func TestFindPendingJobs_DistributesAcrossRunners(t *testing.T) {
 		seedPendingAnsibleJob(t, h, pool.ID)
 	}
 
-	offeredA, err := h.findPendingJobsForRunner(t.Context(), runnerA)
+	offeredA, err := h.findPendingJobsForRunner(t.Context(), runnerA, runnerA.MaxConcurrentJobs)
 	if err != nil {
 		t.Fatalf("offer A: %v", err)
 	}
-	offeredB, err := h.findPendingJobsForRunner(t.Context(), runnerB)
+	offeredB, err := h.findPendingJobsForRunner(t.Context(), runnerB, runnerB.MaxConcurrentJobs)
 	if err != nil {
 		t.Fatalf("offer B: %v", err)
 	}

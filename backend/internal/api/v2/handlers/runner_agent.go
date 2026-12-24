@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -452,6 +453,10 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "this just-in-time token has been used or has expired")
 		return
 	}
+	if inUse, ok := errors.AsType[nameInUseError](err); ok {
+		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeLauncherNameInUse, "Conflict", inUse.Error())
+		return
+	}
 	if errors.Is(err, errLauncherNameInOtherPool) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "a launcher with this name is registered outside this token's agent pool; choose another name, or delete that launcher first")
 		return
@@ -465,10 +470,10 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 
 	// Fetch post-registration state after commit. No response may disclose an
 	// identity or key that failed to commit alongside the one-time token.
-	active := h.activeClaims(c.Request.Context(), runner.ID)
+	active, refused := h.claimInventory(c.Request.Context(), runner.ID)
 	if !created {
 		pendingJobs := []PendingJob{}
-		if jobs, err := h.findPendingJobsForRunner(c.Request.Context(), runner); err == nil {
+		if jobs, err := h.findPendingJobsForRunner(c.Request.Context(), runner, max(runner.MaxConcurrentJobs, 1)-len(active)-refused); err == nil {
 			pendingJobs = jobs
 		}
 		c.JSON(http.StatusOK, RunnerReRegisterResponse{
@@ -532,6 +537,9 @@ func (h *RunnerAgentHandler) registerHosted(c *gin.Context, req RegisterRequest)
 		}
 		runner = &models.Runner{Kind: models.RunnerKindHosted, Name: req.Name, RegisteredAt: now}
 		status = http.StatusCreated
+	} else if err := refuseNameInUse(runner, req.Hostname, now); err != nil {
+		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeLauncherNameInUse, "Conflict", err.Error())
+		return
 	}
 	runner.Status = models.RunnerStatusOnline
 	runner.SettleAfter = nil // a deregistration's grace ends with the launcher's return
@@ -621,6 +629,12 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		if err := h.runnerRepo.ReleaseUpgradeReservations(c.Request.Context(), runnerID); err != nil {
 			logger.Warnf("releasing unstarted upgrade reservations for runner %s: %v", runnerID, err)
 		}
+	} else if h.db != nil {
+		// Before the offers, and also for a launcher that takes nothing now: the work it has no place
+		// for is another launcher's to run.
+		if err := repository.ReleaseUnclaimedReservations(h.db.WithContext(c.Request.Context()), runnerID, unclaimedAfter); err != nil {
+			logger.Warnf("heartbeat of runner %s: %v", runnerID, err)
+		}
 	}
 
 	// Find pending jobs for this runner's pool
@@ -638,20 +652,16 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 
 	// Only query for jobs if runner has capacity
 	if availableCapacity > 0 {
-		// The offers fill the runner up to its maximum, which is what it asks for unless it holds back.
-		// The jobs it runs are counted when the offers are made, since one may end during the wait.
+		// The launcher names its free places, and its maximum less the jobs it runs bounds them. Those
+		// are counted when the offers are made, since one may end during the wait. A job the launcher
+		// is refused is not among them: it has left that one out of its free places already if it
+		// still runs there, and it takes none if it does not.
 		offers := func() []PendingJob {
-			started := req.CurrentJobs
-			claims, refusals := h.claimInventory(c.Request.Context(), runner.ID)
-			if claims != nil {
-				started = len(claims)
+			running := req.CurrentJobs
+			if claims := h.activeClaims(c.Request.Context(), runner.ID); claims != nil {
+				running = len(claims)
 			}
-			taking := *runner
-			taking.MaxConcurrentJobs = min(max(runner.MaxConcurrentJobs, 1), started+availableCapacity)
-			// The offers subtract every running job, a refused one too. The launcher has left that one
-			// out of its free slots already if it still runs there, and it takes none if it does not.
-			taking.MaxConcurrentJobs += refusals
-			return h.offers(c.Request.Context(), &taking)
+			return h.offers(c.Request.Context(), runner, min(availableCapacity, max(runner.MaxConcurrentJobs, 1)-running))
 		}
 		pendingJobs = offers()
 		// The long poll (#933, D3): with nothing to offer, hold the request until a wakeup for the
@@ -750,10 +760,10 @@ func (h *RunnerAgentHandler) Drain(c *gin.Context) {
 // DrainRequest is runnercontract.DrainRequest, the shared runner wire contract.
 type DrainRequest = runnercontract.DrainRequest
 
-// offers is the work offered to runner now; a failed query offers nothing and the next heartbeat
-// asks again.
-func (h *RunnerAgentHandler) offers(ctx context.Context, runner *models.Runner) []PendingJob {
-	jobs, err := h.findPendingJobsForRunner(ctx, runner)
+// offers is the work offered to runner now for its free places; a failed query offers nothing and
+// the next heartbeat asks again.
+func (h *RunnerAgentHandler) offers(ctx context.Context, runner *models.Runner, free int) []PendingJob {
+	jobs, err := h.findPendingJobsForRunner(ctx, runner, free)
 	if err != nil || jobs == nil {
 		return []PendingJob{}
 	}
@@ -1176,6 +1186,10 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 	jobID := c.Param("id")
 	var req JobCompleteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "the completion exceeds the size limit")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
@@ -1300,6 +1314,11 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	})
 	if errors.Is(err, repository.ErrClaimConflict) {
 		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeJobTerminal, "Conflict", "the expected claim has settled or been superseded")
+		return
+	}
+	if errors.Is(err, repository.ErrClaimForbidden) {
+		// Final, so that the launcher stops repeating the report and frees the place it holds for the job.
+		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "this launcher no longer holds the job")
 		return
 	}
 	if errors.Is(err, errJobAdmitted) {
@@ -2494,17 +2513,15 @@ func (h *RunnerAgentHandler) projectNameByID(projectID uuid.UUID) string {
 	return project.Name
 }
 
-// findPendingJobsForRunner finds pending jobs that can be executed by the given runner.
-// Ansible jobs are reserved for the runner here (runner_id stamped) so concurrent
-// pollers get disjoint work; the agent then claims each via JobStart.
-// Supports both Ansible jobs and Terraform runs depending on runner type.
-func (h *RunnerAgentHandler) findPendingJobsForRunner(ctx context.Context, runner *models.Runner) ([]PendingJob, error) {
+// findPendingJobsForRunner reserves work for the runner's free places and returns the offers the
+// runner may claim through JobStart.
+func (h *RunnerAgentHandler) findPendingJobsForRunner(ctx context.Context, runner *models.Runner, free int) ([]PendingJob, error) {
 	scoped := *h
 	scoped.db = h.db.WithContext(ctx)
 	if h.workItems != nil {
 		scoped.workItems = ansible.NewWorkItemRuntime(scoped.db, nil, nil)
 	}
-	pending, err := scoped.reservePendingJobsForRunner(runner)
+	pending, err := scoped.reservePendingJobsForRunner(runner, free)
 	if err != nil {
 		return nil, err
 	}
@@ -2512,6 +2529,16 @@ func (h *RunnerAgentHandler) findPendingJobsForRunner(ctx context.Context, runne
 	repo := repository.NewRunnerRepository(scoped.db)
 	for _, job := range pending {
 		offer, eligible, err := repo.PrepareOffer(ctx, runner.ID, job)
+		if errors.Is(err, repository.ErrClaimForbidden) || errors.Is(err, repository.ErrClaimConflict) {
+			// Another launcher took it, or it is no longer this one's to run: its pool moved to another
+			// placement group, say. The other offers stand.
+			if errors.Is(err, repository.ErrClaimForbidden) {
+				if err := repository.ReleaseReservation(scoped.db, models.JobType(job.JobType), job.JobID, runner.ID); err != nil {
+					logger.Warnf("offering work to runner %s: %v", runner.ID, err)
+				}
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -2522,227 +2549,46 @@ func (h *RunnerAgentHandler) findPendingJobsForRunner(ctx context.Context, runne
 	return offers, nil
 }
 
-func (h *RunnerAgentHandler) reservePendingJobsForRunner(runner *models.Runner) ([]PendingJob, error) {
-	if runner.IsHosted() {
-		return h.hostedOffers(runner)
+// unclaimedAfter is how long an online launcher may keep a reservation it does not claim. It claims
+// an offer when it reads it, so an older one is work it has no place for or cannot start. A launcher
+// that still retries a start by then is refused once another took the job, and so is its report that
+// the start failed (completeStartupFailure).
+const unclaimedAfter = time.Minute
+
+// reservePendingJobsForRunner fills a runner's free places, one budget for work of every kind. The
+// work it has reserved and not started comes first, so that an offer it dropped is made again; a
+// duplicate offer is harmless, because JobStart claims a job once. New work takes the places left:
+// the oldest of its pool, or for a hosted runner of every hosted pool of its placement group, fairly
+// and under each pool's cap (#933, D2, D9). A reservation is released when its runner goes offline
+// (services/runner/monitor.go) or leaves it unclaimed (unclaimedAfter).
+func (h *RunnerAgentHandler) reservePendingJobsForRunner(runner *models.Runner, free int) ([]PendingJob, error) {
+	if free <= 0 {
+		return nil, nil
 	}
-	pendingJobs := []PendingJob{}
-
-	// Capacity-aware, distribution-safe offering. `maxJobs` bounds how much work a
-	// runner takes; the agent runs serially so it is usually 1.
-	maxJobs := runner.MaxConcurrentJobs
-	if maxJobs <= 0 {
-		maxJobs = 1
-	}
-
-	// Ansible jobs: each polling runner ATOMICALLY reserves its own pending jobs by
-	// stamping runner_id under FOR UPDATE SKIP LOCKED. Without this, simultaneous
-	// pollers all get offered the same top job and contend on the claim - which
-	// funnels every sibling slice onto whichever runner wins the race (no
-	// distribution). SKIP LOCKED makes concurrent pollers grab DISJOINT rows, so N
-	// slices spread across N idle agents. Held jobs (queued_at NULL, waiting on the
-	// template concurrency gate) are not offered. A reservation is released if the
-	// runner goes offline before starting (see ReleaseStaleAnsibleReservations in
-	// core/repository/runner.go, driven by services/runner/monitor.go).
-	if runner.CanExecuteAnsible() && h.ansibleJobRepo != nil {
-		// Re-offer anything this runner already holds a reservation on but never
-		// started. The reserve query below only ever RETURNS rows it newly stamped
-		// (it matches `runner_id IS NULL`), so an offer the agent dropped - the
-		// response was lost, or it arrived while the agent was mid-job and was
-		// discarded - is never offered again. ReleaseStaleAnsibleReservations only
-		// frees reservations held by OFFLINE runners, so an online agent strands that
-		// job permanently AND wedges its own capacity, since `outstanding` below still
-		// counts it. Proven on the kind harness: with 2 agents and 3 slices, one slice
-		// sat `pending` holding an online runner's id indefinitely while the spec timed
-		// out. Re-offering makes it self-heal on the next poll; a job the agent is
-		// actually executing is `running`, not `pending`, so this cannot steal live
-		// work, and a duplicate offer is rejected by the atomic claim in JobStart.
-		var held []models.AnsibleJob
-		if err := h.db.
-			Where("runner_id = ? AND status = ? AND queued_at IS NOT NULL",
-				runner.ID, models.AnsibleJobStatusPending).
-			Order("created_at ASC").
-			Limit(maxJobs).
-			Find(&held).Error; err != nil {
-			return pendingJobs, err
-		}
-		for i := range held {
-			pendingJobs = append(pendingJobs, PendingJob{
-				JobID:         held[i].ID.String(),
-				JobType:       "ansible_job",
-				WorkspaceName: h.projectNameByID(held[i].ProjectID),
-			})
-		}
-
-		// Outstanding = jobs this runner has reserved or is running but hasn't
-		// finished. Caps reservations to the runner's free capacity.
-		var outstanding int64
-		if err := h.db.Model(&models.AnsibleJob{}).
-			Where("runner_id = ? AND status IN ?", runner.ID,
-				[]models.AnsibleJobStatus{models.AnsibleJobStatusPending, models.AnsibleJobStatusRunning}).
-			Count(&outstanding).Error; err != nil {
-			return pendingJobs, err
-		}
-		if capacity := maxJobs - int(outstanding); capacity > 0 {
-			// The picking query MUST be a CTE, not a subquery of `WHERE id IN (…)`.
-			// A locking subquery is not guaranteed to be evaluated once: Postgres
-			// may re-run it while the UPDATE walks candidate rows, and each run
-			// returns a fresh unlocked row, so `LIMIT n` stops bounding anything -
-			// a runner with capacity 1 reserved every pending job in its pool,
-			// which is the opposite of the distribution this code exists for. A
-			// CTE is evaluated exactly once, so the limit holds.
-			var reserved []models.AnsibleJob
-			if err := h.db.Raw(`
-				WITH picked AS (
-					SELECT id FROM ansible_jobs
-					WHERE status = ? AND agent_pool_id = ? AND queued_at IS NOT NULL AND runner_id IS NULL
-					ORDER BY created_at ASC
-					LIMIT ?
-					FOR UPDATE SKIP LOCKED
-				)
-				UPDATE ansible_jobs SET runner_id = ?, updated_at = now()
-				FROM picked
-				WHERE ansible_jobs.id = picked.id
-				RETURNING ansible_jobs.*`,
-				models.AnsibleJobStatusPending, runner.PoolID(), capacity, runner.ID).
-				Scan(&reserved).Error; err != nil {
-				return pendingJobs, err
-			}
-			for i := range reserved {
-				pendingJobs = append(pendingJobs, PendingJob{
-					JobID:         reserved[i].ID.String(),
-					JobType:       "ansible_job",
-					WorkspaceName: h.projectNameByID(reserved[i].ProjectID),
-				})
-			}
-		}
-	}
-
-	// OpenTofu runs are reserved the way Ansible jobs are (#933, D2, AC9): a runner's own
-	// unstarted reservations are offered again first, then new runs are reserved up to its free
-	// capacity under FOR UPDATE SKIP LOCKED, so concurrent pollers take disjoint runs and no runner
-	// is handed more than it can run. The capacity is shared with the Ansible jobs above.
-	if runner.CanExecuteTerraform() {
-		runRepo := repository.NewRunRepository(h.db)
-		held, err := runRepo.HeldForRunner(runner.ID, maxJobs)
-		if err != nil {
-			return pendingJobs, err
-		}
-		busy, err := h.outstandingFor(runner)
-		if err != nil {
-			return pendingJobs, err
-		}
-		runs := held
-		if capacity := maxJobs - busy; capacity > 0 {
-			reserved, err := runRepo.ReserveForRunner(runner.ID, runner.PoolID(), capacity)
-			if err != nil {
-				return pendingJobs, err
-			}
-			runs = append(runs, reserved...)
-		}
-		for _, run := range runs {
-			pendingJobs = append(pendingJobs, h.runOffer(&run))
-		}
-	}
-
-	// Work items (#933, D2) are reserved the same way, from the same capacity, for a runner that
-	// declared it runs them; only an Ansible-capable one is offered the inventory kinds.
-	if h.offersWorkItems(runner) {
-		items, err := h.workItemOffersFor(runner, maxJobs)
-		if err != nil {
-			return pendingJobs, err
-		}
-		pendingJobs = append(pendingJobs, items...)
-	}
-
-	return pendingJobs, nil
-}
-
-// workItemOffersFor is a customer runner's work item offers: its own unstarted reservations, then
-// new ones up to the capacity its runs, jobs and work items leave free.
-func (h *RunnerAgentHandler) workItemOffersFor(runner *models.Runner, maxJobs int) ([]PendingJob, error) {
-	items := h.workItems.Items()
-	held, err := items.HeldForRunner(runner.ID, maxJobs)
+	engines := repository.RunnerEngines{Tofu: runner.CanExecuteTerraform(), Ansible: runner.CanExecuteAnsible(), WorkItems: h.offersWorkItems(runner)}
+	work, err := repository.HeldByRunner(h.db, runner.ID, free, engines)
 	if err != nil {
 		return nil, err
 	}
-	busy, err := h.outstandingFor(runner)
+	var reserved []repository.Reserved
+	if left := free - len(work); runner.IsHosted() {
+		reserved, err = repository.ReserveHosted(h.db, runner.ID, cmp.Or(runner.HostedGroup, "default"), left, settings.HostedDefaultMaxConcurrentJobs(os.Getenv), engines)
+	} else {
+		reserved, err = repository.ReserveFromPool(h.db, runner.ID, runner.PoolID(), left, engines)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if capacity := maxJobs - busy; capacity > 0 {
-		reserved, err := items.ReserveForRunner(runner.ID, runner.PoolID(), capacity, runner.CanExecuteAnsible())
-		if err != nil {
-			return nil, err
+	offers := make([]PendingJob, 0, free)
+	for _, w := range append(work, reserved...) {
+		switch {
+		case w.Run != nil:
+			offers = append(offers, h.runOffer(w.Run))
+		case w.Job != nil:
+			offers = append(offers, PendingJob{JobID: w.Job.ID.String(), JobType: "ansible_job", WorkspaceName: h.projectNameByID(w.Job.ProjectID)})
+		default:
+			offers = append(offers, workItemOffer(w.WorkItem))
 		}
-		held = append(held, reserved...)
-	}
-	offers := make([]PendingJob, 0, len(held))
-	for i := range held {
-		offers = append(offers, workItemOffer(&held[i]))
-	}
-	return offers, nil
-}
-
-// outstandingFor counts what a runner holds and has not finished: runs, Ansible jobs and work
-// items, reserved or running.
-func (h *RunnerAgentHandler) outstandingFor(runner *models.Runner) (int, error) {
-	runs, err := repository.NewRunRepository(h.db).CountOutstandingForRunner(runner.ID)
-	if err != nil {
-		return 0, err
-	}
-	var jobs int64
-	if err := h.db.Model(&models.AnsibleJob{}).
-		Where("runner_id = ? AND status IN ?", runner.ID, []models.AnsibleJobStatus{models.AnsibleJobStatusPending, models.AnsibleJobStatusRunning}).
-		Count(&jobs).Error; err != nil {
-		return 0, err
-	}
-	var items int64
-	if h.workItems != nil {
-		if items, err = h.workItems.Items().CountOutstandingForRunner(runner.ID); err != nil {
-			return 0, err
-		}
-	}
-	return int(runs + jobs + items), nil
-}
-
-// hostedOffers is the work offered to a hosted runner (#933, D9): its own unstarted reservations
-// first, then new reservations across every hosted pool of its placement group, fairly and under
-// each pool's cap, up to its free capacity.
-func (h *RunnerAgentHandler) hostedOffers(runner *models.Runner) ([]PendingJob, error) {
-	offers := []PendingJob{}
-	maxJobs := max(runner.MaxConcurrentJobs, 1)
-	held, err := repository.HostedHeld(h.db, runner.ID, maxJobs)
-	if err != nil {
-		return offers, err
-	}
-	busy, err := h.outstandingFor(runner)
-	if err != nil {
-		return offers, err
-	}
-	all := held
-	if capacity := maxJobs - busy; capacity > 0 {
-		group := runner.HostedGroup
-		if group == "" {
-			group = "default"
-		}
-		reserved, err := repository.ReserveHosted(h.db, runner.ID, group, capacity, settings.HostedDefaultMaxConcurrentJobs(os.Getenv),
-			repository.HostedEngines{Tofu: runner.CanExecuteTerraform(), Ansible: runner.CanExecuteAnsible(), WorkItems: h.offersWorkItems(runner)})
-		if err != nil {
-			return offers, err
-		}
-		all.Runs = append(all.Runs, reserved.Runs...)
-		all.Jobs = append(all.Jobs, reserved.Jobs...)
-		all.WorkItems = append(all.WorkItems, reserved.WorkItems...)
-	}
-	for i := range all.WorkItems {
-		offers = append(offers, workItemOffer(&all.WorkItems[i]))
-	}
-	for i := range all.Jobs {
-		offers = append(offers, PendingJob{JobID: all.Jobs[i].ID.String(), JobType: "ansible_job", WorkspaceName: h.projectNameByID(all.Jobs[i].ProjectID)})
-	}
-	for i := range all.Runs {
-		offers = append(offers, h.runOffer(&all.Runs[i]))
 	}
 	return offers, nil
 }

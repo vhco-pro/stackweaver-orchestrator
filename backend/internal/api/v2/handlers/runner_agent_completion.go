@@ -164,18 +164,18 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 	if err != nil {
 		return err
 	}
+	effect.cancelMarker = job.Status == models.AnsibleJobStatusCanceled
 	status := models.JobExecutionStatusCompleted
 	if req.Status == "failed" {
 		status = models.JobExecutionStatusFailed
 	}
-	if req.Status == "canceled" {
+	if req.Status == "canceled" || effect.cancelMarker {
 		status = models.JobExecutionStatusCanceled
 	}
 	if err := h.jobExecRepo.UpdateStatus(execution.ID, status, req.ErrorMessage); err != nil {
 		return err
 	}
 	now := time.Now()
-	effect.cancelMarker = job.Status == models.AnsibleJobStatusCanceled
 	if effect.cancelMarker {
 		if err := h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: jobCancelMarker}); err != nil {
 			return err

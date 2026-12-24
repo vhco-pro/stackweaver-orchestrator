@@ -1732,7 +1732,8 @@ func SetupV2Routes(
 			// events table.
 			runnerAuthed.POST("/jobs/:id/events", middleware.MaxBodyBytes(1<<20), runnerAgentHandler.JobEvents)
 			// JobComplete admits only bound failed-start reports from launcher keys.
-			runnerAuthed.POST("/jobs/:id/complete", runnerAgentHandler.JobComplete)
+			// A plan's JSON, of up to 128 MiB, comes with its completion, and escaping makes it larger.
+			runnerAuthed.POST("/jobs/:id/complete", middleware.MaxBodyBytes(256<<20), runnerAgentHandler.JobComplete)
 			runnerAuthed.POST("/jobs/:id/state", middleware.JobData(), runnerAgentHandler.UploadState)
 			// Git credentials for private module sources during tofu init (#1384); DELETE closes the window.
 			runnerAuthed.POST("/jobs/:id/git-credential", middleware.JobData(), middleware.MaxBodyBytes(16<<10), runnerAgentHandler.GitCredential)
