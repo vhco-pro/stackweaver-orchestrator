@@ -24,6 +24,7 @@ import (
 	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/cachejanitor"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/backend/internal/services/logtoken"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
@@ -1686,6 +1687,11 @@ func SetupV2Routes(
 	// replica sweeps; a sweep that races another deletes nothing twice.
 	if storageClient != nil {
 		ansible.StartPlaybookSnapshotCleanup(context.Background(), db, storageClient)
+	}
+	// A run log that its completion did not archive is archived here. Every API replica sweeps: two
+	// that copy one log write the same bytes.
+	if storageClient != nil && logBufferService != nil {
+		(&logarchive.Sweeper{DB: db, Logs: logBufferService, Store: storageClient}).Start(context.Background())
 	}
 	if storageClient != nil && os.Getenv("CACHE_JANITOR") != "off" {
 		(&cachejanitor.Janitor{DB: db, Store: storageClient, DefaultLimit: settings.DeploymentCacheSizeLimit(os.Getenv), PromotionRetention: 7 * 24 * time.Hour}).Start(context.Background(), time.Hour)

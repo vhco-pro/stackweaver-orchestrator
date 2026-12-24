@@ -21,6 +21,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
@@ -1335,7 +1336,8 @@ func sliceLogBytes(logs []byte, offset, limit int) []byte {
 //
 // Returns (logs, true) when the caller should continue. When it returns false the HTTP response
 // has already been written.
-func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, runID, phase string, offset, limit int) ([]byte, bool) {
+func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase string, offset, limit int) ([]byte, bool) {
+	runID := run.ID
 	var logs []byte
 
 	if h.logBufferService != nil {
@@ -1356,6 +1358,11 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, runID, phase string, offse
 
 	logsKey := models.RunLogKey(runID, phase)
 	stored, err := h.storageClient.Get(c.Request.Context(), logsKey)
+	if errors.Is(err, storage.ErrNotFound) && logarchive.PhaseEnded(run, phase) {
+		// The phase stopped without a completion report. While an attempt runs, the output of the one
+		// before it is left out: it ends with ETX, at which a reader stops.
+		stored, err = h.storageClient.Get(c.Request.Context(), models.RunPartialLogKey(runID, phase))
+	}
 	if err != nil {
 		// TFE returns 200 OK with an empty body when logs do not exist yet.
 		logger.Infof("[LOGS] %s logs not found for run %s: %v", phase, runID, err)
@@ -1457,7 +1464,7 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
 		var ok bool
-		logs, ok = h.fetchPhaseLogs(c, run.ID, phase, offset, limit)
+		logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
 		if !ok {
 			return
 		}
@@ -1540,7 +1547,7 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
 		var ok bool
-		logs, ok = h.fetchPhaseLogs(c, run.ID, phase, offset, limit)
+		logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
 		if !ok {
 			return
 		}
@@ -1626,7 +1633,7 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
 		var ok bool
-		logs, ok = h.fetchPhaseLogs(c, run.ID, phase, offset, limit)
+		logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
 		if !ok {
 			return
 		}
