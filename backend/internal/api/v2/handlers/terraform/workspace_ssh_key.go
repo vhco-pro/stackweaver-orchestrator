@@ -88,5 +88,5 @@ func (h *WorkspaceHandlerV2) AssignSSHKey(c *gin.Context) {
 		return
 	}
 	workspace.SSHKeyID = keyID
-	jsonapi.WriteDocument(c, http.StatusOK, formatWorkspaceResponse(workspace, h.vcsConnectionRepo))
+	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
 }

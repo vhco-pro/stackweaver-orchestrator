@@ -407,6 +407,17 @@ func TestWorkspaceSSHKeyRelationship(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ssh-key":{"data":{"id":"`+key.ID+`","type":"ssh-keys"}`) {
 		t.Fatalf("assign = %d %s", rec.Code, rec.Body.String())
 	}
+	var doc struct {
+		Data struct {
+			Attributes struct{ Permissions map[string]bool }
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Data.Attributes.Permissions; !got["can-update"] || !got["can-lock"] {
+		t.Errorf("the owner's permissions in the answer = %v, want can-update and can-lock", got)
+	}
 	unassign := map[string]any{"data": map[string]any{"type": "workspaces", "attributes": map[string]any{"id": nil}}}
 	rec = authzRequest(t, f.router, http.MethodPatch, path, f.owner.ID, unassign)
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"ssh-key"`) {
