@@ -2,7 +2,10 @@
 
 package terraform
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 // TestSliceLogBytes covers the byte-offset/limit window applied to logs read in full
 // from object storage (agent mode and the Redis→storage fallback). These are TFE
@@ -27,6 +30,7 @@ func TestSliceLogBytes(t *testing.T) {
 		{"limit clamps window", full, 0, 5, "alpha"},
 		{"offset plus limit", full, 6, 4, "beta"},
 		{"offset plus limit beyond end clamps", full, 11, 100, "gamma\n"},
+		{"the largest limit reads to the end", full, 6, math.MaxInt, "beta\ngamma\n"},
 		{"offset at final byte returns it", full, 16, 0, "\n"},
 		{"offset at end is empty", full, 17, 0, ""},
 		{"offset beyond end is empty", full, 999, 0, ""},

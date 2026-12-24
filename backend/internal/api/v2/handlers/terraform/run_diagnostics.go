@@ -119,8 +119,12 @@ func (h *RunHandlerV2) GetPrivateDiagnostics(c *gin.Context) {
 			}
 		}
 		if logs == nil {
-			logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
-			if !ok {
+			log, _, found := h.fetchPhaseLogs(c, run, phase, offset, limit)
+			if !found {
+				return
+			}
+			if logs, err = io.ReadAll(log); err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Run diagnostics are temporarily unavailable")
 				return
 			}
 		} else {

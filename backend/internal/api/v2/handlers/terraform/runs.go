@@ -3,9 +3,11 @@
 package terraform
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -1312,19 +1314,14 @@ func sliceLogBytes(logs []byte, offset, limit int) []byte {
 		return []byte{}
 	}
 	end := len(logs)
-	if limit > 0 && offset+limit < end {
+	if limit > 0 && limit < end-offset {
 		end = offset + limit
 	}
 	return logs[offset:end]
 }
 
-// GetLogs returns the logs for a run (TFE-compatible)
-// GET /api/v2/runs/:id/logs
-// Supports all execution modes: remote, local, and agent
-// TFE returns logs as plain text
-// TFE supports token authentication via query parameter (for Terraform CLI)
-// fetchPhaseLogs returns the log bytes for one run phase, reading the live Redis buffer first and
-// falling back to object storage.
+// fetchPhaseLogs returns the log of one run phase and its length, reading the live Redis buffer first
+// and falling back to object storage.
 //
 // Both the remote and the agent execution paths stream output through this same buffer (AUD-028)
 // and copy it to storage once at completion, so both want identical read behaviour. GetLogs had
@@ -1334,26 +1331,25 @@ func sliceLogBytes(logs []byte, offset, limit int) []byte {
 // in-flight apply (#676). Three hand-rolled copies of this logic are what let the fix land on one
 // endpoint and miss two, hence the shared helper.
 //
-// Returns (logs, true) when the caller should continue. When it returns false the HTTP response
+// Returns (log, length, true) when the caller should continue. When it returns false the HTTP response
 // has already been written.
-func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase string, offset, limit int) ([]byte, bool) {
+func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase string, offset, limit int) (io.Reader, int64, bool) {
 	runID := run.ID
-	var logs []byte
 
 	if h.logBufferService != nil {
 		ctx := c.Request.Context() // AUD-048: a disconnected log-poller cancels the Redis/MinIO fetch
-		logsStr, rErr := h.logBufferService.Get(ctx, runID, phase, offset, limit)
+		live, size, rErr := h.logBufferService.Open(ctx, runID, phase, offset, limit)
 		switch {
 		case rErr != nil:
 			logger.Infof("[LOGS] Error getting logs from Redis for run %s phase %s: %v", runID, phase, rErr)
-		case logsStr != "":
-			return []byte(logsStr), true
+		case size > 0:
+			return live, size, true
 		}
 	}
 
 	if h.storageClient == nil {
 		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "Storage client not initialized")
-		return nil, false
+		return nil, 0, false
 	}
 
 	logsKey := models.RunLogKey(runID, phase)
@@ -1367,12 +1363,17 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 		// TFE returns 200 OK with an empty body when logs do not exist yet.
 		logger.Infof("[LOGS] %s logs not found for run %s: %v", phase, runID, err)
 		c.Data(http.StatusOK, "text/plain", []byte(""))
-		return nil, false
+		return nil, 0, false
 	}
-	logs = sliceLogBytes(stored, offset, limit)
-	return logs, true
+	logs := sliceLogBytes(stored, offset, limit)
+	return bytes.NewReader(logs), int64(len(logs)), true
 }
 
+// GetLogs returns the logs for a run (TFE-compatible)
+// GET /api/v2/runs/:id/logs
+// Supports all execution modes: remote, local, and agent
+// TFE returns logs as plain text
+// TFE supports token authentication via query parameter (for Terraform CLI)
 func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 	logger.Infof("[LOGS DEBUG] GetLogs called for run ID: %s", c.Param("id"))
 
@@ -1463,11 +1464,11 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 	case "remote", "agent":
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
-		var ok bool
-		logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
-		if !ok {
-			return
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit); ok {
+			// The length is announced, so a log that ends early does not look complete.
+			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
+		return
 
 	case "local":
 		// Local execution: logs are generated on user's machine
@@ -1494,9 +1495,7 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 		}
 	}
 
-	// Every path above has already applied the byte offset/limit window (Redis via
-	// GETRANGE, object storage via sliceLogBytes). Return the windowed chunk; an empty
-	// body signals "no new bytes yet" / end of stream, per TFE.
+	// An empty body signals "no new bytes yet" / end of stream, per TFE.
 	c.Data(http.StatusOK, "text/plain", logs)
 }
 
@@ -1546,11 +1545,11 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 	case "remote", "agent":
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
-		var ok bool
-		logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
-		if !ok {
-			return
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit); ok {
+			// The length is announced, so a log that ends early does not look complete.
+			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
+		return
 
 	case "local":
 		// Local execution: logs are generated on user's machine
@@ -1573,9 +1572,7 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 		}
 	}
 
-	// Every path above has already applied the byte offset/limit window (Redis via
-	// GETRANGE, object storage via sliceLogBytes). An empty body signals "no new bytes
-	// yet" / end of stream, per TFE.
+	// An empty body signals "no new bytes yet" / end of stream, per TFE.
 	c.Data(http.StatusOK, "text/plain", logs)
 }
 
@@ -1632,11 +1629,11 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 	case "remote", "agent":
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
-		var ok bool
-		logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
-		if !ok {
-			return
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit); ok {
+			// The length is announced, so a log that ends early does not look complete.
+			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
+		return
 
 	case "local":
 		// Local execution: logs are generated on user's machine
@@ -1659,9 +1656,7 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 		}
 	}
 
-	// Every path above has already applied the byte offset/limit window (Redis via
-	// GETRANGE, object storage via sliceLogBytes). An empty body signals "no new bytes
-	// yet" / end of stream, per TFE.
+	// An empty body signals "no new bytes yet" / end of stream, per TFE.
 	c.Data(http.StatusOK, "text/plain", logs)
 }
 
