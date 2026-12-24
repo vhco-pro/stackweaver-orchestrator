@@ -3041,7 +3041,6 @@
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSAppInstallationHandlerV2).CompleteAzureDevOpsInstallation-fm",
       "query": [
-        "code",
         "state"
       ]
     },

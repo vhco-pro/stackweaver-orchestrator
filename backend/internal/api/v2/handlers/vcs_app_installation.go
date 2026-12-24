@@ -263,15 +263,11 @@ func (h *VCSAppInstallationHandlerV2) workspaceConnection(ws *models.Workspace) 
 // POST /api/v2/vcs-connections/azure-devops/callback
 func (h *VCSAppInstallationHandlerV2) CompleteAzureDevOpsInstallation(c *gin.Context) {
 	// The code travels in the body, which access logs do not record, as a vcs-connections document.
-	// A frontend from before that sends it in the query.
-	code := c.Query("code")
-	if code == "" {
-		var req InstallationCompletionRequest
-		if !jsonapi.BindDocument(c, &req, vcsConnectionsType) {
-			return
-		}
-		code = req.Data.Attributes.Code
+	var req InstallationCompletionRequest
+	if !jsonapi.BindDocument(c, &req, vcsConnectionsType) {
+		return
 	}
+	code := req.Data.Attributes.Code
 	if code == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "The authorization code is missing")
 		return

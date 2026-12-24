@@ -563,8 +563,8 @@ func TestAzureDevOpsConnection_CreateTellsAnOutageFromARefusal(t *testing.T) {
 	}
 }
 
-// The code is the code attribute of a vcs-connections document. Frontends released before that
-// send it in the query with an empty object as the body, which still completes the connection.
+// The code is the code attribute of a vcs-connections document. A code in the query is not read:
+// access logs record the query.
 func TestAzureDevOpsInstallation_TakesTheCodeFromTheBody(t *testing.T) {
 	f := setupVCSInstallAuthz(t)
 	acceptAzureDevOpsOAuth(t)
@@ -577,9 +577,8 @@ func TestAzureDevOpsInstallation_TakesTheCodeFromTheBody(t *testing.T) {
 		{"no code anywhere", "", "{}", http.StatusBadRequest, 0},
 		{"an empty code", "", `{"data":{"type":"vcs-connections","attributes":{"code":""}}}`, http.StatusBadRequest, 0},
 		{"another document", "", `{"data":{"type":"workspaces","attributes":{"code":"c"}}}`, http.StatusBadRequest, 0},
+		{"the code in the query", "&code=c", "{}", http.StatusBadRequest, 0},
 		{"the code in the body", "", `{"data":{"type":"vcs-connections","attributes":{"code":"c"}}}`, http.StatusCreated, 1},
-		{"the code in the query", "&code=c", "{}", http.StatusOK, 1},
-		{"the code in the query beside another document", "&code=c", `{"data":{"type":"workspaces","attributes":{"code":"d"}}}`, http.StatusOK, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state := startAzureDevOps(t, f, f.org.Name, "acme", f.manager)
