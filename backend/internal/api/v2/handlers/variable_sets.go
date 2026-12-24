@@ -327,10 +327,10 @@ type CreateVariableSetRequestV2 struct {
 		} `json:"attributes" binding:"required"`
 		Relationships struct {
 			Workspaces struct {
-				Data []gin.H `json:"data,omitempty"`
+				Data []jsonapi.ResourceID `json:"data,omitempty"`
 			} `json:"workspaces,omitempty"`
 			Projects struct {
-				Data []gin.H `json:"data,omitempty"`
+				Data []jsonapi.ResourceID `json:"data,omitempty"`
 			} `json:"projects,omitempty"`
 			Vars struct {
 				Data []gin.H `json:"data,omitempty"`
@@ -368,6 +368,88 @@ type UpdateVariableSetRequestV2 struct {
 			} `json:"parent,omitempty"`
 		} `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
+}
+
+// workspacesToAttach returns the workspaces refs name. A set attaches to the workspaces its owner has:
+// those of its project, or of its organization. It writes the JSON:API error for the first reference it
+// refuses and returns false, so a caller stores all of them or none. A workspace named twice counts once.
+func (h *VariableSetHandlerV2) workspacesToAttach(c *gin.Context, variableSet *models.VariableSet, refs []jsonapi.ResourceID) ([]string, bool) {
+	if len(refs) == 0 {
+		return nil, true
+	}
+	orgProjects, err := h.projectRepo.IDsByOrganization(variableSet.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load projects")
+		return nil, false
+	}
+	ids := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if ref.Type != "workspaces" {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data[].type must be 'workspaces'")
+			return nil, false
+		}
+		if ref.ID == "" {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workspace ID: ")
+			return nil, false
+		}
+		workspace, err := h.workspaceRepo.GetByID(ref.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load workspace")
+			return nil, false
+		}
+		if variableSet.ProjectID != nil {
+			// One answer for every workspace elsewhere, so it does not tell which ones exist.
+			if err != nil || workspace.ProjectID != *variableSet.ProjectID {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Workspace "+ref.ID+" is not in the project that owns this variable set")
+				return nil, false
+			}
+		} else if err != nil || !orgProjects[workspace.ProjectID] {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found: "+ref.ID)
+			return nil, false
+		}
+		if !slices.Contains(ids, ref.ID) {
+			ids = append(ids, ref.ID)
+		}
+	}
+	return ids, true
+}
+
+// projectsToAttach returns the projects refs name. A project-owned set attaches to its own project only,
+// an organization-owned one to the projects of its organization. It reports as workspacesToAttach does.
+func (h *VariableSetHandlerV2) projectsToAttach(c *gin.Context, variableSet *models.VariableSet, refs []jsonapi.ResourceID) ([]uuid.UUID, bool) {
+	if len(refs) == 0 {
+		return nil, true
+	}
+	orgProjects, err := h.projectRepo.IDsByOrganization(variableSet.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load projects")
+		return nil, false
+	}
+	ids := make([]uuid.UUID, 0, len(refs))
+	for _, ref := range refs {
+		if ref.Type != "projects" {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data[].type must be 'projects'")
+			return nil, false
+		}
+		id, err := uuid.Parse(ref.ID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID: "+ref.ID)
+			return nil, false
+		}
+		if variableSet.ProjectID != nil {
+			if id != *variableSet.ProjectID {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Project "+ref.ID+" does not own this variable set")
+				return nil, false
+			}
+		} else if !orgProjects[id] {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found: "+ref.ID)
+			return nil, false
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
 }
 
 // ListVariableSets handles GET /api/v2/organizations/:name/variable-sets
@@ -444,14 +526,14 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 			Parent:       &parent,
 			Vars:         &VarsetVarsRelationship{Data: variablesData},
 		}
-		if len(vs.Projects) > 0 { // AUD-150: project attachments exist only on org-owned sets
+		if len(vs.Projects) > 0 {
 			ids := make([]string, len(vs.Projects))
 			for j, pr := range vs.Projects {
 				ids[j] = pr.ID.String()
 			}
 			relationships.Projects = &jsonapi.ManyRelationship{Data: resourceIDs("projects", ids)}
 		}
-		if len(vs.Workspaces) > 0 { // AUD-150: workspace attachments exist only on org-owned sets
+		if len(vs.Workspaces) > 0 {
 			ids := make([]string, len(vs.Workspaces))
 			for j, w := range vs.Workspaces {
 				ids[j] = w.ID
@@ -698,47 +780,13 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		}
 	}
 
-	var orgProjects map[uuid.UUID]bool
-	if len(req.Data.Relationships.Workspaces.Data)+len(req.Data.Relationships.Projects.Data) > 0 {
-		if orgProjects, err = h.projectRepo.IDsByOrganization(org.ID); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load projects")
-			return
-		}
+	workspaceIDs, ok := h.workspacesToAttach(c, variableSet, req.Data.Relationships.Workspaces.Data)
+	if !ok {
+		return
 	}
-	var workspaceIDs []string
-	if len(req.Data.Relationships.Workspaces.Data) > 0 {
-		for _, wsData := range req.Data.Relationships.Workspaces.Data {
-			wsID, _ := wsData["id"].(string)
-			if wsID == "" {
-				continue
-			}
-			workspace, err := h.workspaceRepo.GetByID(wsID)
-			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load workspace")
-				return
-			}
-			if err != nil || !orgProjects[workspace.ProjectID] {
-				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found: "+wsID)
-				return
-			}
-			workspaceIDs = append(workspaceIDs, wsID)
-		}
-	}
-
-	var projectIDs []uuid.UUID
-	if len(req.Data.Relationships.Projects.Data) > 0 {
-		for _, projData := range req.Data.Relationships.Projects.Data {
-			projID, _ := projData["id"].(string)
-			projUUID, err := uuid.Parse(projID)
-			if err != nil {
-				continue
-			}
-			if !orgProjects[projUUID] {
-				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found: "+projID)
-				return
-			}
-			projectIDs = append(projectIDs, projUUID)
-		}
+	projectIDs, ok := h.projectsToAttach(c, variableSet, req.Data.Relationships.Projects.Data)
+	if !ok {
+		return
 	}
 
 	if err := h.variableSetRepo.CreateWithRelations(variableSet, variables, workspaceIDs, projectIDs); err != nil {
@@ -826,6 +874,10 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		columns["description"] = *attrs.Description
 	}
 	if attrs.Global != nil {
+		if *attrs.Global && variableSet.ProjectID != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project-owned variable sets cannot be global")
+			return
+		}
 		columns["global"] = *attrs.Global // AUD-150: global is its own field, independent of ownership
 	}
 	if attrs.Priority != nil {
@@ -913,10 +965,7 @@ func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 
 	// TFE spec: Request body contains array of workspace references
 	var req struct {
-		Data []struct {
-			Type string `json:"type"` // Must be "workspaces"
-			ID   string `json:"id"`   // Workspace ID
-		} `json:"data"`
+		Data []jsonapi.ResourceID `json:"data"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -928,43 +977,13 @@ func (h *VariableSetHandlerV2) AssignWorkspace(c *gin.Context) {
 		return
 	}
 
-	// AUD-150: only organization-owned variable sets can be attached to workspaces. Project-owned sets
-	// (ProjectID set) apply to their whole project and are not individually workspace-attachable.
-	if variableSet.ProjectID != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Only organization-owned variable sets can be assigned to workspaces")
+	ids, ok := h.workspacesToAttach(c, variableSet, req.Data)
+	if !ok {
 		return
 	}
-
-	// Process each workspace in the request
-	for _, workspaceRef := range req.Data {
-		if workspaceRef.Type != "workspaces" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data[].type must be 'workspaces'")
-			return
-		}
-
-		workspaceID := workspaceRef.ID
-		if workspaceID == "" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Invalid workspace ID: %s", workspaceRef.ID))
-			return
-		}
-
-		workspace, err := h.workspaceRepo.GetByID(workspaceID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Workspace not found: %s", workspaceRef.ID))
-			return
-		}
-
-		// Verify workspace belongs to same organization as variable set
-		project, err := h.projectRepo.GetByID(workspace.ProjectID)
-		if err != nil || project.OrganizationID != variableSet.OrganizationID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Workspace not found: %s", workspaceRef.ID))
-			return
-		}
-
-		if err := h.variableSetRepo.AddWorkspace(variableSetID, workspaceID); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to assign variable set to workspace: %v", err))
-			return
-		}
+	if err := h.variableSetRepo.AddWorkspaces(variableSetID, ids); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to assign variable set to workspace: %v", err))
+		return
 	}
 
 	c.Status(http.StatusNoContent)
@@ -983,10 +1002,7 @@ func (h *VariableSetHandlerV2) UnassignWorkspace(c *gin.Context) {
 
 	// TFE spec: Request body contains array of workspace references
 	var req struct {
-		Data []struct {
-			Type string `json:"type"` // Must be "workspaces"
-			ID   string `json:"id"`   // Workspace ID
-		} `json:"data"`
+		Data []jsonapi.ResourceID `json:"data"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -998,23 +1014,21 @@ func (h *VariableSetHandlerV2) UnassignWorkspace(c *gin.Context) {
 		return
 	}
 
-	// Process each workspace in the request
-	for _, workspaceRef := range req.Data {
-		if workspaceRef.Type != "workspaces" {
+	ids := make([]string, len(req.Data))
+	for i, ref := range req.Data {
+		if ref.Type != "workspaces" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data[].type must be 'workspaces'")
 			return
 		}
-
-		workspaceID := workspaceRef.ID
-		if workspaceID == "" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Invalid workspace ID: %s", workspaceRef.ID))
+		if ref.ID == "" {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workspace ID: ")
 			return
 		}
-
-		if err := h.variableSetRepo.RemoveWorkspace(variableSetID, workspaceID); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to unassign variable set from workspace: %v", err))
-			return
-		}
+		ids[i] = ref.ID
+	}
+	if err := h.variableSetRepo.RemoveWorkspaces(variableSetID, ids); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to unassign variable set from workspace: %v", err))
+		return
 	}
 
 	c.Status(http.StatusNoContent)
@@ -1033,10 +1047,7 @@ func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 
 	// TFE spec: Request body contains array of project references
 	var req struct {
-		Data []struct {
-			Type string `json:"type"` // Must be "projects"
-			ID   string `json:"id"`   // Project ID
-		} `json:"data"`
+		Data []jsonapi.ResourceID `json:"data"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -1048,42 +1059,13 @@ func (h *VariableSetHandlerV2) AssignProject(c *gin.Context) {
 		return
 	}
 
-	// AUD-150: only organization-owned variable sets can be attached to projects. Project-owned sets
-	// (ProjectID set) belong to a single project and are not attachable to others.
-	if variableSet.ProjectID != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Only organization-owned variable sets can be assigned to projects")
+	ids, ok := h.projectsToAttach(c, variableSet, req.Data)
+	if !ok {
 		return
 	}
-
-	// Process each project in the request
-	for _, projectRef := range req.Data {
-		if projectRef.Type != "projects" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data[].type must be 'projects'")
-			return
-		}
-
-		projectUUID, err := uuid.Parse(projectRef.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Invalid project ID: %s", projectRef.ID))
-			return
-		}
-
-		project, err := h.projectRepo.GetByID(projectUUID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Project not found: %s", projectRef.ID))
-			return
-		}
-
-		// Verify project belongs to same organization as variable set
-		if project.OrganizationID != variableSet.OrganizationID {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Project not found: %s", projectRef.ID))
-			return
-		}
-
-		if err := h.variableSetRepo.AddProject(variableSetID, projectUUID); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to assign variable set to project: %v", err))
-			return
-		}
+	if err := h.variableSetRepo.AddProjects(variableSetID, ids); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to assign variable set to project: %v", err))
+		return
 	}
 
 	c.Status(http.StatusNoContent)
@@ -1102,10 +1084,7 @@ func (h *VariableSetHandlerV2) UnassignProject(c *gin.Context) {
 
 	// TFE spec: Request body contains array of project references
 	var req struct {
-		Data []struct {
-			Type string `json:"type"` // Must be "projects"
-			ID   string `json:"id"`   // Project ID
-		} `json:"data"`
+		Data []jsonapi.ResourceID `json:"data"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -1117,23 +1096,22 @@ func (h *VariableSetHandlerV2) UnassignProject(c *gin.Context) {
 		return
 	}
 
-	// Process each project in the request
-	for _, projectRef := range req.Data {
-		if projectRef.Type != "projects" {
+	ids := make([]uuid.UUID, len(req.Data))
+	for i, ref := range req.Data {
+		if ref.Type != "projects" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data[].type must be 'projects'")
 			return
 		}
-
-		projectUUID, err := uuid.Parse(projectRef.ID)
+		id, err := uuid.Parse(ref.ID)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Invalid project ID: %s", projectRef.ID))
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID: "+ref.ID)
 			return
 		}
-
-		if err := h.variableSetRepo.RemoveProject(variableSetID, projectUUID); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to unassign variable set from project: %v", err))
-			return
-		}
+		ids[i] = id
+	}
+	if err := h.variableSetRepo.RemoveProjects(variableSetID, ids); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to unassign variable set from project: %v", err))
+		return
 	}
 
 	c.Status(http.StatusNoContent)
@@ -1215,7 +1193,7 @@ func (h *VariableSetHandlerV2) ListVariableSetsByJobTemplate(c *gin.Context) {
 			orgRel := jsonapi.ToOne(org.Name, "organizations")
 			relationships.Organization = &orgRel
 		}
-		if len(vs.Projects) > 0 { // AUD-150: project attachments exist only on org-owned sets
+		if len(vs.Projects) > 0 {
 			ids := make([]string, len(vs.Projects))
 			for j, pr := range vs.Projects {
 				ids[j] = pr.ID.String()

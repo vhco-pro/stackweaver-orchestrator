@@ -41,6 +41,7 @@ func setupVarsetReads(t *testing.T) *varsetReads {
 		&models.VariableSet{ID: f.setP2, OrganizationID: f.org.ID, ProjectID: &f.project.ID, Name: "vr-p2-" + s, Scope: "project"},
 		&models.VariableSet{ID: f.setQ, OrganizationID: f.org.ID, ProjectID: &f.other.ID, Name: "vr-q-" + s, Scope: "project"},
 		&models.VariableSetVariable{ID: f.varQ, VariableSetID: f.setQ, Key: "region", Value: "eu", Category: "env"},
+		&models.VariableSetProject{VariableSetID: f.setP, ProjectID: f.project.ID},
 		&models.VariableSetProject{VariableSetID: f.orgSet, ProjectID: f.project.ID},
 		&models.VariableSetProject{VariableSetID: f.orgSet, ProjectID: f.other.ID},
 		&models.VariableSetWorkspace{VariableSetID: f.orgSet, WorkspaceID: f.wsInP.ID},
@@ -299,15 +300,16 @@ func TestVarsetReads_AttachmentsTheCallerMayRead(t *testing.T) {
 	}
 }
 
-// A job template lists the sets that reach it and that the caller may read.
+// A job template lists the sets that reach it and that the caller may read. The set P owns without being
+// attached to it reaches nothing.
 func TestVarsetReads_TemplateListsReadableSets(t *testing.T) {
 	f := setupVarsetReads(t)
 	for name, tc := range map[string]struct {
 		token string
 		want  []string
 	}{
-		"organization owner": {f.h.token, []string{f.orgSet, f.setP, f.setP2}},
-		"project-scoped key": {f.scopedKey(t, "project:"+f.project.ID.String()+":read"), []string{f.setP, f.setP2}},
+		"organization owner": {f.h.token, []string{f.orgSet, f.setP}},
+		"project-scoped key": {f.scopedKey(t, "project:"+f.project.ID.String()+":read"), []string{f.setP}},
 	} {
 		rec := f.do(t, tc.token, http.MethodGet, "/api/v2/ansible/job-templates/"+f.template+"/variable-sets", nil)
 		var doc struct {

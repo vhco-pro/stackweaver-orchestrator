@@ -31,7 +31,7 @@
       }
     },
     "schema_source": "type",
-    "bound_type": "struct { Data []struct { Type string \"json:\\\"type\\\"\"; ID string \"json:\\\"id\\\"\" } \"json:\\\"data\\\"\" }"
+    "bound_type": "struct { Data []jsonapi.ResourceID \"json:\\\"data\\\"\" }"
   },
   "status": 204
 }
