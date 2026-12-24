@@ -3,6 +3,7 @@
 package terraform
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,9 +32,16 @@ func TestFetchPhaseLogs_ReadsAPartialLogOnlyOfAnEndedPhase(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-		logs, ok := h.fetchPhaseLogs(c, run, "apply", offset, 0)
-		if !ok && (rec.Code != http.StatusOK || rec.Body.Len() != 0) {
-			t.Fatalf("answered %d %q", rec.Code, rec.Body)
+		log, _, ok := h.fetchPhaseLogs(c, run, "apply", offset, 0)
+		if !ok {
+			if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
+				t.Fatalf("answered %d %q", rec.Code, rec.Body)
+			}
+			return ""
+		}
+		logs, err := io.ReadAll(log)
+		if err != nil {
+			t.Fatal(err)
 		}
 		return string(logs)
 	}
