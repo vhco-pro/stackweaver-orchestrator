@@ -7,10 +7,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 )
 
 const (
-	maxPlaybookSnapshotBytes  = 32 << 20
+	maxPlaybookSnapshotBytes  = runnercontract.MaxPlaybookSnapshotBytes
 	oversizedPlaybookSnapshot = "The playbook snapshot exceeds 32 MiB. Reduce the repository content captured, refresh the snapshot, and start a new run."
 )
 

@@ -19,6 +19,28 @@ import (
 // errLauncherNameInOtherPool refuses a pool's token the name of a launcher outside that pool.
 var errLauncherNameInOtherPool = errors.New("the launcher name belongs to another agent pool")
 
+// launcherAliveFor is how long after its last heartbeat a launcher still holds its name. A launcher
+// heartbeats every 25 seconds or less. One that crashed is replaced from another host after this
+// time, before the monitor gives up its jobs (runner.OfflineAfter).
+const launcherAliveFor = 45 * time.Second
+
+// nameInUseError refuses the name of a launcher that is still there to a launcher on another host,
+// which would take over its identity and end its jobs. A launcher that restarts on its own host is let
+// in. Launchers that share a host and a name are not told apart.
+type nameInUseError struct{ name, host string }
+
+func (e nameInUseError) Error() string {
+	return fmt.Sprintf("the launcher name %q is in use by a launcher on host %q; give each launcher its own RUNNER_NAME, or stop the other one first", e.name, e.host)
+}
+
+func refuseNameInUse(runner *models.Runner, host string, now time.Time) error {
+	if runner.Status == models.RunnerStatusOffline || runner.LastHeartbeatAt == nil || now.Sub(*runner.LastHeartbeatAt) >= launcherAliveFor ||
+		runner.Hostname == "" || host == "" || runner.Hostname == host {
+		return nil
+	}
+	return nameInUseError{name: runner.Name, host: runner.Hostname}
+}
+
 var errJITRegistrationConsumed = errors.New("one-time launcher registration token consumed or expired")
 
 func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req RegisterRequest, pool *models.AgentPool, registrationKey *models.APIKey, boundPool *uuid.UUID, apiKeyUUID, userID uuid.UUID, clientIP string) (*models.Runner, string, bool, error) {
@@ -52,6 +74,11 @@ func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req Reg
 			return errLauncherNameInOtherPool
 		}
 		now := time.Now()
+		if !created {
+			if err := refuseNameInUse(&runner, req.Hostname, now); err != nil {
+				return err
+			}
+		}
 		poolID := pool.ID
 		if created {
 			runnerType := runnerTypeFor(req.Engines, req.TofuVersion, req.AnsibleVersion)
@@ -88,7 +115,9 @@ func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req Reg
 			runner.SettleAfter = nil // a deregistration's grace ends with the launcher's return
 			runner.AgentPoolID = &poolID
 			runner.IPAddress = clientIP
-			now := time.Now()
+			if req.Hostname != "" {
+				runner.Hostname = req.Hostname
+			}
 			runner.LastHeartbeatAt = &now
 			if req.TofuVersion != "" {
 				runner.TofuVersion = req.TofuVersion

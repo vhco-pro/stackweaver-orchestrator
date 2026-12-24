@@ -722,6 +722,10 @@ func TestRunnerCompletion_CanceledFinalReportPreservesCancellation(t *testing.T)
 					if count != 1 {
 						t.Errorf("canceled job has %d cancel events, want 1", count)
 					}
+					var execution models.RunnerJobExecution
+					if err := f.db.First(&execution, "job_id = ?", id).Error; err != nil || execution.Status != models.JobExecutionStatusCanceled {
+						t.Errorf("the canceled job's execution is %s (%v), want it canceled too", execution.Status, err)
+					}
 				}
 			})
 		}

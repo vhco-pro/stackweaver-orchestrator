@@ -579,7 +579,7 @@ func (h *RunnerAgentHandler) workItemStatus(c *gin.Context, id string) {
 }
 
 // maxSnapshotBytes bounds one snapshot upload.
-const maxSnapshotBytes = 512 << 20
+const maxSnapshotBytes = runnercontract.MaxSnapshotBytes
 
 // UploadSnapshot stores the snapshot a playbook_snapshot work item captured (#933, D2, decision
 // 18): the body is the tarball, the commit it was captured at is in HeaderSnapshotCommit, and the

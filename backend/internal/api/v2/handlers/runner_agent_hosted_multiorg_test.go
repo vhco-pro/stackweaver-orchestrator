@@ -168,3 +168,60 @@ func TestHostedRunner_RefusedAcrossTheHostedBoundary(t *testing.T) {
 		}
 	}
 }
+
+// Hosted capacity moved to another placement group is served by that group's launchers from then on:
+// a launcher of the old group is not offered and cannot start work it had reserved, and keeps the
+// work it runs already.
+func TestHostedRunner_AMovedPoolLeavesItsOldGroup(t *testing.T) {
+	f := setupHostedRunnerFixture(t)
+	_, running := f.hostedOrgRun(t, "running")
+	org, waiting := f.hostedOrgRun(t, "waiting")
+	if got := f.offers(t, "hosted"); len(got) != 2 {
+		t.Fatalf("offered %v, want both runs", got)
+	}
+	start := func(id string) int {
+		return runnerDo(t, f.r, "hosted", http.MethodPost, "/api/v2/runner/jobs/"+id+"/start", runnercontract.JobStartRequest{RunnerID: f.runner.ID.String(), Attempt: 1, Phase: "plan", RunType: "plan"}).Code
+	}
+	if code := start(running); code != http.StatusOK {
+		t.Fatalf("starting the first run: %d", code)
+	}
+	var run models.Run
+	if err := f.db.First(&run, "id = ?", running).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.AgentPool{}).Where("organization_id = ? OR id = ?", org, run.AgentPoolID).Update("placement_group", f.group+"-moved").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if got := f.offers(t, "hosted"); len(got) != 0 {
+		t.Errorf("the old group's launcher was offered %v", got)
+	}
+	var left models.Run
+	if err := f.db.First(&left, "id = ?", waiting).Error; err != nil || left.RunnerID != nil {
+		t.Errorf("the waiting run is reserved for %v (%v), want it back in its pool", left.RunnerID, err)
+	}
+	if code := start(waiting); code != http.StatusForbidden {
+		t.Errorf("starting the reserved run on the old group's launcher = %d, want 403", code)
+	}
+	if code := start(running); code != http.StatusOK {
+		t.Errorf("repeating the start of the running run = %d, want its claim again", code)
+	}
+	claims, _, err := repository.NewRunnerRepository(f.db).ActiveClaims(t.Context(), f.runner.ID, 3600, 600)
+	if err != nil || len(claims) != 1 || claims[0].JobID != running {
+		t.Errorf("active claims = %+v (%v), want the running run", claims, err)
+	}
+
+	// A launcher of the new group gets the waiting run and starts it.
+	moved := &models.Runner{ID: uuid.New(), Kind: models.RunnerKindHosted, HostedGroup: f.group + "-moved", Name: "hosted-moved-" + uuid.NewString()[:8], Status: models.RunnerStatusOnline, MaxConcurrentJobs: 4, RunnerType: models.RunnerTypeTofu}
+	if err := f.db.Create(moved).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&models.Runner{}, "id = ?", moved.ID) })
+	f.keys["moved"] = &models.APIKey{ID: uuid.New(), Kind: models.APIKeyKindHosted, Scopes: models.StringArray{"runner:" + moved.ID.String() + ":heartbeat", "runner:" + moved.ID.String() + ":jobs"}}
+	if got := heartbeatFor(t, f.r, "moved", moved.ID, 0, 4); !slices.Equal(got, []string{waiting}) {
+		t.Errorf("the new group's launcher was offered %v, want the waiting run %s", got, waiting)
+	}
+	if rec := runnerDo(t, f.r, "moved", http.MethodPost, "/api/v2/runner/jobs/"+waiting+"/start", runnercontract.JobStartRequest{RunnerID: moved.ID.String(), Attempt: 1, Phase: "plan", RunType: "plan"}); rec.Code != http.StatusOK {
+		t.Errorf("starting it there = %d %s, want 200", rec.Code, rec.Body)
+	}
+}

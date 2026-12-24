@@ -112,7 +112,7 @@ func TestJobPoolOffer_OnlyTheStoredPoolsLaunchersAreOffered(t *testing.T) {
 
 	offered := func(r *models.Runner) []string {
 		ids := []string{}
-		for _, o := range f.h.offers(t.Context(), r) {
+		for _, o := range f.h.offers(t.Context(), r, max(r.MaxConcurrentJobs, 1)) {
 			ids = append(ids, o.JobID)
 		}
 		return ids
