@@ -13,6 +13,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,13 +50,18 @@ func TestJobArtifacts_SensitiveVariablesReachOnlyTheExecutor(t *testing.T) {
 		t.Fatalf("artifacts: status %d (%s)", rec.Code, rec.Body.String())
 	}
 	var arts struct {
-		ExtraVars map[string]any `json:"extra_vars"`
+		ExtraVars       map[string]any `json:"extra_vars"`
+		SecretExtraVars []string       `json:"secret_extra_vars"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &arts); err != nil {
 		t.Fatalf("decoding the artifacts: %v", err)
 	}
 	if arts.ExtraVars["db_password"] != "s3cret-value" || arts.ExtraVars["region"] != "eu-west" {
 		t.Errorf("artifacts extra_vars = %v, want the decrypted db_password and region", arts.ExtraVars)
+	}
+	// The executor hides the values of these, and only these, in what the job reports.
+	if !slices.Equal(arts.SecretExtraVars, []string{"db_password"}) {
+		t.Errorf("artifacts secret_extra_vars = %v, want db_password alone", arts.SecretExtraVars)
 	}
 }
 
