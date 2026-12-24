@@ -685,9 +685,11 @@ type CredentialAttributes struct {
 	UpdatedAt           string                `json:"updated-at"`
 }
 
-// CredentialRelationships is the single organization relationship of a credential.
+// CredentialRelationships are a credential's organization, and its project: null for one that the
+// whole organization uses. The project is always present, as an inventory's is.
 type CredentialRelationships struct {
 	Organization jsonapi.Relationship `json:"organization"`
+	Project      jsonapi.Relationship `json:"project"`
 }
 
 // AdHocModulesAttributes lists the ad-hoc modules an organization may run.

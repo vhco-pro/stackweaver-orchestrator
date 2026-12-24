@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -197,6 +198,13 @@ const (
 // text is the detail of the 400 the caller reads.
 var errExtraVarsNotObject = errors.New("extra-vars must be a JSON object")
 
+// errExtraVarsUnreadable is the answer to an object with a value a job cannot be given, which is a
+// number out of range.
+var errExtraVarsUnreadable = errors.New("extra-vars holds a number that is out of range")
+
+// errWorkflowChanged is a write whose check no longer covers the workflow it would be stored in.
+var errWorkflowChanged = errors.New("the workflow changed while the request was checked. Try again")
+
 // extraVarsColumn turns the `extra-vars` attribute, a JSON object travelling as a string, into
 // the value its jsonb column stores. The empty string clears the variables: it becomes the empty
 // object, which is what a row created without any holds.
@@ -213,6 +221,9 @@ func extraVarsColumn(attr string) (datatypes.JSON, error) {
 	if err := json.Unmarshal([]byte(attr), &object); err != nil || object == nil {
 		// A nil map after a clean decode is the JSON null.
 		return nil, errExtraVarsNotObject
+	}
+	if _, err := ansible.DecodeVariables([]byte(attr)); err != nil {
+		return nil, errExtraVarsUnreadable
 	}
 	return datatypes.JSON(attr), nil
 }
@@ -540,12 +551,44 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		columns["survey_enabled"] = *attrs.SurveyEnabled
 	}
 
+	// The workflow's variables and limit reach every template its nodes run.
+	reachesTemplates := attrs.ExtraVars != nil || attrs.Limit != nil
+	checked := map[uuid.UUID]bool{}
+	if reachesTemplates {
+		var vars map[string]any
+		if attrs.ExtraVars != nil {
+			if vars, err = ansible.DecodeVariables([]byte(*attrs.ExtraVars)); err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+				return
+			}
+		}
+		nodes, err := h.workflowRepo.ListNodesByWorkflow(id)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to load workflow nodes")
+			return
+		}
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, vars) {
+			return
+		}
+		for i := range nodes {
+			checked[nodes[i].ID] = true
+		}
+	}
+
 	// The workflow is written under its row lock with only the named columns, so a link a delete
 	// cleared while this request was in flight stays cleared (#1330).
-	updated, err := h.workflowRepo.UpdateLocked(c.Request.Context(), id, func(*gorm.DB, *models.AnsibleWorkflow) (map[string]any, error) {
+	updated, err := h.workflowRepo.UpdateLocked(c.Request.Context(), id, func(_ *gorm.DB, locked *models.AnsibleWorkflow) (map[string]any, error) {
+		for i := range locked.Nodes {
+			if reachesTemplates && !checked[locked.Nodes[i].ID] {
+				return nil, errWorkflowChanged
+			}
+		}
 		return columns, nil
 	})
 	switch {
+	case errors.Is(err, errWorkflowChanged):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workflow not found")
 		return
@@ -729,7 +772,43 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		return
 	}
 
-	if err := h.workflowRepo.CreateNode(node); err != nil {
+	if node.JobTemplateID != nil && node.NodeType == models.WorkflowNodeTypeJobTemplate {
+		template, err := h.workflowRepo.GetNodeTemplate(c.Request.Context(), *node.JobTemplateID)
+		if err != nil {
+			apierror.Internal(c, "Failed to create node", err)
+			return
+		}
+		// A copy carries the template, so that creating the node writes the node alone.
+		candidate := *node
+		candidate.JobTemplate = template
+		var variables []map[string]any
+		for _, column := range []datatypes.JSON{workflow.ExtraVars, node.ExtraVars} {
+			vars, err := ansible.DecodeVariables(column)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+				return
+			}
+			variables = append(variables, vars)
+		}
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, variables...) {
+			return
+		}
+	}
+
+	err = h.workflowRepo.CreateNodeLocked(c.Request.Context(), node, func(locked *models.AnsibleWorkflow) error {
+		if !bytes.Equal(locked.ExtraVars, workflow.ExtraVars) {
+			return errWorkflowChanged
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errWorkflowChanged):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workflow not found")
+		return
+	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to create node")
 		return
 	}
@@ -858,6 +937,23 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 	}
 	if attrs.AllParentsMustConverge != nil {
 		columns["all_parents_must_converge"] = *attrs.AllParentsMustConverge
+	}
+
+	// Moving a node on the canvas changes nothing about what it runs. Its template is set for good
+	// when it is created, so the one loaded above is the one the locked row names.
+	runsDifferently := attrs.ExtraVars != nil || attrs.Limit != nil || attrs.Tags != nil || attrs.SkipTags != nil ||
+		attrs.Verbosity != nil || attrs.AllParentsMustConverge != nil
+	if runsDifferently {
+		var sent map[string]any
+		if attrs.ExtraVars != nil {
+			if sent, err = ansible.DecodeVariables([]byte(*attrs.ExtraVars)); err != nil {
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+				return
+			}
+		}
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, sent) {
+			return
+		}
 	}
 
 	// The node is written under its row lock with only the named columns, and the inventory source

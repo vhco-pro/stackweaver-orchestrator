@@ -14,6 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
 )
 
 // CredentialHandler handles Ansible credential API endpoints
@@ -42,6 +43,34 @@ func NewCredentialHandler(
 	}
 }
 
+// credentialProject is the project a write names: null makes the credential organization-wide, and an
+// absent one leaves the choice to the operation.
+type credentialProject struct {
+	Data jsonapi.Nullable[struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}] `json:"data"`
+}
+
+// credentialProjectID reads the project a write names and checks that it is the organization's. It is
+// nil for an absent or null one. It writes the response and returns false on a refusal.
+func (h *CredentialHandler) credentialProjectID(c *gin.Context, orgID uuid.UUID, named credentialProject) (*uuid.UUID, bool) {
+	if !named.Data.Present || named.Data.Null {
+		return nil, true
+	}
+	id, err := uuid.Parse(named.Data.Value.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
+		return nil, false
+	}
+	project, err := h.projectRepo.GetByID(id)
+	if err != nil || project.OrganizationID != orgID {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found or does not belong to organization")
+		return nil, false
+	}
+	return &id, true
+}
+
 // CreateCredentialRequest represents the request to create a credential
 type CreateCredentialRequest struct {
 	Data struct {
@@ -67,12 +96,7 @@ type CreateCredentialRequest struct {
 			SSHBecomeUser       string `json:"ssh-become-user"`
 		} `json:"attributes"`
 		Relationships struct {
-			Project struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"project"`
+			Project credentialProject `json:"project"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -101,12 +125,7 @@ type UpdateCredentialRequest struct {
 			SSHBecomeUser       *string `json:"ssh-become-user"`
 		} `json:"attributes"`
 		Relationships struct {
-			Project struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"project"`
+			Project credentialProject `json:"project"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -229,23 +248,13 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// Parse project ID if provided, otherwise use default project
-	var projectID *uuid.UUID
-	if req.Data.Relationships.Project.Data != nil {
-		pid, err := uuid.Parse(req.Data.Relationships.Project.Data.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
-			return
-		}
-		// Verify project belongs to organization
-		project, err := h.projectRepo.GetByID(pid)
-		if err != nil || project.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found or does not belong to organization")
-			return
-		}
-		projectID = &pid
-	} else {
-		// Use default project
+	// A null project is an organization-wide credential, which the permission checked above covers. An
+	// absent one is the default project.
+	projectID, ok := h.credentialProjectID(c, org.ID, req.Data.Relationships.Project)
+	if !ok {
+		return
+	}
+	if !req.Data.Relationships.Project.Data.Present {
 		defaultProject, err := h.projectRepo.GetByOrganizationAndName(org.ID, "default")
 		if err == nil && defaultProject != nil {
 			projectID = &defaultProject.ID
@@ -344,16 +353,54 @@ func (h *CredentialHandler) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, formatCredentialResponse(credential))
 }
 
-// errCredentialMoved ends an update whose credential is in another project than the one the caller's
+// errCredentialMoved ends an update or a delete whose credential is in another project than the one the caller's
 // permission was checked in.
 var errCredentialMoved = errors.New("the credential moved to another project")
 
-// credentialEditAttempts bounds how often an update follows a credential that keeps moving.
+// credentialEditAttempts bounds how often an update or a delete follows a credential that keeps moving.
 const credentialEditAttempts = 3
 
-// mayEdit checks that the caller may edit the credential where it is. It writes the response and
-// returns false on a refusal.
-func (h *CredentialHandler) mayEdit(c *gin.Context, userID uuid.UUID, credential *models.AnsibleCredential) bool {
+// writeWhereChecked runs write on a credential whose permission allowed has checked, holding the locked
+// row to the project that was checked. When the credential moved meanwhile, it checks again where the
+// credential is now. It writes the response and returns false when the caller may not write there, or
+// the credential is gone or keeps moving; any other error of write is returned.
+func (h *CredentialHandler) writeWhereChecked(
+	c *gin.Context, credential *models.AnsibleCredential,
+	allowed func(*models.AnsibleCredential) bool,
+	write func(authorize func(*models.AnsibleCredential) error) error,
+) (bool, error) {
+	for attempt := 1; ; attempt++ {
+		checked := credential.ProjectID
+		err := write(func(locked *models.AnsibleCredential) error {
+			if (checked == nil) != (locked.ProjectID == nil) || (checked != nil && *checked != *locked.ProjectID) {
+				return errCredentialMoved
+			}
+			return nil
+		})
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Credential not found")
+			return false, nil
+		}
+		if !errors.Is(err, errCredentialMoved) {
+			return true, err
+		}
+		if attempt == credentialEditAttempts {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The credential is being moved between projects. Try again.")
+			return false, nil
+		}
+		if credential, err = h.credentialService.GetCredential(credential.ID); err != nil {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Credential not found")
+			return false, nil
+		}
+		if !allowed(credential) {
+			return false, nil
+		}
+	}
+}
+
+// mayWrite checks that the caller may update or delete (action) the credential where it is. It writes
+// the response and returns false on a refusal.
+func (h *CredentialHandler) mayWrite(c *gin.Context, userID uuid.UUID, credential *models.AnsibleCredential, action string) bool {
 	var allowed bool
 	var err error
 	if credential.ProjectID != nil {
@@ -373,33 +420,47 @@ func (h *CredentialHandler) mayEdit(c *gin.Context, userID uuid.UUID, credential
 		return false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this credential")
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to "+action+" this credential")
 		return false
 	}
 	return true
 }
 
-// mayMove checks that the caller may write credentials in the project an update moves the credential
-// to; an update that leaves it where it is needs nothing more. A grant on the credential itself does
-// not count there. It writes the response and returns false on a refusal.
-func (h *CredentialHandler) mayMove(c *gin.Context, userID uuid.UUID, credential *models.AnsibleCredential, destination *uuid.UUID) bool {
-	if destination == nil || (credential.ProjectID != nil && *credential.ProjectID == *destination) {
+// mayMove checks that the caller may write credentials where an update moves the credential to: in the
+// destination project or, for an organization-wide one, in the organization. An update that leaves it
+// where it is needs nothing more. A grant on the credential itself does not count there. It writes the
+// response and returns false on a refusal.
+func (h *CredentialHandler) mayMove(
+	c *gin.Context, userID uuid.UUID, credential *models.AnsibleCredential, destination *uuid.UUID, organizationWide bool,
+) bool {
+	var allowed bool
+	var err error
+	refusal := "You do not have permission to move this credential to that project"
+	switch {
+	case organizationWide:
+		if credential.ProjectID == nil {
+			return true
+		}
+		allowed, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, credential.OrganizationID)
+		refusal = "Making a credential organization-wide needs permission to manage Ansible in the organization"
+	case destination == nil || (credential.ProjectID != nil && *credential.ProjectID == *destination):
 		return true
+	default:
+		allowed, err = h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(),
+			userID,
+			rbac.ResourceTypeAnsibleCredential,
+			uuid.Nil.String(),
+			rbac.PermissionAnsibleCredentialWrite,
+			destination,
+		)
 	}
-	allowed, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		userID,
-		rbac.ResourceTypeAnsibleCredential,
-		uuid.Nil.String(),
-		rbac.PermissionAnsibleCredentialWrite,
-		destination,
-	)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to move this credential to that project")
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", refusal)
 		return false
 	}
 	return true
@@ -428,7 +489,7 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if !h.mayEdit(c, user.ID, existingCredential) {
+	if !h.mayWrite(c, user.ID, existingCredential, "update") {
 		return
 	}
 
@@ -442,28 +503,18 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// Parse project ID if provided
-	var projectID *uuid.UUID
-	if req.Data.Relationships.Project.Data != nil {
-		pid, err := uuid.Parse(req.Data.Relationships.Project.Data.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
-			return
-		}
-		// Verify project belongs to same organization
-		project, err := h.projectRepo.GetByID(pid)
-		if err != nil || project.OrganizationID != existingCredential.OrganizationID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found or does not belong to organization")
-			return
-		}
-		projectID = &pid
+	projectID, ok := h.credentialProjectID(c, existingCredential.OrganizationID, req.Data.Relationships.Project)
+	if !ok {
+		return
 	}
-	if !h.mayMove(c, user.ID, existingCredential, projectID) {
+	organizationWide := req.Data.Relationships.Project.Data.Null
+	if !h.mayMove(c, user.ID, existingCredential, projectID, organizationWide) {
 		return
 	}
 
 	input := ansible.UpdateCredentialInput{
 		ProjectID:           projectID,
+		OrganizationWide:    organizationWide,
 		Name:                req.Data.Attributes.Name,
 		Description:         req.Data.Attributes.Description,
 		Username:            req.Data.Attributes.Username,
@@ -484,29 +535,15 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 	}
 
 	var credential *models.AnsibleCredential
-	for attempt := 1; ; attempt++ {
-		checked := existingCredential.ProjectID
-		input.Authorize = func(locked *models.AnsibleCredential) error {
-			if (checked == nil) != (locked.ProjectID == nil) || (checked != nil && *checked != *locked.ProjectID) {
-				return errCredentialMoved
-			}
-			return nil
-		}
+	ok, err = h.writeWhereChecked(c, existingCredential, func(moved *models.AnsibleCredential) bool {
+		return h.mayWrite(c, user.ID, moved, "update") && h.mayMove(c, user.ID, moved, projectID, organizationWide)
+	}, func(authorize func(*models.AnsibleCredential) error) (err error) {
+		input.Authorize = authorize
 		credential, err = h.credentialService.UpdateCredential(id, input)
-		if !errors.Is(err, errCredentialMoved) {
-			break
-		}
-		if attempt == credentialEditAttempts {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The credential is being moved between projects. Try again.")
-			return
-		}
-		if existingCredential, err = h.credentialService.GetCredential(id); err != nil {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Credential not found")
-			return
-		}
-		if !h.mayEdit(c, user.ID, existingCredential) || !h.mayMove(c, user.ID, existingCredential, projectID) {
-			return
-		}
+		return err
+	})
+	if !ok {
+		return
 	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
@@ -539,30 +576,19 @@ func (h *CredentialHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	// RBAC: if credential is project-scoped, check project-level permission; otherwise check org-level
-	var hasPermission bool
-	if credential.ProjectID != nil {
-		hasPermission, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			user.ID,
-			rbac.ResourceTypeAnsibleCredential,
-			credential.ID.String(),
-			rbac.PermissionAnsibleCredentialWrite,
-			credential.ProjectID,
-		)
-	} else {
-		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, credential.OrganizationID)
+	mayDelete := func(credential *models.AnsibleCredential) bool {
+		return h.mayWrite(c, user.ID, credential, "delete")
+	}
+	if !mayDelete(credential) {
+		return
+	}
+	ok, err := h.writeWhereChecked(c, credential, mayDelete, func(authorize func(*models.AnsibleCredential) error) error {
+		return h.credentialService.DeleteCredential(id, authorize)
+	})
+	if !ok {
+		return
 	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this credential")
-		return
-	}
-
-	if err := h.credentialService.DeleteCredential(id); err != nil {
 		if detail, ok := deleteConflictDetail(err, jobLinkConflicts); ok {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", detail)
 			return
@@ -577,6 +603,12 @@ func (h *CredentialHandler) Delete(c *gin.Context) {
 // formatCredentialResponse formats a credential for JSON:API response
 // Note: Sensitive fields are never included in responses
 func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[CredentialAttributes] {
+	relationships := CredentialRelationships{
+		Organization: jsonapi.ToOne(cred.OrganizationID.String(), "organizations"),
+	}
+	if cred.ProjectID != nil {
+		relationships.Project = jsonapi.ToOne(cred.ProjectID.String(), "projects")
+	}
 	return jsonapi.Resource[CredentialAttributes]{
 		ID:   cred.ID.String(),
 		Type: "ansible-credentials",
@@ -597,9 +629,7 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 			CreatedAt:           jsonapi.FormatTime(cred.CreatedAt),
 			UpdatedAt:           jsonapi.FormatTime(cred.UpdatedAt),
 		},
-		Relationships: CredentialRelationships{
-			Organization: jsonapi.ToOne(cred.OrganizationID.String(), "organizations"),
-		},
+		Relationships: relationships,
 	}
 }
 

@@ -257,7 +257,7 @@ func SetupAnsibleRoutes(
 	playbookHandler.SetCredentialRepo(credentialRepo)
 	playbookHandler.SetAgentPoolRepo(agentPoolRepo)
 	jobHandler := ansibleHandlers.NewJobHandler(jobService, projectRepo, orgRepo, templateRepo, authService, rbacService)
-	adHocHandler := ansibleHandlers.NewAdHocHandler(inventoryRepo, orgRepo, credentialRepo, projectRepo, agentPoolRepo, jobService, authService, rbacService)
+	adHocHandler := ansibleHandlers.NewAdHocHandler(inventoryRepo, orgRepo, projectRepo, agentPoolRepo, jobService, authService, rbacService)
 
 	// Initialize new handlers
 	inventorySourceHandler := ansibleHandlers.NewInventorySourceHandler(inventorySourceService, inventoryService, authService, rbacService, workItems)

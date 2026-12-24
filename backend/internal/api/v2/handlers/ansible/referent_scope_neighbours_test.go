@@ -161,6 +161,7 @@ func setupNeighbourScope(t *testing.T) *neighbourScopeFixture {
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo)
 	// No queue: a launch stores the job and dispatches nothing.
 	jobService := ansiblesvc.NewJobService(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, nil)
+	jobService.SetOrganizationRepo(orgRepo)
 
 	jobs := NewJobHandler(jobService, projectRepo, orgRepo, templateRepo, authService, rbacService)
 	templates := NewPlaybookHandler(
@@ -178,11 +179,21 @@ func setupNeighbourScope(t *testing.T) *neighbourScopeFixture {
 	sources.SetLevelRefs(levelrefs.New(db))
 
 	adHoc := NewAdHocHandler(
-		inventoryRepo, orgRepo, credentialRepo, projectRepo, repository.NewAgentPoolRepository(db),
+		inventoryRepo, orgRepo, projectRepo, repository.NewAgentPoolRepository(db),
 		jobService, authService, rbacService,
 	)
 
+	workflowRepo := repository.NewAnsibleWorkflowRepository(db)
+	workflows := NewWorkflowHandler(
+		workflowRepo, orgRepo, projectRepo, authService, rbacService,
+		ansiblesvc.NewWorkflowEngineService(workflowRepo, jobRepo, jobService, nil, nil),
+	)
+
 	router := storedAsSentRouter()
+	router.POST("/api/v2/ansible/workflows/:id/launch", workflows.LaunchWorkflow)
+	router.PATCH("/api/v2/ansible/workflows/:id", workflows.Update)
+	router.POST("/api/v2/ansible/workflows/:id/nodes", workflows.CreateNode)
+	router.PATCH("/api/v2/ansible/workflow-nodes/:id", workflows.UpdateNode)
 	router.POST("/api/v2/ansible/inventories/:id/actions/run-command", adHoc.RunCommand)
 	router.POST("/api/v2/organizations/:name/ansible/jobs", jobs.LaunchByOrganization)
 	router.POST("/api/v2/ansible/job-templates/:id/launch", jobs.LaunchFromTemplate)

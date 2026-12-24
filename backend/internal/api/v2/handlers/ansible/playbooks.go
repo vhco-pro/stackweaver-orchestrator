@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -1173,6 +1174,9 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
+	if len(credentialIDs) > 0 && !authorizeCredentialUse(c, h.rbacService, user.ID, &projectID) {
+		return
+	}
 	jobType, ok := templateJobType(c, req.Data.Attributes.JobType)
 	if !ok {
 		return
@@ -1419,6 +1423,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	// an empty array) replaces it wholesale.
 	credentialsProvided := req.Data.Relationships.Credentials.Data != nil
 	var credentialIDs []uuid.UUID
+	mayAddCredentials := false
 	if credentialsProvided {
 		for _, ref := range req.Data.Relationships.Credentials.Data {
 			cid, err := uuid.Parse(ref.ID)
@@ -1427,6 +1432,10 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 				return
 			}
 			credentialIDs = append(credentialIDs, cid)
+		}
+		var ok bool
+		if mayAddCredentials, ok = mayUseCredentials(c, h.rbacService, user.ID, &current.ProjectID); !ok {
+			return
 		}
 	}
 
@@ -1586,6 +1595,20 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			}
 			template.AgentPoolID = newPoolID
 			set("agent_pool_id", *newPoolID)
+		}
+
+		// Keeping what the locked template holds takes no more than editing it; adding does.
+		if len(credentialIDs) > 0 && !mayAddCredentials {
+			held, err := b.templateRepo.ListCredentials(template.ID)
+			if err != nil {
+				return nil, fmt.Errorf("listing the credentials of job template %s: %w", template.ID, err)
+			}
+			if slices.ContainsFunc(credentialIDs, func(cid uuid.UUID) bool {
+				return !slices.ContainsFunc(held, func(cred models.AnsibleCredential) bool { return cred.ID == cid })
+			}) {
+				refuseCredentialUse(c)
+				return nil, errUpdateAnswered
+			}
 		}
 
 		// What the update changes the template to name is held to the template's organization

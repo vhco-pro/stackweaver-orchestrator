@@ -22,16 +22,17 @@ func ansibleCreated(t *testing.T, w *writeRun, target string, doc map[string]any
 }
 
 // ansibleAWSCredential creates the cloud credential an AWS inventory source authenticates with.
-// The seeded credential is an SSH one, which a source refuses.
+// The seeded credential is an SSH one, which a source refuses. It belongs to the seeded inventory's
+// project: a source takes no credential of another one.
 func ansibleAWSCredential(t *testing.T, w *writeRun) string {
 	t.Helper()
 	return ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/credentials"),
-		document("ansible-credentials", map[string]any{
+		related(document("ansible-credentials", map[string]any{
 			"name":                  "golden-write-aws",
 			"credential-type":       "aws",
 			"aws-access-key-id":     "golden-write-access-key-id",
 			"aws-secret-access-key": "golden-write-secret-access-key",
-		}))
+		}), "project", "projects", ansibleProject(t, w)))
 }
 
 // ansibleRelatedMany adds a to-many relationship to a document built by document.

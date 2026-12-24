@@ -1833,23 +1833,23 @@ func (h *RunnerAgentHandler) GetJobStatus(c *gin.Context) {
 	response.Status(c, http.StatusOK, string(job.Status))
 }
 
-// ansibleJobCredentialIDs returns the credentials a job's artifacts are built from. When it
+// ansibleJobCredentials returns the credentials a job's artifacts are built from. When it
 // cannot, it answers the request and reports false.
 //
-// It reads the set through ansible.JobCredentialIDs, the point-of-use check the platform runner
+// It reads the set through ansible.JobCredentials, the point-of-use check the platform runner
 // makes too: a job whose stored set names a credential outside the job's organization gets none
 // of them. Such a job is failed here and the runner is told 409 with the same sentence a missing
 // credential gets, so that it neither receives another organization's secret nor runs the job
 // without a credential the job names. A lookup that fails for any other reason answers 500 and
 // leaves the job as it is.
-func (h *RunnerAgentHandler) ansibleJobCredentialIDs(c *gin.Context, job *models.AnsibleJob) ([]uuid.UUID, bool) {
+func (h *RunnerAgentHandler) ansibleJobCredentials(c *gin.Context, job *models.AnsibleJob) ([]models.AnsibleCredential, bool) {
 	if h.credentialRepo == nil {
 		// No credential is ever decrypted without the repository, so there is no set to read.
 		return nil, true
 	}
-	credIDs, err := ansible.JobCredentialIDs(c.Request.Context(), h.ansibleJobRepo, job.ID)
+	credentials, err := ansible.JobCredentials(c.Request.Context(), h.ansibleJobRepo, job.ID)
 	if err == nil {
-		return credIDs, true
+		return credentials, true
 	}
 	if !errors.Is(err, ansible.ErrInvalidInput) {
 		logger.Errorf("Reading the credentials of job %s: %v", job.ID, err)
@@ -2005,7 +2005,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		//
 		// The job's own credential set, snapshotted at launch - not the template's live set, so an
 		// edit to the template cannot change what an already-dispatched job authenticates with.
-		credIDs, ok := h.ansibleJobCredentialIDs(c, job)
+		credentials, ok := h.ansibleJobCredentials(c, job)
 		if !ok {
 			return
 		}
@@ -2020,16 +2020,12 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				}
 				return ""
 			}
-			if len(credIDs) > 0 && response.EnvironmentVars == nil {
+			if len(credentials) > 0 && response.EnvironmentVars == nil {
 				response.EnvironmentVars = map[string]string{}
 			}
 			azureCredentials := 0
-			for _, id := range credIDs {
-				cred, err := h.credentialRepo.GetByID(id)
-				if err != nil {
-					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-					return
-				}
+			for i := range credentials {
+				cred := &credentials[i]
 				switch cred.Type {
 				case models.CredentialTypeSSH, models.CredentialTypeMachineSSH:
 					credArtifact := &CredentialArtifact{Type: string(cred.Type), Username: cred.Username}
@@ -2133,12 +2129,8 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				// If we have a credential with a username, inject ansible_user so the runner uses it
 				// (avoids falling back to the runner process user e.g. "iac" in Docker)
 				if h.credentialRepo != nil {
-					for _, id := range credIDs {
-						cred, err := h.credentialRepo.GetByID(id)
-						if err != nil {
-							jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-							return
-						}
+					for i := range credentials {
+						cred := &credentials[i]
 						if cred.Username == "" {
 							continue
 						}

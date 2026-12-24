@@ -691,27 +691,28 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 		return
 	}
 
-	// Relaunching an ad hoc job re-runs an ad hoc command, so require the
-	// dedicated ad hoc permission (not just job execute), mirroring Run Command.
-	relaunchPermission := rbac.PermissionAnsibleJobExecute
+	// Relaunching an ad hoc job runs an ad hoc command, so it takes what Run Command takes.
 	if existingJob.JobType == models.AnsibleJobTypeAdHoc {
-		relaunchPermission = rbac.PermissionAnsibleAdHocExecute
-	}
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJob,
-		existingJob.ID.String(),
-		relaunchPermission,
-		&existingJob.ProjectID,
-	)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to relaunch this job")
-		return
+		if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, existingJob.ProjectID, &existingJob.Inventory, len(existingJob.Credentials) > 0) {
+			return
+		}
+	} else {
+		hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(),
+			user.ID,
+			rbac.ResourceTypeAnsibleJob,
+			existingJob.ID.String(),
+			rbac.PermissionAnsibleJobExecute,
+			&existingJob.ProjectID,
+		)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return
+		}
+		if !hasPermission {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to relaunch this job")
+			return
+		}
 	}
 
 	createdBy := &user.ID
@@ -985,6 +986,9 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 
 	overrides, ok := decodeLaunchFromTemplateRequest(c)
 	if !ok {
+		return
+	}
+	if !authorizeTemplateVariables(c, h.rbacService, user.ID, template, overrides.ExtraVars) {
 		return
 	}
 
