@@ -101,7 +101,7 @@ func TestCacheDescriptor_RunResolvesItsVersionAndLockFile(t *testing.T) {
 	}
 	want := []string{tofuZip.SHA256, locked.SHA256}
 	slices.Sort(want)
-	if tok.Cache == nil || tok.Cache.OrganizationID != f.orgA.String() || !slices.Equal(descriptorShas(tok.Cache), want) {
+	if tok.Cache == nil || tok.Cache.OrganizationID != f.orgA.String() || tok.Cache.AgentPoolID != f.runnerA1.AgentPoolID.String() || !slices.Equal(descriptorShas(tok.Cache), want) {
 		t.Fatalf("the job token's cache descriptor = %+v, want %v", tok.Cache, want)
 	}
 	for _, e := range tok.Cache.Entries {

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/cachejanitor"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/storage"
@@ -24,9 +26,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// The per-organization cache (#933, D7): verified public content a launcher's populator uploads
-// and jobs read. Organizations never share a prefix, a job token reads only its own organization's
-// entries, and no job token writes any.
+// The per-organization cache (#933, D7), divided by agent pool (#1462): verified public content a
+// launcher's populator uploads and jobs read. Organizations and pools never share a prefix, a job
+// token reads only the entries of its job's pool, and no job token writes any.
 
 // maxCacheEntryBytes bounds one uploaded entry. A provider package or a tofu release is tens of
 // megabytes; a gigabyte is far above anything legitimate and still bounds a runaway upload.
@@ -48,10 +50,18 @@ func cacheKey(c *gin.Context, kind, sum string) bool {
 	return true
 }
 
-// getJobCacheBlob serves one entry of the job's organization's cache to its job, as the blob
-// GET /runner/jobs/:id/blob/cache/:kind/:sha256. An entry the organization does not hold is
-// refused (403) whether or not another organization holds it, so a job learns nothing of another
-// organization's cache.
+// poolCache selects the entries of one pool's part of an organization's cache. Without a pool it
+// selects none: an entry that names no pool predates the division and is never offered or served.
+func poolCache(db *gorm.DB, org uuid.UUID, pool *uuid.UUID) *gorm.DB {
+	if pool == nil {
+		return db.Where("FALSE")
+	}
+	return db.Where("organization_id = ? AND agent_pool_id = ?", org, *pool)
+}
+
+// getJobCacheBlob serves one entry of the job's pool's cache to its job, as the blob
+// GET /runner/jobs/:id/blob/cache/:kind/:sha256. An entry the pool does not hold is refused (403)
+// whether or not another pool or organization holds it, so a job learns nothing of another cache.
 func (h *RunnerAgentHandler) getJobCacheBlob(c *gin.Context, rest string) {
 	kind, sum, ok := strings.Cut(rest, "/")
 	if !ok || strings.Contains(sum, "/") {
@@ -61,14 +71,14 @@ func (h *RunnerAgentHandler) getJobCacheBlob(c *gin.Context, rest string) {
 	if !cacheKey(c, kind, sum) {
 		return
 	}
-	org, ok := h.jobOrganization(c)
+	org, pool, ok := h.jobOrgAndPool(c)
 	if !ok {
 		return
 	}
 	var entry models.CacheEntry
-	err := h.db.Where("organization_id = ? AND kind = ? AND sha256 = ?", org, kind, sum).First(&entry).Error
+	err := poolCache(h.db, org, pool).Where("kind = ? AND sha256 = ?", kind, sum).First(&entry).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		writeRunnerForbidden(c, "the job's organization holds no such cache entry")
+		writeRunnerForbidden(c, "the job's agent pool holds no such cache entry")
 		return
 	}
 	if err != nil {
@@ -78,10 +88,10 @@ func (h *RunnerAgentHandler) getJobCacheBlob(c *gin.Context, rest string) {
 	h.serveCacheEntry(c, &entry)
 }
 
-// jobOrganization authorizes the caller for the job its route names and returns the job's
-// organization: a run, an Ansible job or a work item, by the job token's kind (or the id's shape for
+// jobOrgAndPool authorizes the caller for the job its route names and returns the job's
+// organization and agent pool: a run, an Ansible job or a work item, by the job token's kind (or the id's shape for
 // an agent that predates the job token).
-func (h *RunnerAgentHandler) jobOrganization(c *gin.Context) (uuid.UUID, bool) {
+func (h *RunnerAgentHandler) jobOrgAndPool(c *gin.Context) (uuid.UUID, *uuid.UUID, bool) {
 	id := c.Param("id")
 	kind := models.JobTypeTofuRun
 	if p, isJob := callingJob(c); isJob {
@@ -95,43 +105,43 @@ func (h *RunnerAgentHandler) jobOrganization(c *gin.Context) (uuid.UUID, bool) {
 	case models.JobTypeWorkItem:
 		item, ok := h.loadWorkItem(c, id)
 		if !ok || !h.authorizeRunnerForWorkItem(c, item, true) {
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
-		return item.OrganizationID, true
+		return item.OrganizationID, item.AgentPoolID, true
 	case models.JobTypeAnsibleJob:
 		jobID, err := uuid.Parse(id)
 		if err != nil || h.ansibleJobRepo == nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Job not found")
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
 		job, err := h.ansibleJobRepo.WithContext(c.Request.Context()).GetByID(jobID)
 		if err != nil {
 			writeRunnerJobReadError(c, err)
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
 		if !h.authorizeRunnerForAnsibleJob(c, job, true) {
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
-		org, _, err := h.ansibleJobOrgAndPool(job)
+		org, pool, err := h.ansibleJobOrgAndPool(job)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
-		return org, true
+		return org, pool, true
 	case models.JobTypeTofuRun:
 		run, ok := h.loadRunForJob(c)
 		if !ok {
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
-		org, _, err := h.runOrgAndPool(run)
+		org, pool, err := h.runOrgAndPool(run)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
-		return org, true
+		return org, pool, true
 	}
 	jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Job not found")
-	return uuid.Nil, false
+	return uuid.Nil, nil, false
 }
 
 // serveCacheEntry streams an entry and records its use.
@@ -140,7 +150,7 @@ func (h *RunnerAgentHandler) serveCacheEntry(c *gin.Context, entry *models.Cache
 		jsonapi.WriteErrorNoDetail(c, http.StatusNotImplemented, "Object storage not configured")
 		return
 	}
-	body, err := h.storageClient.GetStream(c.Request.Context(), models.CacheObjectKey(entry.OrganizationID, entry.Kind, entry.SHA256))
+	body, err := h.storageClient.GetStream(c.Request.Context(), entry.ObjectKey())
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Cache entry not found")
@@ -156,66 +166,52 @@ func (h *RunnerAgentHandler) serveCacheEntry(c *gin.Context, entry *models.Cache
 	c.DataFromReader(http.StatusOK, entry.SizeBytes, "application/octet-stream", body, nil)
 }
 
-// cacheOrganization resolves the organization a launcher's cache request is for: a customer
-// launcher's own pool's organization (naming another is refused), or for a hosted launcher the
-// organization it names, which must be one whose work it holds right now. An upload may instead
-// name (promotion) a pending promotion of that organization handed to this launcher: its populator
-// verifies what a job reported after the job has finished, when the launcher holds no work of it.
-func (h *RunnerAgentHandler) cacheOrganization(c *gin.Context, promotion string) (uuid.UUID, bool) {
+// cacheOrgAndPool resolves the organization and pool a launcher's cache read is for: a customer
+// launcher's own (naming another organization is refused), or for a hosted launcher the hosted pool of
+// the organization it names, which must be one whose work it holds right now.
+func (h *RunnerAgentHandler) cacheOrgAndPool(c *gin.Context) (uuid.UUID, *uuid.UUID, bool) {
 	runner, ok := callingRunner(c)
 	if !ok {
 		writeRunnerForbidden(c, "launcher identity required")
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
 	raw := strings.TrimSpace(c.Query("organization"))
 	if !runner.IsHosted() {
 		own := runner.OrgID()
 		if raw != "" && raw != own.String() {
 			writeRunnerForbidden(c, "a launcher of an agent pool reaches its own organization's cache only")
-			return uuid.Nil, false
+			return uuid.Nil, nil, false
 		}
-		return own, true
+		return own, runner.AgentPoolID, true
 	}
 	if raw == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "a hosted launcher names the organization of the cache it reaches")
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
 	org, err := uuid.Parse(raw)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "organization must be an organization id")
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
 	holds, err := h.hostedRunnerHolds(runner.ID, org)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		return uuid.Nil, false
-	}
-	if !holds && promotion != "" {
-		holds, err = h.hostedRunnerPromotes(promotion, runner.ID, org)
-		if err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return uuid.Nil, false
-		}
+		return uuid.Nil, nil, false
 	}
 	if !holds {
 		writeRunnerForbidden(c, "this hosted launcher holds no work of that organization")
-		return uuid.Nil, false
+		return uuid.Nil, nil, false
 	}
-	return org, true
-}
-
-// hostedRunnerPromotes reports whether the upload names a pending promotion of the organization
-// that was handed to the runner.
-func (h *RunnerAgentHandler) hostedRunnerPromotes(promotion string, runnerID, org uuid.UUID) (bool, error) {
-	id, err := uuid.Parse(strings.TrimSpace(promotion))
+	var pool models.AgentPool
+	err = h.db.Select("id").First(&pool, "organization_id = ? AND kind = ?", org, models.AgentPoolKindHosted).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return org, nil, true
+	}
 	if err != nil {
-		return false, nil
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return uuid.Nil, nil, false
 	}
-	var n int64
-	err = h.db.Model(&models.CachePromotion{}).
-		Where("id = ? AND runner_id = ? AND organization_id = ? AND status = ?", id, runnerID, org, models.CachePromotionPending).
-		Count(&n).Error
-	return n > 0, err
+	return org, &pool.ID, true
 }
 
 // hostedRunnerHolds reports whether a hosted runner holds an unfinished run, Ansible job or work
@@ -243,7 +239,7 @@ func (h *RunnerAgentHandler) hostedRunnerHolds(runnerID, org uuid.UUID) (bool, e
 	return n > 0, err
 }
 
-// GetCacheEntry serves an entry of an organization's cache to a launcher, which places it in its
+// GetCacheEntry serves an entry of the cache of the pool a launcher serves to that launcher, which places it in its
 // node-local read-through copy after verifying its sha256 (decision 19). Entries are verified public
 // content, not job artifacts, so the runner token reaches them.
 //
@@ -256,12 +252,12 @@ func (h *RunnerAgentHandler) GetCacheEntry(c *gin.Context) {
 	scoped := *h
 	scoped.db = h.db.WithContext(c.Request.Context())
 	h = &scoped
-	org, ok := h.cacheOrganization(c, "")
+	org, pool, ok := h.cacheOrgAndPool(c)
 	if !ok {
 		return
 	}
 	var entry models.CacheEntry
-	err := h.db.Where("organization_id = ? AND kind = ? AND sha256 = ?", org, kind, sum).First(&entry).Error
+	err := poolCache(h.db, org, pool).Where("kind = ? AND sha256 = ?", kind, sum).First(&entry).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Cache entry not found")
 		return
@@ -273,11 +269,93 @@ func (h *RunnerAgentHandler) GetCacheEntry(c *gin.Context) {
 	h.serveCacheEntry(c, &entry)
 }
 
+// cacheUpload is an entry a launcher's populator wants to store, as the request names it.
+type cacheUpload struct {
+	promotion               uuid.UUID
+	kind, sum               string
+	name, version, platform string
+}
+
+// uploadRefusal is why a cache upload is not authorized: the detail of its 403.
+type uploadRefusal string
+
+func (r uploadRefusal) Error() string { return string(r) }
+
+// roleCommit is the commit a role's version ends with, after the reported tag and an "@": the
+// populator pins the tag to the commit it verified. A commit ID is a SHA-1 or a SHA-256.
+var roleCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// authorizeCacheUpload returns the promotion that authorizes u for runner (#1462): a pending one of
+// that launcher that names the pool the launcher still serves and the entry it uploads. A promotion
+// already promoted with the same kind and digest is returned too, for a launcher that lost the first
+// answer; its status says there is nothing left to store. Any other upload is an uploadRefusal. With
+// lock, db is the storing transaction, and the promotion and the launcher stay as checked until it ends.
+func authorizeCacheUpload(db *gorm.DB, runner *models.Runner, u cacheUpload, lock bool) (*models.CachePromotion, error) {
+	reading := func(strength string) *gorm.DB {
+		if lock {
+			return db.Clauses(clause.Locking{Strength: strength})
+		}
+		return db
+	}
+	var p models.CachePromotion
+	err := reading("UPDATE").First(&p, "id = ? AND runner_id = ?", u.promotion, runner.ID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, uploadRefusal("an upload names a pending promotion of this launcher")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the cache promotion: %w", err)
+	}
+	kind, _ := p.Entry["kind"].(string)
+	if p.Status == models.CachePromotionPromoted && kind == u.kind && p.EntrySHA256 != nil && *p.EntrySHA256 == u.sum {
+		return &p, nil
+	}
+	if p.Status != models.CachePromotionPending {
+		return nil, uploadRefusal("the promotion is already settled")
+	}
+	if p.AgentPoolID == nil {
+		return nil, uploadRefusal("the promotion names no agent pool")
+	}
+	var current models.Runner
+	if err := reading("SHARE").First(&current, "id = ?", runner.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, uploadRefusal("the launcher is no longer registered")
+		}
+		return nil, fmt.Errorf("reading the launcher: %w", err)
+	}
+	if !current.IsHosted() && (current.OrgID() != p.OrganizationID || current.PoolID() != *p.AgentPoolID) {
+		return nil, uploadRefusal("the launcher no longer serves the promotion's agent pool")
+	}
+	name, _ := p.Entry["name"].(string)
+	version, _ := p.Entry["version"].(string)
+	platform, _ := p.Entry["platform"].(string)
+	sameVersion := u.version == version
+	if kind == string(runnercontract.CacheKindRole) {
+		commit, ok := strings.CutPrefix(u.version, version+"@")
+		sameVersion = ok && roleCommit.MatchString(commit)
+	}
+	if u.kind != kind || u.name != name || u.platform != platform || !sameVersion {
+		return nil, uploadRefusal("the upload is not the entry the promotion names")
+	}
+	return &p, nil
+}
+
+// writeCacheUploadError answers an upload authorizeCacheUpload or storeCacheEntry did not accept.
+func writeCacheUploadError(c *gin.Context, err error) {
+	var refusal uploadRefusal
+	if errors.As(err, &refusal) {
+		writeRunnerForbidden(c, refusal.Error())
+		return
+	}
+	jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+}
+
 // PutCacheEntry stores an entry the launcher's populator verified against its source (#933, D7,
-// AC34). The API re-hashes the body and refuses one that does not hash to its key, so a populator
-// can place nothing under a digest it does not have; a job token never reaches this route.
+// AC34), in the part of the cache that belongs to the promotion's pool (#1462). The API re-hashes the
+// body and refuses one that does not hash to its key, so a populator can place nothing under a digest
+// it does not have; a job token never reaches this route. The promotion is checked before the body is
+// read, so a refused upload costs nothing, and again in the transaction that stores the entry.
 //
-// PUT /api/v2/runner/cache/:kind/:sha256?organization=&name=&version=&platform=&source=&verification=
+// PUT /api/v2/runner/cache/:kind/:sha256?promotion=&organization=&name=&version=&platform=&source=&verification=
 func (h *RunnerAgentHandler) PutCacheEntry(c *gin.Context) {
 	kind, sum := c.Param("kind"), c.Param("sha256")
 	if !cacheKey(c, kind, sum) {
@@ -288,25 +366,34 @@ func (h *RunnerAgentHandler) PutCacheEntry(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "verification is verified or offline")
 		return
 	}
-	org, ok := h.cacheOrganization(c, c.Query("promotion"))
+	runner, ok := callingRunner(c)
 	if !ok {
+		writeRunnerForbidden(c, "launcher identity required")
+		return
+	}
+	promotion, err := uuid.Parse(strings.TrimSpace(c.Query("promotion")))
+	if err != nil {
+		writeRunnerForbidden(c, "an upload names a pending promotion of this launcher")
+		return
+	}
+	db := h.db.WithContext(c.Request.Context())
+	upload := cacheUpload{promotion: promotion, kind: kind, sum: sum, name: c.Query("name"), version: c.Query("version"), platform: c.Query("platform")}
+	p, err := authorizeCacheUpload(db, runner, upload, false)
+	if err != nil {
+		writeCacheUploadError(c, err)
+		return
+	}
+	if org := strings.TrimSpace(c.Query("organization")); org != "" && org != p.OrganizationID.String() {
+		writeRunnerForbidden(c, "the promotion belongs to another organization")
+		return
+	}
+	if p.Status == models.CachePromotionPromoted {
+		_, _ = io.Copy(io.Discard, io.LimitReader(c.Request.Body, maxCacheEntryBytes))
+		c.Status(http.StatusOK)
 		return
 	}
 	if h.storageClient == nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusNotImplemented, "Object storage not configured")
-		return
-	}
-
-	var existing models.CacheEntry
-	err := h.db.Where("organization_id = ? AND kind = ? AND sha256 = ?", org, kind, sum).First(&existing).Error
-	if err == nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(c.Request.Body, maxCacheEntryBytes))
-		h.settlePromotion(c, org)
-		c.Status(http.StatusOK)
-		return
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
 
@@ -336,26 +423,57 @@ func (h *RunnerAgentHandler) PutCacheEntry(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
-	if err := h.storageClient.PutStream(c.Request.Context(), models.CacheObjectKey(org, kind, sum), spool, size); err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		return
-	}
 	entry := &models.CacheEntry{
-		OrganizationID: org, Kind: kind, SHA256: sum, SizeBytes: size, Verification: verification,
-		Name: truncate(c.Query("name"), 500), Version: truncate(c.Query("version"), 200),
-		Platform: truncate(c.Query("platform"), 50), SourceURL: c.Query("source"),
+		OrganizationID: p.OrganizationID, AgentPoolID: p.AgentPoolID, Kind: kind, SHA256: sum, SizeBytes: size,
+		Verification: verification, Name: upload.name, Version: truncate(upload.version, 200), Platform: upload.platform,
+		SourceURL: c.Query("source"),
 	}
-	res := h.db.Clauses(clause.OnConflict{DoNothing: true}).Create(entry)
-	if res.Error != nil {
+	if err := h.storageClient.PutStream(c.Request.Context(), entry.ObjectKey(), spool, size); err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
-	h.settlePromotion(c, org)
-	if res.RowsAffected == 0 {
+	stored, err := h.storeCacheEntry(db, runner, upload, entry)
+	if err != nil {
+		writeCacheUploadError(c, err)
+		return
+	}
+	if !stored {
 		c.Status(http.StatusOK)
 		return
 	}
 	c.Status(http.StatusCreated)
+}
+
+// storeCacheEntry records entry and settles its promotion in one transaction, if the upload is still
+// authorized. It reports false when the pool already held the digest: another launcher of the pool
+// stored it, or this upload ran twice at once. When a cleanup removed the object after it was written,
+// nothing is recorded and the promotion stays pending, so the launcher uploads it again.
+func (h *RunnerAgentHandler) storeCacheEntry(db *gorm.DB, runner *models.Runner, u cacheUpload, entry *models.CacheEntry) (bool, error) {
+	var stored bool
+	err := db.Transaction(func(tx *gorm.DB) error {
+		p, err := authorizeCacheUpload(tx, runner, u, true)
+		if err != nil || p.Status == models.CachePromotionPromoted {
+			return err
+		}
+		if err := cachejanitor.LockObject(tx, entry.ObjectKey()); err != nil {
+			return err
+		}
+		object, err := h.storageClient.GetStream(tx.Statement.Context, entry.ObjectKey())
+		if err != nil {
+			return fmt.Errorf("checking the stored cache object: %w", err)
+		}
+		_ = object.Close()
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(entry)
+		if res.Error != nil {
+			return fmt.Errorf("storing the cache entry: %w", res.Error)
+		}
+		stored = res.RowsAffected > 0
+		if err := tx.Model(p).Updates(map[string]any{"status": models.CachePromotionPromoted, "entry_sha256": u.sum, "updated_at": time.Now()}).Error; err != nil {
+			return fmt.Errorf("settling the cache promotion: %w", err)
+		}
+		return nil
+	})
+	return stored && err == nil, err
 }
 
 // truncate cuts s to at most n bytes.

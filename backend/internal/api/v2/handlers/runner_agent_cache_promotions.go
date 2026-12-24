@@ -35,7 +35,8 @@ const promotionsPerHeartbeat = 20
 const promotionTTL = 24 * time.Hour
 
 // recordCachePromotions stores the manifest of a successful job as pending promotions for the
-// runner that ran it, leaving out what the organization's cache already holds.
+// runner that ran it, leaving out what the cache of the job's pool already holds. What only another
+// pool holds is promoted, so each pool fills its own part.
 func (h *RunnerAgentHandler) recordCachePromotions(c *gin.Context, kind models.JobType, jobID string, org uuid.UUID, pool *uuid.UUID, m *runnercontract.CacheManifest) error {
 	runner, ok := callingRunner(c)
 	if !ok || m == nil || len(m.Entries) == 0 {
@@ -50,7 +51,7 @@ func (h *RunnerAgentHandler) recordCachePromotions(c *gin.Context, kind models.J
 			continue
 		}
 		var cached int64
-		q := h.db.Model(&models.CacheEntry{}).Where("organization_id = ? AND kind = ? AND name = ?", org, e.Kind, e.Name)
+		q := poolCache(h.db.Model(&models.CacheEntry{}), org, pool).Where("kind = ? AND name = ?", e.Kind, e.Name)
 		if e.Kind == runnercontract.CacheKindRole {
 			q = q.Where("version LIKE ?", escapeLike(e.Version)+"@%")
 		} else {
@@ -99,23 +100,6 @@ func (h *RunnerAgentHandler) pendingPromotions(runner *models.Runner) []runnerco
 		out = append(out, runnercontract.CachePromotion{ID: r.ID.String(), OrganizationID: r.OrganizationID.String(), JobID: r.JobID, Entry: e})
 	}
 	return out
-}
-
-// settlePromotion marks the promotion the calling runner uploaded an entry under as promoted, when
-// it is that runner's and the organization's.
-func (h *RunnerAgentHandler) settlePromotion(c *gin.Context, org uuid.UUID) {
-	raw := c.Query("promotion")
-	if raw == "" {
-		return
-	}
-	runner, ok := callingRunner(c)
-	id, err := uuid.Parse(raw)
-	if !ok || err != nil {
-		return
-	}
-	h.db.Model(&models.CachePromotion{}).
-		Where("id = ? AND runner_id = ? AND organization_id = ? AND status = ?", id, runner.ID, org, models.CachePromotionPending).
-		Updates(map[string]any{"status": models.CachePromotionPromoted, "updated_at": time.Now()})
 }
 
 // DropCachePromotionRequest is the body of POST /runner/cache/promotions/:id/drop.

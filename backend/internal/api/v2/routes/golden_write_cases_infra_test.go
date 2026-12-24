@@ -635,15 +635,16 @@ func init() {
 		},
 		writeCase{
 			// A launcher's populator uploads an entry it verified against its source (#933, D7). The
-			// server re-hashes the body against the key before it stores anything; the query names
-			// what the entry is.
+			// upload names the pending promotion the entry was verified for, and the server re-hashes
+			// the body against the key before it stores anything.
 			route: "PUT /api/v2/runner/cache/:kind/:sha256",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
+				p := infraCachePromotion(t, w, r.id, r.poolID)
 				body := []byte("golden write provider package")
 				sum := sha256.Sum256(body)
 				req := w.rawRequest(http.MethodPut, "/api/v2/runner/cache/provider/"+hex.EncodeToString(sum[:])+
-					"?name=registry.opentofu.org/hashicorp/null&version=3.2.4&platform=linux_amd64", "application/octet-stream", body)
+					"?name=registry.opentofu.org/hashicorp/null&version=3.2.4&platform=linux_amd64&promotion="+p.ID.String(), "application/octet-stream", body)
 				req.Header.Set("Authorization", "Bearer "+r.token)
 				return req
 			},
@@ -662,20 +663,7 @@ func init() {
 			route: "POST /api/v2/runner/cache/promotions/:id/drop",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
-				pool := uuid.MustParse(r.poolID)
-				var owner models.AgentPool
-				if err := w.db.Select("id", "organization_id").First(&owner, "id = ?", pool).Error; err != nil {
-					t.Fatalf("loading the runner's pool: %v", err)
-				}
-				p := &models.CachePromotion{
-					OrganizationID: owner.OrganizationID, AgentPoolID: &pool, RunnerID: uuid.MustParse(r.id),
-					JobKind: string(models.JobTypeTofuRun), JobID: "run-goldenwritecache",
-					Entry:  models.JSONB{"kind": "provider", "name": "registry.opentofu.org/hashicorp/null", "version": "3.2.4", "platform": "linux_amd64"},
-					Status: models.CachePromotionPending,
-				}
-				if err := w.db.Create(p).Error; err != nil {
-					t.Fatalf("creating the promotion: %v", err)
-				}
+				p := infraCachePromotion(t, w, r.id, r.poolID)
 				return infraRunnerRequest(t, w, r.token, "/api/v2/runner/cache/promotions/"+p.ID.String()+"/drop",
 					map[string]any{"reason": "the package hashes to a digest the lock file does not pin", "poisoned": true})
 			},
@@ -1202,4 +1190,24 @@ func infraCustomTofuVersion() map[string]any {
 		"beta":     true,
 		"archs":    []any{map[string]any{"os": "linux", "arch": "amd64", "url": url, "sha": sha}},
 	})
+}
+
+// infraCachePromotion creates a pending promotion of a provider package for a runner of a pool.
+func infraCachePromotion(t *testing.T, w *writeRun, runnerID, poolID string) *models.CachePromotion {
+	t.Helper()
+	pool := uuid.MustParse(poolID)
+	var owner models.AgentPool
+	if err := w.db.Select("id", "organization_id").First(&owner, "id = ?", pool).Error; err != nil {
+		t.Fatalf("loading the runner's pool: %v", err)
+	}
+	p := &models.CachePromotion{
+		OrganizationID: owner.OrganizationID, AgentPoolID: &pool, RunnerID: uuid.MustParse(runnerID),
+		JobKind: string(models.JobTypeTofuRun), JobID: "run-goldenwritecache",
+		Entry:  models.JSONB{"kind": "provider", "name": "registry.opentofu.org/hashicorp/null", "version": "3.2.4", "platform": "linux_amd64"},
+		Status: models.CachePromotionPending,
+	}
+	if err := w.db.Create(p).Error; err != nil {
+		t.Fatalf("creating the promotion: %v", err)
+	}
+	return p
 }

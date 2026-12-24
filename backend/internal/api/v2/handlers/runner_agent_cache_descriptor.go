@@ -19,10 +19,10 @@ import (
 	"github.com/michielvha/stackweaver/core/settings"
 )
 
-// The cache descriptor (#933, D7): the entries of a job's organization's cache that the job's
-// configuration names, by digest. The launcher prepares its read-only node-local copy from it and
+// The cache descriptor (#933, D7): the entries of a job's pool's part of its organization's cache
+// (#1462) that the job's configuration names, by digest. The launcher prepares its read-only node-local copy from it and
 // the executor reads each entry, verified, from that copy or its blob route. Nothing of another
-// organization's cache is ever named.
+// pool's or organization's cache is ever named.
 
 // maxDescriptorFileBytes bounds the lock or requirements file a descriptor is read from.
 const maxDescriptorFileBytes = 1 << 20
@@ -36,12 +36,12 @@ var gitCommitPin = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // is named: its ref most likely resolves to one of the newest.
 const gitCommitsPerSource = 3
 
-// descriptor builds the descriptor of entries for jobID; nil when there are none.
-func descriptor(org uuid.UUID, jobID string, entries []models.CacheEntry) *runnercontract.CacheDescriptor {
+// descriptor builds the descriptor of pool's entries for jobID; nil when there are none.
+func descriptor(org, pool uuid.UUID, jobID string, entries []models.CacheEntry) *runnercontract.CacheDescriptor {
 	if len(entries) == 0 {
 		return nil
 	}
-	d := &runnercontract.CacheDescriptor{OrganizationID: org.String()}
+	d := &runnercontract.CacheDescriptor{OrganizationID: org.String(), AgentPoolID: pool.String()}
 	seen := map[string]bool{}
 	for _, e := range entries {
 		key := e.Kind + "/" + e.SHA256
@@ -61,12 +61,21 @@ func descriptor(org uuid.UUID, jobID string, entries []models.CacheEntry) *runne
 }
 
 // runCacheDescriptor resolves a run's entries: the tofu release of its version, and the provider
-// packages its dependency lock file pins, matched by name, version and zh: digest.
-func (h *RunnerAgentHandler) runCacheDescriptor(org uuid.UUID, run *models.Run, version string, tarball []byte) *runnercontract.CacheDescriptor {
+// packages its dependency lock file pins, matched by name, version and zh: digest, of those the
+// run's pool holds.
+func (h *RunnerAgentHandler) runCacheDescriptor(run *models.Run, version string, tarball []byte) *runnercontract.CacheDescriptor {
+	org, pool, err := h.runOrgAndPool(run)
+	if err != nil {
+		logger.Warnf("Reading the pool of run %s for its cache entries: %v", run.ID, err)
+		return nil
+	}
+	if pool == nil {
+		return nil
+	}
 	var entries []models.CacheEntry
 	if version != "" {
 		var tofu []models.CacheEntry
-		if err := h.db.Where("organization_id = ? AND kind = ? AND name = ? AND version = ?", org, runnercontract.CacheKindTofu, "tofu", version).Find(&tofu).Error; err != nil {
+		if err := poolCache(h.db, org, pool).Where("kind = ? AND name = ? AND version = ?", runnercontract.CacheKindTofu, "tofu", version).Find(&tofu).Error; err != nil {
 			logger.Warnf("Reading the tofu cache entries of run %s: %v", run.ID, err)
 		}
 		entries = append(entries, tofu...)
@@ -86,14 +95,14 @@ func (h *RunnerAgentHandler) runCacheDescriptor(org uuid.UUID, run *models.Run, 
 					continue
 				}
 				var found []models.CacheEntry
-				if err := h.db.Where("organization_id = ? AND kind = ? AND name = ? AND version = ? AND sha256 IN ?", org, runnercontract.CacheKindProvider, p.Source, p.Version, zh).Find(&found).Error; err != nil {
+				if err := poolCache(h.db, org, pool).Where("kind = ? AND name = ? AND version = ? AND sha256 IN ?", runnercontract.CacheKindProvider, p.Source, p.Version, zh).Find(&found).Error; err != nil {
 					logger.Warnf("Reading the provider cache entries of run %s: %v", run.ID, err)
 				}
 				entries = append(entries, found...)
 			}
 		}
 	}
-	return descriptor(org, run.ID, entries)
+	return descriptor(org, *pool, run.ID, entries)
 }
 
 // runCacheDescriptorFor reads a run's version and configuration and resolves its descriptor, for
@@ -106,21 +115,29 @@ func (h *RunnerAgentHandler) runCacheDescriptorFor(ctx context.Context, run *mod
 			tarball = data
 		}
 	}
-	return h.runCacheDescriptor(run.Workspace.Project.OrganizationID, run, version.Value, tarball)
+	return h.runCacheDescriptor(run, version.Value, tarball)
 }
 
 // ansibleCacheDescriptor resolves an Ansible job's entries from the Galaxy requirements of its
 // playbook's snapshot: a pinned collection or role at that version, an unpinned one at the newest
-// version the organization caches, and a git source at its pinned commit or, on a branch or tag,
+// version the job's pool caches, and a git source at its pinned commit or, on a branch or tag,
 // at the repository's newest cached commits. Jobs without an assigned snapshot get no descriptor.
-func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, org uuid.UUID, job *models.AnsibleJob) *runnercontract.CacheDescriptor {
+func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, job *models.AnsibleJob) *runnercontract.CacheDescriptor {
 	if job.PlaybookSnapshotUploadID == nil || job.PlaybookID == nil || h.playbookRepo == nil || h.storageClient == nil {
 		return nil
 	}
-	// An organization that caches no Ansible content has nothing to name: its snapshot is not read.
+	org, pool, err := h.ansibleJobOrgAndPool(job)
+	if err != nil {
+		logger.Warnf("Reading the pool of job %s for its cache entries: %v", job.ID, err)
+		return nil
+	}
+	if pool == nil {
+		return nil
+	}
+	// A pool that caches no Ansible content has nothing to name: the job's snapshot is not read.
 	var cached int64
-	if err := h.db.Model(&models.CacheEntry{}).
-		Where("organization_id = ? AND kind IN ?", org, []runnercontract.CacheKind{runnercontract.CacheKindCollection, runnercontract.CacheKindRole, runnercontract.CacheKindGit}).
+	if err := poolCache(h.db.Model(&models.CacheEntry{}), org, pool).
+		Where("kind IN ?", []runnercontract.CacheKind{runnercontract.CacheKindCollection, runnercontract.CacheKindRole, runnercontract.CacheKindGit}).
 		Limit(1).Count(&cached).Error; err != nil || cached == 0 {
 		return nil
 	}
@@ -156,7 +173,7 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, org uui
 	}
 	var entries []models.CacheEntry
 	add := func(kind runnercontract.CacheKind, r cachedesc.Requirement) {
-		q := h.db.Where("organization_id = ? AND kind = ?", org, kind)
+		q := poolCache(h.db, org, pool).Where("kind = ?", kind)
 		switch {
 		case !r.Galaxy():
 			if r.Type != "git" || kind != runnercontract.CacheKindCollection {
@@ -166,7 +183,7 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, org uui
 			// entry; a branch, a tag or the default branch moves, so the repository's newest
 			// cached commits are named and the executor takes the one the ref resolves to.
 			repo, _ := cachedesc.GitSource(r.Name)
-			git := h.db.Where("organization_id = ? AND kind = ? AND name = ?", org, runnercontract.CacheKindGit, repo)
+			git := poolCache(h.db, org, pool).Where("kind = ? AND name = ?", runnercontract.CacheKindGit, repo)
 			if gitCommitPin.MatchString(r.Version) {
 				git = git.Where("version = ?", r.Version)
 			}
@@ -194,7 +211,7 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, org uui
 	for _, r := range reqs.Roles {
 		add(runnercontract.CacheKindRole, r)
 	}
-	return descriptor(org, job.ID.String(), entries)
+	return descriptor(org, *pool, job.ID.String(), entries)
 }
 
 func escapeLike(s string) string {

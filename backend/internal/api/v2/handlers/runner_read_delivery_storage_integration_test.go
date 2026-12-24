@@ -29,7 +29,7 @@ import (
 
 func runnerDeliveryCacheEntry(t *testing.T, fixture *runnerDeliveryFixture, store storage.Client) *models.CacheEntry {
 	t.Helper()
-	entry := &models.CacheEntry{OrganizationID: fixture.claim.orgA, Kind: string(runnercontract.CacheKindProvider), SHA256: sha256Hex(fixture.payload), SizeBytes: int64(len(fixture.payload)), Verification: models.CacheVerified}
+	entry := &models.CacheEntry{OrganizationID: fixture.claim.orgA, AgentPoolID: &fixture.claim.poolA, Kind: string(runnercontract.CacheKindProvider), SHA256: sha256Hex(fixture.payload), SizeBytes: int64(len(fixture.payload)), Verification: models.CacheVerified}
 	if err := fixture.claim.db.Create(entry).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func runnerDeliveryCacheEntry(t *testing.T, fixture *runnerDeliveryFixture, stor
 			t.Error(err)
 		}
 	})
-	if err := store.Put(t.Context(), models.CacheObjectKey(entry.OrganizationID, entry.Kind, entry.SHA256), fixture.payload); err != nil {
+	if err := store.Put(t.Context(), entry.ObjectKey(), fixture.payload); err != nil {
 		t.Fatal(err)
 	}
 	fixture.claim.handler.storageClient = store
@@ -214,7 +214,7 @@ func TestRunnerReadDelivery_LongStreamingPaths(t *testing.T) {
 				client := launcher.NewClient(relay.URL, fixture.claim.token)
 				reader := &cache.ReadThrough{Dir: t.TempDir(), Source: deliveryCacheSource{client: client}}
 				var directory string
-				directory, err = reader.Prepare(ctx, &runnercontract.CacheDescriptor{OrganizationID: fixture.claim.orgA.String(), Entries: []runnercontract.CacheEntryRef{{CacheEntry: runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, SHA256: sha256Hex(payload)}}}})
+				directory, err = reader.Prepare(ctx, &runnercontract.CacheDescriptor{OrganizationID: fixture.claim.orgA.String(), AgentPoolID: "aaaaaaaa-1111-1111-1111-111111111111", Entries: []runnercontract.CacheEntryRef{{CacheEntry: runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, SHA256: sha256Hex(payload)}}}})
 				path = filepath.Join(directory, "provider", sha256Hex(payload))
 			} else {
 				client := executor.NewClient(relay.URL, fixture.token.Token, fixture.claim.runnerA1.ID.String())
