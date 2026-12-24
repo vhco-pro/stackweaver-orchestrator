@@ -2189,8 +2189,8 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		}
 		response.EnvironmentVars = environment
 		// A runner that cannot start from a snapshot predates the cache too, and gets neither.
-		if org, _, err := h.ansibleJobOrgAndPool(job); err == nil && snapshotCapable {
-			response.Cache = h.ansibleCacheDescriptor(c.Request.Context(), org, job)
+		if snapshotCapable {
+			response.Cache = h.ansibleCacheDescriptor(c.Request.Context(), job)
 		}
 
 		c.JSON(http.StatusOK, response)
@@ -2358,7 +2358,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			return
 		}
 	}
-	response.Cache = h.runCacheDescriptor(run.Workspace.Project.OrganizationID, &run, tfVersion, tarball)
+	response.Cache = h.runCacheDescriptor(&run, tfVersion, tarball)
 
 	// Get Terraform variables (category == "terraform")
 	if !guardedApply && h.variableService != nil {

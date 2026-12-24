@@ -143,7 +143,7 @@ func TestRunnerReadDelivery_StalledBodiesRecoverThroughNormalReaders(t *testing.
 			if mode != "required" {
 				store := storagetest.NewMemory()
 				fixture.claim.handler.storageClient = store
-				entry := &models.CacheEntry{OrganizationID: fixture.claim.orgA, Kind: string(runnercontract.CacheKindProvider), SHA256: sha256Hex(payload), SizeBytes: int64(len(payload)), Verification: models.CacheVerified}
+				entry := &models.CacheEntry{OrganizationID: fixture.claim.orgA, AgentPoolID: &fixture.claim.poolA, Kind: string(runnercontract.CacheKindProvider), SHA256: sha256Hex(payload), SizeBytes: int64(len(payload)), Verification: models.CacheVerified}
 				if err := fixture.claim.db.Create(entry).Error; err != nil {
 					t.Fatal(err)
 				}
@@ -152,7 +152,7 @@ func TestRunnerReadDelivery_StalledBodiesRecoverThroughNormalReaders(t *testing.
 						t.Error(err)
 					}
 				})
-				if err := store.Put(t.Context(), models.CacheObjectKey(entry.OrganizationID, entry.Kind, entry.SHA256), payload); err != nil {
+				if err := store.Put(t.Context(), entry.ObjectKey(), payload); err != nil {
 					t.Fatal(err)
 				}
 				fixture.path = "/api/v2/runner/jobs/" + fixture.id + "/blob/cache/provider/" + entry.SHA256
@@ -185,7 +185,7 @@ func TestRunnerReadDelivery_StalledBodiesRecoverThroughNormalReaders(t *testing.
 				client := launcher.NewClient(relay.URL, fixture.claim.token)
 				reader := &cache.ReadThrough{Dir: t.TempDir(), Source: deliveryCacheSource{client: client}}
 				var directory string
-				directory, err = reader.Prepare(ctx, &runnercontract.CacheDescriptor{OrganizationID: fixture.claim.orgA.String(), Entries: []runnercontract.CacheEntryRef{{CacheEntry: runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, SHA256: sha256Hex(payload)}}}})
+				directory, err = reader.Prepare(ctx, &runnercontract.CacheDescriptor{OrganizationID: fixture.claim.orgA.String(), AgentPoolID: "aaaaaaaa-1111-1111-1111-111111111111", Entries: []runnercontract.CacheEntryRef{{CacheEntry: runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, SHA256: sha256Hex(payload)}}}})
 				if err == nil {
 					got, readErr := os.ReadFile(filepath.Join(directory, "provider", sha256Hex(payload))) //nolint:gosec // G304: directory is this test's temporary cache and the digest comes from its payload.
 					if readErr != nil || !bytes.Equal(got, payload) {

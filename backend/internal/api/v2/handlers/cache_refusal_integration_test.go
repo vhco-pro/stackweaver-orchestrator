@@ -498,28 +498,19 @@ func TestCacheRefusalRecordsOnTheJobsPool(t *testing.T) {
 	}
 	c.expect(t, "drop after an upload", settled, models.CachePromotionPromoted, 3, 0)
 
-	// Uploads after a committed drop: a new digest from the organization's launcher stores the object and
-	// its cache row; an already cached digest stores nothing new; the promotion stays dropped.
-	fresh := []byte("community.general 9.4.1 tarball")
-	if rec := cacheDo(t, c.router, "a1", http.MethodPut, cachePath("collection", sha256Hex(fresh), url.Values{"name": {"community.general"}, "version": {"9.4.1"}, "promotion": {p.ID.String()}}), fresh); rec.Code != http.StatusCreated {
-		t.Errorf("upload of a new digest after the drop: %d %s", rec.Code, rec.Body.String())
+	// An upload under a dropped promotion is refused and stores nothing; the promotion stays dropped.
+	fresh := []byte("community.general 9.4.0, another tarball")
+	objects := c.objects(t)
+	if rec := cacheDo(t, c.router, "a1", http.MethodPut, cachePath("collection", sha256Hex(fresh), url.Values{"name": {"community.general"}, "version": {"9.4.0"}, "promotion": {p.ID.String()}}), fresh); rec.Code != http.StatusForbidden {
+		t.Errorf("upload after the drop: %d %s, want 403", rec.Code, rec.Body.String())
 	}
 	var entries int64
 	c.db.Model(&models.CacheEntry{}).Where("organization_id = ?", c.orgA).Count(&entries)
-	objects := c.objects(t)
-	if entries != 2 {
-		t.Errorf("%d cache rows after the new digest's upload, want 2", entries)
-	}
-	if rec := cacheDo(t, c.router, "a1", http.MethodPut, cachePath("collection", sha256Hex(fresh), url.Values{"name": {"community.general"}, "version": {"9.4.1"}}), fresh); rec.Code != http.StatusOK {
-		t.Errorf("upload of an already cached digest: %d %s", rec.Code, rec.Body.String())
-	}
-	var after int64
-	c.db.Model(&models.CacheEntry{}).Where("organization_id = ?", c.orgA).Count(&after)
-	if after != entries || c.objects(t) != objects {
-		t.Errorf("an already cached digest stored %d rows and %d objects, want none", after-entries, c.objects(t)-objects)
+	if entries != 1 || c.objects(t) != objects {
+		t.Errorf("%d cache rows and %d new objects after the refused upload, want 1 and none", entries, c.objects(t)-objects)
 	}
 	if got := c.status(t, p.ID); got != models.CachePromotionDropped {
-		t.Errorf("the dropped promotion is %s after the uploads", got)
+		t.Errorf("the dropped promotion is %s after the upload", got)
 	}
 }
 
