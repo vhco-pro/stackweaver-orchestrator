@@ -6,9 +6,9 @@ package handlers
 // person drives from the organization's VCS settings, all mounted on the authenticated
 // orgVCSConnections group. They answer JSON:API like every other handler (#858, D12): the three
 // URL-issuing steps answer the URL as meta alone, and the GitHub completion takes a
-// vcs-connections document. The webhook receivers and the Azure DevOps OAuth callback, which a
-// provider calls on an unauthenticated root group, stay in vcs_app_installation.go, the protocol
-// file the writer guard exempts.
+// vcs-connections document. The Azure DevOps completion, which the SPA posts for the signed-in
+// person, and the webhook receivers, which a provider calls on an unauthenticated root group,
+// stay in vcs_app_installation.go, the protocol file the writer guard exempts.
 
 import (
 	"errors"
@@ -41,7 +41,15 @@ const gitHubAuthorizationRefusal = "GitHub did not confirm your authorization of
 
 // gitHubInstallationAccessRefusal answers a completion for an installation the person who
 // authorized the App cannot access at GitHub.
-const gitHubInstallationAccessRefusal = "The GitHub account you authorized cannot access this installation of the GitHub App. Install the app on an account or organization you can access, then connect again."
+const gitHubInstallationAccessRefusal = "The GitHub account you authorized cannot access this installation of the GitHub App. Connect again as an owner of the organization it is on, or as the person whose account it is on, or install the app on an account you own."
+
+// gitHubInstallationAdminRefusal answers a completion for an installation on an account the
+// person who authorized the App does not administer.
+const gitHubInstallationAdminRefusal = "Connecting this installation takes an owner of the GitHub organization it is on, or the person whose account it is on. Ask an owner to connect it, or install the app on an account you own and connect again."
+
+// gitHubMembershipNotReadable answers a completion for an installation on an organization that
+// does not let the App read the person's role there.
+const gitHubMembershipNotReadable = "GitHub did not let the app read your role in the organization this installation is on. Give the GitHub App the Organization permission Members: Read-only, have an organization owner approve it on the installation, then connect again. If the organization uses SAML single sign-on, sign in to it at GitHub first."
 
 // gitHubAuthorizedPath is the SPA page GitHub returns to after a person authorizes the App. It
 // must be registered as a callback URL of the App.
@@ -96,6 +104,61 @@ func verifyGitHubAuthorizeState(state, orgName string, userID uuid.UUID, install
 func validGitHubInstallationID(id string) bool {
 	n, err := strconv.ParseInt(id, 10, 64)
 	return err == nil && n > 0 && strconv.FormatInt(n, 10) == id
+}
+
+// azureDevOpsInstallStateRefusal is the answer to an Azure DevOps authorization completed by
+// someone other than the person who started it.
+var azureDevOpsInstallStateRefusal = fmt.Sprintf("This Azure DevOps connection cannot be completed here. Connect Azure DevOps again from the organization's VCS settings and finish within %d minutes, signed in as the person who started it.", int(oauthStateTTL.Minutes()))
+
+// The answers to an Azure DevOps completion that Microsoft or Azure DevOps did not let through.
+// The server log has the status and error code they gave.
+const (
+	azureDevOpsUnavailableDetail    = "Microsoft or Azure DevOps could not be reached, or is limiting requests. Connect Azure DevOps again in a few minutes."
+	azureDevOpsAuthorizationRefusal = "Microsoft did not accept the authorization. Connect Azure DevOps again from the organization's VCS settings."
+	azureDevOpsAccessRefusal        = "The Microsoft account you authorized cannot access this Azure DevOps organization. Check the organization's name, and connect again with an account that belongs to it."
+	azureDevOpsIdentityInactive     = "Your Azure DevOps identity is not active in this organization yet. Sign in to https://dev.azure.com/ with the Microsoft account you authorized, then connect again."
+)
+
+// azureDevOpsInstallState is what the state of an Azure DevOps authorization names: where the
+// connection goes, and who started it.
+type azureDevOpsInstallState struct {
+	orgName string
+	adoOrg  string
+	userID  uuid.UUID
+}
+
+// mintAzureDevOpsInstallState issues the state an Azure DevOps authorization for orgName, started
+// by userID, is completed with. The payload is "orgName|adoOrg|returnPath|userID.nonce". The
+// page Microsoft returns to reads the organization and return path out of it, and takes exactly
+// these four fields. Returns "" when state signing is not configured.
+func mintAzureDevOpsInstallState(orgName, adoOrg, returnPath string, userID uuid.UUID) string {
+	payload := strings.Join([]string{orgName, adoOrg, url.QueryEscape(returnPath), userID.String() + "." + uuid.NewString()}, "|")
+	return mintOAuthState(stateAzureDevOpsInstall, payload)
+}
+
+// readAzureDevOpsInstallState reads a state mintAzureDevOpsInstallState issued and that has not
+// expired; ok is false for any other. The Azure DevOps organization is the caller's own text, so
+// a payload with any other number of fields is refused rather than read as shifted ones.
+func readAzureDevOpsInstallState(state string) (started azureDevOpsInstallState, ok bool) {
+	payload, ok := verifyOAuthState(stateAzureDevOpsInstall, state)
+	if !ok {
+		return azureDevOpsInstallState{}, false
+	}
+	parts := strings.Split(payload, "|")
+	if len(parts) != 4 || parts[0] == "" {
+		return azureDevOpsInstallState{}, false
+	}
+	user, _, _ := strings.Cut(parts[3], ".")
+	userID, err := uuid.Parse(user)
+	if err != nil {
+		return azureDevOpsInstallState{}, false
+	}
+	return azureDevOpsInstallState{orgName: parts[0], adoOrg: parts[1], userID: userID}, true
+}
+
+// SetOrgResolver sets what CompleteAzureDevOpsInstallation holds a token to its organization with.
+func (h *VCSAppInstallationHandlerV2) SetOrgResolver(resolver middleware.OrgResolver) {
+	h.orgResolver = resolver
 }
 
 // SetAppURL sets the SPA's public origin (STACKWEAVER_APP_URL). The App's user authorization
@@ -243,11 +306,9 @@ func (h *VCSAppInstallationHandlerV2) InitiateAzureDevOpsInstallation(c *gin.Con
 		return
 	}
 
-	// The state issued below is what CompleteAzureDevOpsInstallation accepts in place of a
-	// caller, so it is issued only to someone who may connect this organization. This is the
-	// authorization for the whole flow: the callback has no identity to check. That makes this
-	// read a write, so a token needs write scope here, not only the read scope the wall asks of
-	// a GET.
+	// The state issued below is what CompleteAzureDevOpsInstallation accepts from this caller, so
+	// this read issues the means to a write: a token needs write scope here, not only the read
+	// scope the wall asks of a GET.
 	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
 		return
 	}
@@ -260,11 +321,20 @@ func (h *VCSAppInstallationHandlerV2) InitiateAzureDevOpsInstallation(c *gin.Con
 		return
 	}
 
-	// State payload: "stackweaverOrg|adoOrg|returnPath|uuid", wrapped in an HMAC-signed,
-	// expiring envelope so the callback can prove it minted this state (AUD-155).
-	escapedReturn := url.QueryEscape(returnPath)
-	payload := fmt.Sprintf("%s|%s|%s|%s", orgName, adoOrg, escapedReturn, uuid.New().String())
-	state := mintOAuthState(stateAzureDevOpsInstall, payload)
+	// The name is checked here, before Microsoft asks the person to authorize anything.
+	if !vcs.ValidAzureDevOpsOrganization(adoOrg) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "ado_org must be the name of an Azure DevOps organization, as in https://dev.azure.com/<name>: at most 50 letters, digits and hyphens, starting and ending with a letter or digit")
+		return
+	}
+
+	// The state ties the completion to this start: signed, expiring (AUD-155), and naming both
+	// the organization and the caller, who must be the one to complete it.
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	state := mintAzureDevOpsInstallState(org.Name, adoOrg, returnPath, user.ID)
 	if state == "" {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Configuration Error", "OAuth state signing is not configured (ENCRYPTION_KEY unset)")
 		return
@@ -276,8 +346,9 @@ func (h *VCSAppInstallationHandlerV2) InitiateAzureDevOpsInstallation(c *gin.Con
 
 // CreateConnectionFromInstallation is the last step of connecting a GitHub App installation. It
 // takes the state AuthorizeInstallation issued (query `state`) and the code GitHub returned with
-// it (a vcs-connections document carrying the code attribute), confirms that the person who authorized the App can access the installation, and creates the
-// organization's GitHub connection or points the existing one at the installation.
+// it (a vcs-connections document carrying the code attribute), confirms that the person who
+// authorized the App administers the account the installation is on, and creates the
+// organization's GitHub connection or updates the one it has for that installation.
 // POST /api/v2/organizations/:name/vcs-connections/github/installations/:installation_id
 func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Context) {
 	orgName := c.Param("name")
@@ -324,10 +395,11 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 	}
 	body := req.Data.Attributes
 
-	// The person who authorized the App must be able to access the installation at GitHub. The
-	// user access token this takes is used for that one check inside the call and then revoked.
+	// The connection reads every repository the installation covers, so the person who authorized
+	// the App must administer the account it is on. The user access token this takes is used for
+	// that one check inside the call and then revoked.
 	ctx := c.Request.Context()
-	switch err := h.githubAppManager.VerifyUserCanAccessInstallation(ctx, body.Code, h.gitHubAuthorizeRedirectURI(), installationID); {
+	switch err := h.githubAppManager.VerifyUserAdministersInstallation(ctx, body.Code, h.gitHubAuthorizeRedirectURI(), installationID); {
 	case err == nil:
 	case errors.Is(err, vcs.ErrUserAuthorizationNotConfigured):
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Configuration Error", gitHubUserAuthorizationNotConfigured)
@@ -338,9 +410,15 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 	case errors.Is(err, vcs.ErrInstallationNotAccessible):
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", gitHubInstallationAccessRefusal)
 		return
+	case errors.Is(err, vcs.ErrInstallationNotAdministered):
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", gitHubInstallationAdminRefusal)
+		return
+	case errors.Is(err, vcs.ErrMembershipNotReadable):
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", gitHubMembershipNotReadable)
+		return
 	default:
-		logger.Warnf("Confirming access to GitHub installation %s for organization %s: %v", installationID, org.Name, err)
-		jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", "GitHub could not be asked whether you can access this installation. Try again.")
+		logger.Warnf("Confirming administration of GitHub installation %s for organization %s: %v", installationID, org.Name, err)
+		jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", "GitHub could not be asked whether you administer this installation's account. Try again.")
 		return
 	}
 
@@ -348,7 +426,12 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 	githubService := h.githubAppManager.GetService()
 	installation, err := githubService.GetInstallation(ctx, installationID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Failed to get installation info: %v", err))
+		if errors.Is(err, vcs.ErrInstallationNotFound) {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "The GitHub App has no such installation. Connect GitHub again from the organization's VCS settings.")
+			return
+		}
+		logger.Warnf("Reading GitHub installation %s for organization %s: %v", installationID, org.Name, err)
+		jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", "GitHub could not be asked about this installation. Try again.")
 		return
 	}
 

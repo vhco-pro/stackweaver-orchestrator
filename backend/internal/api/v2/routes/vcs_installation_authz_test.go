@@ -24,13 +24,19 @@ package routes_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -262,9 +268,9 @@ func TestVCSInstallation_OrgBoundKeyIsHeldToItsOrganizationAndScope(t *testing.T
 	}
 }
 
-// The Azure DevOps callback writes the connection, and it has no caller to check: it accepts
-// the signed state issued when the flow was started. So the state must only ever be issued to
-// a caller who holds the permission, and a caller who does not must come away without one.
+// The Azure DevOps completion takes the signed state issued when the flow was started, so the
+// state is only ever issued to a caller who holds the permission, and a caller who does not
+// comes away without one.
 func TestAzureDevOpsInstallation_IssuesStateOnlyWithThePermission(t *testing.T) {
 	f := setupVCSInstallAuthz(t)
 	path := vcsInstallPath(f.org.Name, "/vcs-connections/azure-devops/install?ado_org=acme")
@@ -341,8 +347,7 @@ func TestGitHubInstallation_CompletionTakesTheStateItsStartIssued(t *testing.T) 
 }
 
 // Starting either installation issues a state that a later request accepts in place of asking
-// again, and the Azure DevOps callback writes the connection with nothing else to go on. So a
-// start is a write, whatever its method: an organization-bound key needs write scope on the
+// again. So a start is a write, whatever its method: an organization-bound key needs write scope on the
 // organization to make one, and the permission its owner holds is not consulted to make up for
 // a narrower key. The owner of every key here but one holds manage-vcs-settings in the
 // organization, so a check that fell back on the owner would let them all through.
@@ -414,5 +419,262 @@ func TestVCSInstallation_StartingTakesWriteScope(t *testing.T) {
 
 	if n := f.connections(t); n != 0 {
 		t.Errorf("the two organizations hold %d VCS connection(s) after these requests, want none", n)
+	}
+}
+
+// Completing an Azure DevOps installation takes the person who started it, still holding what
+// starting it takes. The connection stores the tokens of whoever authorized at Microsoft, so a
+// completion by anyone else, or by nobody, is refused before the code is exchanged.
+func TestAzureDevOpsInstallation_CompletedByThePersonWhoStartedIt(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+
+	keys := apikey.NewService(
+		repository.NewAPIKeyRepository(f.h.db),
+		repository.NewOrganizationRepository(f.h.db),
+		repository.NewProjectRepository(f.h.db),
+		repository.NewTeamRepository(f.h.db),
+	)
+	var vcsAdmins models.Team
+	if err := f.h.db.Where("organization_id = ? AND name = ?", f.org.ID, "vcs-admins").First(&vcsAdmins).Error; err != nil {
+		t.Fatalf("find the vcs-admins team: %v", err)
+	}
+	var manager models.TeamMember
+	if err := f.h.db.Where("team_id = ?", vcsAdmins.ID).First(&manager).Error; err != nil {
+		t.Fatalf("find the manager: %v", err)
+	}
+	sfx := uuid.NewString()[:8]
+	colleague := models.User{ID: uuid.New(), ZitadelSubject: "vcs-install-colleague-" + sfx, Email: "vcs-install-colleague-" + sfx + "@test.local"}
+	for _, row := range []any{&colleague, &models.TeamMember{TeamID: vcsAdmins.ID, UserID: colleague.ID}} {
+		if err := f.h.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	_, colleagueToken, err := keys.CreateUserToken(colleague.ID, "vcs-install-colleague-"+sfx, nil)
+	if err != nil {
+		t.Fatalf("mint the colleague's token: %v", err)
+	}
+	_, readOnly, err := keys.CreateAPIKey(manager.UserID, "vcs-complete-read", []string{"org:" + f.org.ID.String() + ":read"}, nil)
+	if err != nil {
+		t.Fatalf("mint a read-only key: %v", err)
+	}
+	_, elsewhere, err := keys.CreateAPIKey(manager.UserID, "vcs-complete-elsewhere", []string{"org:" + f.otherOrg.ID.String() + ":admin"}, nil)
+	if err != nil {
+		t.Fatalf("mint a key bound to the other organization: %v", err)
+	}
+
+	start := func(t *testing.T) string { return startAzureDevOps(t, f, f.org.Name, "acme", f.manager) }
+
+	t.Run("a request with no caller", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+			"/api/v2/vcs-connections/azure-devops/callback?code=c&state="+url.QueryEscape(start(t)), nil)
+		rec := httptest.NewRecorder()
+		f.h.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("got %d, want 401.\nbody: %s", rec.Code, rec.Body.String())
+		}
+	})
+	for _, tc := range []struct {
+		name, token string
+		want        int
+	}{
+		{"someone else, who does not hold the permission either", f.member, http.StatusForbidden},
+		{"someone else who holds the permission", colleagueToken, http.StatusForbidden},
+		{"a read-only key of the person who started it", readOnly, http.StatusForbidden},
+		// A token outside the organization is answered as if the organization did not exist.
+		{"a key of theirs bound to another organization", elsewhere, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if rec := finishAzureDevOps(t, f, "c", start(t), tc.token); rec.Code != tc.want {
+				t.Errorf("got %d, want %d.\nbody: %s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("the person who started it, once the permission is gone", func(t *testing.T) {
+		state := start(t)
+		access := f.h.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", vcsAdmins.ID)
+		if err := access.Update("ManageVCSSettings", false).Error; err != nil {
+			t.Fatalf("take the permission: %v", err)
+		}
+		if rec := finishAzureDevOps(t, f, "c", state, f.manager); rec.Code != http.StatusForbidden {
+			t.Errorf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
+		}
+		if err := f.h.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", vcsAdmins.ID).
+			Update("ManageVCSSettings", true).Error; err != nil {
+			t.Fatalf("give the permission back: %v", err)
+		}
+	})
+
+	if n := f.connections(t); n != 0 {
+		t.Fatalf("refused completions left %d connection(s)", n)
+	}
+
+	t.Run("the person who started it", func(t *testing.T) {
+		if rec := finishAzureDevOps(t, f, "c", start(t), f.manager); rec.Code != http.StatusCreated {
+			t.Errorf("got %d, want 201.\nbody: %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// The Azure DevOps organization is the caller's own text, which the state carries among fields the
+// server writes and the access check puts in a path, so only a name an organization can have starts.
+func TestAzureDevOpsInstallation_StartTakesAnOrganizationName(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+	for _, name := range []string{"", "acme|x", "acme|%2F|" + uuid.NewString() + "." + uuid.NewString(), "acme/x", "acme?x", "acme#x", ".."} {
+		rec := f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, "/vcs-connections/azure-devops/install?ado_org="+url.QueryEscape(name)), f.manager)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: got %d, want 400.\nbody: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// A connection created from a token proves it against Azure DevOps too, and an outage there is
+// not a refusal of the token.
+func TestAzureDevOpsConnection_CreateTellsAnOutageFromARefusal(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+	accepting := http.DefaultTransport
+	for status, want := range map[int]int{
+		http.StatusServiceUnavailable: http.StatusBadGateway,
+		http.StatusUnauthorized:       http.StatusUnprocessableEntity,
+	} {
+		http.DefaultTransport = azureDevOpsAnswering{host: "dev.azure.com", status: status, next: accepting}
+		body := `{"data":{"type":"vcs-connections","attributes":{"provider":"azure_devops","access_token":"t","account_name":"acme","account_type":"organization"}}}`
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, vcsInstallPath(f.org.Name, "/vcs-connections"), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		req.Header.Set("Authorization", "Bearer "+f.manager)
+		rec := httptest.NewRecorder()
+		f.h.router.ServeHTTP(rec, req)
+		http.DefaultTransport = accepting
+		if rec.Code != want {
+			t.Errorf("Azure DevOps answers %d: got %d, want %d.\nbody: %s", status, rec.Code, want, rec.Body.String())
+		}
+	}
+	if n := f.connections(t); n != 0 {
+		t.Errorf("refused creates left %d connection(s)", n)
+	}
+}
+
+// managerID is the fixture's manager.
+func (f *vcsInstallAuthzFixture) managerID(t *testing.T) uuid.UUID {
+	t.Helper()
+	var member models.TeamMember
+	if err := f.h.db.Joins("JOIN teams ON teams.id = team_members.team_id").
+		Where("teams.organization_id = ? AND teams.name = ?", f.org.ID, "vcs-admins").First(&member).Error; err != nil {
+		t.Fatalf("find the manager: %v", err)
+	}
+	return member.UserID
+}
+
+// The browser finishes the flow with its session, whoever asked the API for the start.
+func TestAzureDevOpsInstallation_CompletedInTheBrowser(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+	var manager models.User
+	if err := f.h.db.First(&manager, "id = ?", f.managerID(t)).Error; err != nil {
+		t.Fatalf("read the manager: %v", err)
+	}
+	raw, _, err := auth.NewSessions(repository.NewBrowserSessionRepository(f.h.db), auth.DefaultSessionLimits, time.Now).
+		Start(&models.BrowserSession{UserID: manager.ID, ZitadelSubject: manager.ZitadelSubject, ZitadelSID: "sid-" + uuid.NewString(), Email: manager.Email})
+	if err != nil {
+		t.Fatalf("start a browser session: %v", err)
+	}
+
+	state := startAzureDevOps(t, f, f.org.Name, "acme", f.manager)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v2/vcs-connections/azure-devops/callback?code=c&state="+url.QueryEscape(state), bytes.NewReader([]byte("{}")))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: raw})
+	browserHeaders(req)
+	rec := httptest.NewRecorder()
+	f.h.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("got %d, want 201.\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if n := f.connections(t); n != 1 {
+		t.Errorf("%d connection(s), want 1", n)
+	}
+}
+
+// The organization is in the state and not in the URL, so its token policy is asked by the handler.
+func TestAzureDevOpsInstallation_FollowsTheOrganizationsUserTokenPolicy(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+	state := startAzureDevOps(t, f, f.org.Name, "acme", f.manager)
+	if err := f.h.db.Model(&models.Organization{}).Where("id = ?", f.org.ID).Update("user_tokens_enabled", false).Error; err != nil {
+		t.Fatalf("disable user tokens: %v", err)
+	}
+	if rec := finishAzureDevOps(t, f, "c", state, f.manager); rec.Code != http.StatusForbidden {
+		t.Errorf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if n := f.connections(t); n != 0 {
+		t.Errorf("a refused completion left %d connection(s)", n)
+	}
+}
+
+// azureDevOpsAnswering answers the hosts it names with a status and a body, and Microsoft's token
+// endpoint and Azure DevOps as azureDevOpsOAuthAccepting does otherwise.
+type azureDevOpsAnswering struct {
+	host   string
+	status int
+	next   http.RoundTripper
+}
+
+const providerDiagnostic = "provider diagnostic trace-1234"
+
+func (a azureDevOpsAnswering) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != a.host {
+		return a.next.RoundTrip(req)
+	}
+	if a.status == 0 {
+		return nil, errors.New(providerDiagnostic)
+	}
+	return &http.Response{
+		StatusCode: a.status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"message":"` + providerDiagnostic + `"}`)),
+		Request:    req,
+	}, nil
+}
+
+// A provider that is down is not the person's mistake, and what it says stays in the server log.
+func TestAzureDevOpsInstallation_TellsAnOutageFromARefusal(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+	accepting := http.DefaultTransport
+	const signIn, azureDevOps = "login.microsoftonline.com", "dev.azure.com"
+	for _, tc := range []struct {
+		name, host   string
+		status, want int
+	}{
+		{"Microsoft sign-in is down", signIn, http.StatusServiceUnavailable, http.StatusBadGateway},
+		{"Microsoft sign-in limits requests", signIn, http.StatusTooManyRequests, http.StatusBadGateway},
+		{"Microsoft sign-in cannot be reached", signIn, 0, http.StatusBadGateway},
+		{"Microsoft refuses the code", signIn, http.StatusBadRequest, http.StatusBadRequest},
+		{"Azure DevOps is down", azureDevOps, http.StatusServiceUnavailable, http.StatusBadGateway},
+		{"Azure DevOps cannot be reached", azureDevOps, 0, http.StatusBadGateway},
+		{"Azure DevOps refuses the account", azureDevOps, http.StatusUnauthorized, http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := startAzureDevOps(t, f, f.org.Name, "acme", f.manager)
+			http.DefaultTransport = azureDevOpsAnswering{host: tc.host, status: tc.status, next: accepting}
+			defer func() { http.DefaultTransport = accepting }()
+			var rec *httptest.ResponseRecorder
+			log := captureLog(t, func() { rec = finishAzureDevOps(t, f, "c", state, f.manager) })
+			if tc.status != 0 && (!strings.Contains(log, strconv.Itoa(tc.status)) || strings.Contains(log, "trace-1234")) {
+				t.Errorf("the log should carry the status %d and not what the provider said: %s", tc.status, log)
+			}
+			if rec.Code != tc.want {
+				t.Errorf("got %d, want %d.\nbody: %s", rec.Code, tc.want, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "trace-1234") {
+				t.Errorf("the answer carries what the provider said: %s", rec.Body.String())
+			}
+		})
+	}
+	if n := f.connections(t); n != 0 {
+		t.Errorf("refused completions left %d connection(s)", n)
 	}
 }

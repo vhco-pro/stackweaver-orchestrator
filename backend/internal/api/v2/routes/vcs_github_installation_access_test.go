@@ -2,7 +2,7 @@
 
 // Connecting a GitHub App installation through the router the server mounts, with a GitHub App
 // configured and GitHub served by a fake: the installation is connected only when the person
-// completing the flow, having authorized the App at GitHub, can access it there. The handler-level
+// completing the flow, having authorized the App at GitHub, administers its account. The handler-level
 // half, with every state the steps refuse, is handlers/vcs_github_installation_access_test.go.
 //
 // The other way an installation id could reach a connection, POST .../vcs-connections, takes
@@ -34,7 +34,7 @@ import (
 )
 
 // fakeGitHubForRouter answers for one GitHub user, whose authorization code is "code-manager"
-// and who can access installation 111 only.
+// and who can access installation 111 only, on an organization they own.
 func fakeGitHubForRouter(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -57,7 +57,10 @@ func fakeGitHubForRouter(t *testing.T) *httptest.Server {
 			_, _ = fmt.Fprint(w, `{"total_count":1,"installations":[]}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"total_count":1,"installations":[{"id":111}]}`)
+		_, _ = fmt.Fprint(w, `{"total_count":1,"installations":[{"id":111,"account":{"id":111,"login":"gh-account-111","type":"Organization"},"permissions":{"members":"read"}}]}`)
+	})
+	mux.HandleFunc("GET /user/memberships/orgs/{org}", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"state":"active","role":"admin","organization":{"id":%s}}`, strings.TrimPrefix(r.PathValue("org"), "gh-account-"))
 	})
 	mux.HandleFunc("GET /app/installations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)

@@ -19,6 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	terraform "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
@@ -62,6 +63,10 @@ type VCSAppInstallationHandlerV2 struct {
 	// appURL is the SPA's public origin (STACKWEAVER_APP_URL). GitHub returns a person who
 	// authorized the App to its /vcs/github/authorized page (SetAppURL).
 	appURL string
+
+	// orgResolver answers the token checks of a completion whose organization is in its state
+	// (SetOrgResolver). Without one such a completion refuses every token.
+	orgResolver middleware.OrgResolver
 
 	// Optional webhook template launcher (SetTemplateLauncher): templates with
 	// launch_on_webhook fire when their playbook's repo receives a push.
@@ -251,12 +256,13 @@ func (h *VCSAppInstallationHandlerV2) workspaceConnection(ws *models.Workspace) 
 	return h.vcsConnectionRepo.OrganizationScope().VCSConnectionForProject(*ws.VCSConnectionID, ws.ProjectID)
 }
 
-// CompleteAzureDevOpsInstallation handles the Azure DevOps OAuth2 callback
+// CompleteAzureDevOpsInstallation is the last step of connecting an Azure DevOps organization.
+// The SPA posts it, as the signed-in person, with the code and state Microsoft returned. The
+// tokens it stores are those of whoever authorized at Microsoft, so it takes the person the
+// state was issued to, still allowed to connect the organization the state names.
 // POST /api/v2/vcs-connections/azure-devops/callback
 func (h *VCSAppInstallationHandlerV2) CompleteAzureDevOpsInstallation(c *gin.Context) {
 	code := c.Query("code")
-	state := c.Query("state")
-
 	if code == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Missing code parameter")
 		return
@@ -267,43 +273,50 @@ func (h *VCSAppInstallationHandlerV2) CompleteAzureDevOpsInstallation(c *gin.Con
 		return
 	}
 
-	// AUD-155: verify the HMAC-signed state before trusting any field. A missing/forged/expired
-	// state (e.g. an attacker-crafted state pointing at a victim org) fails signature verification.
-	//
-	// The state is also this handler's authorization. The route is registered without the
-	// authentication middleware, so there is no caller to check here; what stands in for one is
-	// that InitiateAzureDevOpsInstallation issues a state only to someone who holds
-	// manage-vcs-settings in the organization it names.
-	payload, ok := verifyOAuthState(stateAzureDevOpsInstall, state)
+	// AUD-155: verify the HMAC-signed state before trusting any field.
+	started, ok := readAzureDevOpsInstallState(c.Query("state"))
 	if !ok {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid or expired state parameter")
 		return
 	}
-
-	// Decode state payload: "stackweaverOrg|adoOrg|returnPath|uuid"
-	stateParts := strings.SplitN(payload, "|", 4)
-	if len(stateParts) < 2 {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid state parameter")
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	orgName := stateParts[0]
-	adoOrgName := stateParts[1]
-
-	if orgName == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid state: missing org name")
+	if user.ID != started.userID {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", azureDevOpsInstallStateRefusal)
 		return
 	}
+	adoOrgName := started.adoOrg
 
-	org, err := h.orgRepo.GetByName(orgName)
+	org, err := h.orgRepo.GetByName(started.orgName)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return
+	}
+	// The organization is in the state and not in the URL, so the org wall leaves holding a
+	// token to it to this handler. The permission is asked for again because the start may be up
+	// to the state's lifetime ago.
+	if !middleware.AuthorizeBodyResolvedOrg(c, h.orgResolver, func(middleware.OrgResolver) (uuid.UUID, error) { return org.ID, nil }) {
+		return
+	}
+	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
+		return
+	}
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
 		return
 	}
 
 	ctx := c.Request.Context()
 	tokenResult, err := h.azureDevOpsManager.ExchangeCode(ctx, code)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Failed to exchange authorization code: %v", err))
+		logger.Warnf("Exchanging the Azure DevOps authorization code for organization %s: %v", org.Name, err)
+		if errors.Is(err, vcs.ErrAzureDevOpsUnavailable) {
+			jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", azureDevOpsUnavailableDetail)
+			return
+		}
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", azureDevOpsAuthorizationRefusal)
 		return
 	}
 
@@ -312,7 +325,15 @@ func (h *VCSAppInstallationHandlerV2) CompleteAzureDevOpsInstallation(c *gin.Con
 	// materialization), then verifies access to the specified organization.
 	adoProvider := vcs.NewAzureDevOpsProvider(h.azureDevOpsManager)
 	if validationErr := adoProvider.ValidateTokenAndOrg(ctx, tokenResult.AccessToken, adoOrgName); validationErr != nil {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Azure DevOps Access Error", fmt.Sprintf("Token validated but org access failed: %v", validationErr))
+		logger.Warnf("Checking access to the Azure DevOps organization %q for organization %s: %v", adoOrgName, org.Name, validationErr)
+		switch {
+		case errors.Is(validationErr, vcs.ErrAzureDevOpsUnavailable):
+			jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", azureDevOpsUnavailableDetail)
+		case isIdentityNotMaterialized(validationErr):
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Azure DevOps Access Error", azureDevOpsIdentityInactive)
+		default:
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Azure DevOps Access Error", azureDevOpsAccessRefusal)
+		}
 		return
 	}
 	verifiedAt := time.Now()

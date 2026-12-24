@@ -238,6 +238,10 @@ func (h *VCSConnectionHandlerV2) Create(c *gin.Context) {
 	// OAuth flow does. Otherwise anyone could claim another tenant's Azure DevOps organization.
 	if provider == models.VCSProviderAzureDevOps {
 		if err := h.validateADOAccount(c.Request.Context(), connection); err != nil {
+			if errors.Is(err, vcs.ErrAzureDevOpsUnavailable) {
+				jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", azureDevOpsUnavailableDetail)
+				return
+			}
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Azure DevOps Access Error",
 				"The access token could not be verified against the Azure DevOps organization named in account_name")
 			return

@@ -322,13 +322,16 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/vcs-connections/github/installations/:installation_id":           orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/github/installations/:installation_id/authorize": orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/azure-devops/install":                            orgByName(),
-	"/api/v2/vcs-connections/:id":                                                                 resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories":                                                    resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/projects":                                                        resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/branches":                              resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/contents/*path":                        resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/yaml-files":                            resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/inventory-files":                       resource("id", rVCSConnection),
+	// The organization is in the signed state, not the URL: CompleteAzureDevOpsInstallation holds
+	// the token to it with AuthorizeTokenOrgWrite and then asks for manage-vcs-settings.
+	"/api/v2/vcs-connections/azure-devops/callback":                         agnostic(),
+	"/api/v2/vcs-connections/:id":                                           resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/repositories":                              resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/projects":                                  resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/branches":        resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/contents/*path":  resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/yaml-files":      resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/inventory-files": resource("id", rVCSConnection),
 
 	// --- registry: modules / providers / gpg keys (all org-in-URL) ---
 	"/api/v2/organizations/:name/registry/modules":                                                                        orgByName(),

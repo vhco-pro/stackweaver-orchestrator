@@ -28,7 +28,7 @@ import (
 )
 
 // fakeGitHubTwoInstallations answers for one GitHub user, whose authorization code is
-// "code-manager" and who can access installations 111 and 222. An installation's account login
+// "code-manager" and who can access installations 111 and 222, on organizations they own. An installation's account login
 // is gh-account-<id>, unless renamed holds a new login for it.
 func fakeGitHubTwoInstallations(t *testing.T, renamed *sync.Map) *httptest.Server {
 	t.Helper()
@@ -48,7 +48,10 @@ func fakeGitHubTwoInstallations(t *testing.T, renamed *sync.Map) *httptest.Serve
 			_, _ = fmt.Fprint(w, `{"total_count":2,"installations":[]}`)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"total_count":2,"installations":[{"id":111},{"id":222}]}`)
+		_, _ = fmt.Fprint(w, `{"total_count":2,"installations":[{"id":111,"account":{"id":111,"login":"gh-account-111","type":"Organization"},"permissions":{"members":"read"}},{"id":222,"account":{"id":222,"login":"gh-account-222","type":"Organization"},"permissions":{"members":"read"}}]}`)
+	})
+	mux.HandleFunc("GET /user/memberships/orgs/{org}", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"state":"active","role":"admin","organization":{"id":%s}}`, strings.TrimPrefix(r.PathValue("org"), "gh-account-"))
 	})
 	mux.HandleFunc("GET /app/installations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -226,16 +229,25 @@ func (a azureDevOpsOAuthAccepting) RoundTrip(req *http.Request) (*http.Response,
 	return a.next.RoundTrip(req)
 }
 
-// completeAzureDevOps runs the Azure DevOps flow for adoOrg with an authorization code.
+// completeAzureDevOps runs the Azure DevOps flow for adoOrg, as the fixture's manager, with an
+// authorization code.
 func completeAzureDevOps(t *testing.T, f *vcsInstallAuthzFixture, adoOrg, code string) *httptest.ResponseRecorder {
 	t.Helper()
+	return finishAzureDevOps(t, f, code, startAzureDevOps(t, f, f.org.Name, adoOrg, f.manager), f.manager)
+}
+
+// startAzureDevOps returns the state a start of the flow issues to token's owner.
+func startAzureDevOps(t *testing.T, f *vcsInstallAuthzFixture, orgName, adoOrg, token string) string {
+	t.Helper()
 	state, _ := stateOf(t, f.do(t, http.MethodGet,
-		vcsInstallPath(f.org.Name, "/vcs-connections/azure-devops/install?ado_org="+url.QueryEscape(adoOrg)), f.manager))
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"/api/v2/vcs-connections/azure-devops/callback?code="+url.QueryEscape(code)+"&state="+url.QueryEscape(state), nil)
-	rec := httptest.NewRecorder()
-	f.h.router.ServeHTTP(rec, req)
-	return rec
+		vcsInstallPath(orgName, "/vcs-connections/azure-devops/install?ado_org="+url.QueryEscape(adoOrg)), token))
+	return state
+}
+
+func finishAzureDevOps(t *testing.T, f *vcsInstallAuthzFixture, code, state, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	return f.do(t, http.MethodPost, "/api/v2/vcs-connections/azure-devops/callback?code="+
+		url.QueryEscape(code)+"&state="+url.QueryEscape(state), token)
 }
 
 func TestAzureDevOpsOrganizations_EachIsItsOwnConnection(t *testing.T) {

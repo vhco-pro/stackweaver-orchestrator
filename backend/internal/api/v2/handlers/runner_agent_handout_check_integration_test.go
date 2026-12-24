@@ -34,9 +34,14 @@ import (
 
 // wantNoHandout asserts the artifacts response is the coded terminal refusal (403 job-terminal),
 // carrying no clone inputs and no credential.
-func wantNoHandout(t *testing.T, code int, body string, clone bool) {
+func wantNoHandout(t *testing.T, code int, body string) {
 	t.Helper()
-	if code != http.StatusForbidden || !strings.Contains(body, runnercontract.ErrorCodeJobTerminal) || clone || strings.Contains(body, "ghs_narrowed") {
+	errorCode, _ := runnercontract.DecodeError([]byte(body))
+	var handout struct{ Clone json.RawMessage }
+	if err := json.Unmarshal([]byte(body), &handout); err != nil {
+		t.Errorf("artifacts = %d %s, not JSON: %v", code, body, err)
+	}
+	if code != http.StatusForbidden || errorCode != runnercontract.ErrorCodeJobTerminal || handout.Clone != nil || strings.Contains(body, "ghs_narrowed") {
 		t.Errorf("artifacts = %d %s, want the coded terminal 403 with no clone inputs and no credential", code, body)
 	}
 }
@@ -64,7 +69,7 @@ func TestFileSyncHandout_RequeuedOrReclaimedDuringTheTokenFetch(t *testing.T) {
 					}
 				}
 			}
-			rec, art := f.artifacts(t, "handout-old", item.ID)
+			rec, _ := f.artifacts(t, "handout-old", item.ID)
 			if reclaimed {
 				if got := f.reload(t, item.ID); got.RunnerID == nil || *got.RunnerID != f.runnerA1.ID || got.Status != models.WorkItemStatusRunning {
 					t.Fatalf("after the second claim the work item is %s held by %v, want running on the same launcher", got.Status, got.RunnerID)
@@ -73,7 +78,7 @@ func TestFileSyncHandout_RequeuedOrReclaimedDuringTheTokenFetch(t *testing.T) {
 			if len(g.requests()) != 1 {
 				t.Fatalf("GitHub received %d token requests, want the one the requeue interrupted", len(g.requests()))
 			}
-			wantNoHandout(t, rec.Code, rec.Body.String(), art.Clone != nil)
+			wantNoHandout(t, rec.Code, rec.Body.String())
 		})
 	}
 }
@@ -93,11 +98,11 @@ func TestFileSyncHandout_CanceledDuringTheSubscriptionRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(cb) })
-	rec, art := f.artifacts(t, "handout-sub", item.ID)
+	rec, _ := f.artifacts(t, "handout-sub", item.ID)
 	if !started.Load() {
 		t.Fatal("the artifacts request never read the organization's Azure subscription")
 	}
-	wantNoHandout(t, rec.Code, rec.Body.String(), art.Clone != nil)
+	wantNoHandout(t, rec.Code, rec.Body.String())
 	f.wantCanceledBySourceEdit(t, item.ID)
 }
 
@@ -133,8 +138,8 @@ func TestFileSyncHandout_ConnectionRemovedDuringTheTokenFetch(t *testing.T) {
 					t.Errorf("removing the connection = %d", code)
 				}
 			}
-			rec, art := f.artifacts(t, "handout-conn", item.ID)
-			wantNoHandout(t, rec.Code, rec.Body.String(), art.Clone != nil)
+			rec, _ := f.artifacts(t, "handout-conn", item.ID)
+			wantNoHandout(t, rec.Code, rec.Body.String())
 			f.wantCanceledBySourceEdit(t, item.ID)
 			if waiting.ID != item.ID {
 				f.wantCanceledBySourceEdit(t, waiting.ID)
@@ -255,11 +260,11 @@ func TestFileSyncHandout_SourceGoneWithoutACancellation(t *testing.T) {
 					t.Error(err)
 				}
 			}
-			rec, art := f.artifacts(t, "handout-gone", item.ID)
+			rec, _ := f.artifacts(t, "handout-gone", item.ID)
 			if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusRunning && got.Status != models.WorkItemStatusFailed {
 				t.Fatalf("work item = %s, want the claim still running or failed by the refusal", got.Status)
 			}
-			wantNoHandout(t, rec.Code, rec.Body.String(), art.Clone != nil)
+			wantNoHandout(t, rec.Code, rec.Body.String())
 		})
 	}
 }

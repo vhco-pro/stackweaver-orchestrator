@@ -29,7 +29,7 @@ const oauthStateTTL = 15 * time.Minute
 type oauthStatePurpose string
 
 const (
-	// stateAzureDevOpsInstall: payload "stackweaverOrg|adoOrg|returnPath|nonce".
+	// stateAzureDevOpsInstall: payload "stackweaverOrg|adoOrg|returnPath|userID.nonce".
 	stateAzureDevOpsInstall oauthStatePurpose = "azure-devops-install"
 	// stateGitHubAppInstall: payload "stackweaverOrg|returnPath|userID|nonce".
 	stateGitHubAppInstall oauthStatePurpose = "github-app-install"
