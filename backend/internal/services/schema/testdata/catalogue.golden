@@ -1,5 +1,5 @@
-version: 22
-inputs: e4cc19023b7ddb343b189b6e3cc2ed5ec65b5396bae0148541aeddf09fdc0b36
+version: 23
+inputs: fb81801c9232ed07ebd5f9054533d800fa9d19fa72b6c64e8c56513fe01194e2
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -509,6 +509,7 @@ column browser_sessions.user_agent text nullable=YES
 column browser_sessions.user_id uuid nullable=NO
 column browser_sessions.zitadel_sid character varying(255) nullable=NO
 column browser_sessions.zitadel_subject character varying(255) nullable=NO
+column cache_entries.agent_pool_id uuid nullable=YES
 column cache_entries.created_at timestamp with time zone nullable=YES
 column cache_entries.id uuid nullable=NO
 column cache_entries.kind character varying(20) nullable=NO
@@ -524,6 +525,7 @@ column cache_entries.version character varying(200) nullable=NO default ''::char
 column cache_promotions.agent_pool_id uuid nullable=YES
 column cache_promotions.created_at timestamp with time zone nullable=YES
 column cache_promotions.entry jsonb nullable=NO
+column cache_promotions.entry_sha256 character varying(64) nullable=YES
 column cache_promotions.id uuid nullable=NO
 column cache_promotions.job_id character varying(64) nullable=NO
 column cache_promotions.job_kind character varying(20) nullable=NO
@@ -1543,7 +1545,7 @@ index CREATE INDEX idx_browser_sessions_user_id ON public.browser_sessions USING
 index CREATE INDEX idx_browser_sessions_zitadel_s_id ON public.browser_sessions USING btree (zitadel_sid)
 index CREATE UNIQUE INDEX cache_entries_pkey ON public.cache_entries USING btree (id)
 index CREATE INDEX idx_cache_entries_last_used_at ON public.cache_entries USING btree (last_used_at)
-index CREATE UNIQUE INDEX idx_cache_entry_key ON public.cache_entries USING btree (organization_id, kind, sha256)
+index CREATE UNIQUE INDEX idx_cache_entry_pool_key ON public.cache_entries USING btree (organization_id, agent_pool_id, kind, sha256)
 index CREATE UNIQUE INDEX cache_promotions_pkey ON public.cache_promotions USING btree (id)
 index CREATE INDEX idx_cache_promotion_runner_status ON public.cache_promotions USING btree (runner_id, status)
 index CREATE INDEX idx_cache_promotions_job_id ON public.cache_promotions USING btree (job_id)
@@ -2595,6 +2597,7 @@ column browser_sessions.user_agent text nullable=YES
 column browser_sessions.user_id uuid nullable=NO
 column browser_sessions.zitadel_sid character varying(255) nullable=NO
 column browser_sessions.zitadel_subject character varying(255) nullable=NO
+column cache_entries.agent_pool_id uuid nullable=YES
 column cache_entries.created_at timestamp with time zone nullable=YES
 column cache_entries.id uuid nullable=NO
 column cache_entries.kind character varying(20) nullable=NO
@@ -2610,6 +2613,7 @@ column cache_entries.version character varying(200) nullable=NO default ''::char
 column cache_promotions.agent_pool_id uuid nullable=YES
 column cache_promotions.created_at timestamp with time zone nullable=YES
 column cache_promotions.entry jsonb nullable=NO
+column cache_promotions.entry_sha256 character varying(64) nullable=YES
 column cache_promotions.id uuid nullable=NO
 column cache_promotions.job_id character varying(64) nullable=NO
 column cache_promotions.job_kind character varying(20) nullable=NO
@@ -3634,7 +3638,7 @@ index CREATE INDEX idx_browser_sessions_user_id ON public.browser_sessions USING
 index CREATE INDEX idx_browser_sessions_zitadel_s_id ON public.browser_sessions USING btree (zitadel_sid)
 index CREATE UNIQUE INDEX cache_entries_pkey ON public.cache_entries USING btree (id)
 index CREATE INDEX idx_cache_entries_last_used_at ON public.cache_entries USING btree (last_used_at)
-index CREATE UNIQUE INDEX idx_cache_entry_key ON public.cache_entries USING btree (organization_id, kind, sha256)
+index CREATE UNIQUE INDEX idx_cache_entry_pool_key ON public.cache_entries USING btree (organization_id, agent_pool_id, kind, sha256)
 index CREATE UNIQUE INDEX cache_promotions_pkey ON public.cache_promotions USING btree (id)
 index CREATE INDEX idx_cache_promotion_runner_status ON public.cache_promotions USING btree (runner_id, status)
 index CREATE INDEX idx_cache_promotions_job_id ON public.cache_promotions USING btree (job_id)

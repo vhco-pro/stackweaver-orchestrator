@@ -222,7 +222,7 @@ func TestBlobRecovery_CacheStorageFailureAndAbsence(t *testing.T) {
 		t.Run(failure.Error(), func(t *testing.T) {
 			f, id, token, _, store := setupBlobRecoveryClaim(t, false)
 			sum := strings.Repeat("a", 64)
-			entry := &models.CacheEntry{OrganizationID: f.orgA, Kind: string(runnercontract.CacheKindTofu), SHA256: sum, SizeBytes: 100}
+			entry := &models.CacheEntry{OrganizationID: f.orgA, AgentPoolID: &f.poolA, Kind: string(runnercontract.CacheKindTofu), SHA256: sum, SizeBytes: 100}
 			if err := f.db.Create(entry).Error; err != nil {
 				t.Fatal(err)
 			}

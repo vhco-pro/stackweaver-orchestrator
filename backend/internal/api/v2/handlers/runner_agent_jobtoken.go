@@ -228,7 +228,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			// Token issuance can normalize a legacy attempt from zero to one.
 			claim := *job
 			claim.Attempt = attempt
-			return committed.ansibleCacheDescriptor(c.Request.Context(), job.Project.OrganizationID, &claim)
+			return committed.ansibleCacheDescriptor(c.Request.Context(), &claim)
 		}
 		if timeout <= 0 {
 			timeout = deployment
