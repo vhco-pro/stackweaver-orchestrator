@@ -5,9 +5,12 @@ package handlers
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -29,15 +32,47 @@ var (
 )
 
 func (h *RunnerAgentHandler) activeClaims(ctx context.Context, runnerID uuid.UUID) []runnercontract.ActiveClaim {
+	claims, _ := h.claimInventory(ctx, runnerID)
+	return claims
+}
+
+// claimInventory is activeClaims with the number of running jobs the launcher is refused.
+func (h *RunnerAgentHandler) claimInventory(ctx context.Context, runnerID uuid.UUID) (claims []runnercontract.ActiveClaim, refusals int) {
 	if h.db == nil {
-		return nil
+		return nil, 0
 	}
-	claims, err := repository.NewRunnerRepository(h.db).ActiveClaims(ctx, runnerID, settings.DeploymentRunTimeout(os.Getenv), settings.SyncTimeout(os.Getenv))
+	claims, refused, err := repository.NewRunnerRepository(h.db).ActiveClaims(ctx, runnerID, settings.DeploymentRunTimeout(os.Getenv), settings.SyncTimeout(os.Getenv))
 	if err != nil {
 		logger.Warnf("listing active claims for launcher %s failed (%v)", runnerID, err)
-		return nil
+		return nil, 0
 	}
-	return claims
+	for _, claim := range refused {
+		if refusedClaimLog.due(claim.JobID+" "+runnerID.String()+" "+claim.Err.Error(), time.Now()) {
+			logger.Warnf("Job %s runs on launcher %s, which may no longer claim it (%v). The launcher keeps its other work and leaves the job alone. If nothing runs for the job any more it stays running until someone cancels it", claim.JobID, runnerID, claim.Err)
+		}
+	}
+	return claims, len(refused)
+}
+
+// refusedClaimLog repeats the line about a refused job every hour while it lasts, not on every
+// heartbeat, so that a job stuck in running stays visible in the log.
+var refusedClaimLog = hourlyLog{last: map[string]time.Time{}}
+
+type hourlyLog struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// due reports whether the line about id is to be written now. Entries past their hour are dropped.
+func (l *hourlyLog) due(id string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	maps.DeleteFunc(l.last, func(_ string, at time.Time) bool { return now.Sub(at) >= time.Hour })
+	if _, logged := l.last[id]; logged {
+		return false
+	}
+	l.last[id] = now
+	return true
 }
 
 // startExpectedClaim commits the claim and its SQL effects before acknowledging startup.
