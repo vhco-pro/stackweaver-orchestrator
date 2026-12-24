@@ -11,6 +11,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1039,6 +1040,85 @@ func TestRunnerStartRecovery_ConcurrentStartAndAbandonmentSettleOnce(t *testing.
 				if histories != 1 {
 					t.Errorf("concurrent history rows = %d, want one", histories)
 				}
+			}
+		})
+	}
+}
+
+// One running job its launcher may no longer claim does not cost the launcher its inventory: the
+// list names the other jobs, and the refused one stays as it is (#1513).
+func TestRunnerStartRecovery_RefusedClaimIsLeftOut(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cfg     startRouteCase
+		refusal map[string]any
+	}{
+		{"ansible without a pool", startRouteCases[0], map[string]any{"agent_pool_id": nil}},
+		{"ansible attempt", startRouteCases[0], map[string]any{"attempt": -1}},
+		{"work item attempt", startRouteCases[1], map[string]any{"attempt": -1}},
+		{"plan attempt", startRouteCases[2], map[string]any{"attempt": -1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupClaimRouteFixture(t)
+			valid, _ := f.seedStart(t, startRouteCases[0])
+			f.claimDirect(t, startRouteCases[0], valid)
+			refused, table := f.seedStart(t, tc.cfg)
+			f.claimDirect(t, tc.cfg, refused)
+			if err := f.db.Table(table).Where("id::text = ?", refused).Updates(tc.refusal).Error; err != nil {
+				t.Fatal(err)
+			}
+			before := f.completionSnapshot(t, table, refused)
+			rec := f.do(t, f.token, http.MethodPost, "/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), Status: "busy", CurrentJobs: 2})
+			var response runnercontract.HeartbeatResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("heartbeat = HTTP %d (%v)", rec.Code, err)
+			}
+			if len(response.ActiveClaims) != 1 || response.ActiveClaims[0].JobID != valid {
+				t.Fatalf("active claims = %+v, want %s alone", response.ActiveClaims, valid)
+			}
+			var status string
+			if err := f.db.Table(table).Select("status").Where("id::text = ?", refused).Scan(&status).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(before, `"`+status+`"`) || status == "failed" || status == "errored" {
+				t.Errorf("the refused job is %s, want it left alone", status)
+			}
+			refusedClaimLog.mu.Lock()
+			logged := false
+			for line := range refusedClaimLog.last {
+				logged = logged || strings.HasPrefix(line, refused+" "+f.runnerA1.ID.String())
+			}
+			refusedClaimLog.mu.Unlock()
+			if !logged {
+				t.Error("the refused job was not logged")
+			}
+		})
+	}
+}
+
+// A refused job takes no room from the launcher in the offers: the launcher counts its own free
+// slots, whether the job's container still runs there or not.
+func TestRunnerStartRecovery_RefusedClaimTakesNoOffer(t *testing.T) {
+	for current, name := range []string{"its container is gone", "its container still runs"} {
+		t.Run(name, func(t *testing.T) {
+			f := setupClaimRouteFixture(t)
+			if err := f.db.Model(&models.Runner{}).Where("id = ?", f.runnerA1.ID).Update("max_concurrent_jobs", 1+current).Error; err != nil {
+				t.Fatal(err)
+			}
+			refused, _ := f.seedStart(t, startRouteCases[0])
+			f.claimDirect(t, startRouteCases[0], refused)
+			if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", refused).Update("attempt", -1).Error; err != nil {
+				t.Fatal(err)
+			}
+			waiting, _ := f.seedStart(t, startRouteCases[0])
+			second, _ := f.seedStart(t, startRouteCases[0])
+			rec := f.do(t, f.token, http.MethodPost, "/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), Status: "online", CurrentJobs: current, AvailableCapacity: 1})
+			var response runnercontract.HeartbeatResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("heartbeat = HTTP %d (%v)", rec.Code, err)
+			}
+			if len(response.PendingJobs) != 1 || response.PendingJobs[0].JobID != waiting && response.PendingJobs[0].JobID != second {
+				t.Errorf("offers = %+v, want one waiting job", response.PendingJobs)
 			}
 		})
 	}

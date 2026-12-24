@@ -642,11 +642,15 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		// The jobs it runs are counted when the offers are made, since one may end during the wait.
 		offers := func() []PendingJob {
 			started := req.CurrentJobs
-			if claims := h.activeClaims(c.Request.Context(), runner.ID); claims != nil {
+			claims, refusals := h.claimInventory(c.Request.Context(), runner.ID)
+			if claims != nil {
 				started = len(claims)
 			}
 			taking := *runner
 			taking.MaxConcurrentJobs = min(max(runner.MaxConcurrentJobs, 1), started+availableCapacity)
+			// The offers subtract every running job, a refused one too. The launcher has left that one
+			// out of its free slots already if it still runs there, and it takes none if it does not.
+			taking.MaxConcurrentJobs += refusals
 			return h.offers(c.Request.Context(), &taking)
 		}
 		pendingJobs = offers()
