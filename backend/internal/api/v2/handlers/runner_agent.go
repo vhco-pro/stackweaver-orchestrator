@@ -1204,8 +1204,9 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
-	h.finalizeCompletedClaim(c.Request.Context(), effect)
+	// The pool's next job does not wait for the log.
 	h.wakeCallersPool(c)
+	h.finalizeCompletedClaim(c.Request.Context(), effect)
 	response.Status(c, http.StatusOK, "completed")
 }
 

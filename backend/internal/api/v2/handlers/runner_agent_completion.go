@@ -15,6 +15,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -437,10 +438,21 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	return nil
 }
 
+// These bound ending and archiving the log of a completed claim, and then checking that its run still
+// exists. Together they stay within the 20 seconds that an executor waits for its answer. The log archive
+// sweep takes over what is not archived by then.
+const (
+	logArchiveTimeout = 15 * time.Second
+	logOrphanTimeout  = 3 * time.Second
+)
+
 func (h *RunnerAgentHandler) finalizeCompletedClaim(ctx context.Context, effect completedClaim) {
 	if effect.kind != models.JobTypeTofuRun {
 		return
 	}
+	// The completion has committed: a caller that stops waiting must not cost the run its log.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logArchiveTimeout)
+	defer cancel()
 	if effect.cancelMarker {
 		line := "\n" + cancelMarker + "\n"
 		var err error
@@ -460,6 +472,12 @@ func (h *RunnerAgentHandler) finalizeCompletedClaim(ctx context.Context, effect 
 		if h.storageClient != nil {
 			if err := h.logBuffer.CopyToStorage(ctx, effect.id, effect.phase, h.storageClient); err != nil {
 				logger.Warnf("persisting the completed claim's log for %s/%s: %v", effect.id, effect.phase, err)
+			}
+			// An upload that took all the time can still have landed.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logOrphanTimeout)
+			defer cancel()
+			if err := logarchive.RemoveOrphans(ctx, h.db, h.storageClient, effect.id, effect.phase); err != nil {
+				logger.Warnf("checking the run of the stored log for %s/%s: %v", effect.id, effect.phase, err)
 			}
 		}
 		return

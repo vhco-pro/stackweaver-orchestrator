@@ -119,7 +119,7 @@ func (h *RunHandlerV2) GetPrivateDiagnostics(c *gin.Context) {
 			}
 		}
 		if logs == nil {
-			logs, ok = h.fetchPhaseLogs(c, run.ID, phase, offset, limit)
+			logs, ok = h.fetchPhaseLogs(c, run, phase, offset, limit)
 			if !ok {
 				return
 			}
