@@ -31,32 +31,35 @@ type JobAttributes struct {
 	SourceVCSAccount  string                  `json:"source-vcs-account"`
 	Status            models.AnsibleJobStatus `json:"status"`
 	ExtraVars         models.JobExtraVars     `json:"extra-vars"`
-	Limit             string                  `json:"limit"`
-	Tags              string                  `json:"tags"`
-	SkipTags          string                  `json:"skip-tags"`
-	Verbosity         int                     `json:"verbosity"`
-	Forks             int                     `json:"forks"`
-	BecomeEnabled     bool                    `json:"become-enabled"`
-	SliceNumber       int                     `json:"slice-number"`
-	SliceCount        int                     `json:"slice-count"`
-	SliceGroupID      *string                 `json:"slice-group-id"`
-	RunnerID          *string                 `json:"runner-id"`
-	DiffMode          bool                    `json:"diff-mode"`
-	AnsibleVersion    string                  `json:"ansible-version"`
-	ExitCode          *int                    `json:"exit-code"`
-	ErrorMessage      string                  `json:"error-message"`
-	StartedAt         *string                 `json:"started-at"`
-	FinishedAt        *string                 `json:"finished-at"`
-	HostsTotal        int                     `json:"hosts-total"`
-	HostsOk           int                     `json:"hosts-ok"`
-	HostsChanged      int                     `json:"hosts-changed"`
-	HostsFailed       int                     `json:"hosts-failed"`
-	HostsUnreachable  int                     `json:"hosts-unreachable"`
-	HostsSkipped      int                     `json:"hosts-skipped"`
-	HostsRescued      int                     `json:"hosts-rescued"`
-	HostsIgnored      int                     `json:"hosts-ignored"`
-	HasWarnings       bool                    `json:"has-warnings"`
-	WarningsCount     int                     `json:"warnings-count"`
+	// ExtraVarsWithheld is true when ExtraVars leaves out variables because they came, or for an older
+	// job may have come, from a variable set the caller may not read.
+	ExtraVarsWithheld bool    `json:"extra-vars-withheld"`
+	Limit             string  `json:"limit"`
+	Tags              string  `json:"tags"`
+	SkipTags          string  `json:"skip-tags"`
+	Verbosity         int     `json:"verbosity"`
+	Forks             int     `json:"forks"`
+	BecomeEnabled     bool    `json:"become-enabled"`
+	SliceNumber       int     `json:"slice-number"`
+	SliceCount        int     `json:"slice-count"`
+	SliceGroupID      *string `json:"slice-group-id"`
+	RunnerID          *string `json:"runner-id"`
+	DiffMode          bool    `json:"diff-mode"`
+	AnsibleVersion    string  `json:"ansible-version"`
+	ExitCode          *int    `json:"exit-code"`
+	ErrorMessage      string  `json:"error-message"`
+	StartedAt         *string `json:"started-at"`
+	FinishedAt        *string `json:"finished-at"`
+	HostsTotal        int     `json:"hosts-total"`
+	HostsOk           int     `json:"hosts-ok"`
+	HostsChanged      int     `json:"hosts-changed"`
+	HostsFailed       int     `json:"hosts-failed"`
+	HostsUnreachable  int     `json:"hosts-unreachable"`
+	HostsSkipped      int     `json:"hosts-skipped"`
+	HostsRescued      int     `json:"hosts-rescued"`
+	HostsIgnored      int     `json:"hosts-ignored"`
+	HasWarnings       bool    `json:"has-warnings"`
+	WarningsCount     int     `json:"warnings-count"`
 	// ScheduledFor is the slot the schedule that started the job dispatched it for, null for Run
 	// now; a job no schedule started is served without it (the Schedules spec, S2 and AC-06).
 	ScheduledFor *ScheduledSlot `json:"scheduled-for,omitempty"`

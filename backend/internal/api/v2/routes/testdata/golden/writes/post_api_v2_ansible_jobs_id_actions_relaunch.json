@@ -21,6 +21,7 @@
           "stackweaver_playbook_id": "\u003cuuid\u003e",
           "stackweaver_project_id": "\u003cuuid\u003e"
         },
+        "extra-vars-withheld": false,
         "finished-at": null,
         "forks": 5,
         "has-warnings": false,

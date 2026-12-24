@@ -18,7 +18,7 @@ func TestFormatJobResponse_ShowsSensitiveVariablesAsThePlaceholder(t *testing.T)
 		ExtraVars:       models.JobExtraVars{"region": "eu-west"},
 		SecretExtraVars: models.JobSecretVars{"db_password": "sealed-ciphertext"},
 	}
-	res := formatJobResponse(job)
+	res := formatJobResponse(job, variableSetReads{organization: true, project: true})
 	if got := res.Attributes.ExtraVars["db_password"]; got != models.EncryptedPlaceholder {
 		t.Errorf("db_password = %v, want %q", got, models.EncryptedPlaceholder)
 	}

@@ -53,6 +53,11 @@ func NewJobHandler(
 	}
 }
 
+// reader shows jobs to the request's caller.
+func (h *JobHandler) reader(c *gin.Context, user *models.User) *jobReader {
+	return newJobReader(c.Request.Context(), user.ID, h.rbacService, h.projectRepo)
+}
+
 // LaunchJobRequest represents the request to launch a job
 type LaunchJobRequest struct {
 	Data struct {
@@ -275,7 +280,7 @@ func (h *JobHandler) ListByProject(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list jobs")
 			return
 		}
-		jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobsResponse(siblings), jsonapi.NewPaginationMeta(1, len(siblings), int64(len(siblings))))
+		jsonapi.WriteDocumentMeta(c, http.StatusOK, h.reader(c, user).all(siblings), jsonapi.NewPaginationMeta(1, len(siblings), int64(len(siblings))))
 		return
 	}
 
@@ -297,7 +302,7 @@ func (h *JobHandler) ListByProject(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobsResponse(jobs), jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, h.reader(c, user).all(jobs), jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
 // ListByOrganization lists all jobs for an organization
@@ -354,7 +359,7 @@ func (h *JobHandler) ListByOrganization(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobsResponse(jobs), jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, h.reader(c, user).all(jobs), jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
 // GetQueue gets the job queue for an organization
@@ -401,7 +406,7 @@ func (h *JobHandler) GetQueue(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatJobsResponse(jobs), jsonapi.NewPaginationMeta(page, limit, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, h.reader(c, user).all(jobs), jsonapi.NewPaginationMeta(page, limit, total))
 }
 
 // launchJobType reads a launch's job-type attribute. An absent value is a run. Any value other than
@@ -560,7 +565,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatJobResponse(job))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.reader(c, user).one(job))
 }
 
 // Get retrieves a job by ID
@@ -603,7 +608,7 @@ func (h *JobHandler) Get(c *gin.Context) {
 		return
 	}
 
-	doc := formatJobResponse(job)
+	doc := h.reader(c, user).one(job)
 	doc.Attributes.Placement = placement.WithQueue(h.jobService.HostedQueueAt, doc.Attributes.Placement, job.AgentPoolID, job.CreatedAt,
 		job.Status == models.AnsibleJobStatusPending && job.RunnerID == nil)
 	jsonapi.WriteDocument(c, http.StatusOK, doc)
@@ -655,7 +660,7 @@ func (h *JobHandler) Cancel(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatJobResponse(job))
+	jsonapi.WriteDocument(c, http.StatusOK, h.reader(c, user).one(job))
 }
 
 // jobPlaybookDeletedDetail answers a relaunch of a job whose playbook was deleted. The job keeps
@@ -716,7 +721,7 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatJobResponse(job))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.reader(c, user).one(job))
 }
 
 // Delete deletes a job
@@ -990,27 +995,15 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatJobResponse(job))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.reader(c, user).one(job))
 }
 
-// shownExtraVars is a job's extra vars as the job API shows them: the stored values, and each
-// sensitive variable's key with models.EncryptedPlaceholder in place of its value.
-func shownExtraVars(job *models.AnsibleJob) models.JobExtraVars {
-	if len(job.SecretExtraVars) == 0 {
-		return job.ExtraVars
-	}
-	shown := make(models.JobExtraVars, len(job.ExtraVars)+len(job.SecretExtraVars))
-	for k, v := range job.ExtraVars {
-		shown[k] = v
-	}
-	for k := range job.SecretExtraVars {
-		shown[k] = models.EncryptedPlaceholder
-	}
-	return shown
-}
+// jobResource is a job in a JSON:API response.
+type jobResource = jsonapi.Resource[JobAttributes]
 
-// formatJobResponse formats a job for JSON:API response
-func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
+// formatJobResponse formats a job for a caller who may read the variable sets reads names.
+func formatJobResponse(job *models.AnsibleJob, reads variableSetReads) jobResource {
+	extraVars, withheld := shownExtraVars(job, reads)
 	attributes := JobAttributes{
 		Name:              job.Name,
 		JobType:           job.JobType,
@@ -1020,7 +1013,8 @@ func formatJobResponse(job *models.AnsibleJob) jsonapi.Resource[JobAttributes] {
 		SourceRepository:  job.SourceRepository,
 		SourceVCSAccount:  job.SourceVCSAccount,
 		Status:            job.Status,
-		ExtraVars:         shownExtraVars(job),
+		ExtraVars:         extraVars,
+		ExtraVarsWithheld: withheld,
 		Limit:             job.Limit,
 		Tags:              job.Tags,
 		SkipTags:          job.SkipTags,
@@ -1148,15 +1142,6 @@ func formatInventorySyncWarnings(warnings models.InventorySyncWarnings) []JobInv
 		out = append(out, entry)
 	}
 	return out
-}
-
-// formatJobsResponse formats multiple jobs for JSON:API response
-func formatJobsResponse(jobs []models.AnsibleJob) []jsonapi.Resource[JobAttributes] {
-	result := make([]jsonapi.Resource[JobAttributes], len(jobs))
-	for i, job := range jobs {
-		result[i] = formatJobResponse(&job)
-	}
-	return result
 }
 
 // formatEventResponse formats an event for JSON:API response
