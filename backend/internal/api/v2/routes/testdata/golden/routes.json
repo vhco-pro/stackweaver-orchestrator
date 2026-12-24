@@ -2576,12 +2576,6 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/handlers.(*SessionsHandler).RevokeSession-fm"
     },
     {
-      "method": "GET",
-      "path": "/api/v2/state-version-outputs/:id",
-      "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).GetOutput-fm"
-    },
-    {
       "method": "DELETE",
       "path": "/api/v2/ssh-keys/:id",
       "mutating": true,
@@ -2598,6 +2592,12 @@
       "path": "/api/v2/ssh-keys/:id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).UpdateSSHKey-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/state-version-outputs/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).GetOutput-fm"
     },
     {
       "method": "DELETE",
@@ -3644,6 +3644,12 @@
       "path": "/auth/users/:id/email",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AuthProxy).VerifyEmail-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/users/:id/email/resend",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AuthProxy).ResendEmailCode-fm"
     },
     {
       "method": "POST",

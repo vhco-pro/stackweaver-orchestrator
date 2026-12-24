@@ -232,6 +232,7 @@ func setupAuthProxyRoutes(r *gin.Engine, proxy *v2handlers.AuthProxy, origins mi
 			users.POST("/:id/otp-email", proxy.EnableOTPEmail)
 			users.POST("/:id/otp-sms", proxy.EnableOTPSMS)
 			users.POST("/:id/email", proxy.VerifyEmail)
+			users.POST("/:id/email/resend", proxy.ResendEmailCode)
 			users.POST("/:id/invite-code/verify", proxy.VerifyInviteCode)
 			users.GET("/:id/authentication_methods", proxy.ListAuthMethods)
 		}

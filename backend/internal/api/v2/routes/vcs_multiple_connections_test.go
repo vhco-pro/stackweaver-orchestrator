@@ -246,8 +246,8 @@ func startAzureDevOps(t *testing.T, f *vcsInstallAuthzFixture, orgName, adoOrg, 
 
 func finishAzureDevOps(t *testing.T, f *vcsInstallAuthzFixture, code, state, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	return f.do(t, http.MethodPost, "/api/v2/vcs-connections/azure-devops/callback?code="+
-		url.QueryEscape(code)+"&state="+url.QueryEscape(state), token)
+	return f.doBody(t, http.MethodPost, "/api/v2/vcs-connections/azure-devops/callback?state="+url.QueryEscape(state),
+		token, fmt.Sprintf(`{"data":{"type":"vcs-connections","attributes":{"code":%q}}}`, code))
 }
 
 func TestAzureDevOpsOrganizations_EachIsItsOwnConnection(t *testing.T) {

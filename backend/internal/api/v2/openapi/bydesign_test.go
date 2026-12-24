@@ -70,7 +70,6 @@ var byDesign = map[string]string{
 	"POST /api/v2/ansible/job-templates/{id}/callback":  "the AWX-compatible provisioning callback",
 
 	// OAuth 2.0.
-	"POST /api/v2/oauth/authorize":                       "terraform login, which OAuth 2.0 defines",
-	"POST /api/v2/oauth/token":                           "terraform login, which OAuth 2.0 defines",
-	"POST /api/v2/vcs-connections/azure-devops/callback": "the Azure DevOps OAuth callback",
+	"POST /api/v2/oauth/authorize": "terraform login, which OAuth 2.0 defines",
+	"POST /api/v2/oauth/token":     "terraform login, which OAuth 2.0 defines",
 }

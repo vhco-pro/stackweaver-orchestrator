@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +75,8 @@ type writeIdentity struct {
 	// BFFClientID and BFFClientSecret are the confidential client browser sign-in redeems as.
 	BFFClientID     string
 	BFFClientSecret string
+	// ReturnCodes has the router answer with the codes the provider issues instead of mailing them.
+	ReturnCodes bool
 }
 
 // writeIdentityFromEnv reads the identity settings from the dev stack's own files, by the paths
@@ -145,6 +148,9 @@ func (id writeIdentity) harness() harnessIdentity {
 		NotificationMode: v2handlers.NotificationModeEmail,
 		BFFClientID:      id.BFFClientID,
 		BFFClientSecret:  id.BFFClientSecret,
+	}
+	if id.ReturnCodes {
+		h.NotificationMode = v2handlers.NotificationModeReturnCode
 	}
 	if id.InstanceHost != "" {
 		h.CustomRequestHeaders = "x-zitadel-instance-host:" + id.InstanceHost
@@ -979,6 +985,69 @@ func TestGoldenWriteSignIn(t *testing.T) {
 	// And the harness's own API token is still refused there, so the 200 is the sign-in's doing.
 	if rec := w.send(w.rawRequest(http.MethodGet, "/api/v2/settings/api-keys", "", nil)); rec.Code != http.StatusForbidden {
 		t.Errorf("the same route with an API token answered %d, want the interactive-only 403", rec.Code)
+	}
+
+	done()
+	r.waitForDrops(t)
+	if left := r.identityLeftovers(t); len(left) > 0 {
+		t.Errorf("users of this run are still at the identity provider: %v", left)
+	}
+}
+
+// TestEmailCodeResendAtTheProvider checks what only the provider can show: a user with a code
+// waiting gets a new one that replaces it, and a user whose address is verified gets none. The
+// proxy answers an unknown id and a user with no code alike, so a recorded answer cannot tell.
+func TestEmailCodeResendAtTheProvider(t *testing.T) {
+	if os.Getenv(envWritePhase) == "" {
+		t.Skip(writePhaseSkipHelp)
+	}
+	settings := writeSettingsFromEnv()
+	if err := settings.check(); err != nil {
+		t.Fatalf("golden write recorder: %v", err)
+	}
+	settings.applyToEnv(t)
+
+	r := newWriteRecorder(t)
+	r.attachIdentity(t)
+	// The code has to come back to the test rather than be mailed.
+	r.identity.ReturnCodes = true
+	w, closeRun := r.open(t, "the new email code check")
+	done := sync.OnceFunc(closeRun)
+	t.Cleanup(done) // a check that stops the test still removes its user
+
+	u := w.newUser(false)
+	first, err := r.owner.emailCode(context.Background(), u.ID, "resend."+u.Email)
+	if err != nil {
+		t.Fatalf("issue an email verification code: %v", err)
+	}
+	resend := func() string {
+		t.Helper()
+		rec := w.send(publicRequest(http.MethodPost, "/auth/users/"+u.ID+"/email/resend", "", nil))
+		var answer struct {
+			VerificationCode string `json:"verificationCode"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("asking for a new code answered %d, want 200 with JSON: %s", rec.Code, rec.Body.String())
+		}
+		return answer.VerificationCode
+	}
+	verify := func(code string) int {
+		t.Helper()
+		return w.send(publicJSON(t, http.MethodPost, "/auth/users/"+u.ID+"/email", map[string]any{"verificationCode": code})).Code
+	}
+
+	second := resend()
+	if second == "" || second == first {
+		t.Fatal("asking for a new code issued no new code")
+	}
+	if got := verify(first); got != http.StatusBadRequest {
+		t.Errorf("the replaced code answered %d, want 400", got)
+	}
+	if got := verify(second); got != http.StatusOK {
+		t.Errorf("the new code answered %d, want 200", got)
+	}
+	if resend() != "" {
+		t.Error("a user whose address is verified was issued a code")
 	}
 
 	done()

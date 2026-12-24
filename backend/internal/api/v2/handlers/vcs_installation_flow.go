@@ -496,10 +496,11 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 	})
 }
 
-// InstallationCompletionRequest is the document that completes a GitHub App installation: the
-// code GitHub returned when the person authorized the App, as an attribute of the
-// vcs-connections resource the step creates or points at the installation (#858, D6). It
-// travels in the body, which access logs do not record; the state stays in the query.
+// InstallationCompletionRequest is the document that completes a GitHub App installation or an
+// Azure DevOps authorization: the code the provider returned when the person authorized
+// Stackweaver, as an attribute of the vcs-connections resource the step creates or updates
+// (#858, D6). It travels in the body, which access logs do not record; the state stays in the
+// query.
 type InstallationCompletionRequest struct {
 	Data *struct {
 		Type       string `json:"type"`

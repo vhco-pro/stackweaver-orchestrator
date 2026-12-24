@@ -22,7 +22,6 @@
 package routes_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -112,7 +111,13 @@ func setupVCSInstallAuthzWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManage
 
 func (f *vcsInstallAuthzFixture) do(t *testing.T, method, path, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader([]byte("{}")))
+	return f.doBody(t, method, path, token, "{}")
+}
+
+// doBody is do with a request body.
+func (f *vcsInstallAuthzFixture) doBody(t *testing.T, method, path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
@@ -467,7 +472,8 @@ func TestAzureDevOpsInstallation_CompletedByThePersonWhoStartedIt(t *testing.T) 
 
 	t.Run("a request with no caller", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-			"/api/v2/vcs-connections/azure-devops/callback?code=c&state="+url.QueryEscape(start(t)), nil)
+			"/api/v2/vcs-connections/azure-devops/callback?state="+url.QueryEscape(start(t)),
+			strings.NewReader(`{"data":{"type":"vcs-connections","attributes":{"code":"c"}}}`))
 		rec := httptest.NewRecorder()
 		f.h.router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
@@ -557,6 +563,37 @@ func TestAzureDevOpsConnection_CreateTellsAnOutageFromARefusal(t *testing.T) {
 	}
 }
 
+// The code is the code attribute of a vcs-connections document. Frontends released before that
+// send it in the query with an empty object as the body, which still completes the connection.
+func TestAzureDevOpsInstallation_TakesTheCodeFromTheBody(t *testing.T) {
+	f := setupVCSInstallAuthz(t)
+	acceptAzureDevOpsOAuth(t)
+
+	for _, tc := range []struct {
+		name, query, body string
+		want              int
+		connections       int64
+	}{
+		{"no code anywhere", "", "{}", http.StatusBadRequest, 0},
+		{"an empty code", "", `{"data":{"type":"vcs-connections","attributes":{"code":""}}}`, http.StatusBadRequest, 0},
+		{"another document", "", `{"data":{"type":"workspaces","attributes":{"code":"c"}}}`, http.StatusBadRequest, 0},
+		{"the code in the body", "", `{"data":{"type":"vcs-connections","attributes":{"code":"c"}}}`, http.StatusCreated, 1},
+		{"the code in the query", "&code=c", "{}", http.StatusOK, 1},
+		{"the code in the query beside another document", "&code=c", `{"data":{"type":"workspaces","attributes":{"code":"d"}}}`, http.StatusOK, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := startAzureDevOps(t, f, f.org.Name, "acme", f.manager)
+			rec := f.doBody(t, http.MethodPost, "/api/v2/vcs-connections/azure-devops/callback?state="+url.QueryEscape(state)+tc.query, f.manager, tc.body)
+			if rec.Code != tc.want {
+				t.Errorf("got %d, want %d.\nbody: %s", rec.Code, tc.want, rec.Body.String())
+			}
+			if n := f.connections(t); n != tc.connections {
+				t.Errorf("%d connection(s), want %d", n, tc.connections)
+			}
+		})
+	}
+}
+
 // managerID is the fixture's manager.
 func (f *vcsInstallAuthzFixture) managerID(t *testing.T) uuid.UUID {
 	t.Helper()
@@ -584,7 +621,8 @@ func TestAzureDevOpsInstallation_CompletedInTheBrowser(t *testing.T) {
 
 	state := startAzureDevOps(t, f, f.org.Name, "acme", f.manager)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"/api/v2/vcs-connections/azure-devops/callback?code=c&state="+url.QueryEscape(state), bytes.NewReader([]byte("{}")))
+		"/api/v2/vcs-connections/azure-devops/callback?state="+url.QueryEscape(state),
+		strings.NewReader(`{"data":{"type":"vcs-connections","attributes":{"code":"c"}}}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: raw})
 	browserHeaders(req)

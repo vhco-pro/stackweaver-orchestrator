@@ -240,6 +240,20 @@ func init() {
 			requestSecrets: []string{"verificationCode"},
 		},
 		writeCase{
+			// The user has a code waiting and asks for another before signing in. In the
+			// notification mode a server runs in, the provider mails it and returns nothing.
+			// A user created unverified has no code until one is issued, and the route gives
+			// the same answer then, so the code is issued first.
+			route: "POST /auth/users/:id/email/resend",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				u := w.newUser(false)
+				if _, err := w.rec.owner.emailCode(context.Background(), u.ID, "resent."+u.Email); err != nil {
+					t.Fatalf("issue an email verification code: %v", err)
+				}
+				return publicRequest(http.MethodPost, "/auth/users/"+u.ID+"/email/resend", "", nil)
+			},
+		},
+		writeCase{
 			// An invite code is what the provider mails a user invited without a password. Nobody
 			// is signed in yet, so this too is sent without a session cookie. The user has no way
 			// to sign in yet, so the answer says to set one up and records the verification.

@@ -5,7 +5,7 @@
   "body": {
     "errors": [
       {
-        "detail": "Missing code parameter",
+        "detail": "request body must be a JSON:API document: {\"data\": {\"type\": \"vcs-connections\", \"attributes\": {...}}}",
         "status": "400",
         "title": "Bad Request"
       }
