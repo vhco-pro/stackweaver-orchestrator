@@ -43,6 +43,7 @@ type lookupMemoKey struct{}
 type (
 	projectKey      struct{ projectID uuid.UUID }
 	membershipKey   struct{ userID, orgID uuid.UUID }
+	teamInOrgKey    struct{ teamID, orgID uuid.UUID }
 	userTeamsKey    struct{ userID, orgID uuid.UUID }
 	teamKey         struct{ teamID uuid.UUID }
 	orgAccessKey    struct{ teamID uuid.UUID }
@@ -122,6 +123,12 @@ func (s *Service) projectByID(ctx context.Context, projectID uuid.UUID) (*models
 func readUserInOrg(ctx context.Context, orgRepo *repository.OrganizationRepository, userID, orgID uuid.UUID) (bool, error) {
 	return memoized(ctx, membershipKey{userID, orgID}, func() (bool, error) {
 		return orgRepo.WithContext(ctx).UserInOrg(userID, orgID)
+	})
+}
+
+func readTeamInOrg(ctx context.Context, orgRepo *repository.OrganizationRepository, teamID, orgID uuid.UUID) (bool, error) {
+	return memoized(ctx, teamInOrgKey{teamID, orgID}, func() (bool, error) {
+		return orgRepo.WithContext(ctx).HasTeam(orgID, teamID)
 	})
 }
 

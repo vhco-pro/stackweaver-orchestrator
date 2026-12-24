@@ -223,6 +223,7 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 		Scopes:         models.StringArray(scopes),
 		OrganizationID: orgID,
 		ProjectID:      projectID,
+		TeamID:         teamID,
 		ExpiresAt:      expiresAt,
 	}
 

@@ -133,7 +133,8 @@ func UserInOrg(ctx context.Context, orgRepo *repository.OrganizationRepository, 
 	if subj.kind == subjectProject {
 		return readUserInOrg(ctx, orgRepo, userID, orgID)
 	}
-	return true, nil
+	// A team subject comes from the key's row alone, so the team may be gone.
+	return readTeamInOrg(ctx, orgRepo, subj.teamID, orgID)
 }
 
 // TeamsInOrg returns the teams the caller acts through in the organization: the user's teams, the
