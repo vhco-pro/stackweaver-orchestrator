@@ -1,5 +1,5 @@
-version: 26
-inputs: bcdc139a79dc8b2749e2fa5fdef7fa73fbc97536def8ea1ae6d3a95f095ae89f
+version: 27
+inputs: 7363d1eb4dfd98f54bc6926c8fcaeb2f1458485e087c2805b705a456d4751cfc
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -2079,6 +2079,7 @@ step ansible_jobs_queued_at
 step notification_markers
 step ansible_job_template_credential_sets
 step ansible_job_credential_sets
+step ansible_shared_credentials
 == upgraded
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
@@ -4177,3 +4178,4 @@ step ansible_jobs_queued_at
 step notification_markers
 step ansible_job_template_credential_sets
 step ansible_job_credential_sets
+step ansible_shared_credentials

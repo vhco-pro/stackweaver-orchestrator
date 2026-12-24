@@ -3,13 +3,17 @@
 package ansible
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 )
 
 // resolveWorkflowForRun loads the workflow and checks the caller's permission.
@@ -116,6 +120,9 @@ func (r *WorkflowLaunchRequest) PrimaryType() (string, bool) {
 	return r.Data.Type, true
 }
 
+// errLaunchAnswered marks a launch whose check has already written the error response.
+var errLaunchAnswered = errors.New("workflow launch answered")
+
 // LaunchWorkflow starts a run of the workflow's current graph.
 // POST /api/v2/ansible/workflows/:id/launch
 func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
@@ -140,13 +147,50 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 		extraVars = req.Data.Attributes.ExtraVars
 	}
 
-	user, _ := h.authService.GetUserFromContext(c)
-	var launchedBy *uuid.UUID
-	if user != nil {
-		launchedBy = &user.ID
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	if !authorizeLaunchVariables(c, extraVars, func() (bool, error) {
+		return h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
+	}) {
+		return
 	}
 
-	wfJob, err := h.engine.LaunchWorkflow(c.Request.Context(), workflow.ID, launchedBy, extraVars)
+	// The nodes' templates run as this caller's launch, so it is checked on what the run will hold.
+	// Stored variables count too: a node written before node writes were checked may hold some its
+	// writer could not send.
+	authorize := func(nodes []models.AnsibleWorkflowNode, vars map[string]any) error {
+		for i := range nodes {
+			if nodes[i].NodeType != models.WorkflowNodeTypeJobTemplate {
+				continue
+			}
+			// The engine never starts a template of another organization, and a template stays in its
+			// own. Any other reference it refuses may be mended before the node is dispatched, so it
+			// excuses nothing here.
+			template := &models.AnsibleWorkflowNode{JobTemplateID: nodes[i].JobTemplateID}
+			if err := h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, template); errors.Is(err, ansible.ErrInvalidInput) {
+				continue
+			} else if err != nil {
+				apierror.Internal(c, "Failed to check workflow nodes", err)
+				return errLaunchAnswered
+			}
+			nodeVars, err := ansible.DecodeVariables(nodes[i].ExtraVars)
+			if err != nil {
+				return fmt.Errorf("node %q: %w", nodes[i].Identifier, err)
+			}
+			if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], vars, nodeVars) {
+				return errLaunchAnswered
+			}
+		}
+		return nil
+	}
+
+	wfJob, err := h.engine.LaunchWorkflow(c.Request.Context(), workflow.ID, &user.ID, extraVars, authorize)
+	if errors.Is(err, errLaunchAnswered) {
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return

@@ -153,8 +153,15 @@ func (h *PlaybookHandler) AttachTemplateCredential(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Credential repository not configured")
 		return
 	}
-	// The organization is the tenant boundary (credentials are org-scoped; the template's
-	// organization comes via its project). The check is the one a template create and update
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	if !authorizeCredentialUse(c, h.rbacService, user.ID, &template.ProjectID) {
+		return
+	}
+	// The credential must be one the template's project may use. The check is the one a template create and update
 	// make, so a credential of another organization gets the same answer here as there, and the
 	// same answer as one that does not exist: this handler used to tell the two apart with a
 	// 400 and a 404.
@@ -187,7 +194,7 @@ func (h *PlaybookHandler) DetachTemplateCredential(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential ID")
 		return
 	}
-	if err := h.templateRepo.DetachCredential(template.ID, credID); err != nil {
+	if err := h.templateRepo.DetachCredentialLocked(c.Request.Context(), template.ID, credID); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to detach credential")
 		return
 	}

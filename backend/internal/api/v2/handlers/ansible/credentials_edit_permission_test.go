@@ -60,6 +60,7 @@ func setupCredentialEdit(t *testing.T) *credentialEditFixture {
 	h := NewCredentialHandler(ansiblesvc.NewCredentialService(repository.NewAnsibleCredentialRepository(f.db), []byte("0123456789abcdef0123456789abcdef")),
 		orgRepo, projectRepo, auth.NewService(repository.NewUserRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(f.db), projectRepo))
 	f.router.PATCH("/api/v2/ansible/credentials/:id", h.Update)
+	f.router.DELETE("/api/v2/ansible/credentials/:id", h.Delete)
 	return f
 }
 
@@ -93,7 +94,8 @@ func (f *credentialEditFixture) edit(t *testing.T, attrs map[string]any) (int, [
 }
 
 // beforeCredentialWrite runs fn once, after the request's permission check and before it writes:
-// right before the locking read of the row, or before the row's update when there is no such read.
+// right before the locking read of the row, or before the row's update or delete when there is no such
+// read.
 func (f *credentialEditFixture) beforeCredentialWrite(t *testing.T, fn func()) (ran func() bool) {
 	t.Helper()
 	name := "test:before-credential-write-" + uuid.NewString()[:8]
@@ -114,7 +116,15 @@ func (f *credentialEditFixture) beforeCredentialWrite(t *testing.T, fn func()) (
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.db.Callback().Delete().Before("gorm:delete").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "ansible_credentials" {
+			run()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
+		_ = f.db.Callback().Delete().Remove(name)
 		_ = f.db.Callback().Query().Remove(name)
 		_ = f.db.Callback().Update().Remove(name)
 	})
@@ -165,5 +175,55 @@ func TestCredentialEdit_KeepsAConcurrentEditOfAnotherField(t *testing.T) {
 	}
 	if c := f.stored(t); c.Description != "concurrent" || c.Username != "edited" {
 		t.Errorf("after both edits the credential has description %q and username %q, want concurrent and edited", c.Description, c.Username)
+	}
+}
+
+func (f *credentialEditFixture) remove(t *testing.T) (int, []byte) {
+	t.Helper()
+	return f.call(t, http.MethodDelete, "/api/v2/ansible/credentials/"+f.cred.String(), "")
+}
+
+func (f *credentialEditFixture) exists(t *testing.T) bool {
+	t.Helper()
+	var n int64
+	if err := f.db.Model(&models.AnsibleCredential{}).Where("id = ?", f.cred).Count(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	return n > 0
+}
+
+func TestCredentialDelete_RefusedAfterItLeftTheCallersProject(t *testing.T) {
+	for name, destination := range map[string]func(f *credentialEditFixture) any{
+		"made organization-wide":   func(*credentialEditFixture) any { return nil },
+		"moved to another project": func(f *credentialEditFixture) any { return f.other },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setupCredentialEdit(t)
+			f.projectGrantsOnly(t)
+
+			ran := f.beforeCredentialWrite(t, func() { f.set(t, "project_id", destination(f)) })
+			code, body := f.remove(t)
+			if !ran() {
+				t.Fatal("the delete never reached the row")
+			}
+			if code != http.StatusForbidden || !f.exists(t) {
+				t.Errorf("a delete of a credential that left the caller's project = %d (kept %t), want 403 and kept (%s)", code, f.exists(t), body)
+			}
+
+			// The same delete passes where the caller may write.
+			f.set(t, "project_id", f.project)
+			if code, body := f.remove(t); code != http.StatusNoContent || f.exists(t) {
+				t.Errorf("the delete in the caller's project = %d (kept %t), want 204 and gone (%s)", code, f.exists(t), body)
+			}
+		})
+	}
+}
+
+func TestCredentialDelete_FollowsAMoveTheCallerMayWriteIn(t *testing.T) {
+	f := setupCredentialEdit(t)
+
+	ran := f.beforeCredentialWrite(t, func() { f.set(t, "project_id", nil) })
+	if code, body := f.remove(t); code != http.StatusNoContent || !ran() || f.exists(t) {
+		t.Errorf("an owner's delete of a credential that moved = %d (hook ran %t, kept %t), want 204 and gone (%s)", code, ran(), f.exists(t), body)
 	}
 }

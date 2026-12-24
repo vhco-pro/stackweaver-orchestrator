@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "75612327e0a79743aa8885453038dc9f59fb9694bf65d8f5e36fa0ae87d438ae",
+  "fingerprint": "e51681093aef79a529166068cddccc96a7cd6cc2de938ff008cc835249ec1fb9",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -8801,6 +8801,14 @@
                         }
                       }
                     }
+                  },
+                  "project": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
                   }
                 }
               },
@@ -8917,6 +8925,24 @@
                   "properties": {
                     "data": {
                       "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
                       "properties": {
                         "id": {
                           "type": "string",

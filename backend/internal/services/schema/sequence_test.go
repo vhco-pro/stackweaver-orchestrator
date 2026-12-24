@@ -44,7 +44,7 @@ func TestStepNamesAreUnique(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	if got := len(RecordedStepNames()); got != 8 {
-		t.Errorf("recorded steps = %d, want 8", got)
+	if got := len(RecordedStepNames()); got != 9 {
+		t.Errorf("recorded steps = %d, want 9", got)
 	}
 }

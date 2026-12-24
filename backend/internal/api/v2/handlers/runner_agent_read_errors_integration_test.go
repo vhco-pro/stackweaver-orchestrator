@@ -299,7 +299,7 @@ func TestRunnerReadErrors_AnsibleArtifactInputs(t *testing.T) {
 	for _, tt := range []struct {
 		table      string
 		occurrence int
-	}{{"ansible_credentials", 3}, {"ansible_credentials", 4}, {"ansible_inventories", 2}, {"ansible_configs", 1}} {
+	}{{"ansible_credentials", 1}, {"ansible_credentials", 2}, {"ansible_inventories", 2}, {"ansible_configs", 1}} {
 		t.Run(fmt.Sprintf("%s_%d", tt.table, tt.occurrence), func(t *testing.T) {
 			job := f.seedJob(t, nil, f.runnerA1)
 			t.Cleanup(func() { f.db.Exec("DELETE FROM ansible_job_credentials WHERE ansible_job_id = ?", job.ID) })

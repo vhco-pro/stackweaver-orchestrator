@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	statesvc "github.com/michielvha/stackweaver/core/services/state"
 	"gorm.io/gorm"
@@ -227,6 +229,82 @@ func copyJobCredentials(db *gorm.DB) error {
 		WHERE j.credential_id IS NOT NULL
 		  AND NOT EXISTS (SELECT 1 FROM ansible_job_credentials jc WHERE jc.ansible_job_id = j.id)
 		ON CONFLICT DO NOTHING`).Error
+}
+
+// widenSharedCredentials makes the credentials that several projects can already be using
+// organization-wide, now that a project's credential serves that project alone: those of each
+// organization's default project, where earlier releases put a credential created without a project, and
+// those a job template or an inventory source of another project uses. An organization-wide inventory's
+// source may use any credential of the organization, so it needs none widened. Naming a credential
+// without authenticating with it does not count either: a workflow node's, one of a type its source
+// refuses, or one left on an Azure source that signs in without a credential. It returns a line for each
+// credential with what widened it, to log once the change is committed.
+func widenSharedCredentials(db *gorm.DB) ([]string, error) {
+	keyless, err := keylessAzureSources(db)
+	if err != nil {
+		return nil, err
+	}
+	var shared []struct{ ID, Uses string }
+	if err := db.Raw(`
+		SELECT c.id, string_agg(u.what, ', ' ORDER BY u.what) AS uses
+		FROM ansible_credentials c
+		JOIN (
+			SELECT id AS project_id, organization_id, NULL::uuid AS credential_id, 'default project ' || id AS what
+			FROM projects WHERE name = 'default'
+			UNION ALL
+			SELECT t.project_id, p.organization_id, tc.ansible_credential_id, 'job template ' || t.id
+			FROM ansible_job_template_credentials tc
+			JOIN ansible_job_templates t ON t.id = tc.ansible_job_template_id
+			JOIN projects p ON p.id = t.project_id
+			UNION ALL
+			SELECT i.project_id, i.organization_id, s.credential_id, 'inventory source ' || s.id
+			FROM ansible_inventory_sources s
+			JOIN ansible_inventories i ON i.id = s.inventory_id
+			JOIN ansible_credentials used ON used.id = s.credential_id AND used.type = s.type
+			WHERE i.project_id IS NOT NULL AND s.type IN ('aws', 'azure', 'gcp', 'vmware')
+				AND s.id::text NOT IN ?
+		) u ON u.organization_id = c.organization_id
+			AND ((u.credential_id IS NULL AND u.project_id = c.project_id)
+				OR (u.credential_id = c.id AND u.project_id <> c.project_id))
+		WHERE c.project_id IS NOT NULL
+		GROUP BY c.id ORDER BY c.id`, keyless).Scan(&shared).Error; err != nil {
+		return nil, fmt.Errorf("finding the credentials several projects use: %w", err)
+	}
+	widened := make([]string, 0, len(shared))
+	for _, credential := range shared {
+		if err := db.Exec(`UPDATE ansible_credentials SET project_id = NULL WHERE id = ?`, credential.ID).Error; err != nil {
+			return nil, fmt.Errorf("making credential %s organization-wide: %w", credential.ID, err)
+		}
+		widened = append(widened, fmt.Sprintf("Made Ansible credential %s organization-wide: %s", credential.ID, credential.Uses))
+	}
+	return widened, nil
+}
+
+// keylessAzureSources lists the Azure sources whose sync never signs in with the credential they name:
+// their method uses none, or their configuration cannot be read. The nil UUID, which no source has,
+// keeps the list usable in a NOT IN when there are none.
+func keylessAzureSources(db *gorm.DB) ([]string, error) {
+	var sources []struct {
+		ID     string
+		Config []byte
+	}
+	if err := db.Raw(`SELECT id, COALESCE(config, '{}'::jsonb) AS config FROM ansible_inventory_sources WHERE type = 'azure' AND credential_id IS NOT NULL`).Scan(&sources).Error; err != nil {
+		return nil, fmt.Errorf("reading the Azure inventory sources: %w", err)
+	}
+	keyless := []string{uuid.Nil.String()}
+	for _, source := range sources {
+		var stored models.InventorySourceConfig
+		if err := stored.Scan(source.Config); err != nil {
+			keyless = append(keyless, source.ID)
+			continue
+		}
+		config, err := stored.Azure()
+		method := config.AuthMethod
+		if err != nil || method == models.AzureAuthManagedIdentity || method == models.AzureAuthWorkloadID || method == models.AzureAuthOIDC {
+			keyless = append(keyless, source.ID)
+		}
+	}
+	return keyless, nil
 }
 
 // consolidateTemplateSchedules turns the embedded per-template cron fields, which nothing executed,

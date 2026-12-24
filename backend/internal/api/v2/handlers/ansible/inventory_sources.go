@@ -59,6 +59,31 @@ func (h *InventorySourceHandler) authorizeInventoryByID(c *gin.Context, inventor
 	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write)
 }
 
+// mayUseSourceCredentials is mayUseCredentials for a source of the inventory. It writes the error
+// response and ok is false when it cannot tell.
+func (h *InventorySourceHandler) mayUseSourceCredentials(c *gin.Context, inventoryID uuid.UUID) (allowed, ok bool) {
+	inventory, err := h.inventoryService.GetInventory(inventoryID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
+		return false, false
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return false, false
+	}
+	return mayUseCredentials(c, h.rbacService, user.ID, inventory.ProjectID)
+}
+
+// authorizeSourceCredential gates a caller who creates a source with a credential.
+func (h *InventorySourceHandler) authorizeSourceCredential(c *gin.Context, inventoryID uuid.UUID) bool {
+	allowed, ok := h.mayUseSourceCredentials(c, inventoryID)
+	if ok && !allowed {
+		refuseCredentialUse(c)
+	}
+	return ok && allowed
+}
+
 // SetLevelRefs sets the checker of the run image and identity binding a source selects.
 func (h *InventorySourceHandler) SetLevelRefs(c *levelrefs.Checker) { h.levelRefs = c }
 
@@ -210,6 +235,9 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		id, err := uuid.Parse(*attrs.CredentialID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential_id")
+			return
+		}
+		if !h.authorizeSourceCredential(c, inventoryID) {
 			return
 		}
 		credentialID = &id
@@ -392,11 +420,19 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential_id")
 				return
 			}
-			opts.CredentialID = &credID
+			allowed, ok := h.mayUseSourceCredentials(c, source.InventoryID)
+			if !ok {
+				return
+			}
+			opts.CredentialID, opts.KeepCredentialOnly = &credID, !allowed
 		}
 	}
 
 	source, err = h.sourceService.UpdateInventorySource(id, opts)
+	if errors.Is(err, ansible.ErrCredentialNotHeld) {
+		refuseCredentialUse(c)
+		return
+	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return

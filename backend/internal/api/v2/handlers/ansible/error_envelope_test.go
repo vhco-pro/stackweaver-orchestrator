@@ -246,7 +246,7 @@ func setupErrorEnvelope(t *testing.T) *errorEnvelopeFixture {
 
 	scheduleHandler := NewScheduleHandler(schedulerService, orgRepo, authService, rbacService)
 	sourceHandler := NewInventorySourceHandler(sourceService, inventoryService, authService, rbacService, nil)
-	adHocHandler := NewAdHocHandler(inventoryRepo, orgRepo, credentialRepo, projectRepo, agentPoolRepo, jobService, authService, rbacService)
+	adHocHandler := NewAdHocHandler(inventoryRepo, orgRepo, projectRepo, agentPoolRepo, jobService, authService, rbacService)
 	syncHandler := NewInventorySyncHandler(syncRepo, inventoryRepo, authService, rbacService)
 
 	gin.SetMode(gin.TestMode)

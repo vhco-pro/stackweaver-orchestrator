@@ -1035,6 +1035,14 @@
                           }
                         }
                       }
+                    },
+                    "project": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "nullable": true
+                        }
+                      }
                     }
                   }
                 },
@@ -1151,6 +1159,24 @@
                     "properties": {
                       "data": {
                         "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "project": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
                         "properties": {
                           "id": {
                             "type": "string",

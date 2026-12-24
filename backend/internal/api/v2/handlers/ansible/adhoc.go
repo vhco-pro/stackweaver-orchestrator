@@ -21,21 +21,19 @@ import (
 // AdHocHandler serves AWX-style ad hoc commands: run a single module against
 // an inventory through the normal job pipeline (transient generated playbook).
 type AdHocHandler struct {
-	inventoryRepo  *repository.AnsibleInventoryRepository
-	orgRepo        *repository.OrganizationRepository
-	credentialRepo *repository.AnsibleCredentialRepository
-	projectRepo    *repository.ProjectRepository
-	agentPoolRepo  *repository.AgentPoolRepository
-	jobService     *ansible.JobService
-	authService    *auth.Service
-	rbacService    *rbac.Service
+	inventoryRepo *repository.AnsibleInventoryRepository
+	orgRepo       *repository.OrganizationRepository
+	projectRepo   *repository.ProjectRepository
+	agentPoolRepo *repository.AgentPoolRepository
+	jobService    *ansible.JobService
+	authService   *auth.Service
+	rbacService   *rbac.Service
 }
 
 // NewAdHocHandler creates an ad hoc command handler.
 func NewAdHocHandler(
 	inventoryRepo *repository.AnsibleInventoryRepository,
 	orgRepo *repository.OrganizationRepository,
-	credentialRepo *repository.AnsibleCredentialRepository,
 	projectRepo *repository.ProjectRepository,
 	agentPoolRepo *repository.AgentPoolRepository,
 	jobService *ansible.JobService,
@@ -43,14 +41,13 @@ func NewAdHocHandler(
 	rbacService *rbac.Service,
 ) *AdHocHandler {
 	return &AdHocHandler{
-		inventoryRepo:  inventoryRepo,
-		orgRepo:        orgRepo,
-		credentialRepo: credentialRepo,
-		projectRepo:    projectRepo,
-		agentPoolRepo:  agentPoolRepo,
-		jobService:     jobService,
-		authService:    authService,
-		rbacService:    rbacService,
+		inventoryRepo: inventoryRepo,
+		orgRepo:       orgRepo,
+		projectRepo:   projectRepo,
+		agentPoolRepo: agentPoolRepo,
+		jobService:    jobService,
+		authService:   authService,
+		rbacService:   rbacService,
 	}
 }
 
@@ -132,27 +129,12 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		}
 	}
 
-	// RBAC: dedicated ad hoc permission (AWX adhoc_role), distinct from
-	// template execute.
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	hasPermission, err := h.rbacService.CheckAnsibleResourcePermission(
-		c.Request.Context(),
-		user.ID,
-		rbac.ResourceTypeAnsibleJob,
-		"",
-		rbac.PermissionAnsibleAdHocExecute,
-		&projectID,
-	)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to run ad hoc commands in this project")
+	if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, projectID, inventory, attrs.CredentialID != "") {
 		return
 	}
 
@@ -183,12 +165,15 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential-id")
 			return
 		}
-		// Org boundary: the credential must belong to the inventory's org -
-		// otherwise a foreign credential could be exfiltrated against
-		// attacker-controlled hosts.
-		cred, err := h.credentialRepo.GetByID(id)
-		if err != nil || cred.OrganizationID != inventory.OrganizationID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Credential not found in this organization")
+		// The credential must be one the project may use: another organization's, another
+		// project's and one that does not exist get one answer.
+		usable, err := h.projectRepo.WithContext(c.Request.Context()).OrganizationScope().CredentialInProject(id, projectID)
+		if err != nil {
+			apierror.Internal(c, "Failed to check the credential", err)
+			return
+		}
+		if !usable {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Credential not found in this project")
 			return
 		}
 		credentialIDs = append(credentialIDs, id)
@@ -221,10 +206,10 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		ExtraVars:     attrs.ExtraVars,
 		CreatedBy:     &user.ID,
 	})
-	// The service holds the project, the credentials and the pool to the inventory's
-	// organization once more, since it is what a relaunch goes through with no handler in front
-	// of it; launchAccepted answers its refusals. Anything else is logged and answered with an
-	// operator-authored message.
+	// The service holds the project, the credentials, the pool, the limit, the arguments and the
+	// extra variables to its own rules, since it is what a relaunch goes through too, with no
+	// handler in front of it; launchAccepted answers its refusals. Anything else is logged and
+	// answered with an operator-authored message.
 	if !launchAccepted(c, err, "Failed to launch ad hoc command") {
 		return
 	}

@@ -211,6 +211,7 @@ const (
 	stepNotificationMarkers     = "notification_markers"
 	stepTemplateCredentialSets  = "ansible_job_template_credential_sets" //nolint:gosec // G101: a step name, not a credential
 	stepJobCredentialSets       = "ansible_job_credential_sets"          //nolint:gosec // G101: a step name, not a credential
+	stepSharedCredentials       = "ansible_shared_credentials"           //nolint:gosec // G101: a step name, not a credential
 	stepProjectOwnedSets        = "project_owned_variable_set_attachments"
 	stepNameAutoMigrate         = "auto_migrate"
 	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
@@ -273,6 +274,21 @@ func (m *migration) sequence(ctx context.Context) []step {
 		{
 			name: stepJobCredentialSets, kind: recorded, run: copyJobCredentials,
 			when: func(db *gorm.DB) (bool, error) { return columnExists(db, "ansible_jobs", "credential_id") },
+		},
+		{
+			name: stepSharedCredentials, kind: recorded,
+			run: func(db *gorm.DB) error {
+				widened, err := widenSharedCredentials(db)
+				if err != nil {
+					return err
+				}
+				m.afterCommit = append(m.afterCommit, func() {
+					for _, line := range widened {
+						logger.Infof("%s", line)
+					}
+				})
+				return nil
+			},
 		},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},
