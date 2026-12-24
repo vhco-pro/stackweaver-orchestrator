@@ -1307,16 +1307,20 @@ func SetupV2Routes(
 			)
 			// The App's user authorization returns to the SPA's /vcs/github/authorized page.
 			appHandler.SetAppURL(os.Getenv("STACKWEAVER_APP_URL"))
+			appHandler.SetOrgResolver(orgResolver)
 			orgVCSConnections.GET("/github/install", appHandler.InitiateInstallation)
 			orgVCSConnections.GET("/github/installations/:installation_id/authorize", appHandler.AuthorizeInstallation)
 			orgVCSConnections.POST("/github/installations/:installation_id", appHandler.CreateConnectionFromInstallation)
 
 			// Azure DevOps OAuth2 installation flow (authenticated)
 			orgVCSConnections.GET("/azure-devops/install", appHandler.InitiateAzureDevOpsInstallation)
+			// The SPA posts this for the signed-in person after Microsoft returns them; the
+			// organization is in the signed state, so the handler does the org enforcement.
+			v2.POST("/vcs-connections/azure-devops/callback", appHandler.CompleteAzureDevOpsInstallation)
 		}
 	}
 
-	// Azure DevOps public endpoints (no auth required)
+	// Azure DevOps service hook receiver (no user auth: the delivery carries its own credential)
 	{
 		adoWebhook := r.Group("/api/v2/vcs-connections/azure-devops")
 		{
@@ -1359,8 +1363,6 @@ func SetupV2Routes(
 				newWebhookTemplateLaunchService(db, ansibleQueueForADO, vcsRegistry, vcsConnectionRepo),
 			)
 
-			// OAuth2 callback (frontend redirects here after ADO authorization)
-			adoWebhook.POST("/callback", adoHandler.CompleteAzureDevOpsInstallation)
 			// Service Hook receiver (Azure DevOps sends push/PR events here)
 			adoWebhook.POST("/webhook", adoHandler.HandleAzureDevOpsWebhook)
 		}

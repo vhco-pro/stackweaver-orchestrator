@@ -8,7 +8,7 @@
 //     GitHub's Setup URL redirect and issues the authorization state;
 //  3. POST .../github/installations/:installation_id           takes the authorization state and
 //     the code GitHub returned with it, and connects the installation only when the person who
-//     authorized the App can access it at GitHub.
+//     authorized the App administers the account it is on.
 //
 // GitHub is served by a fake here: its OAuth token endpoint, the user installations listing and
 // the App's installation lookup. The handler is the one the server mounts, wired with a GitHub
@@ -47,12 +47,21 @@ import (
 )
 
 // fakeGitHub answers as GitHub would for the users in codes: each authorization code belongs to
-// one GitHub user, who can access the installations listed for it.
+// one GitHub user, who can access the installations listed for it. An installation is on the
+// organization "gh-account-<id>", which the user owns unless its id is in memberOnly or
+// unreadable.
 type fakeGitHub struct {
 	server *httptest.Server
 	codes  map[string][]int64 // authorization code -> installations its user can access
+	// memberOnly are installations on organizations the users do not own, and unreadable ones on
+	// organizations that do not let the App read memberships.
+	memberOnly, unreadable map[int64]bool
 	// connected counts the installation lookups, which happen only once ownership is confirmed.
 	lookups int
+	// lookupStatus, when set, is what the App's lookup of an installation answers instead.
+	lookupStatus int
+	// rateLimited makes GitHub limit the reads of the person's organization membership.
+	rateLimited bool
 	// revokeStatus is what the token revocation answers; revoked lists the tokens revoked.
 	revokeStatus int
 	revoked      []string
@@ -92,8 +101,15 @@ func newFakeGitHub(t *testing.T, codes map[string][]int64) *fakeGitHub {
 			http.Error(w, `{"message":"Bad credentials"}`, http.StatusUnauthorized)
 			return
 		}
+		type account struct {
+			ID    int64  `json:"id"`
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		}
 		type inst struct {
-			ID int64 `json:"id"`
+			ID          int64             `json:"id"`
+			Account     account           `json:"account"`
+			Permissions map[string]string `json:"permissions"`
 		}
 		out := struct {
 			TotalCount    int    `json:"total_count"`
@@ -101,14 +117,39 @@ func newFakeGitHub(t *testing.T, codes map[string][]int64) *fakeGitHub {
 		}{TotalCount: len(installations), Installations: []inst{}}
 		if r.URL.Query().Get("page") == "1" {
 			for _, id := range installations {
-				out.Installations = append(out.Installations, inst{ID: id})
+				out.Installations = append(out.Installations, inst{
+					ID:          id,
+					Account:     account{ID: id, Login: fmt.Sprintf("gh-account-%d", id), Type: "Organization"},
+					Permissions: map[string]string{"members": "read"},
+				})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)
 	})
+	mux.HandleFunc("GET /user/memberships/orgs/{org}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.ParseInt(strings.TrimPrefix(r.PathValue("org"), "gh-account-"), 10, 64)
+		if f.rateLimited {
+			w.Header().Set("X-Ratelimit-Remaining", "0")
+			http.Error(w, `{"message":"API rate limit exceeded for user ID 1. trace-1234"}`, http.StatusForbidden)
+			return
+		}
+		if f.unreadable[id] {
+			http.Error(w, `{"message":"Resource not accessible by integration"}`, http.StatusForbidden)
+			return
+		}
+		role := "admin"
+		if f.memberOnly[id] {
+			role = "member"
+		}
+		_, _ = fmt.Fprintf(w, `{"state":"active","role":%q,"organization":{"id":%d}}`, role, id)
+	})
 	mux.HandleFunc("GET /app/installations/{id}", func(w http.ResponseWriter, r *http.Request) {
 		f.lookups++
+		if f.lookupStatus != 0 {
+			http.Error(w, `{"message":"provider text trace-1234"}`, f.lookupStatus)
+			return
+		}
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"id":%d,"account":{"login":"gh-account-%d","type":"Organization"}}`, id, id)
@@ -374,10 +415,12 @@ func TestGitHubInstallation_CompletesOnlyWithTheStateItsStartIssued(t *testing.T
 
 // An installation id reaches the server through the browser and says nothing about who
 // installed it, so the installation is connected only when the person completing the flow,
-// having authorized the App at GitHub, can access it there (GET /user/installations).
+// having authorized the App at GitHub, administers the account it is on.
 func TestGitHubInstallation_TakesAPersonWhoCanAccessTheInstallation(t *testing.T) {
-	// The owner's GitHub account can access installation 111 and not 222.
-	f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111}, "code-elsewhere": {333}})
+	// The owner's GitHub account can access installations 111, 444 and 555, and not 222.
+	f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111, 444, 555}, "code-elsewhere": {333}})
+	f.gh.memberOnly = map[int64]bool{444: true}
+	f.gh.unreadable = map[int64]bool{555: true}
 
 	t.Run("the start's state alone does not complete an installation", func(t *testing.T) {
 		requireForbiddenShape(t, f.complete(t, f.owner.ID, "222", "", f.installState(t, f.org.Name, f.owner.ID)))
@@ -386,6 +429,24 @@ func TestGitHubInstallation_TakesAPersonWhoCanAccessTheInstallation(t *testing.T
 	t.Run("an installation the person cannot access is refused", func(t *testing.T) {
 		state := f.authorizationState(t, "222", f.owner.ID)
 		requireForbiddenShape(t, f.complete(t, f.owner.ID, "222", "code-owner", state))
+	})
+
+	t.Run("an installation on an organization the person does not own is refused", func(t *testing.T) {
+		state := f.authorizationState(t, "444", f.owner.ID)
+		rec := f.complete(t, f.owner.ID, "444", "code-owner", state)
+		requireForbiddenShape(t, rec)
+		if !strings.Contains(rec.Body.String(), "takes an owner of the GitHub organization") {
+			t.Errorf("the refusal does not say who can connect it: %s", rec.Body.String())
+		}
+	})
+
+	t.Run("an organization that does not let the app read the person's role is refused", func(t *testing.T) {
+		state := f.authorizationState(t, "555", f.owner.ID)
+		rec := f.complete(t, f.owner.ID, "555", "code-owner", state)
+		requireForbiddenShape(t, rec)
+		if !strings.Contains(rec.Body.String(), "Members: Read-only") {
+			t.Errorf("the refusal does not name the missing permission: %s", rec.Body.String())
+		}
 	})
 
 	t.Run("a missing authorization is refused", func(t *testing.T) {
@@ -431,7 +492,7 @@ func TestGitHubInstallation_TakesAPersonWhoCanAccessTheInstallation(t *testing.T
 		requireForbiddenShape(t, f.complete(t, f.owner.ID, "222", "code-owner", state))
 	})
 
-	t.Run("an installation the person can access is connected", func(t *testing.T) {
+	t.Run("an installation on an organization the person owns is connected", func(t *testing.T) {
 		state := f.authorizationState(t, "111", f.owner.ID)
 		rec := f.complete(t, f.owner.ID, "111", "code-owner", state)
 		if rec.Code != http.StatusCreated {
@@ -442,6 +503,36 @@ func TestGitHubInstallation_TakesAPersonWhoCanAccessTheInstallation(t *testing.T
 			t.Fatalf("connections after a completed installation: %+v", rows)
 		}
 	})
+}
+
+// A GitHub that cannot answer is not the person's mistake, and what it says is not passed on.
+func TestGitHubInstallation_TellsAnOutageFromARefusal(t *testing.T) {
+	f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111}})
+	for _, tc := range []struct {
+		name        string
+		lookup      int
+		rateLimited bool
+		want        int
+	}{
+		{"GitHub limits the membership read", 0, true, http.StatusBadGateway},
+		{"GitHub is down for the lookup", http.StatusServiceUnavailable, false, http.StatusBadGateway},
+		{"GitHub limits the lookup", http.StatusTooManyRequests, false, http.StatusBadGateway},
+		{"the App has no such installation", http.StatusNotFound, false, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.gh.lookupStatus, f.gh.rateLimited = tc.lookup, tc.rateLimited
+			rec := f.complete(t, f.owner.ID, "111", "code-owner", f.authorizationState(t, "111", f.owner.ID))
+			if rec.Code != tc.want {
+				t.Errorf("got %d, want %d.\nbody: %s", rec.Code, tc.want, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "trace-1234") {
+				t.Errorf("the answer carries what GitHub said: %s", rec.Body.String())
+			}
+		})
+	}
+	if rows := f.connections(t); len(rows) != 0 {
+		t.Errorf("failed completions left %d connection(s)", len(rows))
+	}
 }
 
 // Revoking the user token is cleanup after the check: a revocation GitHub refuses does not stop

@@ -213,13 +213,32 @@ func TestFileSyncArtifacts_GitHubRefusalFailsTheWorkItem(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	g, conn := f.githubApp(t)
 	g.status = http.StatusNotFound
-	_, item := f.syncOnPoolA(t, conn.ID, "fs-refused")
-	rec, art := f.artifacts(t, "fs-refused", item.ID)
-	if rec.Code != http.StatusForbidden || art.Clone != nil || !strings.Contains(rec.Body.String(), "no access to that repository") {
-		t.Fatalf("refused narrowed token = %d %s, want the coded terminal 403 with GitHub's reason and no clone inputs", rec.Code, rec.Body.String())
-	}
-	if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusFailed {
+	inv, item := f.syncOnPoolA(t, conn.ID, "fs-refused")
+	rec, _ := f.artifacts(t, "fs-refused", item.ID)
+	wantNoHandout(t, rec.Code, rec.Body.String())
+	got := f.reload(t, item.ID)
+	if got.Status != models.WorkItemStatusFailed {
 		t.Errorf("work item = %s, want failed", got.Status)
+	}
+	var synced models.AnsibleInventory
+	if err := f.db.First(&synced, "id = ?", inv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if synced.LastSyncStatus != "failed" {
+		t.Errorf("the inventory's last sync = %q, want failed", synced.LastSyncStatus)
+	}
+	_, detail := runnercontract.DecodeError(rec.Body.Bytes())
+	// The runner, the work item and the inventory a user reads get the refusal with its status, not GitHub's text.
+	for where, text := range map[string]string{"the runner's answer": detail, "the work item": got.ErrorMessage, "the inventory": synced.LastSyncError} {
+		if !strings.Contains(text, "GitHub refused a token for the repository") || !strings.Contains(text, "status 404") {
+			t.Errorf("%s does not say that GitHub refused with 404: %s", where, text)
+		}
+		if strings.Contains(text, "no access to that repository") {
+			t.Errorf("%s holds GitHub's own text: %s", where, text)
+		}
+	}
+	if strings.Contains(rec.Body.String(), "no access to that repository") {
+		t.Errorf("the runner's answer holds GitHub's own text: %s", rec.Body.String())
 	}
 	for _, body := range g.requests() {
 		if body["repositories"] == nil {

@@ -38,16 +38,16 @@ import (
 // (outside the walled v2 group) on purpose. Each carries its own request
 // authentication and never reaches the org wall.
 var wallExemptions = []string{
-	"/api/v2/plans/:id/json-output",               // run-scoped log-read token in query
-	"/api/v2/configuration-versions/:id/download", // run-scoped token in query
-	"/api/v2/configuration-versions/:id/upload",   // TFE upload contract: token in query
-	"/api/v2/task-results/:id/callback",           // run-task HMAC callback
-	"/api/v2/ansible/job-templates/:id/callback",  // provisioning callback (host_config_key)
-	"/api/v2/vcs-connections/github/",             // prefix: VCS webhooks (signature-validated)
-	"/api/v2/vcs-connections/azure-devops/",       // prefix: VCS webhooks (basic-auth secret)
-	"/api/v2/zitadel/actions/",                    // prefix: Zitadel Actions webhooks (signing key)
-	"/api/v2/webhooks/",                           // prefix: GitHub webhooks (signature-validated)
-	"/api/v2/settings/",                           // prefix: account-scoped settings (JWT-only, enforced by middleware.InteractiveOnly in SetupRoutes)
+	"/api/v2/plans/:id/json-output",                // run-scoped log-read token in query
+	"/api/v2/configuration-versions/:id/download",  // run-scoped token in query
+	"/api/v2/configuration-versions/:id/upload",    // TFE upload contract: token in query
+	"/api/v2/task-results/:id/callback",            // run-task HMAC callback
+	"/api/v2/ansible/job-templates/:id/callback",   // provisioning callback (host_config_key)
+	"/api/v2/vcs-connections/github/",              // prefix: VCS webhooks (signature-validated)
+	"/api/v2/vcs-connections/azure-devops/webhook", // VCS webhook (basic-auth secret)
+	"/api/v2/zitadel/actions/",                     // prefix: Zitadel Actions webhooks (signing key)
+	"/api/v2/webhooks/",                            // prefix: GitHub webhooks (signature-validated)
+	"/api/v2/settings/",                            // prefix: account-scoped settings (JWT-only, enforced by middleware.InteractiveOnly in SetupRoutes)
 }
 
 func exempt(path string) bool {
