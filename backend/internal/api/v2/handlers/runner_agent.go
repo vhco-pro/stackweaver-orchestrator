@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -2201,6 +2202,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				merged[k] = v
 			}
 			response.ExtraVars = merged
+			response.SecretExtraVars = slices.Sorted(maps.Keys(secret))
 		}
 
 		// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same
