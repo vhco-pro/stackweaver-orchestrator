@@ -58,3 +58,18 @@ func TestVerifyEmail_IdentityProviderRefusingTheProxyIsNotAWrongCode(t *testing.
 		t.Errorf("the identity provider's refusal of the proxy = %d %s, want it unchanged", w.Code, w.Body.String())
 	}
 }
+
+// A Zitadel outage says nothing about the code, so it does not use up the user's attempts.
+func TestVerifyEmail_OutageDoesNotCountAsAnAttempt(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(upstream.Close)
+	proxy := NewAuthProxy(AuthProxyConfig{ZitadelInternalURL: upstream.URL, PAT: "pat"})
+
+	for i := range 7 {
+		if w := spVerify(proxy, cpRealUser, "ABCDEF", nil); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("attempt %d during an outage = %d, want 503", i+1, w.Code)
+		}
+	}
+}

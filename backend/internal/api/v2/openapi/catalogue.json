@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "349163b79b04e11d0a0460df70f8409882f74259fe57c4c2ba670785061c7dd9",
+  "fingerprint": "1f9833ec241c5091ef2b97dc3e82e826284fdc6c13f3afe911670e3f5c223157",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -7657,6 +7657,11 @@
     {
       "method": "POST",
       "path": "/auth/users/{id}/email",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/auth/users/{id}/email/resend",
       "reason": "not a read"
     },
     {

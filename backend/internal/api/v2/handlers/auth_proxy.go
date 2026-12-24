@@ -3714,18 +3714,11 @@ func (p *AuthProxy) VerifyInviteCode(c *gin.Context) {
 // page offers a new sign-in on it, which would not help with any other refusal.
 const codeSignInEnded = "sign_in_ended"
 
-// verifyUserCode checks an email or invite code for the user in :id. Both are gated the same
-// way: the session cross-user gate when a session cookie is present, the decoy short-circuit,
-// a per-user attempt limit, and one answer for every rejection. A verified user with no
-// authentication method gets a verification check (auth_proxy_verification_check.go) and is
-// told to set one up.
-func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
-	userID := c.Param("id")
-	if userID == "" {
-		respondError(c, http.StatusBadRequest, "user ID is required")
-		return
-	}
-
+// gateUserCode decides whether the caller may act on the codes mailed to userID. It answers the
+// request itself and returns ok false when a session cookie is present and belongs to someone
+// else. decoy is true when the cookie holds a sign-in with an unknown login name whose stand-in
+// user id is userID; the caller then answers without asking Zitadel.
+func (p *AuthProxy) gateUserCode(c *gin.Context, userID string) (decoy, ok bool) {
 	// Round 25 Wave 6 (item 20): cross-user gate. The previous unconditional
 	// `requireUserScopedSession` call broke F7 self-registration - a freshly
 	// registered user has NO session cookie yet (CreateUser doesn't mint one),
@@ -3738,9 +3731,8 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 	//   - Cookie present and matches URL :id → real user verifying own email.
 	//   - Cookie present and matches a decoy hash → decoy short-circuit.
 	//   - Cookie present and matches NEITHER → 403 (cross-user attack).
-	var matchedDecoy *sessionEntry
 	if entries := p.readSessionCookie(c); len(entries) > 0 {
-		matchedReal := false
+		matchedReal, matchedDecoy := false, false
 		for i := range entries {
 			e := &entries[i]
 			if !e.Decoy && e.UserID != "" && e.UserID == userID {
@@ -3749,21 +3741,41 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 			}
 			if e.Decoy && e.LoginName != "" {
 				if deriveDecoySnowflake(p.decoySecret, "user:"+e.LoginName) == userID {
-					matchedDecoy = e
+					matchedDecoy = true
 				}
 			}
 		}
-		if !matchedReal && matchedDecoy == nil {
+		if !matchedReal && !matchedDecoy {
 			jsonapi.WriteCodedError(c, http.StatusForbidden, codeSignInEnded, "Forbidden", "session does not authorize this user")
-			return
+			return false, false
 		}
+		return !matchedReal, true
+	}
+	return false, true
+}
+
+// verifyUserCode checks an email or invite code for the user in :id. Both are gated the same
+// way: the session cross-user gate when a session cookie is present, the decoy short-circuit,
+// a per-user attempt limit, and one answer for every rejection. A verified user with no
+// authentication method gets a verification check (auth_proxy_verification_check.go) and is
+// told to set one up.
+func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
+	userID := c.Param("id")
+	if userID == "" {
+		respondError(c, http.StatusBadRequest, "user ID is required")
+		return
+	}
+
+	matchedDecoy, ok := p.gateUserCode(c, userID)
+	if !ok {
+		return
 	}
 
 	// Decoy short-circuit: synthesise the canonical "Code is invalid"
 	// 4xx so an attacker can't distinguish a decoy from a real user
 	// with a wrong code. Same shape used by the unknown-user
 	// canonicalization in the real-Zitadel branch below (Round 23 F3).
-	if matchedDecoy != nil {
+	if matchedDecoy {
 		c.Data(http.StatusBadRequest, "application/json", canonicalCodeInvalidResponse())
 		return
 	}
@@ -3797,12 +3809,15 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+kind.zitadelSuffix,
 		map[string]any{"verificationCode": reqBody["verificationCode"]})
 	if err != nil {
-		// Transport error / 5xx - roll back the rate-limit slot so
-		// honest users aren't penalised for a Zitadel outage.
+		// Roll back the rate-limit slot so honest users aren't penalised
+		// for a Zitadel outage; a 5xx answer does the same below.
 		p.LoginNameLimiter.RollbackAttempt(rateLimitKey)
 		logger.Errorf("verifying %s: %s", kind.label, failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to verify "+kind.label+" with identity provider")
 		return
+	}
+	if statusCode >= http.StatusInternalServerError {
+		p.LoginNameLimiter.RollbackAttempt(rateLimitKey)
 	}
 	// Every rejection of the user or the code gets one answer. Zitadel answers an unknown id
 	// with a 404 and a wrong, expired or missing code on a real user with a 400, each with its
@@ -3826,6 +3841,70 @@ func (p *AuthProxy) verifyUserCode(c *gin.Context, kind userCodeKind) {
 			respBody = withAuthenticatorSetupRequired(respBody)
 		}
 	}
+	c.Data(statusCode, "application/json", respBody)
+}
+
+// ResendEmailCode handles POST /auth/users/:id/email/resend.
+//
+// It has Zitadel issue a new email verification code to a user who has one waiting; the new code
+// replaces the earlier one. A new account has no session yet, so the request is public, gated as
+// VerifyEmail is and capped per user id. The body is built here and never taken from the caller,
+// as in PasswordReset: in email mode Zitadel mails the code, in return_code mode (development
+// only) the answer carries it.
+//
+// The answer is the same for an unknown id and for a user with no code waiting, so it does not
+// say which ids exist or are verified.
+func (p *AuthProxy) ResendEmailCode(c *gin.Context) {
+	userID := c.Param("id")
+	if userID == "" {
+		respondError(c, http.StatusBadRequest, "user ID is required")
+		return
+	}
+	decoy, ok := p.gateUserCode(c, userID)
+	if !ok {
+		return
+	}
+
+	// The slot is kept on success too: the cap is on mail sent, not on failures.
+	rateLimitKey := "resend-email:" + userID
+	if !p.LoginNameLimiter.BeginAttempt(rateLimitKey) {
+		logger.Warnf("event=loginname_lockout_denied key=%q reason=too_many_email_codes_requested", rateLimitKey)
+		jsonapi.WriteError(c, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests), "too many codes requested - try again later")
+		return
+	}
+	if decoy {
+		c.Data(http.StatusOK, "application/json", canonicalDetailsEnvelope())
+		return
+	}
+
+	returnCode := p.config.NotificationMode == NotificationModeReturnCode
+	reqBody := map[string]any{}
+	if returnCode {
+		reqBody["returnCode"] = map[string]any{}
+	}
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/email/resend", reqBody)
+	if err != nil || statusCode >= http.StatusInternalServerError {
+		// An outage mailed nothing, so it does not count against the user.
+		p.LoginNameLimiter.RollbackAttempt(rateLimitKey)
+		if err != nil {
+			logger.Errorf("requesting a new email code: %s", failure.Class(err))
+		} else {
+			logger.Errorf("requesting a new email code: the identity provider answered %d", statusCode)
+		}
+		respondError(c, http.StatusBadGateway, "failed to request a new code from identity provider")
+		return
+	}
+	switch statusCode {
+	case http.StatusOK:
+		if !returnCode {
+			respBody = canonicalDetailsEnvelope()
+		}
+	case http.StatusBadRequest, http.StatusNotFound:
+		// An unknown id, or no code waiting.
+		statusCode, respBody = http.StatusOK, canonicalDetailsEnvelope()
+	}
+	// Anything else is Zitadel refusing the proxy's own credential, which an operator needs to
+	// see, so it passes through as it does for VerifyEmail.
 	c.Data(statusCode, "application/json", respBody)
 }
 

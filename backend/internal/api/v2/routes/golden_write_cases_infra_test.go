@@ -1026,11 +1026,11 @@ func init() {
 		},
 		"POST /api/v2/organizations/:name/vcs-connections/github/installations/:installation_id": {
 			reason: needsOutsideSystem,
-			detail: "The server exchanges the code GitHub issued when a person authorized the GitHub App, confirms with GitHub that the person can access the installation, and asks GitHub which account the installation belongs to before it stores the connection. Success needs a browser sign-in at GitHub, a real installation of that App and GitHub to answer for it.",
+			detail: "The server exchanges the code GitHub issued when a person authorized the GitHub App, confirms with GitHub that the person can access the installation, and asks GitHub which account the installation belongs to before it stores the connection. Success needs a browser sign-in at GitHub, a real installation of that App and GitHub to answer for it. The code is sent as the code attribute of a vcs-connections document.",
 		},
 		"POST /api/v2/vcs-connections/azure-devops/callback": {
 			reason: needsOutsideSystem,
-			detail: "The server exchanges the authorization code with Microsoft Entra ID and then checks the token it gets against the Azure DevOps organization. Success needs a code Entra ID issued for a browser sign-in and both services to answer.",
+			detail: "The server exchanges the authorization code with Microsoft Entra ID and then checks the token it gets against the Azure DevOps organization. Success needs a code Entra ID issued for a browser sign-in and both services to answer. The code is sent as the code attribute of a vcs-connections document; the code query parameter is still accepted.",
 		},
 	})
 }
