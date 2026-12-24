@@ -141,6 +141,14 @@ type WorkspaceRelationships struct {
 	// CurrentAssessmentResult is the latest finished assessment, {"data": null} without one; reads set
 	// it (#1387).
 	CurrentAssessmentResult *jsonapi.Relationship `json:"current-assessment-result,omitempty"`
+	// Outputs is set only on a read that asks for include=outputs.
+	Outputs *jsonapi.ManyRelationship `json:"outputs,omitempty"`
+}
+
+// WorkspaceIdentityAttributes is all a caller sees of a workspace when it may read the outputs and
+// not the workspace.
+type WorkspaceIdentityAttributes struct {
+	Name string `json:"name"`
 }
 
 // WorkspaceResource is a workspace with mutable relationships, so list handlers can decorate.
@@ -413,14 +421,25 @@ type StateVersionResourceAttributes struct {
 	InstanceCount int    `json:"instance-count"`
 }
 
-// StateVersionOutputAttributes is one materialized output. Value and Type are decoded JSON
-// values (any), because outputs carry whatever shape Terraform produced; Type appears only
-// when stored.
+// StateVersionOutputAttributes is one materialized output. Value is a decoded JSON value, because
+// outputs carry whatever shape Terraform produced. Type is TFE's short name (outputShortType), which
+// go-tfe decodes into a string; DetailedType is the full type as the state file records it, which
+// the CLI needs to rebuild the value. Both appear only when the state recorded a type, except that a
+// sensitive output whose value is withheld always has the DetailedType "dynamic".
 type StateVersionOutputAttributes struct {
-	Name      string `json:"name"`
-	Value     any    `json:"value"`
-	Sensitive bool   `json:"sensitive"`
-	Type      any    `json:"type,omitempty"`
+	Name         string `json:"name"`
+	Value        any    `json:"value"`
+	Sensitive    bool   `json:"sensitive"`
+	Type         string `json:"type,omitempty"`
+	DetailedType any    `json:"detailed-type,omitempty"`
+}
+
+// WorkspaceOutputAttributes is one output sideloaded on a workspace read with include=outputs.
+type WorkspaceOutputAttributes struct {
+	Name       string `json:"name"`
+	Sensitive  bool   `json:"sensitive"`
+	OutputType string `json:"output-type,omitempty"`
+	Value      any    `json:"value"`
 }
 
 // TaskPhaseTimestamps is the shared status-timestamps of task stages and results.

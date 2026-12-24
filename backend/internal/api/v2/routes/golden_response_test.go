@@ -1740,6 +1740,7 @@ func TestGoldenResponses(t *testing.T) {
 var unseededFamilies = []string{
 	"vcs-connections",
 	"state-versions",
+	"state-version-outputs",
 	"configuration-versions",
 	"plans",
 	"applies",
@@ -1764,6 +1765,7 @@ func TestGoldenFamiliesResolve(t *testing.T) {
 	unseedableTables := map[string]string{
 		"vcs-connections":        "vcs_connections",
 		"state-versions":         "state_versions",
+		"state-version-outputs":  "state_version_outputs",
 		"configuration-versions": "configuration_versions",
 	}
 	for _, fam := range unseededFamilies {

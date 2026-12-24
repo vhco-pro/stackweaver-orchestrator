@@ -24,6 +24,7 @@ type dbOrgResolver struct {
 	runTrigger       *repository.RunTriggerRepository
 	configVersion    *repository.ConfigurationVersionRepository
 	stateVersion     *repository.StateVersionRepository
+	stateOutput      *repository.StateVersionOutputRepository
 	variable         *repository.VariableRepository
 	variableSet      *repository.VariableSetRepository
 	gitCredential    *repository.GitCredentialRepository
@@ -70,6 +71,7 @@ func NewDBOrgResolver(db *gorm.DB) OrgResolver {
 		runTrigger:       repository.NewRunTriggerRepository(db),
 		configVersion:    repository.NewConfigurationVersionRepository(db),
 		stateVersion:     repository.NewStateVersionRepository(db),
+		stateOutput:      repository.NewStateVersionOutputRepository(db),
 		variable:         repository.NewVariableRepository(db),
 		variableSet:      repository.NewVariableSetRepository(db),
 		gitCredential:    repository.NewGitCredentialRepository(db),
@@ -287,6 +289,14 @@ func (r *dbOrgResolver) ByStateVersionID(id string) (uuid.UUID, error) {
 		return uuid.Nil, err
 	}
 	return r.orgByWorkspaceStr(sv.WorkspaceID)
+}
+
+func (r *dbOrgResolver) ByStateVersionOutputID(id string) (uuid.UUID, error) {
+	output, err := r.stateOutput.GetWithStateVersion(id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return r.orgByWorkspaceStr(output.StateVersion.WorkspaceID)
 }
 
 func (r *dbOrgResolver) ByVariableID(id string) (uuid.UUID, error) {

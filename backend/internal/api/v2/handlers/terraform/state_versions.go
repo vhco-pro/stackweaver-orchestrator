@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
@@ -144,7 +145,7 @@ func (h *StateVersionHandlerV2) stateVersionResourceWithOutputs(c *gin.Context, 
 		r := jsonapi.ToOne(*v.RunID, "runs")
 		rels.Run = &r
 	}
-	for _, o := range materializedOutputs(outputs, v, true, h.outputCrypto()) {
+	for _, o := range materializedOutputs(outputs, v, false) {
 		rels.Outputs.Data = append(rels.Outputs.Data, jsonapi.ResourceID{ID: o.ID, Type: o.Type})
 	}
 	return jsonapi.Resource[StateVersionAttributes]{
@@ -474,7 +475,7 @@ func (h *StateVersionHandlerV2) GetOutputs(c *gin.Context) {
 	}
 
 	// TFE-compatible: mask sensitive values (return nil); see current-state-version-outputs.
-	outputs := materializedOutputs(h.stateOutputRepo, version, true, h.outputCrypto())
+	outputs := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
 
 	jsonapi.WriteDocument(c, http.StatusOK, outputs)
 }
@@ -509,7 +510,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersionOutputs(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, materializedOutputs(h.stateOutputRepo, version, true, h.outputCrypto()))
+	jsonapi.WriteDocument(c, http.StatusOK, materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace)))
 }
 
 // CurrentStateVersionResources serves the resources of a workspace's current (latest) state
@@ -578,9 +579,9 @@ func buildMaterializedResources(rows []models.StateVersionResource) []jsonapi.Re
 
 // materializedOutputs returns TFE-compatible outputs for a state version, read from the
 // materialized state_version_outputs table (State Storage Rework - the single source of truth).
-// cryptoSvc decrypts sensitive output values stored encrypted at rest (#95); pass nil when
-// encryption is disabled.
-func materializedOutputs(repo *repository.StateVersionOutputRepository, version *models.StateVersion, maskSensitive bool, cryptoSvc *crypto.CryptoService) []jsonapi.Resource[StateVersionOutputAttributes] {
+// Sensitive values are null; fullState says whether the caller may read the state, and so the full
+// type of a sensitive output.
+func materializedOutputs(repo *repository.StateVersionOutputRepository, version *models.StateVersion, fullState bool) []jsonapi.Resource[StateVersionOutputAttributes] {
 	if repo == nil || version == nil {
 		return []jsonapi.Resource[StateVersionOutputAttributes]{}
 	}
@@ -588,7 +589,12 @@ func materializedOutputs(repo *repository.StateVersionOutputRepository, version 
 	if err != nil {
 		return []jsonapi.Resource[StateVersionOutputAttributes]{}
 	}
-	return buildMaterializedOutputs(outs, maskSensitive, cryptoSvc)
+	// Masked, so the encryption key a sensitive value needs is not passed.
+	outputs := buildMaterializedOutputs(outs, true, nil)
+	if !fullState {
+		withholdSensitiveTypes(outputs)
+	}
+	return outputs
 }
 
 // buildMaterializedOutputs renders TFE state-version-outputs JSON:API objects from the
@@ -621,7 +627,7 @@ func buildMaterializedOutputs(outs []models.StateVersionOutput, maskSensitive bo
 		if o.Type != "" {
 			var t any
 			if err := json.Unmarshal([]byte(o.Type), &t); err == nil {
-				attrs.Type = t
+				attrs.Type, attrs.DetailedType = outputShortType(t), t
 			}
 		}
 		result = append(result, jsonapi.Resource[StateVersionOutputAttributes]{
@@ -631,6 +637,105 @@ func buildMaterializedOutputs(outs []models.StateVersionOutput, maskSensitive bo
 		})
 	}
 	return result
+}
+
+// outputShortType is the name TFE gives an output's type, from the type a state file records: a
+// string for a primitive, else an array whose first element names the collection.
+func outputShortType(t any) string {
+	name, _ := t.(string)
+	if parts, ok := t.([]any); ok && len(parts) > 0 {
+		name, _ = parts[0].(string)
+	}
+	switch name {
+	case "bool":
+		return "boolean"
+	case "list", "set", "tuple":
+		return "array"
+	case "object":
+		return "map"
+	default:
+		return name
+	}
+}
+
+// withholdSensitiveTypes hides the full type of each sensitive output, for a caller who may not
+// read the state: an object's type names its keys. It is "dynamic" and not null, even for an output
+// stored without a type, because the CLI answers one null detailed-type by reading the whole state.
+func withholdSensitiveTypes(outputs []jsonapi.Resource[StateVersionOutputAttributes]) {
+	for i := range outputs {
+		if attrs := &outputs[i].Attributes; attrs.Sensitive {
+			attrs.DetailedType = "dynamic"
+		}
+	}
+}
+
+// canReadFullState reports whether the user may read the workspace's whole state. A failed check
+// counts as no.
+func canReadFullState(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, workspace *models.Workspace) bool {
+	allowed, err := rbacService.CheckWorkspacePermission(c.Request.Context(), userID, workspace.ID, rbac.PermissionFullStateRead, workspace.ProjectID)
+	return err == nil && allowed
+}
+
+// decryptOutput replaces a value encrypted at rest by its plain text.
+func decryptOutput(output *models.StateVersionOutput, cryptoSvc *crypto.CryptoService) error {
+	if !output.ValueEncrypted {
+		return nil
+	}
+	if cryptoSvc == nil {
+		return errors.New("the output is encrypted and no encryption key is configured")
+	}
+	plain, err := cryptoSvc.Decrypt(output.Value)
+	if err != nil {
+		return fmt.Errorf("decrypting the output value: %w", err)
+	}
+	output.Value, output.ValueEncrypted = plain, false
+	return nil
+}
+
+// GetOutput returns one output, the only endpoint that answers a sensitive output's value (TFE).
+// A value marked sensitive takes the permission to read the full state, which holds it in plain
+// text; any other output takes read-outputs, as the output lists do.
+// GET /api/v2/state-version-outputs/:id
+func (h *StateVersionHandlerV2) GetOutput(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	output, err := h.stateOutputRepo.GetWithStateVersion(c.Param("id"))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "State version output not found")
+		return
+	}
+	if err != nil {
+		apierror.Internal(c, "Failed to read the state version output", err)
+		return
+	}
+	workspace, err := h.workspaceRepo.GetByID(output.StateVersion.WorkspaceID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "State version output not found")
+		return
+	}
+
+	permission := rbac.PermissionStateVersions
+	if output.Sensitive {
+		permission = rbac.PermissionFullStateRead
+	}
+	allowed, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspace.ID, permission, workspace.ProjectID)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view this output")
+		return
+	}
+	if err := decryptOutput(output, h.outputCrypto()); err != nil {
+		apierror.Internal(c, "Failed to read the state version output", err)
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, buildMaterializedOutputs([]models.StateVersionOutput{*output}, false, nil)[0])
 }
 
 // Create creates a new state version for a workspace (TFE-compatible)

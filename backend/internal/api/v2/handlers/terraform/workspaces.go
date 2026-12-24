@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -607,6 +608,86 @@ func wsTagBindingIncluded(bindings []models.TagBinding, resourceType string) []j
 		})
 	}
 	return out
+}
+
+// workspaceOutputsType is the resource type of the outputs a workspace read sideloads.
+const workspaceOutputsType = "workspace-outputs"
+
+// workspaceReadDocument is the answer to a workspace read: workspaceResponseWithTags, plus the
+// outputs of the current state version when include names outputs, which is how the tfe provider's
+// tfe_outputs reads them. A sensitive value is null there and its ID reads the value through
+// GET /state-version-outputs/:id. A caller who may not read outputs is refused, because leaving them
+// out would look like a workspace without any. One who may read the outputs and not the workspace
+// gets the workspace's name and organization with them, and none of its settings. On a refusal it
+// writes the error and returns false.
+func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *models.Workspace) (jsonapi.Document, bool) {
+	if !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {
+		if !h.authorizeWorkspaceRead(c, workspace) {
+			return jsonapi.Document{}, false
+		}
+		return h.workspaceResponseWithTags(c, workspace), true
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return jsonapi.Document{}, false
+	}
+	allowed, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return jsonapi.Document{}, false
+	}
+	if !allowed {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view outputs")
+		return jsonapi.Document{}, false
+	}
+	var rows []models.StateVersionOutput
+	version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
+	if err == nil && version != nil {
+		rows, err = repository.NewStateVersionOutputRepository(h.db).ListByStateVersion(version.ID)
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		apierror.Internal(c, "Failed to read the workspace outputs", err)
+		return jsonapi.Document{}, false
+	}
+
+	readable, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return jsonapi.Document{}, false
+	}
+	identity := &jsonapi.Resource[WorkspaceIdentityAttributes]{
+		ID: workspace.ID, Type: "workspaces", Attributes: WorkspaceIdentityAttributes{Name: workspace.Name},
+	}
+	doc := jsonapi.Document{Data: identity}
+	if readable {
+		doc = h.workspaceResponseWithTags(c, workspace)
+	}
+	included, _ := doc.Included.([]any)
+	linkage := make([]jsonapi.ResourceID, 0, len(rows))
+	// Masked, so the encryption key a sensitive value needs is not passed.
+	for _, output := range buildMaterializedOutputs(rows, true, nil) {
+		linkage = append(linkage, jsonapi.ResourceID{Type: workspaceOutputsType, ID: output.ID})
+		included = append(included, jsonapi.Resource[WorkspaceOutputAttributes]{
+			Type: workspaceOutputsType,
+			ID:   output.ID,
+			Attributes: WorkspaceOutputAttributes{
+				Name: output.Attributes.Name, Sensitive: output.Attributes.Sensitive,
+				OutputType: output.Attributes.Type, Value: output.Attributes.Value,
+			},
+		})
+	}
+	if len(included) > 0 {
+		doc.Included = included
+	}
+	outputs := &jsonapi.ManyRelationship{Data: linkage}
+	if resource, ok := doc.Data.(*WorkspaceResource); ok {
+		resource.Relationships.Outputs = outputs
+	} else {
+		organization := jsonapi.ToOne(workspace.Project.Organization.Name, "organizations")
+		identity.Relationships = &WorkspaceRelationships{Organization: &organization, Outputs: outputs}
+	}
+	return doc, true
 }
 
 // workspaceResponseWithTags builds the workspace read response, adding the effective-tag-bindings
@@ -1376,11 +1457,15 @@ func (h *WorkspaceHandlerV2) GetByOrganizationAndName(c *gin.Context) {
 		return
 	}
 
-	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceRead(c, workspace) {
+	if !h.knownToCaller(c, workspace) {
 		return
 	}
 
-	jsonapi.WriteDoc(c, http.StatusOK, h.workspaceResponseWithTags(c, workspace))
+	doc, ok := h.workspaceReadDocument(c, workspace)
+	if !ok {
+		return
+	}
+	jsonapi.WriteDoc(c, http.StatusOK, doc)
 }
 
 // Create creates a workspace in an organization (TFE-compatible)
@@ -2478,11 +2563,11 @@ func (h *WorkspaceHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	if !h.authorizeWorkspaceRead(c, workspace) {
+	doc, ok := h.workspaceReadDocument(c, workspace)
+	if !ok {
 		return
 	}
-
-	jsonapi.WriteDoc(c, http.StatusOK, h.workspaceResponseWithTags(c, workspace))
+	jsonapi.WriteDoc(c, http.StatusOK, doc)
 }
 
 // UpdateByID updates a workspace by its ID (TFE-compatible)

@@ -9756,6 +9756,28 @@
           }
         }
       },
+      "get-api-v2-state-version-outputs-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-state-versions-id-download-error-404": {
         "type": "object",
         "properties": {
@@ -56491,6 +56513,37 @@
         "summary": "PATCH /api/v2/ssh-keys/:id",
         "tags": [
           "ssh-keys"
+        ]
+      }
+    },
+    "/api/v2/state-version-outputs/{id}": {
+      "get": {
+        "operationId": "get-api-v2-state-version-outputs-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-state-version-outputs-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/state-version-outputs/:id",
+        "tags": [
+          "state-version-outputs"
         ]
       }
     },
