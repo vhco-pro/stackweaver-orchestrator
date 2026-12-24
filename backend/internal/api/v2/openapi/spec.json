@@ -16465,9 +16465,17 @@
                     "properties": {
                       "data": {
                         "type": "array",
+                        "nullable": true,
                         "items": {
                           "type": "object",
-                          "additionalProperties": true
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }
@@ -16489,9 +16497,17 @@
                     "properties": {
                       "data": {
                         "type": "array",
+                        "nullable": true,
                         "items": {
                           "type": "object",
-                          "additionalProperties": true
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }
@@ -18343,9 +18359,17 @@
                     "properties": {
                       "data": {
                         "type": "array",
+                        "nullable": true,
                         "items": {
                           "type": "object",
-                          "additionalProperties": true
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }
@@ -18367,9 +18391,17 @@
                     "properties": {
                       "data": {
                         "type": "array",
+                        "nullable": true,
                         "items": {
                           "type": "object",
-                          "additionalProperties": true
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }

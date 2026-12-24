@@ -354,11 +354,13 @@ type UpdateVariableSetRequestV2 struct {
 			Priority    *bool   `json:"priority,omitempty"` // TFE: when true, overrides other variables
 		} `json:"attributes"`
 		Relationships struct {
+			// A list replaces the set's attachments and an empty one removes them all; a relationship
+			// that is not sent leaves them as they are, so the two must stay apart.
 			Workspaces struct {
-				Data []gin.H `json:"data,omitempty"`
+				Data *[]jsonapi.ResourceID `json:"data,omitempty"`
 			} `json:"workspaces,omitempty"`
 			Projects struct {
-				Data []gin.H `json:"data,omitempty"`
+				Data *[]jsonapi.ResourceID `json:"data,omitempty"`
 			} `json:"projects,omitempty"`
 			Vars struct {
 				Data []gin.H `json:"data,omitempty"`
@@ -526,20 +528,7 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 			Parent:       &parent,
 			Vars:         &VarsetVarsRelationship{Data: variablesData},
 		}
-		if len(vs.Projects) > 0 {
-			ids := make([]string, len(vs.Projects))
-			for j, pr := range vs.Projects {
-				ids[j] = pr.ID.String()
-			}
-			relationships.Projects = &jsonapi.ManyRelationship{Data: resourceIDs("projects", ids)}
-		}
-		if len(vs.Workspaces) > 0 {
-			ids := make([]string, len(vs.Workspaces))
-			for j, w := range vs.Workspaces {
-				ids[j] = w.ID
-			}
-			relationships.Workspaces = &jsonapi.ManyRelationship{Data: resourceIDs("workspaces", ids)}
-		}
+		relationships.setAttachments(attachmentIDs(&vs))
 
 		data[i] = jsonapi.Resource[VarsetAttributes]{
 			ID:            vs.ID,
@@ -582,14 +571,7 @@ func (h *VariableSetHandlerV2) GetVariableSet(c *gin.Context) {
 	}
 
 	// Projects and workspaces relationships are bare id/type per the TFE spec.
-	projectIDsList := make([]string, 0, len(variableSet.Projects))
-	for _, pr := range variableSet.Projects { // AUD-150: project attachments only on org-owned sets
-		projectIDsList = append(projectIDsList, pr.ID.String())
-	}
-	workspaceIDsList := make([]string, 0, len(variableSet.Workspaces))
-	for _, w := range variableSet.Workspaces { // AUD-150: workspace attachments only on org-owned sets
-		workspaceIDsList = append(workspaceIDsList, w.ID)
-	}
+	workspaceIDsList, projectIDsList := attachmentIDs(variableSet)
 
 	// Get organization for relationships if not already retrieved (AUD-129: a missing
 	// org row is an internal FK inconsistency, not a client error - fail loudly rather
@@ -613,12 +595,7 @@ func (h *VariableSetHandlerV2) GetVariableSet(c *gin.Context) {
 		Parent:       &parent,
 		Vars:         &VarsetVarsRelationship{Data: variablesData},
 	}
-	if len(projectIDsList) > 0 {
-		relationships.Projects = &jsonapi.ManyRelationship{Data: resourceIDs("projects", projectIDsList)}
-	}
-	if len(workspaceIDsList) > 0 {
-		relationships.Workspaces = &jsonapi.ManyRelationship{Data: resourceIDs("workspaces", workspaceIDsList)}
-	}
+	relationships.setAttachments(workspaceIDsList, projectIDsList)
 
 	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[VarsetAttributes]{
 		ID:            variableSet.ID,
@@ -884,6 +861,20 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		columns["priority"] = *attrs.Priority
 	}
 
+	workspaceRefs, projectRefs := req.Data.Relationships.Workspaces.Data, req.Data.Relationships.Projects.Data
+	var workspaceIDs []string
+	if workspaceRefs != nil {
+		if workspaceIDs, ok = h.workspacesToAttach(c, variableSet, *workspaceRefs); !ok {
+			return
+		}
+	}
+	var projectIDs []uuid.UUID
+	if projectRefs != nil {
+		if projectIDs, ok = h.projectsToAttach(c, variableSet, *projectRefs); !ok {
+			return
+		}
+	}
+
 	// Everything the answer needs is read before the change is stored, so a failure stores nothing.
 	// AUD-129: guard the ignored-error fetch so a missing org row can't nil-deref on org.Name.
 	org, err := h.orgRepo.GetByID(variableSet.OrganizationID)
@@ -904,8 +895,30 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		parent = jsonapi.ToOne(variableSet.ProjectID.String(), "projects")
 	}
 
+	// A list the request names is what the set is attached to afterwards.
+	shownWorkspaces, shownProjects := attachmentIDs(&shown[0])
+	if workspaceRefs != nil {
+		shownWorkspaces = workspaceIDs
+	}
+	if projectRefs != nil {
+		shownProjects = make([]string, len(projectIDs))
+		for i, id := range projectIDs {
+			shownProjects[i] = id.String()
+		}
+	}
+
 	variableSetID := variableSet.ID
-	variableSet, err = h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSetID, func(*gorm.DB, *models.VariableSet) (map[string]any, error) {
+	variableSet, err = h.variableSetRepo.UpdateLocked(c.Request.Context(), variableSetID, func(tx *gorm.DB, _ *models.VariableSet) (map[string]any, error) {
+		if workspaceRefs != nil {
+			if err := h.variableSetRepo.ReplaceWorkspaces(tx, variableSetID, workspaceIDs); err != nil {
+				return nil, err
+			}
+		}
+		if projectRefs != nil {
+			if err := h.variableSetRepo.ReplaceProjects(tx, variableSetID, projectIDs); err != nil {
+				return nil, err
+			}
+		}
 		return columns, nil
 	})
 	switch {
@@ -919,18 +932,17 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 	}
 
 	orgRel := jsonapi.ToOne(org.Name, "organizations")
+	relationships := VarsetRelationships{Organization: &orgRel, Parent: &parent}
+	relationships.setAttachments(shownWorkspaces, shownProjects)
 	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[VarsetAttributes]{
 		ID:   variableSet.ID,
 		Type: "varsets", // TFE uses "varsets" not "variable-sets"
 		// AUD-129: report the real counts from the preloaded set rather than hardcoding 0
 		// (GetByID preloads Variables/Workspaces/Projects). Update deliberately carries no
 		// vars relationship, unlike list and show - preserved from the map-based response.
-		Attributes: varsetAttributes(variableSet, len(variableSet.Variables), len(shown[0].Workspaces), len(shown[0].Projects)),
-		Relationships: VarsetRelationships{
-			Organization: &orgRel,
-			Parent:       &parent,
-		},
-		Links: jsonapi.SelfLink{Self: fmt.Sprintf("/api/v2/varsets/%s", variableSet.ID)},
+		Attributes:    varsetAttributes(variableSet, len(variableSet.Variables), len(shownWorkspaces), len(shownProjects)),
+		Relationships: relationships,
+		Links:         jsonapi.SelfLink{Self: fmt.Sprintf("/api/v2/varsets/%s", variableSet.ID)},
 	})
 }
 

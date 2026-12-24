@@ -100,6 +100,27 @@ type VarsetRelationships struct {
 	Workspaces   *jsonapi.ManyRelationship `json:"workspaces,omitempty"`
 }
 
+// setAttachments adds the relationships for what the set is attached to. One without members is left out.
+func (r *VarsetRelationships) setAttachments(workspaceIDs, projectIDs []string) {
+	if len(workspaceIDs) > 0 {
+		r.Workspaces = &jsonapi.ManyRelationship{Data: resourceIDs("workspaces", workspaceIDs)}
+	}
+	if len(projectIDs) > 0 {
+		r.Projects = &jsonapi.ManyRelationship{Data: resourceIDs("projects", projectIDs)}
+	}
+}
+
+// attachmentIDs returns the IDs of the workspaces and projects loaded with the set.
+func attachmentIDs(vs *models.VariableSet) (workspaceIDs, projectIDs []string) {
+	for i := range vs.Workspaces {
+		workspaceIDs = append(workspaceIDs, vs.Workspaces[i].ID)
+	}
+	for i := range vs.Projects {
+		projectIDs = append(projectIDs, vs.Projects[i].ID.String())
+	}
+	return workspaceIDs, projectIDs
+}
+
 func varsetAttributes(vs *models.VariableSet, varCount, workspaceCount, projectCount int) VarsetAttributes {
 	return VarsetAttributes{
 		Name:           vs.Name,
