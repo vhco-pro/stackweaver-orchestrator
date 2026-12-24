@@ -103,6 +103,7 @@ func businessRows(t *testing.T, db *gorm.DB) string {
 	var b strings.Builder
 	for _, q := range []string{
 		`SELECT id || ' ' || global || ' ' || scope FROM variable_sets ORDER BY id`,
+		`SELECT variable_set_id || ' ' || project_id FROM variable_set_projects ORDER BY 1`,
 		`SELECT id || ' ' || status || ' ' || COALESCE(run_triggers_fired_at::text, '-') FROM runs ORDER BY id`,
 		`SELECT id || ' ' || COALESCE(queued_at::text, '-') || ' ' || COALESCE(notified_started_at::text, '-') || ' ' || COALESCE(notified_finished_at::text, '-') FROM ansible_jobs ORDER BY id`,
 		`SELECT ansible_job_template_id || ' ' || ansible_credential_id FROM ansible_job_template_credentials ORDER BY 1`,

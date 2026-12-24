@@ -79,6 +79,61 @@ func backfillVariableSetsGlobal(db *gorm.DB) error {
 	return nil
 }
 
+// attachProjectOwnedSets attaches every project-owned variable set to its project. Such a set applied to
+// its whole project before attachments decided its reach, so this keeps the reach it had. It must never
+// run again: a set without the attachment is one its owner narrowed, or created that way.
+//
+// The other attachments such sets carry, to workspaces and to projects that do not own them, had no
+// effect. A workspace would now change which of two sets wins a key there, and a project that is not the
+// owner is one the set can never apply to. They are removed, and logged so an owner who meant a workspace
+// can add it again.
+//
+// Only an organization's set can be global, so an owned set stored as global is stored as not global. Its
+// reach stays the same, and it could never apply everywhere should it lose its owner.
+func (m *migration) attachProjectOwnedSets(db *gorm.DB) error {
+	removed, err := removeUnreadAttachments(db)
+	if err != nil {
+		return err
+	}
+	var cleared []struct{ ID, Name string }
+	if err := db.Raw(`UPDATE variable_sets SET global = false WHERE project_id IS NOT NULL AND global RETURNING id, name`).Scan(&cleared).Error; err != nil {
+		return fmt.Errorf("clearing the global setting of project-owned variable sets: %w", err)
+	}
+	m.afterCommit = append(m.afterCommit, func() {
+		for _, r := range removed {
+			logger.Infof("Removed an attachment that had no effect: project-owned variable set %s (%q), %s %s",
+				r.SetID, r.SetName, r.Type, r.ID)
+		}
+		for _, s := range cleared {
+			logger.Infof("Stored project-owned variable set %s (%q) as not global: it applies only within its project", s.ID, s.Name)
+		}
+	})
+	if err := db.Exec(`INSERT INTO variable_set_projects (variable_set_id, project_id, created_at)
+		SELECT id, project_id, now() FROM variable_sets WHERE project_id IS NOT NULL
+		ON CONFLICT DO NOTHING`).Error; err != nil {
+		return fmt.Errorf("attaching project-owned variable sets to their project: %w", err)
+	}
+	return nil
+}
+
+// unreadAttachment is a removed attachment; Type is "workspace" or "project".
+type unreadAttachment struct{ SetID, SetName, Type, ID string }
+
+func removeUnreadAttachments(db *gorm.DB) ([]unreadAttachment, error) {
+	var workspaces, projects []unreadAttachment
+	if err := db.Raw(`DELETE FROM variable_set_workspaces w USING variable_sets s
+		WHERE s.id = w.variable_set_id AND s.project_id IS NOT NULL
+		RETURNING s.id AS set_id, s.name AS set_name, 'workspace' AS type, w.workspace_id AS id`).Scan(&workspaces).Error; err != nil {
+		return nil, fmt.Errorf("removing the workspace attachments of project-owned variable sets: %w", err)
+	}
+	if err := db.Raw(`DELETE FROM variable_set_projects p USING variable_sets s
+		WHERE s.id = p.variable_set_id AND s.project_id <> p.project_id
+		RETURNING s.id AS set_id, s.name AS set_name, 'project' AS type, p.project_id::text AS id`).Scan(&projects).Error; err != nil {
+		return nil, fmt.Errorf("removing the attachments of project-owned variable sets to other projects: %w", err)
+	}
+	return append(workspaces, projects...), nil
+}
+
 // backfillRunTriggers marks applied runs as already fired, so the run-trigger worker only queues
 // downstream runs for applies after the cutover. In its bounded form (the marker column predates the
 // ledger) it leaves applies within the hour before the stored cutoff for the worker to deliver.

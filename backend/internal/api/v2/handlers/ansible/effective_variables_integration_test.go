@@ -34,7 +34,7 @@ func (f *playbookDetailFixture) effectiveVariablesRoute() {
 }
 
 // varset seeds a variable set with one env variable per key, owned by the organization (global)
-// or by the fixture's project.
+// or by the fixture's project and attached to it.
 func (f *playbookDetailFixture) varset(t *testing.T, name string, projectOwned, priority bool, vars map[string]string) *models.VariableSet {
 	t.Helper()
 	vs := &models.VariableSet{ID: "varset-" + uuid.NewString()[:16], OrganizationID: f.org.ID, Name: name + "-" + f.sfx, Priority: priority, Global: !projectOwned, Scope: "organization"}
@@ -43,6 +43,11 @@ func (f *playbookDetailFixture) varset(t *testing.T, name string, projectOwned, 
 		vs.Scope = "project"
 	}
 	f.create(t, vs, func() { f.db.Delete(&models.VariableSet{}, "id = ?", vs.ID) })
+	if projectOwned {
+		f.create(t, &models.VariableSetProject{VariableSetID: vs.ID, ProjectID: f.project.ID}, func() {
+			f.db.Delete(&models.VariableSetProject{}, "variable_set_id = ?", vs.ID)
+		})
+	}
 	for k, v := range vars {
 		row := &models.VariableSetVariable{ID: "var-" + uuid.NewString()[:16], VariableSetID: vs.ID, Key: k, Value: v, Category: "env"}
 		f.create(t, row, func() { f.db.Delete(&models.VariableSetVariable{}, "id = ?", row.ID) })

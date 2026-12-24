@@ -1,5 +1,5 @@
-version: 23
-inputs: b59512e34ae96b1910ee4e9819f0076e5a1e6f348e551a0dd9fdad98a0d12441
+version: 24
+inputs: da6c4bb8371c820af0cd68970af52d4866410209011962ee9d0613596dbf3a3a
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -2071,6 +2071,7 @@ extension plpgsql
 extension uuid-ossp
 step workspace_names_in_organization
 step variable_sets_global
+step project_owned_variable_set_attachments
 step runs_run_triggers_fired_at
 step ansible_jobs_queued_at
 step notification_markers
@@ -4166,6 +4167,7 @@ extension plpgsql
 extension uuid-ossp
 step workspace_names_in_organization
 step variable_sets_global
+step project_owned_variable_set_attachments
 step runs_run_triggers_fired_at
 step ansible_jobs_queued_at
 step notification_markers

@@ -647,3 +647,255 @@ func TestVarsetCreate_OwnerIsTheOneNamed(t *testing.T) {
 		})
 	}
 }
+
+// Creating a set with attachments answers as attaching them afterwards does: a project-owned set takes
+// only its project and the workspaces in it, and an organization-owned one takes the workspaces and
+// projects of its organization.
+func TestVarsetAttachments_StayWithTheOwner(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	sfx := uuid.NewString()[:8]
+	var orgB models.Organization
+	if err := f.db.Joins("JOIN organization_members m ON m.organization_id = organizations.id AND m.user_id = ?", f.outsider.ID).First(&orgB).Error; err != nil {
+		t.Fatal(err)
+	}
+	projB := &models.Project{ID: uuid.New(), OrganizationID: orgB.ID, Name: "projB-" + sfx}
+	sibling := &models.Project{ID: uuid.New(), OrganizationID: f.projA.OrganizationID, Name: "projS-" + sfx}
+	wsA := &models.Workspace{ID: "ws-vsca" + sfx + "000", ProjectID: f.projA.ID, Name: "vsca-" + sfx}
+	wsB := &models.Workspace{ID: "ws-vscb" + sfx + "000", ProjectID: projB.ID, Name: "vscb-" + sfx}
+	wsS := &models.Workspace{ID: "ws-vscs" + sfx + "000", ProjectID: sibling.ID, Name: "vscs-" + sfx}
+	for _, row := range []any{projB, sibling, wsA, wsB, wsS} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	t.Cleanup(func() {
+		sets := f.db.Model(&models.VariableSet{}).Select("id").Where("organization_id = ?", f.projA.OrganizationID)
+		f.db.Where("variable_set_id IN (?)", sets).Delete(&models.VariableSetWorkspace{})
+		f.db.Where("variable_set_id IN (?)", sets).Delete(&models.VariableSetProject{})
+		f.db.Where("id IN ?", []string{wsA.ID, wsB.ID, wsS.ID}).Delete(&models.Workspace{})
+		f.db.Where("id IN ?", []uuid.UUID{projB.ID, sibling.ID}).Delete(&models.Project{})
+	})
+
+	const project, organization = true, false
+	for _, tc := range []struct {
+		name    string
+		owned   bool
+		typ, id string
+		code    int
+		detail  string
+	}{
+		{"a project's set to a workspace of the project", project, "workspaces", wsA.ID, http.StatusNoContent, ""},
+		{"a project's set to the project", project, "projects", f.projA.ID.String(), http.StatusNoContent, ""},
+		{"a project's set to a workspace of another project", project, "workspaces", wsS.ID, http.StatusUnprocessableEntity, "Workspace " + wsS.ID + " is not in the project that owns this variable set"},
+		{"a project's set to a workspace of another organization", project, "workspaces", wsB.ID, http.StatusUnprocessableEntity, "Workspace " + wsB.ID + " is not in the project that owns this variable set"},
+		{"a project's set to a workspace that does not exist", project, "workspaces", "ws-none", http.StatusUnprocessableEntity, "Workspace ws-none is not in the project that owns this variable set"},
+		{"a project's set to another project", project, "projects", sibling.ID.String(), http.StatusUnprocessableEntity, "Project " + sibling.ID.String() + " does not own this variable set"},
+		{"a project's set to a project ID that is not one", project, "projects", "nope", http.StatusBadRequest, "Invalid project ID: nope"},
+		{"an organization's set to a workspace", organization, "workspaces", wsA.ID, http.StatusNoContent, ""},
+		{"an organization's set to a project", organization, "projects", f.projA.ID.String(), http.StatusNoContent, ""},
+		{"an organization's set to a workspace of another organization", organization, "workspaces", wsB.ID, http.StatusNotFound, "Workspace not found: " + wsB.ID},
+		{"an organization's set to a project of another organization", organization, "projects", projB.ID.String(), http.StatusNotFound, "Project not found: " + projB.ID.String()},
+		{"an organization's set to a workspace that does not exist", organization, "workspaces", "ws-none", http.StatusNotFound, "Workspace not found: ws-none"},
+		{"an organization's set to a project ID that is not one", organization, "projects", "nope", http.StatusBadRequest, "Invalid project ID: nope"},
+	} {
+		data := `{"data":[{"type":"` + tc.typ + `","id":"` + tc.id + `"}]}`
+		post := func(path, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/vnd.api+json")
+			req.Header.Set("X-Test-User", f.owner.ID.String())
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			return rec
+		}
+		attached := func(t *testing.T, name string) bool {
+			t.Helper()
+			var vs models.VariableSet
+			if err := f.db.Preload("Workspaces").Preload("Projects").Where("name = ?", name).Limit(1).Find(&vs).Error; err != nil {
+				t.Fatal(err)
+			}
+			return len(vs.Workspaces)+len(vs.Projects) == 1
+		}
+		accepted := tc.code == http.StatusNoContent
+
+		t.Run("create: "+tc.name, func(t *testing.T) {
+			name, parent, code := "vsc-"+uuid.NewString()[:8], "", tc.code
+			if tc.owned {
+				parent = `"parent":{"data":{"type":"projects","id":"` + f.projA.ID.String() + `"}},`
+			}
+			if accepted {
+				code = http.StatusCreated
+			}
+			rec := post("/organizations/"+f.orgName+"/varsets", `{"data":{"type":"varsets","attributes":{"name":"`+name+`"},"relationships":{`+parent+`"`+tc.typ+`":`+data+`}}}`)
+			if rec.Code != code || !strings.Contains(rec.Body.String(), tc.detail) {
+				t.Errorf("POST = %d %s, want %d with %q", rec.Code, rec.Body.String(), code, tc.detail)
+			}
+			var stored int64
+			if err := f.db.Model(&models.VariableSet{}).Where("name = ?", name).Count(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if (stored == 1) != accepted || attached(t, name) != accepted {
+				t.Errorf("%d set(s) stored after a %d answer, attached %t", stored, rec.Code, attached(t, name))
+			}
+		})
+		t.Run("assign: "+tc.name, func(t *testing.T) {
+			vs := &models.VariableSet{OrganizationID: f.projA.OrganizationID, Name: "vsa-" + uuid.NewString()[:8], Scope: "organization", CreatedBy: f.owner.ID}
+			if tc.owned {
+				vs.ProjectID, vs.Scope = &f.projA.ID, "project"
+			}
+			if err := f.db.Create(vs).Error; err != nil {
+				t.Fatal(err)
+			}
+			rec := post("/varsets/"+vs.ID+"/relationships/"+tc.typ, data)
+			if rec.Code != tc.code || !strings.Contains(rec.Body.String(), tc.detail) {
+				t.Errorf("POST = %d %s, want %d with %q", rec.Code, rec.Body.String(), tc.code, tc.detail)
+			}
+			if attached(t, vs.Name) != accepted {
+				t.Errorf("attached = %t after a %d answer", !accepted, rec.Code)
+			}
+		})
+	}
+}
+
+// A request that attaches a set to several targets attaches all of them or none, and repeating a target
+// is no error. A caller without write access is refused before anything is said about the targets.
+func TestVarsetAttachments_AllOrNone(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	wsA := &models.Workspace{ID: "ws-vsn" + uuid.NewString()[:12], ProjectID: f.projA.ID, Name: "vsn-" + uuid.NewString()[:8]}
+	if err := f.db.Create(wsA).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("workspace_id = ?", wsA.ID).Delete(&models.VariableSetWorkspace{})
+		f.db.Where("id = ?", wsA.ID).Delete(&models.Workspace{})
+	})
+	ref := func(typ, id string) string { return `{"type":"` + typ + `","id":"` + id + `"}` }
+	ws, project := ref("workspaces", wsA.ID), ref("projects", f.projA.ID.String())
+	for _, tc := range []struct {
+		name, typ, refs string
+		code            int
+		stored          int64
+	}{
+		{"a valid workspace, then an unknown one", "workspaces", ws + "," + ref("workspaces", "ws-none"), http.StatusNotFound, 0},
+		{"a valid project, then an unknown one", "projects", project + "," + ref("projects", uuid.NewString()), http.StatusNotFound, 0},
+		{"a workspace called something else", "workspaces", ref("projects", wsA.ID), http.StatusBadRequest, 0},
+		{"a project called something else", "projects", ref("workspaces", f.projA.ID.String()), http.StatusBadRequest, 0},
+		{"a workspace twice", "workspaces", ws + "," + ws, http.StatusNoContent, 1},
+		{"a project twice", "projects", project + "," + project, http.StatusNoContent, 1},
+	} {
+		data := `{"data":[` + tc.refs + `]}`
+		check := func(t *testing.T, name string, got, want int) {
+			t.Helper()
+			if got != want {
+				t.Errorf("POST = %d, want %d", got, want)
+			}
+			var stored int64
+			if err := f.db.Table("variable_set_"+tc.typ+" a").Joins("JOIN variable_sets s ON s.id = a.variable_set_id").Where("s.name = ?", name).Count(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if stored != tc.stored {
+				t.Errorf("%d attachment(s) stored, want %d", stored, tc.stored)
+			}
+		}
+		t.Run("assign: "+tc.name, func(t *testing.T) {
+			vs := &models.VariableSet{OrganizationID: f.projA.OrganizationID, Name: "vsn-" + uuid.NewString()[:8], Scope: "organization", CreatedBy: f.owner.ID}
+			if err := f.db.Create(vs).Error; err != nil {
+				t.Fatal(err)
+			}
+			check(t, vs.Name, varsetReq(t, f, http.MethodPost, "/varsets/"+vs.ID+"/relationships/"+tc.typ, data, f.owner.ID), tc.code)
+		})
+		t.Run("create: "+tc.name, func(t *testing.T) {
+			name, want := "vsn-"+uuid.NewString()[:8], tc.code
+			if want == http.StatusNoContent {
+				want = http.StatusCreated
+			}
+			code, body := varsetAnswer(t, f, http.MethodPost, "/organizations/"+f.orgName+"/varsets", `{"data":{"type":"varsets","attributes":{"name":"`+name+`"},"relationships":{"`+tc.typ+`":`+data+`}}}`, f.owner.ID)
+			check(t, name, code, want)
+			var sets int64
+			if err := f.db.Model(&models.VariableSet{}).Where("name = ?", name).Count(&sets).Error; err != nil {
+				t.Fatal(err)
+			}
+			if want != http.StatusCreated {
+				if sets != 0 {
+					t.Error("the refused request left a set without attachments")
+				}
+				return
+			}
+			if count := `"` + strings.TrimSuffix(tc.typ, "s") + `-count":1`; !strings.Contains(body, count) {
+				t.Errorf("the answer does not report %s: %s", count, body)
+			}
+		})
+	}
+	for _, set := range []string{f.orgVarset, f.projVarset} {
+		if code := varsetReq(t, f, http.MethodPost, "/varsets/"+set+"/relationships/workspaces", `{"data":[`+ref("workspaces", "ws-none")+`]}`, f.outsider.ID); code != http.StatusNotFound {
+			t.Errorf("an outsider attaching %s = %d, want 404", set, code)
+		}
+	}
+}
+
+// Detaching removes all of the references a request names or none.
+func TestVarsetDetach_AllOrNone(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	workspaces := []string{"ws-vsd" + uuid.NewString()[:12], "ws-vsd" + uuid.NewString()[:12]}
+	projB := &models.Project{ID: uuid.New(), OrganizationID: f.projA.OrganizationID, Name: "vsd-" + uuid.NewString()[:8]}
+	if err := f.db.Create(projB).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range workspaces {
+		if err := f.db.Create(&models.Workspace{ID: id, ProjectID: f.projA.ID, Name: id}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		f.db.Where("variable_set_id = ?", f.orgVarset).Delete(&models.VariableSetWorkspace{})
+		f.db.Where("variable_set_id = ?", f.orgVarset).Delete(&models.VariableSetProject{})
+		f.db.Where("id IN ?", workspaces).Delete(&models.Workspace{})
+		f.db.Where("id = ?", projB.ID).Delete(&models.Project{})
+	})
+	for typ, ids := range map[string][]string{"workspaces": workspaces, "projects": {f.projA.ID.String(), projB.ID.String()}} {
+		ref := func(typ, id string) string { return `{"type":"` + typ + `","id":"` + id + `"}` }
+		both := ref(typ, ids[0]) + "," + ref(typ, ids[1])
+		path := "/varsets/" + f.orgVarset + "/relationships/" + typ
+		if code := varsetReq(t, f, http.MethodPost, path, `{"data":[`+both+`]}`, f.owner.ID); code != http.StatusNoContent {
+			t.Fatalf("attaching %s = %d", typ, code)
+		}
+		for _, tc := range []struct {
+			name, refs string
+			code       int
+			left       int64
+		}{
+			{"a valid one, then one without an ID", ref(typ, ids[0]) + "," + ref(typ, ""), http.StatusBadRequest, 2},
+			{"a valid one, then another type", ref(typ, ids[0]) + "," + ref("teams", ids[1]), http.StatusBadRequest, 2},
+			{"both", both, http.StatusNoContent, 0},
+			{"both again", both, http.StatusNoContent, 0},
+		} {
+			t.Run(typ+": "+tc.name, func(t *testing.T) {
+				if code := varsetReq(t, f, http.MethodDelete, path, `{"data":[`+tc.refs+`]}`, f.owner.ID); code != tc.code {
+					t.Errorf("DELETE = %d, want %d", code, tc.code)
+				}
+				var left int64
+				if err := f.db.Table("variable_set_"+typ).Where("variable_set_id = ?", f.orgVarset).Count(&left).Error; err != nil {
+					t.Fatal(err)
+				}
+				if left != tc.left {
+					t.Errorf("%d attachment(s) left, want %d", left, tc.left)
+				}
+			})
+		}
+	}
+}
+
+// A project's set can never be made global: it would then reach past the workspaces it is attached to.
+func TestVarsetUpdate_ProjectOwnedStaysScoped(t *testing.T) {
+	f := setupVarsetAuthz(t)
+	body := `{"data":{"type":"varsets","attributes":{"global":true}}}`
+	if code := varsetReq(t, f, http.MethodPatch, "/varsets/"+f.projVarset, body, f.projAdmin.ID); code != http.StatusBadRequest {
+		t.Errorf("PATCH global on a project-owned set = %d, want 400", code)
+	}
+	var vs models.VariableSet
+	if err := f.db.First(&vs, "id = ?", f.projVarset).Error; err != nil {
+		t.Fatal(err)
+	}
+	if vs.Global {
+		t.Error("the project-owned set became global")
+	}
+}

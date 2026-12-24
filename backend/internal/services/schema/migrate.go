@@ -134,6 +134,9 @@ type migration struct {
 	opts    Options
 	seed    seedState
 	applied map[string]bool
+	// afterCommit holds what the running recorded step wants done once its transaction has committed,
+	// such as logging what it removed: a step that rolls back has removed nothing.
+	afterCommit []func()
 }
 
 func (m *migration) at(point string) error {
@@ -154,6 +157,7 @@ func (m *migration) run(s step) error {
 				return err
 			}
 		}
+		m.afterCommit = nil
 		err := m.conn.Transaction(func(tx *gorm.DB) error {
 			if err := checkLockHeld(tx); err != nil {
 				return err
@@ -179,6 +183,9 @@ func (m *migration) run(s step) error {
 			return fmt.Errorf("running migration step %s: %w", s.name, err)
 		}
 		m.applied[s.name] = true
+		for _, f := range m.afterCommit {
+			f()
+		}
 		return m.at("after:" + s.name)
 	case bestEffort:
 		if err := s.run(m.conn); err != nil {
@@ -204,6 +211,7 @@ const (
 	stepNotificationMarkers     = "notification_markers"
 	stepTemplateCredentialSets  = "ansible_job_template_credential_sets" //nolint:gosec // G101: a step name, not a credential
 	stepJobCredentialSets       = "ansible_job_credential_sets"          //nolint:gosec // G101: a step name, not a credential
+	stepProjectOwnedSets        = "project_owned_variable_set_attachments"
 	stepNameAutoMigrate         = "auto_migrate"
 	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
@@ -244,6 +252,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 		{name: "email_uniqueness", kind: bestEffort, run: ensureEmailUniqueness},
 		{name: "organization_name_uniqueness", kind: bestEffort, run: ensureOrganizationNameUniqueness},
 		{name: stepVariableSetsGlobal, kind: recorded, run: backfillVariableSetsGlobal},
+		{name: stepProjectOwnedSets, kind: recorded, run: m.attachProjectOwnedSets},
 		{name: stepRunTriggersFiredAt, kind: recorded, run: m.backfillRunTriggers},
 		{name: "ansible_jobs_playbook_name", kind: mandatory, run: backfillJobPlaybookNames},
 		{name: "run_statuses", kind: mandatory, run: func(db *gorm.DB) error {
