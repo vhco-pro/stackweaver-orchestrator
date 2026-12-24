@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "1f9833ec241c5091ef2b97dc3e82e826284fdc6c13f3afe911670e3f5c223157",
+  "fingerprint": "75612327e0a79743aa8885453038dc9f59fb9694bf65d8f5e36fa0ae87d438ae",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -10171,6 +10171,9 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "extra-vars-withheld": {
+                    "type": "boolean"
+                  },
                   "finished-at": {
                     "type": "string",
                     "format": "date-time",
@@ -10510,6 +10513,9 @@
                       "format": "uuid"
                     }
                   }
+                },
+                "extra-vars-withheld": {
+                  "type": "boolean"
                 },
                 "finished-at": {
                   "type": "string",

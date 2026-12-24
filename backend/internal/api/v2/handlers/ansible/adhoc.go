@@ -229,7 +229,7 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatJobResponse(job))
+	jsonapi.WriteDocument(c, http.StatusCreated, newJobReader(c.Request.Context(), user.ID, h.rbacService, h.projectRepo).one(job))
 }
 
 // ListModules returns the effective ad hoc module allowlist of an organization.

@@ -25,13 +25,14 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/services/variable"
 )
 
 // undecryptableVariables is a variable service with one variable it cannot decrypt.
 type undecryptableVariables struct{}
 
-func (undecryptableVariables) GetVariablesForAnsibleJob(context.Context, uuid.UUID, *uuid.UUID, map[string]interface{}, map[string]interface{}, map[string]interface{}, *uuid.UUID, *uuid.UUID) (map[string]interface{}, map[string]bool, error) {
-	return nil, nil, errors.New("decrypting variable set variable payroll_db_password: message authentication failed")
+func (undecryptableVariables) ExplainVariablesForAnsibleJob(context.Context, uuid.UUID, *uuid.UUID, map[string]interface{}, map[string]interface{}, map[string]interface{}, *uuid.UUID, *uuid.UUID) (*variable.AnsibleVariableExplanation, error) {
+	return nil, errors.New("decrypting variable set variable payroll_db_password: message authentication failed")
 }
 func (undecryptableVariables) Encrypt(value string) (string, error) { return value, nil }
 func (undecryptableVariables) Decrypt(value string) (string, error) { return value, nil }

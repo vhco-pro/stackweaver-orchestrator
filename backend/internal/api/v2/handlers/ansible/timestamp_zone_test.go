@@ -65,7 +65,7 @@ func TestFormatJobResponse_TimestampsAreUTC(t *testing.T) {
 	attrs := formatJobResponse(&models.AnsibleJob{
 		ID: uuid.New(), Name: "zone", CreatedAt: *created, UpdatedAt: *updated,
 		StartedAt: started, FinishedAt: finished,
-	}).Attributes
+	}, variableSetReads{}).Attributes
 	deref := func(s *string) string {
 		if s == nil {
 			return "<nil>"

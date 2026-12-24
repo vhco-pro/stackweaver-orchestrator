@@ -1,5 +1,5 @@
-version: 25
-inputs: f257224f30fdd1fe2c0e4d70be30f83d6370a7ceea970f0bec6825645858faec
+version: 26
+inputs: bcdc139a79dc8b2749e2fa5fdef7fa73fbc97536def8ea1ae6d3a95f095ae89f
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -284,6 +284,7 @@ column ansible_jobs.tags character varying(500) nullable=YES
 column ansible_jobs.template_id uuid nullable=YES
 column ansible_jobs.timeout_seconds bigint nullable=YES default 0
 column ansible_jobs.updated_at timestamp with time zone nullable=YES
+column ansible_jobs.variable_set_names jsonb nullable=YES
 column ansible_jobs.verbosity bigint nullable=YES default 0
 column ansible_jobs.warnings_count bigint nullable=YES default 0
 column ansible_notification_attachments.created_at timestamp with time zone nullable=YES
@@ -2362,6 +2363,7 @@ column ansible_jobs.tags character varying(500) nullable=YES
 column ansible_jobs.template_id uuid nullable=YES
 column ansible_jobs.timeout_seconds bigint nullable=YES default 0
 column ansible_jobs.updated_at timestamp with time zone nullable=YES
+column ansible_jobs.variable_set_names jsonb nullable=YES
 column ansible_jobs.verbosity bigint nullable=YES default 0
 column ansible_jobs.warnings_count bigint nullable=YES default 0
 column ansible_notification_attachments.created_at timestamp with time zone nullable=YES
