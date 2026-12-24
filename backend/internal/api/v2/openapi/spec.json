@@ -59234,17 +59234,9 @@
     },
     "/api/v2/vcs-connections/azure-devops/callback": {
       "post": {
-        "description": "Not recorded: a successful call needs a system outside the machine. The server exchanges the authorization code with Microsoft Entra ID and then checks the token it gets against the Azure DevOps organization. Success needs a code Entra ID issued for a browser sign-in and both services to answer. The code is sent as the code attribute of a vcs-connections document; the code query parameter is still accepted. No request was sent, so this operation's request body and success response are not described.",
+        "description": "Not recorded: a successful call needs a system outside the machine. The server exchanges the authorization code with Microsoft Entra ID and then checks the token it gets against the Azure DevOps organization. Success needs a code Entra ID issued for a browser sign-in and both services to answer. The code is sent as the code attribute of a vcs-connections document. No request was sent, so this operation's request body and success response are not described.",
         "operationId": "post-api-v2-vcs-connections-azure-devops-callback",
         "parameters": [
-          {
-            "in": "query",
-            "name": "code",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
           {
             "in": "query",
             "name": "state",

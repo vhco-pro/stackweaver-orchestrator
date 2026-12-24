@@ -1030,7 +1030,7 @@ func init() {
 		},
 		"POST /api/v2/vcs-connections/azure-devops/callback": {
 			reason: needsOutsideSystem,
-			detail: "The server exchanges the authorization code with Microsoft Entra ID and then checks the token it gets against the Azure DevOps organization. Success needs a code Entra ID issued for a browser sign-in and both services to answer. The code is sent as the code attribute of a vcs-connections document; the code query parameter is still accepted.",
+			detail: "The server exchanges the authorization code with Microsoft Entra ID and then checks the token it gets against the Azure DevOps organization. Success needs a code Entra ID issued for a browser sign-in and both services to answer. The code is sent as the code attribute of a vcs-connections document.",
 		},
 	})
 }
