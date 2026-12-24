@@ -443,3 +443,13 @@ func TestCreateAPIKey_NeedsMembership(t *testing.T) {
 		t.Errorf("%d keys were stored for a refused request (%v)", keys, err)
 	}
 }
+
+// A key for a team that does not exist, or that was deleted meanwhile, answers 404.
+func TestCreateAPIKey_NeedsItsTeam(t *testing.T) {
+	f := setupSettingsContract(t)
+	code, raw := f.call(t, http.MethodPost, "/api/v2/settings/api-keys",
+		`{"data":{"type":"api-keys","attributes":{"name":"gone","scopes":["team:`+uuid.NewString()+`:read"]}}}`)
+	if code != http.StatusNotFound {
+		t.Errorf("got %d %s, want 404", code, raw)
+	}
+}

@@ -259,6 +259,10 @@ func (h *TeamMemberHandlerV2) AddOrganizationMemberships(c *gin.Context) {
 					jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s", membershipRef.ID))
 					return
 				}
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+					return
+				}
 				logger.Debugf("TeamMember AddOrganizationMemberships - Failed to add member: %v", err)
 				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add user to team: %v", err))
 				return
@@ -442,6 +446,10 @@ func (h *TeamMemberHandlerV2) AddUsers(c *gin.Context) {
 		if err := h.teamRepo.AddMember(teamID, user.ID); err != nil {
 			if errors.Is(err, repository.ErrNotOrganizationMember) {
 				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("User %q is not a member of this organization - add them to the organization before adding them to a team", userRef.ID))
+				return
+			}
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 				return
 			}
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add user to team: %v", err))

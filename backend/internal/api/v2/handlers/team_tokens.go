@@ -132,6 +132,11 @@ func (h *TeamTokenHandlerV2) Create(c *gin.Context) {
 	}
 
 	key, token, err := h.apiKeyService.CreateTeamToken(user.ID, team.ID, team.OrganizationID, req.Data.Attributes.ExpiredAt)
+	if repository.IsForeignKeyViolation(err, "fk_api_keys_team") {
+		// The team was deleted after resolveTeamOwner read it.
+		jsonAPIError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return
+	}
 	if err != nil {
 		jsonAPIError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create team token")
 		return

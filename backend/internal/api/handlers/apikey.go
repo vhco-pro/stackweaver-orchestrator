@@ -17,6 +17,7 @@ import (
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 type APIKeyHandler struct {
@@ -138,6 +139,10 @@ func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
 	apiKey, plainKey, err := h.apiKeyService.CreateAPIKey(user.ID, req.Name, req.Scopes, expiresAt)
 	if errors.Is(err, repository.ErrNotOrganizationMember) {
 		jsonapi.WriteError(c, http.StatusForbidden, jsonapi.TitleForbidden, "you are not a member of this organization")
+		return
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "the organization, project or team a scope names does not exist")
 		return
 	}
 	if err != nil {

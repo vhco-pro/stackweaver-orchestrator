@@ -1,5 +1,5 @@
-version: 24
-inputs: da6c4bb8371c820af0cd68970af52d4866410209011962ee9d0613596dbf3a3a
+version: 25
+inputs: f257224f30fdd1fe2c0e4d70be30f83d6370a7ceea970f0bec6825645858faec
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -1866,6 +1866,7 @@ constraint ansible_workflows fk_ansible_workflows_inventory FOREIGN KEY (invento
 constraint ansible_workflows fk_ansible_workflows_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_workflows fk_projects_workflows FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
+constraint api_keys fk_api_keys_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint api_keys fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id)
 constraint audit_chain_heads audit_chain_heads_hash_length_check CHECK ((octet_length(hash) = 32))
 constraint audit_chain_heads audit_chain_heads_pkey PRIMARY KEY (chain_scope)
@@ -3960,6 +3961,7 @@ constraint ansible_workflows fk_ansible_workflows_inventory FOREIGN KEY (invento
 constraint ansible_workflows fk_ansible_workflows_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_workflows fk_projects_workflows FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
+constraint api_keys fk_api_keys_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint api_keys fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id)
 constraint audit_chain_heads audit_chain_heads_hash_length_check CHECK ((octet_length(hash) = 32))
 constraint audit_chain_heads audit_chain_heads_pkey PRIMARY KEY (chain_scope)
