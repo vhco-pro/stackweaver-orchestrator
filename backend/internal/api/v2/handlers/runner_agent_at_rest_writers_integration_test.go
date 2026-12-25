@@ -213,7 +213,8 @@ func TestAtRestWriters_ConfigurationSnapshot(t *testing.T) {
 
 func TestAtRestWriters_LargeState(t *testing.T) {
 	f := setupAtRestWriters(t)
-	run := f.seedRun(t, f.runnerA1)
+	// A state comes from an apply.
+	run := f.seedApplyingRun(t)
 	t.Cleanup(func() { f.db.Where("workspace_id = ?", run.WorkspaceID).Delete(&models.StateVersion{}) })
 	if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", run.ID, "job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)

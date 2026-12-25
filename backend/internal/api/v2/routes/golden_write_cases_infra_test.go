@@ -270,6 +270,25 @@ func infraStartedRun(t *testing.T, w *writeRun, r infraRunner) string {
 	return runID
 }
 
+// infraApplyingRun is a run whose apply the runner has claimed, which is what a state upload
+// requires. It returns the run and the claim identity the start answered with, which the job token
+// request repeats.
+func infraApplyingRun(t *testing.T, w *writeRun, r infraRunner) (runID string, claim map[string]any) {
+	t.Helper()
+	runID = infraAgentRun(t, w, r)
+	if err := w.db.Model(&models.Run{}).Where("id = ?", runID).Updates(map[string]any{
+		"status": models.RunStatusApplying, "operation": models.RunOperationPlanAndApply, "plan_completed_at": time.Now(),
+	}).Error; err != nil {
+		t.Fatalf("confirming the run: %v", err)
+	}
+	started := w.mustSend(t, infraRunnerRequest(t, w, r.token, "/api/v2/runner/jobs/"+runID+"/start", map[string]any{"runner_id": r.id}))
+	meta, _ := started["meta"].(map[string]any)
+	if meta["phase"] != "apply" {
+		t.Fatalf("the start claimed %v, want the apply", started)
+	}
+	return runID, map[string]any{"attempt": meta["attempt"], "phase": meta["phase"], "run_type": meta["run_type"]}
+}
+
 // infraJobToken mints the job token of a claimed job as the runner, the credential the job-data
 // routes take (#1276, D4). expected is the claim identity the launcher sends, or nil.
 func infraJobToken(t *testing.T, w *writeRun, r infraRunner, jobID string, expected map[string]any) string {
@@ -777,8 +796,8 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
 				state := `{"version":4,"terraform_version":"1.9.0","serial":1,"lineage":"golden-write-lineage","outputs":{"endpoint":{"value":"https://service.example.com","type":"string"}},"resources":[]}`
-				runID := infraStartedRun(t, w, r)
-				return infraRunnerRequest(t, w, infraJobToken(t, w, r, runID, infraPlanClaim), "/api/v2/runner/jobs/"+runID+"/state",
+				runID, claim := infraApplyingRun(t, w, r)
+				return infraRunnerRequest(t, w, infraJobToken(t, w, r, runID, claim), "/api/v2/runner/jobs/"+runID+"/state",
 					map[string]any{"runner_id": r.id, "state": base64.StdEncoding.EncodeToString([]byte(state))})
 			},
 		},

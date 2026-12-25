@@ -2701,6 +2701,9 @@ func injectUserIntoInventory(inventoryJSON, username string) (string, error) {
 // UploadState handles state file uploads from self-hosted runners.
 // This is called after apply (both successful and cancelled) to persist Terraform state.
 // POST /api/v2/runner/jobs/:id/state
+// stateNeedsApplyClaim refuses a state from a job that was not claimed for its run's apply.
+const stateNeedsApplyClaim = "a state is stored by the apply of a run"
+
 func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 	h = h.artifactReadContext(c.Request.Context())
 	jobIDStr := c.Param("id")
@@ -2716,6 +2719,14 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Run not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		}
+		return
+	}
+	// A state comes from the apply of a run. The claim records which phase it is for. The caller is
+	// authorized first, so a job whose run has ended is told that, as on every other route.
+	if run.ClaimedPhase != "apply" {
+		if h.authorizeRunnerForRunReport(c, &run) {
+			writeRunnerForbidden(c, stateNeedsApplyClaim)
 		}
 		return
 	}
@@ -2740,7 +2751,6 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 	if !h.authorizeRunnerForRunReport(c, &run) {
 		return
 	}
-
 	// Legacy workers can send the raw state or use the base64 JSON form.
 	stateData, ok := readStateUpload(c)
 	if !ok {
