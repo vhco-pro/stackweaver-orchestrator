@@ -98,7 +98,10 @@ func TestWebhookInventorySync_TimedOutLockWaitWritesNothing(t *testing.T) {
 		t.Fatalf("a webhook whose lock wait timed out: status %q, %d queued; want nothing written", status, n)
 	}
 
-	// The next request proceeds.
+	// The next request proceeds. It gets the time a webhook request has: the short limit above is
+	// for the wait that must run out, and a request that runs out of time writes nothing by design,
+	// so under it a slow host would fail this step for the wrong reason.
+	webhookSyncTimeout = prev
 	h.requestInventorySync(inv)
 	if status, _, n := f.webhookState(t, inv.ID); status != "syncing" || n != 1 {
 		t.Errorf("the next webhook request: status %q, %d queued; want it queued and syncing", status, n)
@@ -211,8 +214,11 @@ func TestWebhookInventorySync_FailedBindingReadRecordsTheRetryReason(t *testing.
 // the wait. TestWebhookInventorySync_TimedOutLockWaitWritesNothing cancels the request's own wait.
 func TestWebhookInventorySync_CanceledRecordWaitWritesNothing(t *testing.T) {
 	f := setupWorkItemRunner(t)
+	// Only the failure record's wait for the lock is meant to run out of time. The request before
+	// it must get as far as its failed read, so it keeps the time a webhook request has, and the
+	// limit is shortened once that request has asked for its lock: the record's limit is set after.
+	const recordWait = 300 * time.Millisecond
 	prev := webhookSyncTimeout
-	webhookSyncTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { webhookSyncTimeout = prev })
 	h := &VCSAppInstallationHandlerV2{workItems: f.items}
 	inv := f.boundFileSyncInventory(t)
@@ -224,7 +230,10 @@ func TestWebhookInventorySync_CanceledRecordWaitWritesNothing(t *testing.T) {
 	)
 	f.onSyncLock(t, true, func(*gorm.DB) {
 		// The first is the failed request's lock, the second the failure record's.
-		if calls.Add(1) == 2 {
+		switch calls.Add(1) {
+		case 1:
+			webhookSyncTimeout = recordWait
+		case 2:
 			holder = f.db.Begin()
 			holder.Exec("SELECT pg_advisory_xact_lock(?)", ansible.InventorySyncLockKey(inv.ID))
 		}
@@ -237,13 +246,16 @@ func TestWebhookInventorySync_CanceledRecordWaitWritesNothing(t *testing.T) {
 	}
 	status, _, n := f.webhookState(t, inv.ID)
 	holder.Rollback()
-	if waited < webhookSyncTimeout {
+	if waited < recordWait {
 		t.Errorf("the webhook returned after %v, before its bounded context ended", waited)
 	}
 	if status != "completed" || n != 0 {
 		t.Fatalf("a webhook whose record wait was canceled: status %q, %d active; want nothing written", status, n)
 	}
 
+	// With the time a webhook request has, not the short limit the canceled wait needed: a request
+	// that runs out of time writes nothing by design.
+	webhookSyncTimeout = prev
 	h.requestInventorySync(inv)
 	if status, _, n := f.webhookState(t, inv.ID); status != "syncing" || n != 1 {
 		t.Errorf("the next webhook request: status %q, %d active; want it queued and syncing", status, n)

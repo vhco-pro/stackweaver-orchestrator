@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
@@ -254,7 +255,8 @@ func (h *RegistryModuleHandler) DownloadModule(c *gin.Context) {
 		version = latestVersion.Version
 	}
 
-	if _, err := h.moduleService.GetModuleVersion(namespace, name, provider, version); err != nil {
+	published, err := h.moduleService.GetModuleVersion(namespace, name, provider, version)
+	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module version not available for download")
 		return
 	}
@@ -276,20 +278,22 @@ func (h *RegistryModuleHandler) DownloadModule(c *gin.Context) {
 	// storage endpoint is often private to the platform. It is a path on the host, which the client
 	// resolves against the URL it reached the registry on, so no proxy header has to name the
 	// scheme or host. OpenTofu and Terraform fetch the location without registry credentials, so
-	// it carries a short-lived capability token for this one version, minted only for a caller who
-	// passed the read check above.
+	// it carries a short-lived capability token for this one publication of the version, minted
+	// only for a caller who passed the read check above.
 	location := fmt.Sprintf("/v1/modules/%s/%s/%s/%s/archive.tar.gz", namespace, name, provider, version)
-	if tok := mintArtifactToken(moduleArchiveScope(namespace, name, provider, version)); tok != "" {
+	if tok := mintArtifactToken(moduleArchiveScope(namespace, name, provider, version, published.ID)); tok != "" {
 		location += "?token=" + tok
 	}
 	c.Header("X-Terraform-Get", location)
 	c.Status(http.StatusNoContent)
 }
 
-// moduleArchiveScope is the capability scope of one module version's archive. Its prefix keeps a
-// provider version's token, whose scope is namespace/name/version, from ever opening a module.
-func moduleArchiveScope(namespace, name, provider, version string) string {
-	return fmt.Sprintf("module/%s/%s/%s/%s", namespace, name, provider, version)
+// moduleArchiveScope is the capability scope of the archive of one publication of a module
+// version. The publication is the version's stored row: a version that is deleted and published
+// again at the same address is another publication, which a token issued for the first does not
+// open. Its prefix keeps a provider version's token from ever opening a module.
+func moduleArchiveScope(namespace, name, provider, version string, publication uuid.UUID) string {
+	return fmt.Sprintf("module/%s/%s/%s/%s/%s", namespace, name, provider, version, publication)
 }
 
 // DownloadModuleArchive streams a module version's tarball:
@@ -302,11 +306,21 @@ func (h *RegistryModuleHandler) DownloadModuleArchive(c *gin.Context) {
 		writeRegistryMissing(c, h.authService)
 		return
 	}
-	if !verifyArtifactToken(c.Query("token"), moduleArchiveScope(namespace, name, provider, version)) &&
+	// The row that authorizes the fetch is the row whose archive is then opened: a token opens the
+	// publication it was issued for, and nothing once that publication is gone.
+	published, err := h.moduleService.GetModuleVersion(namespace, name, provider, version)
+	if err != nil {
+		published = nil
+	}
+	if (published == nil || !verifyArtifactToken(c.Query("token"), moduleArchiveScope(namespace, name, provider, version, published.ID))) &&
 		!authorizeRegistryRead(c, h.authService, h.orgRepo, h.orgResolver, module.OrganizationID, false) {
 		return
 	}
-	archive, err := h.moduleService.OpenArchive(c.Request.Context(), namespace, name, provider, version)
+	if published == nil {
+		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module version not available for download")
+		return
+	}
+	archive, err := h.moduleService.OpenArchiveOf(c.Request.Context(), published)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Module version not available for download")
 		return

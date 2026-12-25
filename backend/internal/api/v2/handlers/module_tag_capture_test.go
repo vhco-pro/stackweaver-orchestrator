@@ -333,7 +333,7 @@ func TestModuleTagCapture_CloneUsesTheModulesConnection(t *testing.T) {
 	if err != nil || art.Clone == nil {
 		t.Fatalf("artifacts of capture %s: %v", items[0].ID, err)
 	}
-	if want := "ghs-of-" + strconv.FormatInt(f.instA, 10); art.Clone.Token != want || art.Clone.Branch != "v2.0.0" {
+	if want := "ghs-of-" + strconv.FormatInt(f.instA, 10) + "-for-" + strings.TrimPrefix(f.repo, "acme/"); art.Clone.Token != want || art.Clone.Branch != "v2.0.0" {
 		t.Errorf("served clone = token %q branch %q, want the module's connection (%s) at the tag", art.Clone.Token, art.Clone.Branch, want)
 	}
 

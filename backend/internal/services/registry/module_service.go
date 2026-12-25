@@ -98,20 +98,27 @@ func (s *ModuleService) GetModuleVersion(namespace, name, provider, version stri
 	return s.moduleVersionRepo.GetByModuleAndVersion(module.ID, version)
 }
 
+// OpenArchiveOf opens the tarball of the publication moduleVersion is the row of, for streaming.
+// The caller closes it. The archive is the one that row names, whatever is published at the
+// version's address by the time it is read.
+func (s *ModuleService) OpenArchiveOf(ctx context.Context, moduleVersion *models.ModuleVersion) (io.ReadCloser, error) {
+	if moduleVersion.TarballPath == "" {
+		return nil, ErrModuleVersionNotAvailable
+	}
+	archive, err := s.storage.GetStream(ctx, moduleVersion.TarballPath)
+	if err != nil {
+		return nil, fmt.Errorf("opening the archive of module version %s: %w", moduleVersion.ID, err)
+	}
+	return archive, nil
+}
+
 // OpenArchive opens a module version's tarball for streaming. The caller closes it.
 func (s *ModuleService) OpenArchive(ctx context.Context, namespace, name, provider, version string) (io.ReadCloser, error) {
 	moduleVersion, err := s.GetModuleVersion(namespace, name, provider, version)
 	if err != nil {
 		return nil, err
 	}
-	if moduleVersion.TarballPath == "" {
-		return nil, ErrModuleVersionNotAvailable
-	}
-	archive, err := s.storage.GetStream(ctx, moduleVersion.TarballPath)
-	if err != nil {
-		return nil, fmt.Errorf("opening the archive of %s/%s/%s %s: %w", namespace, name, provider, version, err)
-	}
-	return archive, nil
+	return s.OpenArchiveOf(ctx, moduleVersion)
 }
 
 // TrackDownload records a download event
