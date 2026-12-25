@@ -47,7 +47,6 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return publicJSON(t, http.MethodPost, "/auth/sessions", sessionBody(w.newUser(true)))
 			},
-			requestSecrets:  []string{"checks.password.password"},
 			responseSecrets: []string{"sessionToken"},
 		},
 		writeCase{
@@ -128,14 +127,14 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				u := w.newUser(true)
 				created, cookies := w.sendJSON(publicJSON(t, http.MethodPost, "/auth/sessions",
-					map[string]any{"checks": map[string]any{"user": map[string]any{"loginName": u.LoginName}}}))
+					sessionBody(u)))
 				id, _ := created["sessionId"].(string)
 				if id == "" {
 					t.Fatalf("creating a session returned no session: %v", keysOf(created))
 				}
 				w.guard.ownSession(id)
 				return identityCookied(publicJSON(t, http.MethodPatch, "/auth/sessions/"+id,
-					map[string]any{"checks": map[string]any{"password": map[string]any{"password": u.Password}}}), cookies)
+					passwordBody(u)), cookies)
 			},
 			requestSecrets:  []string{"checks.password.password"},
 			responseSecrets: []string{"sessionToken"},

@@ -55,8 +55,9 @@ func NewDashboardHandler(
 
 // visibleOrgs returns the organizations the caller may see on the dashboard. A user sees every
 // organization they belong to. A token sees less: an organization token only the organization it
-// is bound to, and a team or project token only its subject's organization (rbac.UserInOrg), so
-// the cross-organization roll-up never lends a token its owner's other memberships. A user token
+// is bound to and only while its scope lets it read there, and a team or project token only its
+// subject's organization (rbac.UserInOrg), so the cross-organization roll-up never lends a token
+// its owner's other memberships. A user token
 // also leaves out an organization that disables user tokens, unless the user owns it, as the org
 // wall does on that organization's own routes.
 func (h *DashboardHandler) visibleOrgs(c *gin.Context, userID uuid.UUID) ([]models.Organization, error) {
@@ -72,7 +73,7 @@ func (h *DashboardHandler) visibleOrgs(c *gin.Context, userID uuid.UUID) ([]mode
 		if kind == models.APIKeyKindOrg && (!isBound || bound != org.ID) {
 			continue
 		}
-		if kind == models.APIKeyKindUser && !middleware.TokenMayReachOrg(c, h.orgResolver, org.ID) {
+		if (kind == models.APIKeyKindUser || kind == models.APIKeyKindOrg) && !middleware.TokenMayReachOrg(c, h.orgResolver, org.ID) {
 			continue
 		}
 		in, err := rbac.UserInOrg(ctx, h.orgRepo, userID, org.ID)

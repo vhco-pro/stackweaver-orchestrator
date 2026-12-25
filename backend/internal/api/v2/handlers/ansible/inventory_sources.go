@@ -420,12 +420,18 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential_id")
 				return
 			}
-			allowed, ok := h.mayUseSourceCredentials(c, source.InventoryID)
-			if !ok {
-				return
-			}
-			opts.CredentialID, opts.KeepCredentialOnly = &credID, !allowed
+			opts.CredentialID = &credID
 		}
+	}
+	// An edit that names a credential, or that sends what a credential is used with, is held to what
+	// the caller may do with credentials. The service decides on the locked row, where it sees
+	// whether the source keeps a credential and whether anything changes.
+	if opts.CredentialID != nil || attrs.Config != nil || opts.SetRunImage {
+		allowed, ok := h.mayUseSourceCredentials(c, source.InventoryID)
+		if !ok {
+			return
+		}
+		opts.KeepCredentialOnly = !allowed
 	}
 
 	source, err = h.sourceService.UpdateInventorySource(id, opts)

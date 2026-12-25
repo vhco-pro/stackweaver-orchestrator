@@ -365,7 +365,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	// rules and inputs are inserted with the row in one transaction (#1166, D2 rule 1).
 	var edits []ansible.InventoryEdit
 	if invType == models.InventoryTypeConstructed {
-		inputs, ok := h.constructedInputs(c, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
+		inputs, _, ok := h.constructedInputs(c, user.ID, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
 		if !ok {
 			return
 		}
@@ -618,12 +618,13 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	}
 
 	var inputs *[]uuid.UUID
+	var inputsKept []uuid.UUID
 	if rbacInventory.Type == models.InventoryTypeConstructed && req.Data.Attributes.InputInventoryIDs != nil {
-		ids, ok := h.constructedInputs(c, rbacInventory, *req.Data.Attributes.InputInventoryIDs)
+		ids, kept, ok := h.constructedInputs(c, user.ID, rbacInventory, *req.Data.Attributes.InputInventoryIDs)
 		if !ok {
 			return
 		}
-		inputs = &ids
+		inputs, inputsKept = &ids, kept
 	}
 
 	inventory, err := h.updateInventory(id, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, ansible.InventoryEdit{
@@ -631,6 +632,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		ConstructedLimit:        req.Data.Attributes.ConstructedLimit,
 		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
 		ConstructedInputs:       inputs,
+		ConstructedInputsKept:   inputsKept,
 	})
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
@@ -655,34 +657,63 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 // constructedInputs validates the ordered input list of a constructed inventory. On failure it writes
 // the error response and returns false. Inputs must belong to the same organization and cannot
 // themselves be constructed (no nesting in v1).
-func (h *InventoryHandler) constructedInputs(c *gin.Context, inventory *models.AnsibleInventory, inputIDs []string) ([]uuid.UUID, bool) {
+//
+// An input is an inventory the user may read: the constructed inventory receives its hosts, groups and
+// variables. Adding one hands those to everyone who may read the constructed inventory, for as long
+// as it stays an input, also after the person who added it loses their own access. One the user may
+// not read answers as one that does not exist, before anything else about it is said.
+//
+// An input the inventory already has is not checked again, so an edit can keep or reorder what someone
+// else put there; it gives the user nothing the inventory did not hold already. Those are returned as
+// kept, and the write refuses one that is no longer an input by then (ansible.InventoryEdit).
+func (h *InventoryHandler) constructedInputs(c *gin.Context, userID uuid.UUID, inventory *models.AnsibleInventory, inputIDs []string) (ids, kept []uuid.UUID, ok bool) {
 	if len(inputIDs) == 0 {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Constructed inventories need at least one input inventory")
-		return nil, false
+		return nil, nil, false
 	}
-	ids := make([]uuid.UUID, 0, len(inputIDs))
+	has := map[uuid.UUID]bool{}
+	if inventory.ID != uuid.Nil {
+		stored, err := h.inventoryRepo.ListConstructedInputs(inventory.ID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the inventory's inputs")
+			return nil, nil, false
+		}
+		for i := range stored {
+			has[stored[i].ID] = true
+		}
+	}
+	ids = make([]uuid.UUID, 0, len(inputIDs))
 	for _, raw := range inputIDs {
 		inputID, err := uuid.Parse(raw)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid input inventory ID "+raw)
-			return nil, false
+			return nil, nil, false
 		}
 		input, err := h.inventoryRepo.GetByID(inputID)
-		if err != nil || input.OrganizationID != inventory.OrganizationID {
+		found := err == nil && input.OrganizationID == inventory.OrganizationID
+		if found && has[inputID] {
+			kept = append(kept, inputID)
+		} else if found {
+			if found, err = inventoryPermission(c, h.rbacService, userID, input, false); err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+				return nil, nil, false
+			}
+		}
+		if !found {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Input inventory "+raw+" not found in this organization")
-			return nil, false
+			return nil, nil, false
 		}
 		if input.Type == models.InventoryTypeConstructed {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Constructed inventories cannot be inputs of other constructed inventories")
-			return nil, false
+			return nil, nil, false
 		}
 		if input.ID == inventory.ID {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "An inventory cannot be its own input")
-			return nil, false
+			return nil, nil, false
 		}
 		ids = append(ids, inputID)
 	}
-	return ids, true
+	return ids, kept, true
 }
 
 // Delete deletes an inventory

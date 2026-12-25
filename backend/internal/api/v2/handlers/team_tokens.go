@@ -118,7 +118,7 @@ func (h *TeamTokenHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	team, ok := h.resolveTeamOwner(c)
-	if !ok {
+	if !ok || !mayManageTokens(c, team.OrganizationID) {
 		return
 	}
 
@@ -129,6 +129,9 @@ func (h *TeamTokenHandlerV2) Create(c *gin.Context) {
 			jsonAPIError(c, http.StatusBadRequest, "Bad Request", err.Error())
 			return
 		}
+	}
+	if !mayMintUntil(c, req.Data.Attributes.ExpiredAt) {
+		return
 	}
 
 	key, token, err := h.apiKeyService.CreateTeamToken(user.ID, team.ID, team.OrganizationID, req.Data.Attributes.ExpiredAt)
@@ -170,7 +173,7 @@ func (h *TeamTokenHandlerV2) Read(c *gin.Context) {
 // DELETE /api/v2/teams/:id/authentication-token
 func (h *TeamTokenHandlerV2) Delete(c *gin.Context) {
 	team, ok := h.resolveTeamOwner(c)
-	if !ok {
+	if !ok || !mayManageTokens(c, team.OrganizationID) {
 		return
 	}
 

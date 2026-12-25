@@ -30,6 +30,7 @@ import (
 // methods this file actually calls.
 type OrganizationMembershipRepository interface {
 	AddMember(orgID, userID uuid.UUID) error
+	AddMemberForEmail(orgID, userID uuid.UUID, email string) error
 	DeleteMemberByID(memberID uuid.UUID, mayRemoveOwner bool) error
 	GetByID(id uuid.UUID) (*models.Organization, error)
 	GetByName(name string) (*models.Organization, error)
@@ -338,8 +339,15 @@ func (h *OrganizationMembershipHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Create membership (no role - roles are deprecated, permissions come from team memberships)
-	if err := h.orgRepo.AddMember(org.ID, targetUser.ID); err != nil {
+	// Create membership (no role - roles are deprecated, permissions come from team memberships).
+	// AddMemberForEmail locks the resolved user row and confirms it still holds the invited
+	// address before inserting, so an email change between the resolve above and this insert
+	// cannot grant the address to a user who no longer holds it.
+	if err := h.orgRepo.AddMemberForEmail(org.ID, targetUser.ID, email); err != nil {
+		if errors.Is(err, repository.ErrInviteEmailMoved) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address '%s' no longer belongs to the account it matched; try the invitation again.", email))
+			return
+		}
 		// A concurrent invite for the same address can win the insert between the guard above and
 		// this write. OrganizationMember is unique on (organization_id, user_id), so the loser gets
 		// a constraint violation - and the caller's request was a duplicate, which is 409, not an

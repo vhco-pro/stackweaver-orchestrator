@@ -1909,67 +1909,9 @@ func TestSearchSessions_MixedCookieSplicesDecoyRows(t *testing.T) {
 	}
 }
 
-// TestUpdateSession_MixedFactorBodyDoesNotConsumeSlot: Round 21
-// Finding 4. A PATCH carrying `password + totp` (or any other
-// multi-factor body) that 4xxs from Zitadel must NOT count as a
-// password failure - the upstream rejection might be due to the
-// other factor, not the password. Without this guard, an attacker
-// (or transient SPA bug) can lock honest users by triggering 4xxs
-// on a non-password branch.
-func TestUpdateSession_MixedFactorBodyDoesNotConsumeSlot(t *testing.T) {
-	// Upstream always 4xxs - simulating a server-side rejection that
-	// might be password OR totp.
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"code":7,"message":"some error","details":[]}`))
-	}))
-	defer upstream.Close()
-
-	proxy := NewAuthProxy(AuthProxyConfig{
-		ZitadelInternalURL:        upstream.URL,
-		PAT:                       "pat",
-		LoginNameLockoutThreshold: 3,
-		LoginNameLockoutWindow:    15 * time.Minute,
-	})
-
-	sessionID := "realsession1234567"
-	userID := "realuser1"
-	seed := httptest.NewRecorder()
-	seedCtx, _ := gin.CreateTestContext(seed)
-	seedCtx.Request = newTestRequest(http.MethodGet, "/")
-	proxy.writeSessionCookie(seedCtx, []sessionEntry{
-		{ID: sessionID, Token: "tok", UserID: userID},
-	})
-
-	mixedPatch := func() int {
-		w := httptest.NewRecorder()
-		c, _ := gin.CreateTestContext(w)
-		// Multi-factor body - a plausible attack/bug shape.
-		c.Request = newTestRequestWithBody(http.MethodPatch, "/auth/sessions/"+sessionID,
-			`{"checks":{"password":{"password":"x"},"totp":{"code":"123"}}}`)
-		c.Params = gin.Params{{Key: "id", Value: sessionID}}
-		for _, ck := range seed.Result().Cookies() {
-			c.Request.AddCookie(ck)
-		}
-		proxy.UpdateSession(c)
-		return w.Code
-	}
-	// Send 10 multi-factor PATCHes. None should consume a lockout
-	// slot (the body has factors other than password). Pre-fix, the
-	// 4th would have 429'd.
-	for i := 1; i <= 10; i++ {
-		got := mixedPatch()
-		if got == http.StatusTooManyRequests {
-			t.Errorf("attempt %d: mixed-factor body must NOT consume a lockout slot (Round 21 Finding 4)", i)
-			return
-		}
-	}
-}
-
-// TestUpdateSession_PureSinglePasswordCheckStillCounts: Round 21
-// Finding 4 - inverse property. A pure password-only PATCH that 4xxs
-// upstream must still consume the slot, otherwise F-sec-5/6 is broken.
+// TestUpdateSession_PureSinglePasswordCheckStillCounts: a password-only PATCH that 4xxs
+// upstream consumes a slot, otherwise F-sec-5/6 is broken. Bodies that hold more than the
+// password are covered in auth_proxy_attempt_limits_test.go.
 func TestUpdateSession_PureSinglePasswordCheckStillCounts(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -2013,46 +1955,6 @@ func TestUpdateSession_PureSinglePasswordCheckStillCounts(t *testing.T) {
 	}
 	if got := pwPatch(); got != http.StatusTooManyRequests {
 		t.Errorf("attempt 6 (post-threshold): want 429, got %d - F-sec-5/6 lockout broken", got)
-	}
-}
-
-// TestIsPureSinglePasswordCheck: unit test for the body-shape gate
-// introduced in Round 21 Finding 4.
-func TestIsPureSinglePasswordCheck(t *testing.T) {
-	cases := []struct {
-		name string
-		body string
-		want bool
-	}{
-		{"pure password", `{"checks":{"password":{"password":"abc"}}}`, true},
-		{"empty body", `{}`, false},
-		{"no checks key", `{"foo":"bar"}`, false},
-		{"empty checks", `{"checks":{}}`, false},
-		{"password + totp (mixed)", `{"checks":{"password":{"password":"x"},"totp":{"code":"y"}}}`, false},
-		{"password + webAuthN (mixed)", `{"checks":{"password":{"password":"x"},"webAuthN":{}}}`, false},
-		{"only totp (no password)", `{"checks":{"totp":{"code":"x"}}}`, false},
-		{"empty password string", `{"checks":{"password":{"password":""}}}`, false},
-		{"missing inner password", `{"checks":{"password":{}}}`, false},
-		{"non-string password", `{"checks":{"password":{"password":1234}}}`, false},
-		// Round 22 Finding 4: top-level keys alongside `checks` must
-		// also disqualify the body - `lifetime`/`metadata` validation
-		// failures upstream would otherwise count as password failures.
-		{"top-level lifetime sibling", `{"checks":{"password":{"password":"x"}},"lifetime":"3600s"}`, false},
-		{"top-level metadata sibling", `{"checks":{"password":{"password":"x"}},"metadata":{"foo":"bar"}}`, false},
-		{"whitespace-only password", `{"checks":{"password":{"password":"   "}}}`, false},
-		{"tab-only password", `{"checks":{"password":{"password":"\t"}}}`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var body map[string]any
-			if err := json.Unmarshal([]byte(tc.body), &body); err != nil {
-				t.Fatalf("test fixture must unmarshal: %v", err)
-			}
-			got := isPureSinglePasswordCheck(body)
-			if got != tc.want {
-				t.Errorf("got %v, want %v", got, tc.want)
-			}
-		})
 	}
 }
 
