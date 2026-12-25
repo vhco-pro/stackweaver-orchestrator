@@ -67,3 +67,49 @@ func TestProvisioningCallback_LaunchErrorIsNotEchoed(t *testing.T) {
 		t.Errorf("the response is %s, want a launch failure that names no variable", body)
 	}
 }
+
+// A template whose playbook belongs to another project is refused with what is wrong, as on every
+// launch: the sentence names neither the playbook nor its project.
+func TestProvisioningCallback_NamesAPlaybookOfAnotherProject(t *testing.T) {
+	f := setupAnsibleSubResourceAuthz(t)
+	db := f.db
+	var template models.AnsibleJobTemplate
+	if err := db.Preload("Project").First(&template, "id = ?", f.templateID).Error; err != nil {
+		t.Fatalf("loading the template: %v", err)
+	}
+	sfx := uuid.NewString()[:8]
+	project := &models.Project{ID: uuid.New(), OrganizationID: template.Project.OrganizationID, Name: "cbsib-proj-" + sfx}
+	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: project.ID, Name: "cbsib-pb-" + sfx, PlaybookPath: "site.yml", SourceMode: "cached"}
+	t.Cleanup(func() {
+		db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", template.ID).Update("playbook_id", template.PlaybookID)
+		db.Where("id = ?", playbook.ID).Delete(&models.AnsiblePlaybook{})
+		db.Where("id = ?", project.ID).Delete(&models.Project{})
+	})
+	for _, row := range []any{project, playbook} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seeding %T: %v", row, err)
+		}
+	}
+	if err := db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", template.ID).Updates(map[string]any{
+		"allow_callbacks": true, "host_config_key": "callback-key", "inventory_id": f.inventoryID, "playbook_id": playbook.ID,
+	}).Error; err != nil {
+		t.Fatalf("enabling callbacks: %v", err)
+	}
+	templates := repository.NewAnsibleJobTemplateRepository(db)
+	jobs := ansiblesvc.NewJobService(repository.NewAnsibleJobRepository(db), repository.NewAnsiblePlaybookRepository(db),
+		f.inventoryRepo, templates, repository.NewProjectRepository(db), nil)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Params = gin.Params{{Key: "id", Value: f.templateID}}
+	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", strings.NewReader(`{"host_config_key":"callback-key"}`))
+	c.Request.RemoteAddr = "10.0.0.1:4000" // the fixture's host
+	NewProvisioningCallbackHandler(templates, f.inventoryRepo, jobs).Handle(c)
+
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), templatePlaybookProjectDetail) {
+		t.Fatalf("status = %d, want 409 with %q: %s", rec.Code, templatePlaybookProjectDetail, rec.Body)
+	}
+	if body := rec.Body.String(); strings.Contains(body, playbook.Name) || strings.Contains(body, project.Name) {
+		t.Errorf("the response names the other project's rows: %s", body)
+	}
+}
