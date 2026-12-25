@@ -244,7 +244,8 @@ func TestBlob_LargeStateUploadedAsARawBody(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
 	r, svc := f.blobRouter(t, store)
-	run := f.seedClaimedPlan(t)
+	// A state comes from an apply.
+	run := f.seedApplyingRun(t)
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)
 	}
