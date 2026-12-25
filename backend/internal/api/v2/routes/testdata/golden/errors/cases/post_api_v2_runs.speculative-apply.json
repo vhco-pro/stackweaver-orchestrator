@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runs",
+  "case": "speculative-apply",
+  "summary": "The configuration version is speculative and the run sent plan-only false: a speculative configuration version only plans.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "A speculative configuration version can only be used for a plan-only run, which cannot be applied.",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

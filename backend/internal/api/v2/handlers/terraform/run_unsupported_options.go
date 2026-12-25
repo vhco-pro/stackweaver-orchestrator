@@ -17,7 +17,6 @@ type UnsupportedRunOptions struct {
 	PolicyPaths           []string      `json:"policy-paths,omitempty"`
 	AllowConfigGeneration *bool         `json:"allow-config-generation,omitempty"`
 	TerraformVersion      string        `json:"terraform-version,omitempty"`
-	AllowEmptyApply       *bool         `json:"allow-empty-apply,omitempty"`
 	MinimalRefresh        *bool         `json:"minimal-refresh,omitempty"`
 }
 
@@ -45,7 +44,6 @@ func unsupportedRunOptionsDetail(attrs *RunCreateAttributes) string {
 		{len(attrs.PolicyPaths) > 0, "policy-paths"},
 		{attrs.AllowConfigGeneration != nil && *attrs.AllowConfigGeneration, "allow-config-generation (-generate-config-out)"},
 		{attrs.TerraformVersion != "", "terraform-version"},
-		{attrs.AllowEmptyApply != nil && *attrs.AllowEmptyApply, "allow-empty-apply"},
 		{attrs.MinimalRefresh != nil && *attrs.MinimalRefresh, "minimal-refresh (-minimal-refresh)"},
 	} {
 		if option.set {

@@ -1,5 +1,5 @@
-version: 27
-inputs: 7363d1eb4dfd98f54bc6926c8fcaeb2f1458485e087c2805b705a456d4751cfc
+version: 28
+inputs: edfe2084c30bdc46c4cdb055744b13732942e185c6b20075371fd1fb3e9f9ede
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -939,6 +939,7 @@ column runners.tofu_version character varying(50) nullable=YES
 column runners.updated_at timestamp with time zone nullable=YES
 column runs.agent_pool_id uuid nullable=YES
 column runs.agent_pool_source character varying(32) nullable=YES
+column runs.allow_empty_apply boolean nullable=NO default false
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.assessment boolean nullable=NO default false
@@ -975,6 +976,7 @@ column runs.plan_json_digest character varying(64) nullable=NO default ''::chara
 column runs.plan_output jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
+column runs.source character varying(50) nullable=NO default ''::character varying
 column runs.started_at timestamp with time zone nullable=YES
 column runs.status character varying(50) nullable=NO default 'pending'::character varying
 column runs.updated_at timestamp with time zone nullable=YES
@@ -3031,6 +3033,7 @@ column runners.tofu_version character varying(50) nullable=YES
 column runners.updated_at timestamp with time zone nullable=YES
 column runs.agent_pool_id uuid nullable=YES
 column runs.agent_pool_source character varying(32) nullable=YES
+column runs.allow_empty_apply boolean nullable=NO default false
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.assessment boolean nullable=NO default false
@@ -3067,6 +3070,7 @@ column runs.plan_json_digest character varying(64) nullable=NO default ''::chara
 column runs.plan_output jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
+column runs.source character varying(50) nullable=NO default ''::character varying
 column runs.started_at timestamp with time zone nullable=YES
 column runs.status character varying(50) nullable=NO default 'pending'::character varying
 column runs.updated_at timestamp with time zone nullable=YES

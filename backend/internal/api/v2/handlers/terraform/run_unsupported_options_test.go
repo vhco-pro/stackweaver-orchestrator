@@ -74,7 +74,8 @@ func TestUnsupportedRunOptions(t *testing.T) {
 		{name: "policies", opts: tfe.RunCreateOptions{PolicyPaths: []string{"policies"}}, want: []string{"policy-paths"}},
 		{name: "config generation", opts: tfe.RunCreateOptions{AllowConfigGeneration: tfe.Bool(true)}, want: []string{"allow-config-generation (-generate-config-out)"}},
 		{name: "run version", opts: tfe.RunCreateOptions{PlanOnly: tfe.Bool(true), TerraformVersion: tfe.String("1.9.0")}, want: []string{"terraform-version"}},
-		{name: "empty apply", opts: tfe.RunCreateOptions{AllowEmptyApply: tfe.Bool(true)}, want: []string{"allow-empty-apply"}},
+		// An empty apply is carried out (#1076), so it is not an unsupported option.
+		{name: "empty apply", opts: tfe.RunCreateOptions{AllowEmptyApply: tfe.Bool(true)}},
 		{name: "minimal refresh", opts: tfe.RunCreateOptions{MinimalRefresh: tfe.Bool(true)}, want: []string{"minimal-refresh"}},
 		{name: "both false", opts: tfe.RunCreateOptions{AllowEmptyApply: tfe.Bool(false), MinimalRefresh: tfe.Bool(false)}},
 		{

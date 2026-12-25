@@ -7,7 +7,7 @@
   "body": {
     "errors": [
       {
-        "detail": "No run was created, because it asks for options that are not supported yet: target-addrs (-target), allow-empty-apply.",
+        "detail": "No run was created, because it asks for options that are not supported yet: target-addrs (-target), minimal-refresh (-minimal-refresh).",
         "status": "422",
         "title": "Unprocessable Entity"
       }

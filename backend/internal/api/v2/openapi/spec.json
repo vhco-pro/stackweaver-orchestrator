@@ -32314,6 +32314,12 @@
                     "nullable": true
                   }
                 }
+              },
+              "run-create-attributes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -32366,6 +32372,9 @@
                   "completed-at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "configuration-version-source": {
+                    "type": "string"
                   },
                   "created-at": {
                     "type": "string",
@@ -32459,6 +32468,22 @@
                 "type": "object",
                 "properties": {
                   "apply": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "configuration-version": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -55317,12 +55342,24 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "speculative-apply": {
+                    "summary": "The configuration version is speculative and the run sent plan-only false: a speculative configuration version only plans.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "A speculative configuration version can only be used for a plan-only run, which cannot be applied.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
                   "unsupported-option": {
                     "summary": "The run sets an option that Stackweaver does not carry out, so no run is created.",
                     "value": {
                       "errors": [
                         {
-                          "detail": "No run was created, because it asks for options that are not supported yet: target-addrs (-target), allow-empty-apply.",
+                          "detail": "No run was created, because it asks for options that are not supported yet: target-addrs (-target), minimal-refresh (-minimal-refresh).",
                           "status": "422",
                           "title": "Unprocessable Entity"
                         }
@@ -61573,6 +61610,41 @@
             }
           },
           {
+            "description": "A comma-separated list of run operations: plan_only, plan_and_apply, destroy or empty_apply, a run created with allow-empty-apply. Without it, the list leaves plan-only runs out.",
+            "in": "query",
+            "name": "filter[operation]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A comma-separated list of run sources: tfe-ui for a run queued from the UI, tfe-api for one queued through the API, a run trigger or a drift check, and tfe-configuration-version for one a VCS push queued.",
+            "in": "query",
+            "name": "filter[source]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filter[status]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "One status group: non_final, final or discardable (planned, post_plan_running or post_plan_completed).",
+            "in": "query",
+            "name": "filter[status_group]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "An older spelling of page[number], read when page[number] is absent.",
             "in": "query",
             "name": "page",
@@ -61606,6 +61678,33 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "description": "Keeps the runs whose committer, commit, run ID or message matches this text. Ignored when search[user] or search[commit] is given.",
+            "in": "query",
+            "name": "search[basic]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keeps the runs whose configuration version's commit starts with this text.",
+            "in": "query",
+            "name": "search[commit]",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Keeps the runs whose configuration version's committer name or email contains this text.",
+            "in": "query",
+            "name": "search[user]",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

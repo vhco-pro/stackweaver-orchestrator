@@ -62,6 +62,11 @@ type taskStageDeps struct {
 	apiURL          string // public API base (callback / plan json / config download URLs)
 	progressTimeout time.Duration
 	maxDuration     time.Duration
+
+	// continuationPage is how many finished stages one tick resumes runs behind (50 when zero), and
+	// continuationCursor is where the next tick's page starts.
+	continuationPage   int
+	continuationCursor repository.StageCursor
 }
 
 func processTaskStages(ctx context.Context, d *taskStageDeps) {
@@ -99,17 +104,9 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 		d.fireStageWebhooks(ctx, stage)
 	}
 
-	// A stage that finished without moving its run on: the process that finished it stopped, or its
-	// second write failed. Nothing else picks such a run up.
-	uncontinued, err := d.stageRepo.ListUncontinued(50)
-	if err != nil {
-		logger.Warnf("task stages: list uncontinued: %v", err)
-	}
-	for i := range uncontinued {
-		if err := d.engine.ResumeRun(&uncontinued[i]); err != nil {
-			logger.Warnf("task stages: resume run %s after stage %s: %v", uncontinued[i].RunID, uncontinued[i].ID, err)
-		}
-	}
+	// A stage that finished without moving its run on: the process that finished it stopped, its
+	// second write failed, or a read of the continuation failed. Nothing else picks such a run up.
+	d.resumeUncontinued()
 
 	// 3+4. Finalize backstop and timeout sweep over running stages.
 	running, err := d.stageRepo.ListRunning(50)
@@ -142,6 +139,32 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 
 		if err := d.engine.FinalizeStage(stage); err != nil {
 			logger.Warnf("task stages: finalize %s: %v", stage.ID, err)
+		}
+	}
+}
+
+// resumeUncontinued resumes one page of runs waiting behind a finished stage. The next tick starts
+// after this page, and from the start again once a page comes back short, so a run the sweep
+// cannot move never holds back the runs behind it.
+func (d *taskStageDeps) resumeUncontinued() {
+	page := d.continuationPage
+	if page <= 0 {
+		page = 50
+	}
+	uncontinued, err := d.stageRepo.ListUncontinued(d.continuationCursor, page)
+	if err != nil {
+		logger.Warnf("task stages: list uncontinued: %v", err)
+		return
+	}
+	if len(uncontinued) < page {
+		d.continuationCursor = repository.StageCursor{}
+	} else {
+		last := uncontinued[len(uncontinued)-1]
+		d.continuationCursor = repository.StageCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+	for i := range uncontinued {
+		if err := d.engine.ResumeRun(&uncontinued[i]); err != nil {
+			logger.Warnf("task stages: resume run %s after stage %s: %v", uncontinued[i].RunID, uncontinued[i].ID, err)
 		}
 	}
 }

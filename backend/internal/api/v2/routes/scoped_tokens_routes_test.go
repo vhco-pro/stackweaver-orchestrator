@@ -60,7 +60,10 @@ func setupScopedTokens(t *testing.T) *scopedTokensFixture {
 	f.other = models.Project{ID: uuid.New(), OrganizationID: f.org.ID, Name: "scoped-q-" + s}
 	f.wsInP = models.Workspace{ID: "ws-scp" + s + "0000", ProjectID: f.project.ID, Name: "scoped-p-" + s}
 	f.wsInQ = models.Workspace{ID: "ws-scq" + s + "0000", ProjectID: f.other.ID, Name: "scoped-q-" + s}
-	for _, row := range []any{&f.project, &f.other, &f.wsInP, &f.wsInQ} {
+	// Each workspace has an uploaded configuration, so a run queued on it has one to plan.
+	cvP := models.ConfigurationVersion{WorkspaceID: f.wsInP.ID, Status: models.ConfigurationVersionStatusUploaded}
+	cvQ := models.ConfigurationVersion{WorkspaceID: f.wsInQ.ID, Status: models.ConfigurationVersionStatusUploaded}
+	for _, row := range []any{&f.project, &f.other, &f.wsInP, &f.wsInQ, &cvP, &cvQ} {
 		if err := h.db.Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)
 		}

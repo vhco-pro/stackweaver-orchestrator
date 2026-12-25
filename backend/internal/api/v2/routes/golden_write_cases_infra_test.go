@@ -254,6 +254,7 @@ func infraAgentRun(t *testing.T, w *writeRun, r infraRunner) string {
 	t.Helper()
 	w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/workspaces/:id"),
 		document("workspaces", map[string]any{"execution-mode": "agent", "agent-pool-id": r.poolID})))
+	workspaceUsableVersion(t, w)
 	run := w.mustSend(t, w.jsonRequest(t, http.MethodPost, "/api/v2/runs", related(
 		document("runs", map[string]any{"message": "Recorded by the golden write harness"}),
 		"workspace", "workspaces", w.id("workspaces"))))

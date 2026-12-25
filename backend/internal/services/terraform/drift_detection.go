@@ -24,7 +24,7 @@ type driftRunStore interface {
 
 // driftConfigVersionStore is the part of the configuration version repository a drift check needs.
 type driftConfigVersionStore interface {
-	GetLatestByWorkspaceID(workspaceID string) (*models.ConfigurationVersion, error)
+	GetCurrentByWorkspaceID(workspaceID string) (*models.ConfigurationVersion, error)
 }
 
 // DriftDetectionService handles scheduled drift detection runs
@@ -214,17 +214,17 @@ func (s *DriftDetectionService) executeDriftCheck(ctx context.Context, workspace
 	}
 
 	// A drift check plans the workspace's current configuration against its state, so the run
-	// needs the latest configuration version (issue #819). Without one the runner extracts
-	// nothing and plans an empty directory, which reports every managed resource for destruction
-	// instead of detecting drift. Same "latest configuration version" rule the run-create handler
-	// and run triggers use.
-	configVersion, err := s.configVersionRepo.GetLatestByWorkspaceID(workspace.ID)
+	// needs the workspace's current configuration version (issue #819): the newest uploaded,
+	// non-speculative one (#1227). Without one the runner extracts nothing and plans an empty
+	// directory, which reports every managed resource for destruction instead of detecting drift.
+	// The run-create handler and run triggers use the same rule.
+	configVersion, err := s.configVersionRepo.GetCurrentByWorkspaceID(workspace.ID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && configVersion == nil) {
 		logger.Infof("Workspace %s has no configuration version, skipping drift check", workspace.ID)
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("getting latest configuration version: %w", err)
+		return fmt.Errorf("getting current configuration version: %w", err)
 	}
 	if configVersion.Status != models.ConfigurationVersionStatusUploaded {
 		logger.Infof("Workspace %s latest configuration version %s is %s (not uploaded), skipping drift check",
@@ -241,6 +241,7 @@ func (s *DriftDetectionService) executeDriftCheck(ctx context.Context, workspace
 		Status:                 models.RunStatusPending,
 		Operation:              models.RunOperationPlanOnly, // Plan-only run for drift detection
 		Assessment:             true,                        // read back as the workspace's assessment result (#1387)
+		Source:                 models.RunSourceAPI,         // queued by the platform, not by a VCS provider
 	}
 
 	if err := s.runRepo.Create(run); err != nil {
