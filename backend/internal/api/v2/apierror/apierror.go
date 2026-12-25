@@ -14,6 +14,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 )
 
 // Internal logs err with the given context and replies with a JSON:API 500 whose `detail` is the
@@ -32,7 +33,7 @@ func StateMutationConflict(c *gin.Context, err error) bool {
 		jsonapi.WriteCodedError(c, http.StatusConflict, "state_recovery_pending", "Conflict", "The workspace is pending state recovery.")
 	case errors.Is(err, repository.ErrWorkspaceMutationBusy):
 		c.Header("Cache-Control", "private, no-store")
-		jsonapi.WriteCodedError(c, http.StatusConflict, "workspace_state_busy", "Conflict", "A workspace state operation is already in progress.")
+		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeWorkspaceStateBusy, "Conflict", "A workspace state operation is already in progress.")
 	default:
 		return false
 	}
