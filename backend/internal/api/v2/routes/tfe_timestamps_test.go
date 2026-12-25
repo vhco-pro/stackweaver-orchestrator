@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	tfe "github.com/hashicorp/go-tfe"
+	"github.com/michielvha/stackweaver/core/models"
 )
 
 func TestTFETimestamps_GoTFEReadsStoredInstants(t *testing.T) {
@@ -76,6 +77,10 @@ func TestTFETimestamps_GoTFEReadsStoredInstants(t *testing.T) {
 		same(t, "read created-at", read.CreatedAt, stored(t, "workspaces", "created_at", ws.ID))
 		same(t, "read updated-at", read.UpdatedAt, stored(t, "workspaces", "updated_at", ws.ID))
 
+		// The run uses the workspace's uploaded configuration; a workspace without one refuses it.
+		if err := h.db.Create(&models.ConfigurationVersion{WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusUploaded}).Error; err != nil {
+			t.Fatalf("seeding a configuration version: %v", err)
+		}
 		run, err := client.Runs.Create(ctx, tfe.RunCreateOptions{Workspace: ws})
 		if err != nil {
 			t.Fatalf("Runs.Create: %v", err)

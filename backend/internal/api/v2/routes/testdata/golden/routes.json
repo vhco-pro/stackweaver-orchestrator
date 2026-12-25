@@ -3283,10 +3283,17 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).ListByWorkspace-fm",
       "query": [
+        "filter[operation]",
+        "filter[source]",
+        "filter[status]",
+        "filter[status_group]",
         "page",
         "page[number]",
         "page[size]",
-        "per_page"
+        "per_page",
+        "search[basic]",
+        "search[commit]",
+        "search[user]"
       ]
     },
     {

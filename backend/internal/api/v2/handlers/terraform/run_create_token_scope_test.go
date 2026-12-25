@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -44,6 +45,7 @@ type runCreateScopeFixture struct {
 	ownerID   uuid.UUID // admin in org A, member of org B
 	projectA  uuid.UUID // the workspace's project, in org A
 	workspace string    // lives in org A
+	baseline  string    // the workspace's uploaded configuration version
 }
 
 // setupRunCreateScope seeds the exact shape the escalation needs: one user who is
@@ -75,9 +77,15 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 	// true, and the run-create cases that queue a destroy run need a workspace that allows one.
 	wsA := &models.Workspace{ID: "ws-" + sfx + "0000000", ProjectID: projA.ID, Name: "wsA", AllowDestroyPlan: true}
 
+	// The workspace's configuration, older than any a case seeds, so a run that names none has one
+	// to use, as on a workspace that has had an upload.
+	baseline := &models.ConfigurationVersion{
+		WorkspaceID: wsA.ID, Status: models.ConfigurationVersionStatusUploaded, CreatedAt: time.Now().Add(-24 * time.Hour),
+	}
+
 	adminAccess := "admin" // grants Runs + WorkspaceWrite on the project's workspaces
 	seed := []interface{}{
-		orgA, orgB, owner, ownersTeam, projA, wsA,
+		orgA, orgB, owner, ownersTeam, projA, wsA, baseline,
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: owner.ID},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgB.ID, UserID: owner.ID},
 		&models.TeamMember{ID: uuid.New(), TeamID: ownersTeam.ID, UserID: owner.ID},
@@ -89,19 +97,31 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 		}
 	}
 	t.Cleanup(func() {
-		// Row-scoped only: TEST_DATABASE_URL points at the live dev database.
-		db.Where("workspace_id = ?", wsA.ID).Delete(&models.Run{})
-		db.Where("workspace_id = ?", wsA.ID).Delete(&models.ConfigurationVersion{})
-		db.Where("id = ?", wsA.ID).Delete(&models.Workspace{})
-		db.Where("team_id = ?", ownersTeam.ID).Delete(&models.TeamProjectAccess{})
-		db.Where("team_id = ?", ownersTeam.ID).Delete(&models.TeamMember{})
-		db.Where("id = ?", ownersTeam.ID).Delete(&models.Team{})
-		db.Where("id = ?", projA.ID).Delete(&models.Project{})
-		db.Where("organization_id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.OrganizationMember{})
-		// Run creation resolves the organization's hosted pool, creating it when it is missing.
-		db.Where("organization_id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.AgentPool{})
-		db.Where("id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.Organization{})
-		db.Where("id = ?", owner.ID).Delete(&models.User{})
+		// Row-scoped only: TEST_DATABASE_URL points at the live dev database. Every step runs,
+		// and a failed one fails the test, so a leftover row is never silent.
+		orgs := []uuid.UUID{orgA.ID, orgB.ID}
+		for _, step := range []struct {
+			what  string
+			query *gorm.DB
+			model any
+		}{
+			{"runs", db.Where("workspace_id = ?", wsA.ID), &models.Run{}},
+			{"configuration versions", db.Where("workspace_id = ?", wsA.ID), &models.ConfigurationVersion{}},
+			{"workspace", db.Where("id = ?", wsA.ID), &models.Workspace{}},
+			{"team project access", db.Where("team_id = ?", ownersTeam.ID), &models.TeamProjectAccess{}},
+			{"team members", db.Where("team_id = ?", ownersTeam.ID), &models.TeamMember{}},
+			{"team", db.Where("id = ?", ownersTeam.ID), &models.Team{}},
+			{"project", db.Where("id = ?", projA.ID), &models.Project{}},
+			{"organization members", db.Where("organization_id IN ?", orgs), &models.OrganizationMember{}},
+			// Run creation resolves the organization's hosted pool, creating it when it is missing.
+			{"agent pools", db.Where("organization_id IN ?", orgs), &models.AgentPool{}},
+			{"organizations", db.Where("id IN ?", orgs), &models.Organization{}},
+			{"user", db.Where("id = ?", owner.ID), &models.User{}},
+		} {
+			if err := step.query.Delete(step.model).Error; err != nil {
+				t.Errorf("cleanup %s: %v", step.what, err)
+			}
+		}
 	})
 
 	orgRepo := repository.NewOrganizationRepository(db)
@@ -111,7 +131,7 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 
 	h := NewRunHandlerV2(
 		runRepo, repository.NewWorkspaceRepository(db), orgRepo, authService,
-		nil, repository.NewConfigurationVersionRepository(db), repository.NewVCSConnectionRepository(db), nil, nil, nil, rbacService, nil, nil, nil, nil, nil,
+		nil, repository.NewConfigurationVersionRepository(db), repository.NewVCSConnectionRepository(db), nil, nil, repository.NewRunPhaseStateRepository(db), rbacService, nil, nil, nil, repository.NewTaskStageRepository(db), nil,
 		middleware.NewDBOrgResolver(db),
 	)
 
@@ -125,6 +145,9 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 			userID = id
 		}
 		c.Set("user_id", userID)
+		if method := c.GetHeader("X-Test-Auth-Method"); method != "" {
+			c.Set("auth_method", method)
+		}
 		if kind := c.GetHeader("X-Test-Token-Kind"); kind != "" {
 			c.Set("token_kind", kind)
 		}
@@ -136,10 +159,14 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 		c.Next()
 	})
 	router.POST("/api/v2/runs", h.Create)
+	router.GET("/api/v2/workspaces/:id/runs", h.ListByWorkspace)
+	router.GET("/api/v2/runs/:id", h.Get)
+	router.POST("/api/v2/runs/:id/actions/apply", h.Apply)
+	router.GET("/api/v2/applies/:id", h.GetApply)
 
 	return &runCreateScopeFixture{
 		router: router, db: db, runRepo: runRepo,
-		orgA: orgA.ID, orgB: orgB.ID, ownerID: owner.ID, projectA: projA.ID, workspace: wsA.ID,
+		orgA: orgA.ID, orgB: orgB.ID, ownerID: owner.ID, projectA: projA.ID, workspace: wsA.ID, baseline: baseline.ID,
 	}
 }
 

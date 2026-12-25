@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
+	"github.com/michielvha/stackweaver/core/models"
 )
 
 // Write cases for the workspace and run routes: workspaces and what hangs off one (variables,
@@ -27,6 +28,7 @@ func init() {
 			// The workspace arrives in the body, not the path.
 			route: "POST /api/v2/runs",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				workspaceUsableVersion(t, w)
 				return w.jsonRequest(t, http.MethodPost, "/api/v2/runs", related(
 					document("runs", map[string]any{"message": "Recorded by the golden write harness", "plan-only": true}),
 					"workspace", "workspaces", w.id("workspaces")))
@@ -43,7 +45,7 @@ func init() {
 		summary: "The run sets an option that Stackweaver does not carry out, so no run is created.",
 		prepare: func(t *testing.T, w *writeRun) *http.Request {
 			return w.jsonRequest(t, http.MethodPost, "/api/v2/runs", related(
-				document("runs", map[string]any{"target-addrs": []string{"null_resource.a"}, "allow-empty-apply": true}),
+				document("runs", map[string]any{"target-addrs": []string{"null_resource.a"}, "minimal-refresh": true}),
 				"workspace", "workspaces", w.id("workspaces")))
 		},
 	})
@@ -228,10 +230,28 @@ func workspaceExec(t *testing.T, w *writeRun, sql string, args ...any) {
 	}
 }
 
+// workspaceUsableVersion uploads a configuration to the seeded workspace unless it already has
+// one. A run without a configuration-version relationship plans the workspace's uploaded
+// configuration, the API refuses such a run on a workspace that has none, and the seed writes
+// none. It goes through the API, so a runner case can read the archive as its plan input.
+func workspaceUsableVersion(t *testing.T, w *writeRun) {
+	t.Helper()
+	var uploaded int64
+	if err := w.db.Model(&models.ConfigurationVersion{}).
+		Where("workspace_id = ? AND status = ?", w.id("workspaces"), models.ConfigurationVersionStatusUploaded).
+		Count(&uploaded).Error; err != nil {
+		t.Fatalf("counting the workspace's uploaded configuration versions: %v", err)
+	}
+	if uploaded == 0 {
+		w.mustSend(t, configurationUpload(t, w))
+	}
+}
+
 // workspaceQueueRun creates a plan-and-apply run on the seeded workspace through the API and
 // returns its identifier. No runner is behind the recorder, so the run stays pending.
 func workspaceQueueRun(t *testing.T, w *writeRun) string {
 	t.Helper()
+	workspaceUsableVersion(t, w)
 	return dataID(t, w.mustSend(t, w.jsonRequest(t, http.MethodPost, "/api/v2/runs", related(
 		document("runs", nil), "workspace", "workspaces", w.id("workspaces")))))
 }

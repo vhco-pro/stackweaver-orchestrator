@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -91,22 +92,9 @@ func (h *ConfigurationVersionHandlerV2) Create(c *gin.Context) {
 		speculative = *req.Data.Attributes.Speculative
 	}
 
-	// TFE-compatible: Determine configuration version source based on auth method
-	// This allows runs to correctly identify their source (CLI vs UI vs VCS)
-	configSource := "tfe-api" // Default fallback
-	if authMethod, exists := c.Get("auth_method"); exists {
-		switch authMethod {
-		case "tfe_token":
-			// TFE token = Terraform CLI remote backend
-			configSource = "tfe-cli"
-		case "session":
-			// A browser session = UI/web interface
-			configSource = "tfe-ui"
-		case "api_key":
-			// API key = programmatic access (similar to CLI)
-			configSource = "tfe-cli"
-		}
-	}
+	authMethod, _ := c.Get("auth_method")
+	method, _ := authMethod.(string)
+	configSource := configurationVersionSource(method, c.GetHeader("User-Agent"), c.GetHeader("X-Terraform-Integration"))
 
 	// Create configuration version
 	configVersion := &models.ConfigurationVersion{
@@ -363,4 +351,20 @@ func (h *ConfigurationVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 	}
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewFullPageMeta(len(data)))
+}
+
+// configurationVersionSource names who uploaded a configuration version: tfe-ui for a browser
+// session, tfe-cli for the OpenTofu or Terraform CLI, and tfe-api for any other caller, such as
+// the tfe provider or a script. The run page shows a run queued from it as "via UI", "via CLI"
+// or "via API". OpenTofu's cloud and remote backends send User-Agent OpenTofu/<version>;
+// Terraform's cloud backend keeps go-tfe's User-Agent and sends X-Terraform-Integration.
+func configurationVersionSource(authMethod, userAgent, integration string) string {
+	switch {
+	case authMethod == "session":
+		return "tfe-ui"
+	case authMethod == "api_key" && (strings.HasPrefix(userAgent, "OpenTofu/") || integration != ""):
+		return "tfe-cli"
+	default:
+		return "tfe-api"
+	}
 }

@@ -100,6 +100,17 @@ func NewRunHandlerV2(
 	}
 }
 
+// runListMeta is the workspace run list's meta: the page, and the optional run-create attributes
+// this API honours, so the UI can tell it from an older API that accepts a document carrying them
+// and ignores them.
+type runListMeta struct {
+	jsonapi.PaginationMeta
+	RunCreateAttributes []string `json:"run-create-attributes"`
+}
+
+// runCreateOptionalAttributes are the optional create attributes the run list meta advertises.
+var runCreateOptionalAttributes = []string{"allow-empty-apply"}
+
 // runsType is the JSON:API resource type a run-create document must carry.
 const runsType = "runs"
 
@@ -114,6 +125,8 @@ type RunCreateAttributes struct {
 	AutoApply *bool  `json:"auto-apply,omitempty"`
 	PlanOnly  *bool  `json:"plan-only,omitempty"`
 	UnsupportedRunOptions
+	// AllowEmptyApply is TFE's `allow-empty-apply`: a plan with no changes still applies (#1076).
+	AllowEmptyApply *bool `json:"allow-empty-apply,omitempty"`
 }
 
 // CreateRunRequestV2 is the JSON:API document go-tfe marshals for RunCreateOptions. `data` is
@@ -164,6 +177,11 @@ func (k *retiredRunKeys) present() bool {
 	return k.WorkspaceID != nil || k.ConfigurationVersionID != nil || k.Operation != nil || k.AutoApplyAfterPlan != nil
 }
 
+// noUsableConfigurationVersionDetail is what a run that names no configuration version answers on
+// a workspace without VCS that has none a run can use (see Create).
+const noUsableConfigurationVersionDetail = "The workspace has no configuration version a run can use. " +
+	"Upload a configuration version, or name one in the run's configuration-version relationship."
+
 // destroyPlansNotAllowedDetail is what a destroy run answers on a workspace whose
 // allow-destroy-plan setting is off (see Create).
 const destroyPlansNotAllowedDetail = "Destroy plans are not allowed on this workspace: its allow-destroy-plan " +
@@ -172,11 +190,6 @@ const destroyPlansNotAllowedDetail = "Destroy plans are not allowed on this work
 // destroyPlanOnlyDetail is what a run asking for both is-destroy and plan-only answers (see Create).
 const destroyPlanOnlyDetail = "A destroy run cannot be plan-only yet: queue the destroy without plan-only " +
 	"and with auto-apply false, then discard it after the plan instead of confirming it."
-
-// speculativeDestroyDetail is what a destroy run on a speculative configuration version answers,
-// the run `terraform plan -destroy` and `tofu plan -destroy` create (see Create).
-const speculativeDestroyDetail = "A speculative destroy plan is not supported yet, so plan -destroy cannot run " +
-	"on this workspace. Queue a destroy run with auto-apply false and discard it after the plan instead of confirming it."
 
 const retiredRunKeysDetail = "top-level fields are not accepted: workspace_id, configuration_version_id, " +
 	"operation, auto_apply_after_plan; use data.attributes and data.relationships"
@@ -336,11 +349,15 @@ func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run) jsonapi.Reso
 	return res
 }
 
+// speculativeConfigurationApplyDetail is the 422 detail for a run that could apply but names a
+// speculative configuration version.
+const speculativeConfigurationApplyDetail = "A speculative configuration version can only be used for a plan-only run, which cannot be applied."
+
 // speculativeRunOperation applies TFE's default for `plan-only`, which is "from configuration
 // version": a run of a speculative configuration version (the one `terraform plan` uploads) is a
-// speculative plan-only run unless the caller said otherwise. A destroy keeps its operation; a
-// speculative destroy plan is not supported (see the run lifecycle audit). It returns the
-// operation and whether the run has an apply phase.
+// speculative plan-only run unless the caller said otherwise. A destroy keeps its operation so it
+// plans a destroy, and RunRepository.LifecycleOperation finishes it as a plan-only run. It
+// returns the operation and whether the run has an apply phase by its operation.
 func speculativeRunOperation(op models.RunOperation, attrs *RunCreateAttributes, cv *models.ConfigurationVersion) (models.RunOperation, bool) {
 	if cv != nil && cv.Speculative && attrs.PlanOnly == nil && op == models.RunOperationPlanAndApply {
 		op = models.RunOperationPlanOnly
@@ -348,48 +365,33 @@ func speculativeRunOperation(op models.RunOperation, attrs *RunCreateAttributes,
 	return op, op != models.RunOperationPlanOnly
 }
 
+// runCreateSource is the source of a run the caller queues through this API: `tfe-ui` for a
+// browser session and `tfe-api` for any other caller, whether or not it names a configuration
+// version. TFE keeps `tfe-configuration-version` for a run a VCS provider triggered.
+func runCreateSource(c *gin.Context) string {
+	if authMethod, exists := c.Get("auth_method"); exists && authMethod == "session" {
+		return models.RunSourceUI
+	}
+	return models.RunSourceAPI
+}
+
 // formatRunResponse formats a run in TFE-compatible JSON:API format
 // Based on TFE API spec: https://developer.hashicorp.com/terraform/enterprise/api-docs/run
-// c is optional - if provided, will use auth_method from context to determine source.
+// c is optional.
 // The status, actions, status-timestamps and the plan and apply relationships follow the TFE run
 // lifecycle (run_lifecycle.go). permissions is left for the caller, who knows who is asking:
 // RunHandlerV2.runResource fills it.
 func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repository.ConfigurationVersionRepository, _ *repository.RunRepository) jsonapi.Resource[RunAttributes] {
-	// TFE-compatible: Determine run source based on TFE spec
-	// TFE only has 3 sources: tfe-ui, tfe-api, tfe-configuration-version
-	// According to TFE spec: If run is queued from a Configuration Version, source should be "tfe-configuration-version"
-	// Priority: 1) Configuration version (if exists) → "tfe-configuration-version", 2) Auth method from context
-	runSource := "tfe-api" // Default fallback
+	// The run's source is stored when it is queued (models.RunSourceOf).
+	runSource := models.RunSourceOf(run)
 	var configVersion *models.ConfigurationVersion
 	if run.ConfigurationVersionID != nil && configVersionRepo != nil {
-		// TFE-compatible: Runs created from configuration versions have source="tfe-configuration-version"
-		// This applies regardless of how the configuration version was created (VCS, CLI, UI, etc.)
-		// The configuration version's source tells us how the config was created, but the run source
-		// indicates the run was queued from a configuration version
-		runSource = "tfe-configuration-version"
-		// Fetch configuration version to check its source for plan-only logic. It is loaded
-		// within the run's workspace, so a run row that names another workspace's configuration
-		// version renders none of that version's details.
+		// The configuration version's details are loaded within the run's workspace, so a run row
+		// that names another workspace's configuration version renders none of them.
 		var err error
 		configVersion, err = configVersionRepo.GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID)
 		if err != nil {
 			configVersion = nil // Ignore error, will use defaults
-		}
-	}
-
-	// If source not determined from config version, check auth method from context
-	// Note: In TFE, CLI runs always create a configuration version first, so this is a fallback
-	if runSource == "tfe-api" && c != nil {
-		if authMethod, exists := c.Get("auth_method"); exists {
-			switch authMethod {
-			case "session":
-				// A browser session = UI/web interface
-				runSource = "tfe-ui"
-			case "tfe_token", "api_key":
-				// TFE token or API key = API access (not UI)
-				// In TFE, CLI runs create configuration versions, so this is rare
-				runSource = "tfe-api"
-			}
 		}
 	}
 
@@ -399,16 +401,24 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		canceledAt = &at
 	}
 
+	// A plan-only run is speculative: it cannot be applied. So is a run on a speculative
+	// configuration version, whatever its stored operation (repository.LifecycleOperation).
+	speculative := run.Operation == models.RunOperationPlanOnly || (configVersion != nil && configVersion.Speculative)
+	actions := runActions(run)
+	if speculative {
+		actions.IsConfirmable = false
+	}
+
 	attributes := RunAttributes{
-		Status:    string(run.Status),
-		Operation: string(run.Operation),
-		IsDestroy: run.Operation == models.RunOperationDestroy,
-		// A plan-only run is speculative: it cannot be applied.
-		PlanOnly:  run.Operation == models.RunOperationPlanOnly,
-		Message:   run.Message,
-		AutoApply: run.AutoApply,
-		// Every run refreshes the state before it plans; refresh-only runs and empty applies are
-		// not supported, so the run never asks for them.
+		Status:          string(run.Status),
+		Operation:       string(run.Operation),
+		IsDestroy:       run.Operation == models.RunOperationDestroy,
+		PlanOnly:        speculative,
+		Message:         run.Message,
+		AutoApply:       run.AutoApply,
+		AllowEmptyApply: run.AllowEmptyApply,
+		// Every run refreshes the state before it plans; refresh-only runs are not supported, so
+		// the run never asks for them.
 		Refresh:    true,
 		CanceledAt: canceledAt,
 		Source:     runSource, // "tfe-api", "tfe-ui", "tfe-configuration-version" - TFE's only three
@@ -417,7 +427,7 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		// The Terraform CLI reads the status-timestamps to recognise completion.
 		StatusTimestamps: runStatusTimestamps(run),
 		HasChanges:       hasChanges(run),
-		Actions:          runActions(run),
+		Actions:          actions,
 	}
 
 	// Configuration-version context for the frontend's "Triggered via CLI/UI/VCS" display.
@@ -438,7 +448,9 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		attributes.CompletedAt = jsonapi.FormatTime(*run.CompletedAt)
 	}
 	attributes.ErrorMessage = run.ErrorMessage
-	if ProtectedPlanDeliveryEnabled() {
+	// Protected plan delivery hides an executor's error, which can carry private diagnostics. An
+	// error the server wrote itself carries none and says why the run stopped, so it stays readable.
+	if ProtectedPlanDeliveryEnabled() && run.ErrorMessage != models.RunErrorUnreadEmptyApplyPlan {
 		attributes.ErrorMessage = ""
 		if run.Status == models.RunStatusErrored {
 			attributes.ErrorMessage = "Execution failed. Private diagnostics are available to authorized readers."
@@ -525,72 +537,11 @@ func runReportsChanges(op models.RunOperation, status models.RunStatus) bool {
 	return runStatusesAfterPlan[status]
 }
 
-// hasChanges determines if the run has changes based on plan output
-// Matches TFE behavior: checks the resource_changes array in Terraform plan JSON
+// hasChanges is the run's has-changes attribute: a run that reports changes (runReportsChanges)
+// whose plan indicates one (models.PlanOutput.IndicatesChanges, the predicate the database
+// evaluates for the run lists).
 func hasChanges(run *models.Run) bool {
-	if !runReportsChanges(run.Operation, run.Status) {
-		return false
-	}
-
-	// Check if plan output exists and has resource changes
-	if run.PlanOutput != nil {
-		// Terraform plan JSON format: resource_changes is an array, not a number
-		// Check the resource_changes array for any non-no-op changes
-		if resourceChanges, ok := run.PlanOutput["resource_changes"].([]interface{}); ok {
-			for _, change := range resourceChanges {
-				if changeMap, ok := change.(map[string]interface{}); ok {
-					if changeData, ok := changeMap["change"].(map[string]interface{}); ok {
-						if actions, ok := changeData["actions"].([]interface{}); ok {
-							// Check if any action is not "no-op"
-							for _, a := range actions {
-								if actionStr, ok := a.(string); ok && actionStr != "no-op" {
-									return true // Found a non-no-op change
-								}
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// Fallback: Check for pre-computed counts (if stored separately)
-		if addCount, ok := run.PlanOutput["resource_additions"].(float64); ok && addCount > 0 {
-			return true
-		}
-		if destroyCount, ok := run.PlanOutput["resource_destructions"].(float64); ok && destroyCount > 0 {
-			return true
-		}
-		// Also check for AddCount, ChangeCount, DestroyCount (from our plugin, if stored)
-		if addCount, ok := run.PlanOutput["AddCount"].(float64); ok && addCount > 0 {
-			return true
-		}
-		if changeCount, ok := run.PlanOutput["ChangeCount"].(float64); ok && changeCount > 0 {
-			return true
-		}
-		if destroyCount, ok := run.PlanOutput["DestroyCount"].(float64); ok && destroyCount > 0 {
-			return true
-		}
-
-		// Check for output changes (output-only changes should still allow apply)
-		if outputChanges, ok := run.PlanOutput["output_changes"].(map[string]interface{}); ok {
-			for _, change := range outputChanges {
-				if changeMap, ok := change.(map[string]interface{}); ok {
-					if actions, ok := changeMap["actions"].([]interface{}); ok {
-						for _, a := range actions {
-							if actionStr, ok := a.(string); ok && actionStr != "no-op" {
-								return true
-							}
-						}
-					}
-				}
-			}
-		}
-		if outputChangeCount, ok := run.PlanOutput["OutputChangeCount"].(float64); ok && outputChangeCount > 0 {
-			return true
-		}
-	}
-
-	return false
+	return runReportsChanges(run.Operation, run.Status) && run.PlanOutput.IndicatesChanges()
 }
 
 // Create creates a new run (TFE-compatible)
@@ -735,6 +686,7 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	// unauthorized" on this endpoint and says nothing of a configuration version the workspace
 	// does not have. The 404 follows that documented not-found answer and the one the workspace
 	// relationship of this same document gets; the wording is ours.
+	speculative := false
 	if configVersionID != nil {
 		cv, err := h.configVersionRepo.GetByIDForWorkspace(*configVersionID, workspaceID)
 		if err != nil {
@@ -745,14 +697,22 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 			apierror.Internal(c, "Failed to check the configuration version", err)
 			return
 		}
-		// A destroy on a speculative configuration version is the run `terraform plan -destroy`
-		// creates: a preview. A destroy run has no speculative form yet, so it would be queued as
-		// an applyable destroy, and on an auto-apply workspace apply. It is refused instead.
-		if operation == models.RunOperationDestroy && cv.Speculative {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", speculativeDestroyDetail)
+		speculative = cv.Speculative
+		operation, applyable = speculativeRunOperation(operation, &req.Data.Attributes, cv)
+		// A speculative configuration version "may only be used to create runs which are
+		// speculative, that is, can neither be confirmed nor applied" (TFE configuration versions
+		// API, #1227). A run that left plan-only unset already took plan-only from the version
+		// above; one that asked for plan-only false explicitly, a destroy included, is refused
+		// with 422, TFE's answer for a body it cannot accept. A destroy that leaves plan-only
+		// unset is not refused: `terraform plan -destroy` sends one, TFE makes it a speculative
+		// destroy plan, and the owner chose that over a refusal (run lifecycle audit, open
+		// question 3; specified with #1078). It keeps its destroy operation so it plans a
+		// destroy, and never applies: RunRepository.LifecycleOperation finishes it as a
+		// plan-only run.
+		if cv.Speculative && applyable && req.Data.Attributes.PlanOnly != nil {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", speculativeConfigurationApplyDetail)
 			return
 		}
-		operation, applyable = speculativeRunOperation(operation, &req.Data.Attributes, cv)
 	}
 
 	// A run of a VCS-backed workspace created without a configuration version clones nothing here
@@ -779,38 +739,55 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	}
 
 	// TFE-compatible: a run created without an explicit configuration-version on a workspace without
-	// VCS uses the workspace's LATEST configuration version (go-tfe RunCreateOptions.ConfigurationVersion
+	// VCS uses the workspace's latest configuration version (go-tfe RunCreateOptions.ConfigurationVersion
 	// is optional - e.g. tfe_workspace_run never sets it). Without this fallback the run has no config
-	// and the plan fails with "No configuration files".
+	// and the plan fails with "No configuration files". The latest is the newest one a run can use,
+	// uploaded and not speculative (#1227): a newer pending or errored upload, or a speculative
+	// `terraform plan` upload, does not displace it.
+	//
+	// A workspace with none a run can use refuses the run before it is queued: an executor would
+	// plan with no configuration at all, and a destroy plan of the workspace's state succeeds
+	// without one. The 422 and its wording are ours, as for the destroy check above; a failed read
+	// is a 500, never a run without its configuration.
 	if configVersionID == nil && !vcsBacked {
-		if latestCV, cvErr := h.configVersionRepo.GetLatestByWorkspaceID(workspaceID); cvErr == nil && latestCV != nil {
-			configVersionID = &latestCV.ID
-			logger.Infof("Run creation: no configuration-version supplied, defaulting to workspace's latest %s", *configVersionID)
-		} else {
-			logger.Warnf("Run creation: no configuration-version supplied and workspace %s has no configuration version; plan will fail", workspaceID)
+		currentCV, cvErr := h.configVersionRepo.GetCurrentByWorkspaceID(workspaceID)
+		switch {
+		case errors.Is(cvErr, gorm.ErrRecordNotFound):
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", noUsableConfigurationVersionDetail)
+			return
+		case cvErr != nil:
+			apierror.Internal(c, "Failed to read the workspace's configuration version", cvErr)
+			return
 		}
+		configVersionID = &currentCV.ID
+		logger.Infof("Run creation: no configuration-version supplied, defaulting to workspace's current %s", *configVersionID)
 	}
 
 	// TFE-compatible: Auto-cancel previous pending/running/planned runs based on operation type
-	// This uses the centralized auto-cancel logic
-	AutoCancelConflictingRuns(h.runRepo, workspaceID, operation)
+	// This uses the centralized auto-cancel logic. A run on a speculative configuration version
+	// supersedes as the plan-only run it is (RunRepository.LifecycleOperation): a speculative
+	// destroy, which `plan -destroy` creates, never applies, so it must not cancel a deployment
+	// waiting for approval the way a destroy does.
+	supersedes := operation
+	if speculative {
+		supersedes = models.RunOperationPlanOnly
+	}
+	AutoCancelConflictingRuns(h.runRepo, workspaceID, supersedes)
 
-	// Check for duplicate run created in the last 10 seconds (Terraform CLI retry protection)
-	// This prevents duplicate runs when Terraform CLI retries due to network issues
-	// Check by workspace and operation only (ignore config version to catch duplicates even if config changes)
-	// IMPORTANT: Check BEFORE creating to avoid race conditions
-	// Check for ANY recent run (pending, running, or just created) - not just pending
+	// A CLI that retries after a network error gets the run it already created: a pending run of
+	// the same operation on the same configuration version, created in the last 10 seconds. The
+	// configuration version has to match, or a destroy preview (`plan -destroy`, a destroy on a
+	// speculative version) would be answered with a pending destroy that can apply, or with a
+	// preview of other configuration. Checked before creating, to avoid racing the retry.
 	recentRuns, _, err := h.runRepo.ListByWorkspace(workspaceID, 10, 0)
 	if err == nil {
 		now := time.Now()
 		for _, existingRun := range recentRuns {
-			// Check if there's a very recent run (within 10 seconds) with same operation
-			// Ignore config version differences - if same workspace + operation within 10 seconds, it's likely a duplicate
-			// Check for pending OR running status (not just pending) to catch duplicates even if first run started processing
 			timeDiff := now.Sub(existingRun.CreatedAt)
 			if timeDiff < 10*time.Second &&
 				existingRun.Operation == operation &&
-				existingRun.Status == models.RunStatusPending {
+				existingRun.Status == models.RunStatusPending &&
+				h.sameRunConfiguration(&existingRun, configVersionID) {
 				logger.Infof("Detected potential duplicate run creation for workspace %s, operation %s (existing run %s is %s). Returning existing run.", workspaceID, operation, existingRun.ID, existingRun.Status)
 				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, &existingRun))
 				return
@@ -850,9 +827,13 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		Status:                 models.RunStatusPending,
 		Operation:              operation,
 		Message:                req.Data.Attributes.Message,
-		AutoApplyAfterPlan:     applyable,            // the "has an apply phase" marker; see above
-		AutoApply:              autoApply,            // go-tfe `auto-apply`, defaulting to the workspace's
-		AgentPoolID:            effectiveAgentPoolID, // workspace pool, or the inherited project default
+		AutoApplyAfterPlan:     applyable, // the "has an apply phase" marker; see above
+		AutoApply:              autoApply, // go-tfe `auto-apply`, defaulting to the workspace's
+		// TFE's `allow-empty-apply`. It acts only on a run with an apply phase (Run.AppliesEmptyPlan)
+		// and needs no check of its own: creating a run takes the same permissions as applying one.
+		AllowEmptyApply: req.Data.Attributes.AllowEmptyApply != nil && *req.Data.Attributes.AllowEmptyApply,
+		Source:          runCreateSource(c),
+		AgentPoolID:     effectiveAgentPoolID, // workspace pool, or the inherited project default
 	}
 
 	create := func() error { return h.runRepo.Create(run) }
@@ -980,27 +961,30 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 // ListTaskStages (GET /api/v2/runs/:id/task-stages) lives in task_stages.go with the rest of the
 // run-task read surface - it replaced the pre-run-tasks empty stub.
 
-// GetPlan returns the plan output for a run (TFE-compatible)
-// GET /api/v2/runs/:id/plan
-func (h *RunHandlerV2) GetPlan(c *gin.Context) {
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
-	if !ok {
-		return
-	}
+// planSummary is the change summary of a plan resource: its counts, taken from the plan JSON's
+// resource and output changes with the counts the completion stored as a fallback, and has-changes.
+type planSummary struct {
+	additions, changes, destructions, imports, outputChanges int
+	hasChanges                                               bool
+}
 
+func summarizePlan(output models.PlanOutput) planSummary {
 	// Calculate resource counts from plan output if available
 	resourceAdditions := 0
 	resourceChanges := 0
 	resourceDestructions := 0
 	resourceImports := 0
 
-	if run.PlanOutput != nil {
+	if output != nil {
 		// Terraform plan JSON format: resource_changes is an array
 		// Compute counts from the resource_changes array (matches TFE behavior)
-		if resourceChangesArray, ok := run.PlanOutput["resource_changes"].([]interface{}); ok {
+		if resourceChangesArray, ok := output["resource_changes"].([]interface{}); ok {
 			for _, change := range resourceChangesArray {
 				if changeMap, ok := change.(map[string]interface{}); ok {
 					if changeData, ok := changeMap["change"].(map[string]interface{}); ok {
+						if importing, ok := changeData["importing"].(map[string]interface{}); ok && importing != nil {
+							resourceImports++
+						}
 						if actions, ok := changeData["actions"].([]interface{}); ok {
 							// Count each action type
 							for _, a := range actions {
@@ -1026,28 +1010,28 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 		}
 
 		// Fallback: Check for pre-computed counts (if stored separately)
-		if addCount, ok := run.PlanOutput["resource_additions"].(float64); ok && resourceAdditions == 0 {
+		if addCount, ok := output["resource_additions"].(float64); ok && resourceAdditions == 0 {
 			resourceAdditions = int(addCount)
 		}
-		if destroyCount, ok := run.PlanOutput["resource_destructions"].(float64); ok && resourceDestructions == 0 {
+		if destroyCount, ok := output["resource_destructions"].(float64); ok && resourceDestructions == 0 {
 			resourceDestructions = int(destroyCount)
 		}
 		// Also check for AddCount, ChangeCount, DestroyCount (from our plugin, if stored)
-		if addCount, ok := run.PlanOutput["AddCount"].(float64); ok && resourceAdditions == 0 {
+		if addCount, ok := output["AddCount"].(float64); ok && resourceAdditions == 0 {
 			resourceAdditions = int(addCount)
 		}
-		if changeCount, ok := run.PlanOutput["ChangeCount"].(float64); ok && resourceChanges == 0 {
+		if changeCount, ok := output["ChangeCount"].(float64); ok && resourceChanges == 0 {
 			resourceChanges = int(changeCount)
 		}
-		if destroyCount, ok := run.PlanOutput["DestroyCount"].(float64); ok && resourceDestructions == 0 {
+		if destroyCount, ok := output["DestroyCount"].(float64); ok && resourceDestructions == 0 {
 			resourceDestructions = int(destroyCount)
 		}
 	}
 
 	// Count output changes from the plan JSON
 	outputChangeCount := 0
-	if run.PlanOutput != nil {
-		if outputChanges, ok := run.PlanOutput["output_changes"].(map[string]interface{}); ok {
+	if output != nil {
+		if outputChanges, ok := output["output_changes"].(map[string]interface{}); ok {
 			for _, change := range outputChanges {
 				if changeMap, ok := change.(map[string]interface{}); ok {
 					if actions, ok := changeMap["actions"].([]interface{}); ok {
@@ -1062,18 +1046,37 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 			}
 		}
 		// Fallback to pre-computed count
-		if occ, ok := run.PlanOutput["OutputChangeCount"].(float64); ok && outputChangeCount == 0 {
+		if occ, ok := output["OutputChangeCount"].(float64); ok && outputChangeCount == 0 {
 			outputChangeCount = int(occ)
 		}
 	}
+
+	// has-changes: a count above zero, or what the run's has-changes reads (models.PlanOutput's
+	// IndicatesChanges), which also counts a resource moved or imported with no-op actions.
+	hasChanges := resourceAdditions > 0 || resourceChanges > 0 || resourceDestructions > 0 || outputChangeCount > 0 ||
+		output.IndicatesChanges()
+	return planSummary{
+		additions: resourceAdditions, changes: resourceChanges, destructions: resourceDestructions,
+		imports: resourceImports, outputChanges: outputChangeCount, hasChanges: hasChanges,
+	}
+}
+
+// GetPlan returns the plan output for a run (TFE-compatible)
+// GET /api/v2/runs/:id/plan
+func (h *RunHandlerV2) GetPlan(c *gin.Context) {
+	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	if !ok {
+		return
+	}
+
+	summary := summarizePlan(run.PlanOutput)
+	resourceAdditions, resourceChanges, resourceDestructions := summary.additions, summary.changes, summary.destructions
+	resourceImports, hasChanges := summary.imports, summary.hasChanges
 
 	// The plan's own status: finished once the plan finished, whatever happened to the run after
 	// (planPhase). go-tfe's plan log reader stops streaming at finished, errored, canceled or
 	// unreachable, so the plan must not read running again while the run applies.
 	planStatus, planStatusTimestamps := planPhase(run)
-
-	// Determine has-changes based on resource and output counts
-	hasChanges := resourceAdditions > 0 || resourceChanges > 0 || resourceDestructions > 0 || outputChangeCount > 0
 
 	attributes := PlanAttributes{
 		ExecutionDetails:     ExecutionDetails{Mode: "remote"},
@@ -1164,10 +1167,20 @@ func runHasApplyPhase(op models.RunOperation) bool {
 // Apply ID = Run ID, for every run
 func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	// Apply ID = Run ID (same pattern as Plan ID = Run ID)
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	stored, ok := h.authorizeRun(c, c.Param("id"), "read")
 	if !ok {
 		return
 	}
+	// A run on a speculative configuration version is plan-only whatever its stored operation,
+	// so its apply is unreachable like any plan-only run's.
+	op, err := h.runRepo.WithContext(c.Request.Context()).LifecycleOperation(stored)
+	if err != nil {
+		apierror.Internal(c, "Failed to read the run's configuration version", err)
+		return
+	}
+	lifecycleRun := *stored
+	lifecycleRun.Operation = op
+	run := &lifecycleRun
 
 	// Every run has an apply; a plan-only run's is unreachable, as is any apply that will never
 	// run (applyPhase), and it counts no resources.
@@ -1185,7 +1198,6 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	readsProgress := runHasApplyPhase(run.Operation) &&
 		(run.Status != models.RunStatusApplying || run.DispatchedAt != nil)
 	var phaseState *models.RunPhaseState
-	var err error
 	if readsProgress {
 		phase := "apply"
 		if ProtectedPlanDeliveryEnabled() {
@@ -1702,9 +1714,18 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		return
 	}
 
+	// A run on a speculative configuration version is plan-only whatever its stored operation
+	// (repository.LifecycleOperation): a speculative destroy keeps its destroy operation only so
+	// its plan is a destroy plan, and is never confirmed.
+	op, err := h.runRepo.WithContext(c.Request.Context()).LifecycleOperation(planRun)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the run's configuration version")
+		return
+	}
+
 	// TFE-compatible: For plan-and-apply and destroy runs, transition from "planned" to "applying" status
-	// Destroy runs follow the same two-phase flow: plan -destroy → confirm → apply
-	if planRun.Operation == models.RunOperationPlanAndApply || planRun.Operation == models.RunOperationDestroy {
+	// Destroy runs follow the same two-phase flow: plan -destroy, confirm, apply
+	if op == models.RunOperationPlanAndApply || op == models.RunOperationDestroy {
 		// Plan-and-apply or destroy run: transition to applying phase. Confirmable rest states:
 		// `planned` (no post-plan tasks) and `post_plan_completed` (post-plan task stage passed -
 		// tfe_workspace_run treats `planned` as pending when a post-plan stage exists).
@@ -1836,7 +1857,11 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	}
 	offset := (page - 1) * perPage
 
-	runs, total, err := h.runRepo.WithContext(c.Request.Context()).ListByWorkspace(workspaceID, perPage, offset)
+	filter, ok := workspaceRunListFilter(c)
+	if !ok {
+		return
+	}
+	runs, total, err := h.runRepo.WithContext(c.Request.Context()).ListByWorkspaceFiltered(workspaceID, filter, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list runs")
 		return
@@ -1845,7 +1870,10 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	// Format each run in TFE-compatible JSON:API format
 	formattedRuns := h.runCollection(c, runs)
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, runListMeta{
+		PaginationMeta:      jsonapi.NewPaginationMeta(page, perPage, total),
+		RunCreateAttributes: runCreateOptionalAttributes,
+	})
 }
 
 // Cancel cancels a run (TFE-compatible)
@@ -2153,6 +2181,21 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	formattedRuns := h.runCollection(c, runs)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(1, limit, total))
+}
+
+// sameRunConfiguration reports whether an existing run plans the configuration a new run asks
+// for. A new run that names or resolved a configuration version matches a run of that version.
+// One without (a VCS-backed workspace's run, which gets a version fetched from the branch head)
+// matches a run whose version can apply: never a destroy preview of a speculative upload.
+func (h *RunHandlerV2) sameRunConfiguration(existing *models.Run, configVersionID *string) bool {
+	if configVersionID != nil {
+		return existing.ConfigurationVersionID != nil && *existing.ConfigurationVersionID == *configVersionID
+	}
+	if existing.ConfigurationVersionID == nil {
+		return true
+	}
+	cv, err := h.configVersionRepo.GetByIDForWorkspace(*existing.ConfigurationVersionID, existing.WorkspaceID)
+	return err == nil && !cv.Speculative
 }
 
 // AutoCancelConflictingRuns cancels previous runs that conflict with a new run being created

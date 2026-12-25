@@ -75,10 +75,15 @@ func (h *VCSAppInstallationHandlerV2) queueCapturedRun(ctx context.Context, ws *
 		SourceBranch:  s.sourceBranch,
 	}
 	// TFE-compatible: a push runs plan and apply, applying when the workspace auto-applies; a pull
-	// request runs a speculative plan only.
-	run = &models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply, AutoApplyAfterPlan: true}
+	// request runs a speculative plan only. The run stores the workspace's auto-apply as its own, as
+	// a run created through the API does, because the plan's completion reads only the run's.
+	run = &models.Run{
+		WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply, AutoApplyAfterPlan: true,
+		AutoApply: ws.AutoApply,
+		Source:    models.RunSourceConfigurationVersion, // a VCS provider triggered it
+	}
 	if s.speculative {
-		run.Operation, run.AutoApplyAfterPlan = models.RunOperationPlanOnly, false
+		run.Operation, run.AutoApplyAfterPlan, run.AutoApply = models.RunOperationPlanOnly, false, false
 	}
 	created, err = h.runRepo.CreateCapturedContext(ctx, cv, run, supersede)
 	if err != nil {

@@ -29,7 +29,7 @@ type fakeDriftConfigVersions struct {
 	err error
 }
 
-func (f *fakeDriftConfigVersions) GetLatestByWorkspaceID(string) (*models.ConfigurationVersion, error) {
+func (f *fakeDriftConfigVersions) GetCurrentByWorkspaceID(string) (*models.ConfigurationVersion, error) {
 	return f.cv, f.err
 }
 

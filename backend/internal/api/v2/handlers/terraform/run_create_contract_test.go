@@ -162,8 +162,8 @@ func TestRunCreate_ResolvesIntentFromGoTFEAttributes(t *testing.T) {
 			if run.AutoApply != tt.wantAutoApply {
 				t.Errorf("AutoApply = %v, want %v", run.AutoApply, tt.wantAutoApply)
 			}
-			if run.ConfigurationVersionID != nil {
-				t.Errorf("configuration version = %q, want none for a null relationship in a workspace without one", *run.ConfigurationVersionID)
+			if run.ConfigurationVersionID == nil || *run.ConfigurationVersionID != f.baseline {
+				t.Errorf("configuration version = %v, want the workspace's uploaded %s for a null relationship", run.ConfigurationVersionID, f.baseline)
 			}
 		})
 	}
@@ -482,11 +482,11 @@ func TestRunCreate_DestroyPlanOnlyIsRefused(t *testing.T) {
 	}
 
 	// `terraform plan -destroy` and `tofu plan -destroy` never send plan-only: they upload a
-	// speculative configuration version and create the run with is-destroy.
+	// speculative configuration version and create the run with is-destroy. That run is a
+	// speculative destroy plan that never applies, even on an auto-apply workspace (#1227).
 	for _, attrs := range []string{
 		`{"is-destroy":true}`,
 		`{"is-destroy":true,"auto-apply":false}`,
-		`{"is-destroy":true,"plan-only":false}`,
 	} {
 		t.Run("speculative configuration version "+attrs, func(t *testing.T) {
 			f := setupRunCreateScope(t)
@@ -496,17 +496,48 @@ func TestRunCreate_DestroyPlanOnlyIsRefused(t *testing.T) {
 			cv := f.seedUploadedVersion(t, true)
 
 			w := f.postRunBody(t, f.runDocumentWithVersion(attrs, cv))
-			if w.Code != http.StatusUnprocessableEntity {
-				t.Fatalf("status = %d, want 422 (body %s)", w.Code, w.Body.String())
+			if w.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201 (body %s)", w.Code, w.Body.String())
 			}
-			if status, _, detail := errorDetail(t, w); status != "422" || detail != speculativeDestroyDetail {
-				t.Errorf("error = {%s %q}, want 422 and the stated detail", status, detail)
+			var resp struct {
+				Data struct {
+					ID         string `json:"id"`
+					Attributes struct {
+						PlanOnly  bool `json:"plan-only"`
+						IsDestroy bool `json:"is-destroy"`
+						Actions   struct {
+							IsConfirmable bool `json:"is-confirmable"`
+						} `json:"actions"`
+					} `json:"attributes"`
+				} `json:"data"`
 			}
-			if n := f.runCount(t); n != 0 {
-				t.Errorf("a refused speculative destroy created %d run(s)", n)
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if a := resp.Data.Attributes; !a.PlanOnly || !a.IsDestroy || a.Actions.IsConfirmable {
+				t.Errorf("plan-only %v, is-destroy %v, is-confirmable %v; want true, true, false", a.PlanOnly, a.IsDestroy, a.Actions.IsConfirmable)
+			}
+			run, err := f.runRepo.GetByID(resp.Data.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if op, err := f.runRepo.LifecycleOperation(run); err != nil || op != models.RunOperationPlanOnly {
+				t.Errorf("lifecycle operation %s (%v), want plan-only: the run must never apply", op, err)
 			}
 		})
 	}
+
+	t.Run("a speculative configuration version with plan-only false is refused", func(t *testing.T) {
+		f := setupRunCreateScope(t)
+		cv := f.seedUploadedVersion(t, true)
+		w := f.postRunBody(t, f.runDocumentWithVersion(`{"is-destroy":true,"plan-only":false}`, cv))
+		if status, _, detail := errorDetail(t, w); status != "422" || detail != speculativeConfigurationApplyDetail {
+			t.Errorf("error = {%s %q}, want 422 and the stated detail", status, detail)
+		}
+		if n := f.runCount(t); n != 0 {
+			t.Errorf("a refused run created %d run(s)", n)
+		}
+	})
 
 	t.Run("a destroy on an uploaded configuration version is still a destroy run", func(t *testing.T) {
 		f := setupRunCreateScope(t)

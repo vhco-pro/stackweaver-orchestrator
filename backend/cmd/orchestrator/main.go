@@ -630,21 +630,31 @@ func processRunTriggers(
 				logger.Warnf("run-trigger %s: target workspace %s not found, skipping: %v", trig.ID, trig.WorkspaceID, err)
 				continue
 			}
-			// The target needs a configuration to run. TFE queues against the target's latest config.
-			latestCV, err := configVersionRepo.GetLatestByWorkspaceID(target.ID)
-			if err != nil || latestCV == nil {
-				logger.Warnf("run-trigger %s: target workspace %s has no configuration version, skipping downstream run", trig.ID, target.ID)
+			// The target needs a configuration to run. TFE queues against the target's latest
+			// configuration, the newest one a run can use: uploaded and not speculative (#1227). A
+			// newer pending, fetching, errored or speculative version would leave the run with no
+			// code, or apply a plan meant only to be read.
+			currentCV, err := configVersionRepo.GetCurrentByWorkspaceID(target.ID)
+			if err != nil || currentCV == nil {
+				logger.Warnf("run-trigger %s: target workspace %s has no usable configuration version, skipping downstream run", trig.ID, target.ID)
 				continue
 			}
-			cvID := latestCV.ID
+			cvID := currentCV.ID
 			newRun := &models.Run{
 				WorkspaceID:            target.ID,
 				ConfigurationVersionID: &cvID,
 				CreatedBy:              src.CreatedBy, // carry the source run's actor for audit/RBAC
 				Status:                 models.RunStatusPending,
 				Operation:              models.RunOperationPlanAndApply,
-				AutoApplyAfterPlan:     target.AutoApply, // respect the target workspace's auto-apply
-				AgentPoolID:            target.AgentPoolID,
+				// Every triggered run is a plan-and-apply run with an apply phase. It applies without a
+				// confirmation when the target auto-applies and the configuration it plans came from
+				// the target's repository; on an uploaded configuration it waits, as it always has.
+				// The plan's completion reads only the run's own auto-apply. Which setting should
+				// govern triggered runs, TFE's auto-apply-run-trigger included, is #1297's.
+				AutoApplyAfterPlan: true,
+				AutoApply:          target.AutoApply && currentCV.Source == "tfe-vcs",
+				AgentPoolID:        target.AgentPoolID,
+				Source:             models.RunSourceAPI, // queued by the platform, not by a VCS provider
 			}
 			if err := runRepo.Create(newRun); err != nil {
 				logger.Errorf("run-trigger %s: failed to queue run in target %s: %v", trig.ID, target.ID, err)

@@ -304,7 +304,7 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	// Consume this phase, including a canceled final report. The original identity
 	// remains available to classify a request authenticated before token expiry.
 	run.DispatchedAt = nil
-	if phase == "plan" && run.Status == models.RunStatusApplying {
+	if phase == "plan" && (run.Status == models.RunStatusApplying || run.Status == models.RunStatusPreApplyRunning) {
 		run.RunnerID = nil
 	}
 	if err := h.db.Model(&run).Omit(clause.Associations).
@@ -364,6 +364,10 @@ func (h *RunnerAgentHandler) checkMutationCompletion(c *gin.Context, principal a
 	return nil
 }
 
+// unreadEmptyApplyPlanDetail is the error of an allow-empty-apply run whose plan the executor
+// could not read back.
+const unreadEmptyApplyPlanDetail = models.RunErrorUnreadEmptyApplyPlan
+
 func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.Run, phase string, now time.Time) error {
 	stages := repository.NewTaskStageRepository(h.db)
 	if phase == "apply" {
@@ -377,25 +381,36 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 		}
 		return nil
 	}
+	// A run on a speculative configuration version finishes as the plan-only run it is, whatever
+	// the run or the workspace says about auto-apply (RunRepository.LifecycleOperation).
+	runs := repository.NewRunRepository(h.db)
+	op, err := runs.LifecycleOperation(run)
+	if err != nil {
+		return err
+	}
 	autoApply := false
-	if (run.AutoApplyAfterPlan || run.AutoApply) && (run.Operation == models.RunOperationPlanAndApply || run.Operation == models.RunOperationDestroy) {
+	if (run.AutoApplyAfterPlan || run.AutoApply) && (op == models.RunOperationPlanAndApply || op == models.RunOperationDestroy) {
+		// The run's own auto-apply decides: every way of creating a run stores it, the caller's
+		// value or else the workspace's, so an explicit false holds on a VCS workspace that
+		// auto-applies, as it does in TFE.
 		autoApply = run.AutoApply
-		if run.ConfigurationVersionID != nil {
-			configuration, err := h.runConfigurationVersion(run)
-			if err != nil {
-				return err
-			}
-			if configuration.Source == "tfe-vcs" {
-				var workspace models.Workspace
-				if err := h.db.First(&workspace, "id = ?", run.WorkspaceID).Error; err != nil {
-					return err
-				}
-				autoApply = autoApply || workspace.AutoApply
-			}
-		}
+	}
+	// A run with allow-empty-apply applies a plan the executor read back and found empty, and such
+	// an empty apply always auto-applies, as TFE's do (#1076).
+	hasChanges := run.PlanOutput.IndicatesChanges()
+	emptyApply := op != models.RunOperationPlanOnly && run.AppliesEmptyPlan()
+	if run.AllowEmptyApply && op != models.RunOperationPlanOnly && !hasChanges && !emptyApply {
+		// The executor could not read the plan back, so it is not known to be empty and may hold
+		// changes: the run neither applies nor ends as if the plan were empty, and says why.
+		run.PlanCompletedAt, run.CompletedAt = &now, &now
+		run.Status, run.ErrorMessage = models.RunStatusErrored, unreadEmptyApplyPlanDetail
+		return nil
+	}
+	if emptyApply {
+		autoApply = true
 	}
 	if autoApply {
-		_, held, err := repository.NewRunRepository(h.db).RunnerMutationReportHold(ctx, run.WorkspaceID, run.ID, run.Attempt)
+		_, held, err := runs.RunnerMutationReportHold(ctx, run.WorkspaceID, run.ID, run.Attempt)
 		if err != nil {
 			return err
 		}
@@ -406,9 +421,20 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 		return err
 	}
 	run.PlanCompletedAt = &now
-	run.Status = planFinishedStatus(run.Operation, run.PlanOutput.IndicatesChanges(), hasStage, autoApply)
+	run.Status = planFinishedStatus(op, hasChanges || emptyApply, hasStage, autoApply)
 	if run.Status == models.RunStatusPostPlanRunning {
 		run.AutoApplyResolved = autoApply
+	}
+	if run.Status == models.RunStatusApplying {
+		// An automatic apply waits for a pre_apply stage, as a confirmed one does (RunHandlerV2's
+		// confirmation); the stage's continuation moves the run to applying once it passes.
+		hasPreApply, err := stages.HasStage(run.ID, models.TaskStagePreApply)
+		if err != nil {
+			return err
+		}
+		if hasPreApply {
+			run.Status = models.RunStatusPreApplyRunning
+		}
 	}
 	if run.Status == models.RunStatusPlannedAndFinished {
 		run.CompletedAt = &now

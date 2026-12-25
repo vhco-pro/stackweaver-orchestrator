@@ -173,6 +173,7 @@
         "allow-empty-apply": false,
         "auto-apply": false,
         "canceled-at": null,
+        "configuration-version-source": "tfe-api",
         "created-at": "\u003ctimestamp\u003e",
         "has-changes": false,
         "is-destroy": false,
@@ -202,6 +203,12 @@
           "data": {
             "id": "\u003cid\u003e",
             "type": "applies"
+          }
+        },
+        "configuration-version": {
+          "data": {
+            "id": "\u003cid\u003e",
+            "type": "configuration-versions"
           }
         },
         "plan": {

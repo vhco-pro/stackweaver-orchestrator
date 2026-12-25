@@ -1417,7 +1417,8 @@ func parseJSONStringList(raw string) []string {
 // PostgreSQL evaluates that half now. The operation/status half stays here, in the same
 // runReportsChanges the full hasChanges uses.
 func formatRunForInclusion(run *repository.LatestRunSummary) jsonapi.Resource[IncludedRunAttributes] {
-	planOnly := run.Operation == models.RunOperationPlanOnly
+	// A run on a speculative configuration version is plan-only whatever its stored operation.
+	planOnly := run.Operation == models.RunOperationPlanOnly || run.Speculative
 
 	attrs := IncludedRunAttributes{
 		Status:     string(run.Status),
@@ -1427,7 +1428,7 @@ func formatRunForInclusion(run *repository.LatestRunSummary) jsonapi.Resource[In
 		CreatedAt:  jsonapi.FormatTime(run.CreatedAt),
 		UpdatedAt:  jsonapi.FormatTime(run.UpdatedAt),
 		HasChanges: run.PlanIndicatesChanges && runReportsChanges(run.Operation, run.Status),
-		Actions:    IncludedRunActions{IsConfirmable: runIsConfirmable(&models.Run{Operation: run.Operation, Status: run.Status})},
+		Actions:    IncludedRunActions{IsConfirmable: !planOnly && runIsConfirmable(&models.Run{Operation: run.Operation, Status: run.Status})},
 	}
 	if run.CompletedAt != nil {
 		attrs.CompletedAt = jsonapi.FormatTime(*run.CompletedAt)
