@@ -885,14 +885,8 @@ func SetupV2Routes(
 	// without a cap a multi-GB stream is a memory-exhaustion DoS. Terraform config tarballs are
 	// small; the 500MB default is generous (a ContentLength above it is rejected 413 before any
 	// read) and overridable via STACKWEAVER_MAX_CONFIG_UPLOAD_MB for outsized monorepos.
-	maxUploadBytes := int64(500) << 20
-	if v := os.Getenv("STACKWEAVER_MAX_CONFIG_UPLOAD_MB"); v != "" {
-		if mb, err := strconv.ParseInt(v, 10, 64); err == nil && mb > 0 {
-			maxUploadBytes = mb << 20
-		}
-	}
 	uploadEndpoint := r.Group("/api/v2/configuration-versions")
-	uploadEndpoint.Use(middleware.MaxBodyBytes(maxUploadBytes))
+	uploadEndpoint.Use(middleware.MaxBodyBytes(maxConfigurationUploadBytes()))
 	uploadEndpoint.PUT("/:id/upload", configVersionHandler.Upload)
 
 	// Repositories for state versions, variables, and tokens
@@ -930,7 +924,7 @@ func SetupV2Routes(
 	stateVersions := v2.Group("/workspaces/:id/state-versions")
 	{
 		stateVersions.GET("", stateVersionHandler.ListByWorkspace)
-		stateVersions.POST("", stateVersionHandler.Create)
+		stateVersions.POST("", middleware.MaxBodyBytes(maxStateVersionBodyBytes), stateVersionHandler.Create)
 	}
 
 	// State Versions by ID (TFE-compatible)
@@ -1264,7 +1258,7 @@ func SetupV2Routes(
 			)
 			// GitHub sends no delivery above 25 MB, so a larger body is refused before it is read
 			// and before the signature check.
-			vcsWebhook.POST("/webhook", middleware.MaxBodyBytes(25<<20), appHandler.HandleInstallationWebhook)
+			vcsWebhook.POST("/webhook", middleware.MaxBodyBytes(maxGitHubWebhookBytes), appHandler.HandleInstallationWebhook)
 		}
 	}
 
@@ -1733,7 +1727,7 @@ func SetupV2Routes(
 			runnerAuthed.POST("/jobs/:id/events", middleware.MaxBodyBytes(1<<20), runnerAgentHandler.JobEvents)
 			// JobComplete admits only bound failed-start reports from launcher keys.
 			// A plan's JSON, of up to 128 MiB, comes with its completion, and escaping makes it larger.
-			runnerAuthed.POST("/jobs/:id/complete", middleware.MaxBodyBytes(256<<20), runnerAgentHandler.JobComplete)
+			runnerAuthed.POST("/jobs/:id/complete", middleware.MaxBodyBytes(maxJobCompleteBytes), runnerAgentHandler.JobComplete)
 			runnerAuthed.POST("/jobs/:id/state", middleware.JobData(), runnerAgentHandler.UploadState)
 			// Git credentials for private module sources during tofu init (#1384); DELETE closes the window.
 			runnerAuthed.POST("/jobs/:id/git-credential", middleware.JobData(), middleware.MaxBodyBytes(16<<10), runnerAgentHandler.GitCredential)

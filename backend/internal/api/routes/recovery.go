@@ -19,7 +19,8 @@ import (
 // in for gin's own recovery, which writes the whole request except the Authorization header, while
 // a request carries credentials in its cookie, in other headers and sometimes in its query. A panic
 // because the client went away has no one to answer and is logged without a stack. One with
-// http.ErrAbortHandler goes on to the server, which breaks the answer off.
+// http.ErrAbortHandler goes on to the server, which breaks the answer off. So does one after the
+// answer began: its status is sent, and an answer that ended normally would look whole.
 func recovery(out io.Writer) gin.HandlerFunc {
 	if out == nil {
 		out = gin.DefaultErrorWriter
@@ -42,6 +43,10 @@ func recovery(out io.Writer) gin.HandlerFunc {
 				return
 			}
 			logger.Printf("[Recovery] %s %q panicked: %s\n%s", c.Request.Method, loggedRoute(c), failure.Panic(recovered), debug.Stack())
+			if c.Writer.Written() {
+				logger.Printf("[Recovery] %s %q: the answer was broken off", c.Request.Method, loggedRoute(c))
+				panic(http.ErrAbortHandler)
+			}
 			c.AbortWithStatus(http.StatusInternalServerError)
 		}()
 		c.Next()

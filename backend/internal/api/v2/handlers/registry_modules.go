@@ -5,7 +5,6 @@ package handlers
 import (
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
@@ -319,9 +319,7 @@ func (h *RegistryModuleHandler) DownloadModuleArchive(c *gin.Context) {
 	c.Header("Content-Type", "application/gzip")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name+"-"+version+".tar.gz"))
 	c.Status(http.StatusOK)
-	if _, err := io.Copy(c.Writer, archive); err != nil {
-		logger.Warnf("Failed to stream the archive of %s/%s/%s %s: %v", namespace, name, provider, version, err)
-	}
+	download.Stream(c, fmt.Sprintf("the archive of %s/%s/%s %s", namespace, name, provider, version), archive)
 }
 
 // GetModuleDownloadsSummary handles GET /v2/modules/:namespace/:name/:provider/downloads/summary

@@ -92,3 +92,41 @@ func TestRecovery_BreaksOffAnAbortedAnswer(t *testing.T) {
 		t.Errorf("want one line with the route and the reason in the log: %q", got)
 	}
 }
+
+// A handler that panics after it began to answer has sent a success status and part of the body, so
+// the answer is broken off: ended normally, it would look whole.
+func TestRecovery_BreaksOffAnAnswerThatHadBegun(t *testing.T) {
+	var log bytes.Buffer
+	r := probeRouter(t, stubPinger{}, &log)
+	r.GET("/part/:token", func(c *gin.Context) {
+		_, _ = c.Writer.WriteString("the first half")
+		c.Writer.Flush()
+		panic("reading the-body")
+	})
+	server := httptest.NewServer(r)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/part/the-token", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err == nil {
+		t.Errorf("the client read %q as a whole answer", body)
+	}
+	server.Close() // waits for the handler, so the log is complete
+	got := log.String()
+	for _, want := range []string{`[Recovery] GET "/part/:token" panicked: a string`, "recovery_test.go", "the answer was broken off"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the log does not say %q: %q", want, got)
+		}
+	}
+	for _, secret := range []string{"the-token", "the-body"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("the log carries %q", secret)
+		}
+	}
+}

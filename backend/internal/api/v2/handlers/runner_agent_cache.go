@@ -30,9 +30,9 @@ import (
 // launcher's populator uploads and jobs read. Organizations and pools never share a prefix, a job
 // token reads only the entries of its job's pool, and no job token writes any.
 
-// maxCacheEntryBytes bounds one uploaded entry. A provider package or a tofu release is tens of
+// MaxCacheEntryBytes bounds one uploaded entry. A provider package or a tofu release is tens of
 // megabytes; a gigabyte is far above anything legitimate and still bounds a runaway upload.
-const maxCacheEntryBytes int64 = 1 << 30
+const MaxCacheEntryBytes int64 = 1 << 30
 
 var cacheSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -388,7 +388,7 @@ func (h *RunnerAgentHandler) PutCacheEntry(c *gin.Context) {
 		return
 	}
 	if p.Status == models.CachePromotionPromoted {
-		_, _ = io.Copy(io.Discard, io.LimitReader(c.Request.Body, maxCacheEntryBytes))
+		_, _ = io.Copy(io.Discard, io.LimitReader(c.Request.Body, MaxCacheEntryBytes))
 		c.Status(http.StatusOK)
 		return
 	}
@@ -406,12 +406,12 @@ func (h *RunnerAgentHandler) PutCacheEntry(c *gin.Context) {
 	}
 	defer func() { _ = spool.Close(); _ = os.Remove(spool.Name()) }()
 	hasher := sha256.New()
-	size, err := io.Copy(io.MultiWriter(spool, hasher), io.LimitReader(c.Request.Body, maxCacheEntryBytes+1))
+	size, err := io.Copy(io.MultiWriter(spool, hasher), io.LimitReader(c.Request.Body, MaxCacheEntryBytes+1))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "reading the entry")
 		return
 	}
-	if size > maxCacheEntryBytes {
+	if size > MaxCacheEntryBytes {
 		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "a cache entry is at most 1 GiB")
 		return
 	}

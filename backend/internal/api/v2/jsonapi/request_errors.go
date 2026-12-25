@@ -9,6 +9,11 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// WriteBodyTooLarge answers a request whose body is larger than its route accepts.
+func WriteBodyTooLarge(c *gin.Context) {
+	WriteError(c, http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge), "request body too large")
+}
+
 // WriteDocumentRequired answers a request whose body carries no `data` member: a flat body, an
 // empty object, or anything else that is not a JSON:API document.
 //

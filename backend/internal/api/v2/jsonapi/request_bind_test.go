@@ -53,6 +53,31 @@ func bindWith(t *testing.T, body string, fn func(c *gin.Context)) (int, string) 
 	return rec.Code, rec.Body.String()
 }
 
+// A body cut off at its size limit is answered as too large by each binder, whatever part of the
+// document had been read.
+func TestBind_BodyOverItsLimit(t *testing.T) {
+	body := `{"data":{"type":"widgets","id":"` + strings.Repeat("a", 100) + `"}}`
+	for name, bind := range map[string]func(*gin.Context) bool{
+		"document":   func(c *gin.Context) bool { return BindDocument(c, &widgetRequest{}, "widgets") },
+		"identifier": func(c *gin.Context) bool { return BindIdentifier(c, &widgetIdentifier{}, "widgets") },
+		"optional document": func(c *gin.Context) bool {
+			_, ok := BindOptionalDocument(c, &widgetRequest{}, "widgets")
+			return ok
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var ok bool
+			code, got := bindWith(t, body, func(c *gin.Context) {
+				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 40)
+				ok = bind(c)
+			})
+			if ok || code != http.StatusRequestEntityTooLarge || !strings.Contains(got, "request body too large") {
+				t.Errorf("ok = %t, got %d %s, want 413", ok, code, got)
+			}
+		})
+	}
+}
+
 // The three binders answer every request-shape failure with the one sentence for it (#858, D2).
 func TestBindDocument(t *testing.T) {
 	tests := []struct {
