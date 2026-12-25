@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -126,9 +127,27 @@ func setupCapture(t *testing.T) *captureFixture {
 			http.Error(w, "installation suspended", http.StatusInternalServerError)
 			return
 		}
+		// As GitHub does: a token asked for one repository of the account acme, with read access to
+		// contents and nothing else, names that repository in the answer. Its text says which
+		// repository it is for, so a test can tell it from a token for the whole installation, and
+		// any other request body gets no token.
+		raw, _ := io.ReadAll(r.Body)
+		token, list := "ghs-of-"+r.PathValue("id"), ""
+		if len(bytes.TrimSpace(raw)) > 0 {
+			var asked struct {
+				Repositories []string          `json:"repositories"`
+				Permissions  map[string]string `json:"permissions"`
+			}
+			if err := json.Unmarshal(raw, &asked); err != nil || len(asked.Repositories) != 1 || len(asked.Permissions) != 1 || asked.Permissions["contents"] != "read" {
+				http.Error(w, "unexpected token request", http.StatusUnprocessableEntity)
+				return
+			}
+			token += "-for-" + asked.Repositories[0]
+			list = `,"repositories":[{"id":1,"full_name":"acme/` + asked.Repositories[0] + `"}]`
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = fmt.Fprintf(w, `{"token":"ghs-of-%s","expires_at":"%s"}`, r.PathValue("id"), time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(w, `{"token":%q,"expires_at":"%s"%s}`, token, time.Now().Add(time.Hour).UTC().Format(time.RFC3339), list)
 	})
 	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
 		if f.prFiles != nil {
@@ -316,8 +335,8 @@ func TestWebhookCapture_EachPathCreatesAPinnedFetchingVersion(t *testing.T) {
 		speculative bool
 		wantToken   string
 	}{
-		{"GitHub push", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "push", f.githubPush(captureHead)) }, "", false, "ghs-of-" + strconv.FormatInt(f.instA, 10)},
-		{"GitHub pull request", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "pull_request", f.githubPullRequest(captureHead)) }, "refs/pull/7/head", true, "ghs-of-" + strconv.FormatInt(f.instA, 10)},
+		{"GitHub push", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "push", f.githubPush(captureHead)) }, "", false, "ghs-of-" + strconv.FormatInt(f.instA, 10) + "-for-" + strings.TrimPrefix(f.repo, "acme/")},
+		{"GitHub pull request", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "pull_request", f.githubPullRequest(captureHead)) }, "refs/pull/7/head", true, "ghs-of-" + strconv.FormatInt(f.instA, 10) + "-for-" + strings.TrimPrefix(f.repo, "acme/")},
 		{"Azure DevOps push", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPush(captureHead)) }, "", false, "ado-token-of-x"},
 		{"Azure DevOps pull request", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPullRequest(captureHead)) }, "refs/heads/feature", true, "ado-token-of-x"},
 	}

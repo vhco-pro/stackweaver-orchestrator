@@ -74,15 +74,27 @@ func (h *RegistryProviderHandler) authorizeProviderRead(c *gin.Context, provider
 }
 
 // authorizeArtifact gates a byte-stream fetch (binary / SHA256SUMS / .sig). A valid capability token
-// for this exact version (minted by the authenticated metadata endpoint) is accepted as an
-// alternative to org membership, because Terraform fetches these URLs without registry credentials
-// (see registry_artifact_token.go / AUD-147). Otherwise it falls back to the AUD-123 membership gate,
-// so direct access and public providers behave exactly as before.
-func (h *RegistryProviderHandler) authorizeArtifact(c *gin.Context, provider *models.Provider, namespace, name, version string) bool {
-	if verifyArtifactToken(c.Query("token"), artifactScope(namespace, name, version)) {
+// for this exact publication of the version (minted by the authenticated metadata endpoint) is
+// accepted as an alternative to org membership, because Terraform fetches these URLs without
+// registry credentials (see registry_artifact_token.go / AUD-147). Otherwise it falls back to the
+// AUD-123 membership gate, so direct access and public providers behave exactly as before.
+// published is the version's row as it is now, or nil when the address holds none: a token never
+// opens an address without a publication, or another publication than the one it was issued for.
+func (h *RegistryProviderHandler) authorizeArtifact(c *gin.Context, provider *models.Provider, namespace, name, version string, published *models.ProviderVersion) bool {
+	if published != nil && verifyArtifactToken(c.Query("token"), artifactScope(namespace, name, version, published.ID)) {
 		return true
 	}
 	return h.authorizeProviderRead(c, provider)
+}
+
+// publishedVersion is the provider version's row as it is now, or nil when there is none. The row
+// that authorizes a fetch is the row whose files the fetch then streams.
+func (h *RegistryProviderHandler) publishedVersion(namespace, name, version string) *models.ProviderVersion {
+	pv, err := h.providerService.GetProviderVersion(namespace, name, version)
+	if err != nil {
+		return nil
+	}
+	return pv
 }
 
 // ListProviders handles GET /v1/providers
@@ -335,7 +347,7 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 	// without registry credentials. Embed a short-TTL capability token (this request already
 	// passed the membership check above) so the stream endpoints authorize the install.
 	artifactQuery := ""
-	if tok := mintArtifactToken(artifactScope(namespace, name, version)); tok != "" {
+	if tok := mintArtifactToken(artifactScope(namespace, name, version, providerVersion.ID)); tok != "" {
 		artifactQuery = "?token=" + tok
 	}
 
@@ -374,12 +386,11 @@ func (h *RegistryProviderHandler) DownloadBinary(c *gin.Context) {
 		writeRegistryMissing(c, h.authService)
 		return
 	}
-	if !h.authorizeArtifact(c, provider, namespace, name, version) {
+	providerVersion := h.publishedVersion(namespace, name, version)
+	if !h.authorizeArtifact(c, provider, namespace, name, version, providerVersion) {
 		return
 	}
-
-	providerVersion, err := h.providerService.GetProviderVersion(namespace, name, version)
-	if err != nil {
+	if providerVersion == nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider version not found")
 		return
 	}
@@ -418,11 +429,11 @@ func (h *RegistryProviderHandler) versionForShasums(c *gin.Context) (*models.Pro
 		writeRegistryMissing(c, h.authService)
 		return nil, false
 	}
-	if !h.authorizeArtifact(c, provider, namespace, name, version) {
+	pv := h.publishedVersion(namespace, name, version)
+	if !h.authorizeArtifact(c, provider, namespace, name, version, pv) {
 		return nil, false
 	}
-	pv, err := h.providerService.GetProviderVersion(namespace, name, version)
-	if err != nil {
+	if pv == nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider version not found")
 		return nil, false
 	}

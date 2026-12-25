@@ -350,7 +350,7 @@ func TestRunnerReadErrors_ClonePreservesCause(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	h := &RunnerAgentHandler{db: f.db, vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil)}
 	for _, cause := range []error{errors.New("database read interrupted"), gorm.ErrRecordNotFound} {
-		_, err := h.cloneSourceFor(t.Context(), func(*repository.OrganizationScope) (*models.VCSConnection, error) {
+		_, err := h.cloneSourceFor(t.Context(), &models.WorkItem{}, &handoutGate{}, func(*repository.OrganizationScope) (*models.VCSConnection, error) {
 			return nil, fmt.Errorf("looking up VCS: %w", cause)
 		}, "fixture/repository", "main")
 		if !errors.Is(err, cause) {

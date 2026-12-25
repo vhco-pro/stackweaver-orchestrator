@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -269,11 +270,11 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if item.PlaybookSnapshotSource != playbook.SnapshotSource() {
 			return nil, fmt.Errorf("the playbook source changed after the capture was requested: %w", ansible.ErrInvalidInput)
 		}
-		clone, err := h.cloneSourceFor(ctx, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
+		clone, err := h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
 			return ansible.PlaybookVCSConnection(scope, playbook.ProjectID, *playbook.VCSConnectionID)
 		}, playbook.VCSRepository, playbook.VCSBranch)
 		if err != nil {
-			return nil, fmt.Errorf("resolving the playbook's VCS connection: %w", err)
+			return nil, fmt.Errorf("preparing the clone of the playbook's repository: %w", err)
 		}
 		art.Clone, art.PlaybookPath = clone, playbook.PlaybookPath
 	case models.WorkItemInventoryFileSync:
@@ -339,11 +340,11 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if ws.VCSConnectionID == nil || ws.VCSRepository == "" {
 			return nil, fmt.Errorf("the run's workspace has no VCS connection configured: %w", ansible.ErrInvalidInput)
 		}
-		clone, err := h.cloneSourceFor(ctx, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
+		clone, err := h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
 			return scope.VCSConnectionForProject(*ws.VCSConnectionID, ws.ProjectID)
 		}, ws.VCSRepository, ws.VCSBranch)
 		if err != nil {
-			return nil, fmt.Errorf("resolving the workspace's VCS connection: %w", err)
+			return nil, fmt.Errorf("preparing the clone of the workspace's repository: %w", err)
 		}
 		// The run's fetching configuration version says which commit to capture (#938): a
 		// delivery's commit, or the branch head when it names none.
@@ -369,7 +370,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			return nil, fmt.Errorf("the module has no VCS connection configured: %w", ansible.ErrInvalidInput)
 		}
 		// The module's own connection, resolved within its organization, at the tag (#938).
-		clone, err := h.cloneSourceFor(ctx, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
+		clone, err := h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
 			return scope.VCSConnection(*module.VCSConnectionID, module.OrganizationID)
 		}, module.VCSRepository, item.RequestedRef)
 		if err != nil {
@@ -414,12 +415,8 @@ func validatedInventoryScope(item *models.WorkItem, inv *models.AnsibleInventory
 	return nil
 }
 
-// fileSyncCloneSource resolves a file sync's clone (#1113, D2, owner decision Q13). A connection with
-// a stored credential is refused, before any token is fetched, for a work item on an agent pool
-// while the organization does not allow stored credentials there. The token comes from
-// ProviderRegistry.RepositoryToken: limited to the inventory's repository, read-only, for a GitHub
-// App connection. GitHub's refusal of that token fails the work item; any other failure answers 500
-// and leaves it for a retry. No database lock is held while the token is fetched.
+// fileSyncCloneSource resolves a file sync's clone (#1113, D2, owner decision Q13) through
+// cloneSource, with the inventory's connection resolved within the inventory's organization.
 func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *models.WorkItem, inv *models.AnsibleInventory, gate *handoutGate) (*runnercontract.CloneSource, error) {
 	if h.vcsRegistry == nil {
 		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
@@ -428,6 +425,39 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	if err != nil {
 		return nil, fmt.Errorf("resolving the inventory's VCS connection: %w", err)
 	}
+	return h.cloneSource(ctx, item, gate, conn, inv.VCSRepository, inv.VCSBranch)
+}
+
+// cloneSourceFor resolves a capture's clone through the connection lookup names, within the
+// target's organization: a target naming another organization's connection resolves to nothing.
+func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.WorkItem, gate *handoutGate, lookup func(*repository.OrganizationScope) (*models.VCSConnection, error), repo, branch string) (*runnercontract.CloneSource, error) {
+	if h.vcsRegistry == nil {
+		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
+	}
+	conn, err := lookup(repository.NewOrganizationScope(h.db).WithContext(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("loading the VCS connection for %s: %w", repo, err)
+	}
+	return h.cloneSource(ctx, item, gate, conn, repo, branch)
+}
+
+// cloneSource prepares the clone inputs of every work item that clones a repository: a workspace's
+// configuration capture, a playbook capture, a module tag capture and an inventory file sync. The
+// credential in them is limited the same way for all four:
+//
+//   - A connection with a stored credential is refused, before any token is fetched, for a work
+//     item on an agent pool while the organization does not allow stored credentials there
+//     (#1113, D2, owner decision Q13). The final authorization reads the setting again (#1262, D3).
+//     Hosted capacity, where captures are placed, takes a stored credential whatever the setting.
+//   - A GitHub App connection yields a token limited to repo, read-only
+//     (ProviderRegistry.RepositoryToken), never the installation's own. GitHub's refusal of that
+//     token fails the work item with a reason that names the repository; any other failure answers
+//     500 and leaves the work item for a retry.
+//
+// No database lock is held while the token is fetched. The token travels beside the URL, never
+// inside it, so the executor can hand it to git without putting it in an argument or a file
+// (decision 18).
+func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkItem, gate *handoutGate, conn *models.VCSConnection, repo, branch string) (*runnercontract.CloneSource, error) {
 	if !conn.Narrowable() && item.AgentPoolID != nil {
 		var pool models.AgentPool
 		if err := h.db.WithContext(ctx).Select("id", "name", "kind").First(&pool, "id = ?", *item.AgentPoolID).Error; err != nil {
@@ -435,8 +465,8 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 		}
 		if !pool.IsHosted() {
 			var org models.Organization
-			if err := h.db.WithContext(ctx).Select("id", "allow_stored_vcs_credentials_on_agent_pools").First(&org, "id = ?", inv.OrganizationID).Error; err != nil {
-				return nil, fmt.Errorf("loading organization %s: %w", inv.OrganizationID, err)
+			if err := h.db.WithContext(ctx).Select("id", "allow_stored_vcs_credentials_on_agent_pools").First(&org, "id = ?", item.OrganizationID).Error; err != nil {
+				return nil, fmt.Errorf("loading organization %s: %w", item.OrganizationID, err)
 			}
 			if !org.AllowStoredVCSCredentialsOnAgentPools {
 				return nil, fmt.Errorf("%s: %w", ansible.StoredCredentialRefusal(conn, pool.Name), ansible.ErrInvalidInput)
@@ -451,43 +481,24 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	if err != nil {
 		return nil, fmt.Errorf("selecting the VCS provider: %w", errors.Join(ansible.ErrInvalidInput, err))
 	}
-	token, err := h.vcsRegistry.RepositoryToken(ctx, conn, inv.VCSRepository)
+	// A GitHub App connection's repository is asked for by name, so the name is one before anything
+	// is asked or said about it: a stored value of another shape is never sent, logged or quoted.
+	if conn.Narrowable() && !githubRepositoryName.MatchString(repo) {
+		return nil, userRefusal{text: fmt.Sprintf("the repository stored for this capture on VCS connection %q is not of the form owner/name; correct it on the workspace, playbook, module or inventory that names it", conn.AccountName), cause: ansible.ErrInvalidInput}
+	}
+	token, err := h.vcsRegistry.RepositoryToken(ctx, conn, repo)
 	if errors.Is(err, vcs.ErrRepositoryTokenRefused) {
-		return nil, fmt.Errorf("%w: %w", err, ansible.ErrInvalidInput)
+		if item.Kind == models.WorkItemInventoryFileSync {
+			// Read on the inventory, whose readers see its repository.
+			return nil, fmt.Errorf("%w: %w", err, ansible.ErrInvalidInput)
+		}
+		// A capture's failure is stored on its work item and copied to what it captures for, where
+		// people read it who may not read the repository's name. So it says which connection and
+		// what to change, and neither the name nor the provider's own words.
+		return nil, userRefusal{text: repositoryNotReadable(conn), cause: errors.Join(ansible.ErrInvalidInput, err)}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("fetching the clone token for %s: %w", inv.VCSRepository, err)
-	}
-	branch := inv.VCSBranch
-	if branch == "" {
-		branch = "main"
-	}
-	clone := cloneSourceFromURL(provider.BuildCloneURL(conn, token, inv.VCSRepository), branch)
-	if clone == nil {
-		return nil, fmt.Errorf("the repository clone URL is invalid: %w", ansible.ErrInvalidInput)
-	}
-	return clone, nil
-}
-
-// cloneSourceFor resolves a repository's clone through the connection lookup names, within the
-// target's organization: a target naming another organization's connection resolves to nothing.
-// The minted token travels beside the URL, never inside it, so the executor can hand it to git
-// without putting it in an argument or a file (decision 18).
-func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, lookup func(*repository.OrganizationScope) (*models.VCSConnection, error), repo, branch string) (*runnercontract.CloneSource, error) {
-	if h.vcsRegistry == nil {
-		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
-	}
-	conn, err := lookup(repository.NewOrganizationScope(h.db).WithContext(ctx))
-	if err != nil {
-		return nil, fmt.Errorf("loading the VCS connection for %s: %w", repo, err)
-	}
-	provider, err := h.vcsRegistry.GetProvider(conn)
-	if err != nil {
-		return nil, fmt.Errorf("selecting the VCS provider: %w", errors.Join(ansible.ErrInvalidInput, err))
-	}
-	token, err := provider.GetFreshToken(ctx, conn)
-	if err != nil {
-		return nil, fmt.Errorf("refreshing the VCS token: %w", err)
+		return nil, fmt.Errorf("fetching the clone token for %s: %w", repo, err)
 	}
 	if branch == "" {
 		branch = "main"
@@ -497,6 +508,28 @@ func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, lookup func(*re
 		return nil, fmt.Errorf("the repository clone URL is invalid: %w", ansible.ErrInvalidInput)
 	}
 	return clone, nil
+}
+
+// githubRepositoryName is a GitHub repository's full name: an owner and a name, of the characters
+// GitHub allows in them. An owner may hold an underscore: the login of a managed user account on
+// GitHub Enterprise does.
+var githubRepositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
+
+// userRefusal is a refusal whose text is written for the person who reads the failed work item. Its
+// cause is kept for errors.Is and is not part of the text.
+type userRefusal struct {
+	text  string
+	cause error
+}
+
+func (r userRefusal) Error() string { return r.text }
+func (r userRefusal) Unwrap() error { return r.cause }
+
+// repositoryNotReadable is what a user is told when GitHub issues no token for a capture's
+// repository to the App installation of conn: which connection, and what to change.
+func repositoryNotReadable(conn *models.VCSConnection) string {
+	return fmt.Sprintf("the GitHub App installation of VCS connection %q cannot read the repository this capture is for; give the installation repository access to it on GitHub, with read access to contents, or correct the repository's name where it is set if the repository was renamed or moved",
+		conn.AccountName)
 }
 
 // cloneSourceFromURL splits a credential-embedded clone URL into the bare URL and its credential.
