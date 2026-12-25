@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -1106,7 +1107,14 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		return
 	}
 
-	// Determine project ID - from request body or default to first project in org
+	// Parse playbook ID
+	playbookID, err := uuid.Parse(req.Data.Relationships.Playbook.Data.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid playbook ID")
+		return
+	}
+
+	// Determine project ID - from request body or the playbook's own
 	var projectID uuid.UUID
 	if req.Data.Relationships.Project.Data != nil && req.Data.Relationships.Project.Data.ID != "" {
 		pid, err := uuid.Parse(req.Data.Relationships.Project.Data.ID)
@@ -1122,20 +1130,17 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		}
 		projectID = pid
 	} else {
-		// Use first project in organization (TFE-compatible behavior)
-		projects, _, err := h.projectRepo.ListByOrganization(org.ID, 1, 0)
-		if err != nil || len(projects) == 0 {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization must have at least one project to create job templates")
+		// A job runs a playbook of its own project only, so the playbook decides.
+		playbook, err := h.playbookRepo.GetByID(playbookID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			apierror.Internal(c, "Failed to create job template", err)
 			return
 		}
-		projectID = projects[0].ID
-	}
-
-	// Parse playbook ID
-	playbookID, err := uuid.Parse(req.Data.Relationships.Playbook.Data.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid playbook ID")
-		return
+		if err != nil || playbook.Project.OrganizationID != org.ID {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "playbook not found")
+			return
+		}
+		projectID = playbook.ProjectID
 	}
 
 	// Parse inventory ID
@@ -1575,9 +1580,12 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 				set("host_config_key", template.HostConfigKey)
 			}
 		}
-		// The organization is the tenant boundary: the UI lists playbooks org-wide and a template
-		// may name a playbook of a sibling project, so the check below holds the playbook to the
-		// organization, not to the project.
+		// A changed playbook is held to the template's project below. The stored one is not checked
+		// again: a client sends it with every update, and a template stored before the check may
+		// hold one of another project, whose other settings must stay editable.
+		if newPlaybookID != nil && *newPlaybookID == template.PlaybookID {
+			newPlaybookID = nil
+		}
 		if newPlaybookID != nil {
 			template.PlaybookID = *newPlaybookID
 			set("playbook_id", template.PlaybookID)
@@ -1611,8 +1619,8 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			}
 		}
 
-		// What the update changes the template to name is held to the template's organization
-		// before anything is written. A relationship the request left out is not checked.
+		// What the update changes the template to name is held to the template's project and
+		// organization before anything is written. A relationship the request left out is not checked.
 		if !b.templateReferentsAccepted(c, template.ProjectID, newPlaybookID, newInventoryID, credentialIDs, "Failed to update job template") {
 			return nil, errUpdateAnswered
 		}
@@ -1798,13 +1806,13 @@ func (h *PlaybookHandler) playbooksResponse(ctx context.Context, playbooks []mod
 	return result
 }
 
-// templateReferentsAccepted holds what a job template is about to name to the organization of
-// its project, and answers the request when it may not name it. It reports whether the handler
-// may go on to store the template.
+// templateReferentsAccepted holds what a job template is about to name to its project and the
+// project's organization, and answers the request when it may not name it. It reports whether the
+// handler may go on to store the template.
 //
 // The rule is the job service's (JobService.CheckTemplateReferents), since the job service is
 // what launches the template later. A nil playbook or inventory is one the request does not
-// change. A row of another organization gets the same 400 as one that does not exist.
+// change. A row it may not name gets the same 400 as one that does not exist.
 func (h *PlaybookHandler) templateReferentsAccepted(c *gin.Context, projectID uuid.UUID, playbookID, inventoryID *uuid.UUID, credentialIDs []uuid.UUID, failure string) bool {
 	var err error
 	if h.tx != nil {

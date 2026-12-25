@@ -19,8 +19,8 @@ import (
 // launchAccepted answers a launch's service error the same way on every launch endpoint (#1376): a
 // pool the launch may not use, a referent of another organization or another refused input is 400
 // with the service's sentence, an identity binding the pool does not offer is 422 with its sentence,
-// a disabled template is 409, and anything else is logged and answered with failure. It returns true
-// when err is nil.
+// a disabled template and one whose playbook belongs to another project are 409, and anything else
+// is logged and answered with failure. It returns true when err is nil.
 func launchAccepted(c *gin.Context, err error, failure string) bool {
 	switch {
 	case err == nil:
@@ -31,6 +31,8 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 	case errors.Is(err, ansible.ErrTemplateDisabled):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
+	case errors.Is(err, ansible.ErrTemplatePlaybookProject):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
 	case errors.Is(err, ansible.ErrJobPlaybookDeleted):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobPlaybookDeletedDetail)
 	default:
@@ -39,12 +41,17 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 	return false
 }
 
+// templatePlaybookProjectDetail names neither the playbook nor its project, which the caller may not
+// be able to read.
+const templatePlaybookProjectDetail = "The job template's playbook belongs to another project. Choose a playbook of the template's project."
+
 // launchRefusalIsSafeToEcho reports whether err is a launch refusal whose sentence names only the
 // pool, the project, the identity binding or the template's state, so a caller holding only a
 // template's key may read it (#1376).
 func launchRefusalIsSafeToEcho(err error) bool {
 	return errors.Is(err, ansible.ErrIdentityNotOffered) || errors.Is(err, ansible.ErrPoolNotFound) ||
-		errors.Is(err, ansible.ErrPoolNotUsable) || errors.Is(err, ansible.ErrTemplateDisabled)
+		errors.Is(err, ansible.ErrPoolNotUsable) || errors.Is(err, ansible.ErrTemplateDisabled) ||
+		errors.Is(err, ansible.ErrTemplatePlaybookProject)
 }
 
 // unreadMember names the first member of data.attributes or data.relationships in raw that the

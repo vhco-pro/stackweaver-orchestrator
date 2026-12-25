@@ -772,16 +772,21 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 		return
 	}
 
-	// A disabled job template is a launch failure the caller can act on, and the sibling launch
-	// handlers answer it with 409 (jobs.go). Every other failure is logged and answered with an
-	// operator-authored message. An inventory source schedule answers once its sync work item is
-	// requested, with the run recorded pending; a launcher runs the sync.
+	// A disabled job template, or one whose playbook belongs to another project, is a launch failure
+	// the caller can act on, and the sibling launch handlers answer it with 409 (jobs.go). Every
+	// other failure is logged and answered with an operator-authored message. An inventory source
+	// schedule answers once its sync work item is requested, with the run recorded pending; a
+	// launcher runs the sync.
 	ran, err := h.schedulerService.RunScheduleNowContext(c.Request.Context(), id)
 	if h.afterRunNow != nil {
 		h.afterRunNow()
 	}
 	if errors.Is(err, ansible.ErrTemplateDisabled) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
+		return
+	}
+	if errors.Is(err, ansible.ErrTemplatePlaybookProject) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
 		return
 	}
 	// A disabled inventory source is the same kind of failure for a sync schedule (#885).
