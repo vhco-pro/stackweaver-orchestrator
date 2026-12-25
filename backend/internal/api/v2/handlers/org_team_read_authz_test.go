@@ -59,12 +59,14 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 	owner := &models.User{ID: uuid.New(), ZitadelSubject: "ot-own-" + sfx, Email: "ot-own-" + sfx + "@test.local"}
 	member := &models.User{ID: uuid.New(), ZitadelSubject: "ot-mem-" + sfx, Email: "ot-mem-" + sfx + "@test.local"}
 	outsider := &models.User{ID: uuid.New(), ZitadelSubject: "ot-out-" + sfx, Email: "ot-out-" + sfx + "@test.local"}
+	// The owners team is secret, as an organization's own is; openTeam is visible to every member.
 	ownersTeam := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "owners"}
+	openTeam := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "otauthz-open-" + sfx, Visibility: "organization"}
 	// member's own org-A membership row (drives the AUD-152 self-read path)
 	memberMembership := &models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: member.ID}
 
 	seed := []interface{}{
-		orgA, orgB, owner, member, outsider, ownersTeam,
+		orgA, orgB, owner, member, outsider, ownersTeam, openTeam,
 		&models.TeamMember{ID: uuid.New(), TeamID: ownersTeam.ID, UserID: owner.ID},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: owner.ID},
 		memberMembership,
@@ -77,7 +79,7 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		db.Where("team_id = ?", ownersTeam.ID).Delete(&models.TeamMember{})
-		db.Where("id = ?", ownersTeam.ID).Delete(&models.Team{})
+		db.Where("id IN ?", []uuid.UUID{ownersTeam.ID, openTeam.ID}).Delete(&models.Team{})
 		db.Where("organization_id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.OrganizationMember{})
 		db.Where("id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.Organization{})
 		db.Where("id IN ?", []uuid.UUID{owner.ID, member.ID, outsider.ID}).Delete(&models.User{})
@@ -167,12 +169,18 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 
 		// AUD-154 - Team.Get (by name)
 		{"154 outsider get", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", outsider.ID, "", http.StatusForbidden},
-		{"154 member get", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", member.ID, "", http.StatusOK},
+		// A member reads a visible team. A secret team they are not in answers as one that does not
+		// exist, which is Terraform Enterprise's rule for its teams API.
+		{"154 member get, visible team", http.MethodGet, "/organizations/" + orgA.Name + "/teams/" + openTeam.Name, member.ID, "", http.StatusOK},
+		{"154 member get, secret team", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", member.ID, "", http.StatusNotFound},
+		{"154 owner get, secret team", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", owner.ID, "", http.StatusOK},
 
 		// AUD-153 - Team.GetByID (?include=users leaks member email)
 		{"153 outsider getbyid", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", outsider.ID, "", http.StatusForbidden},
 		{"153 anon getbyid", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", uuid.Nil, "", http.StatusUnauthorized},
-		{"153 member getbyid", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", member.ID, "", http.StatusOK},
+		{"153 member getbyid, visible team", http.MethodGet, "/teams/" + openTeam.ID.String() + "?include=users", member.ID, "", http.StatusOK},
+		{"153 member getbyid, secret team", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", member.ID, "", http.StatusNotFound},
+		{"153 owner getbyid, secret team", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", owner.ID, "", http.StatusOK},
 	}
 
 	for _, tc := range cases {

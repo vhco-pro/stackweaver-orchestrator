@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1309,6 +1310,66 @@ func (h *PlaybookHandler) checkTemplateIdentityOffered(c *gin.Context, t *models
 	return true
 }
 
+// templateCredentialUse is what a job of the template hands the template's credentials to: the
+// inventory, whose hosts are offered them, the playbook that runs with them, the run image, which is
+// the program that receives them, the agent pool, whose launcher does, and the extra variables, which
+// can say how and where a play connects. A change of any is a new use of the credentials. The
+// identity binding is no part of it: a job runs on the pool its template, project or organization
+// gives it (resolveLaunchPool), and a binding of another pool is refused there, so a binding cannot
+// move the credentials to another launcher.
+//
+// The referents are compared by ID: what changes behind an ID, or a default the template inherits,
+// is decided by whoever may change that. Variables without a key are the same as none.
+func templateCredentialUse(t *models.AnsibleJobTemplate) (string, error) {
+	vars := t.ExtraVars
+	if len(vars) == 0 {
+		vars = nil
+	}
+	raw, err := json.Marshal(struct {
+		InventoryID, PlaybookID uuid.UUID
+		RunImageID, AgentPoolID *uuid.UUID
+		ExtraVars               models.InventoryVariables
+	}{t.InventoryID, t.PlaybookID, t.RunImageID, t.AgentPoolID, vars})
+	if err != nil {
+		return "", fmt.Errorf("reading what the credentials of job template %s are used with: %w", t.ID, err)
+	}
+	return string(raw), nil
+}
+
+// mayReadNamed reports whether the caller may read the inventory and the playbook an edit of a
+// template of the project names; one it names not at all is readable, and an inventory that does not
+// exist is not, which the edit answers as it answers one outside the organization. A playbook is
+// one of the template's own project or is refused as a referent, so playbook read is asked there.
+// When it cannot tell, it writes a 500 and ok is false.
+func (h *PlaybookHandler) mayReadNamed(c *gin.Context, userID, projectID uuid.UUID, inventoryID, playbookID *uuid.UUID) (inventory, playbook, ok bool) {
+	inventory, playbook = true, true
+	var err error
+	if inventoryID != nil {
+		// Only what the permission is decided from, not the inventory's hosts and groups.
+		var named models.AnsibleInventory
+		lookupErr := h.jobRepo.DB().WithContext(c.Request.Context()).
+			Select("id", "organization_id", "project_id").First(&named, "id = ?", *inventoryID).Error
+		switch {
+		case errors.Is(lookupErr, gorm.ErrRecordNotFound):
+			inventory = false
+		case lookupErr != nil:
+			err = lookupErr
+		default:
+			inventory, err = inventoryPermission(c, h.rbacService, userID, &named, false)
+		}
+	}
+	if err == nil && playbookID != nil {
+		playbook, err = h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(), userID, rbac.ResourceTypeAnsiblePlaybook, playbookID.String(), rbac.PermissionAnsiblePlaybookRead, &projectID,
+		)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false, false, false
+	}
+	return inventory, playbook, true
+}
+
 func sameUUID(a, b *uuid.UUID) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
 // errUpdateAnswered marks a locked update whose apply has already written the error response: the
@@ -1428,25 +1489,38 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	// an empty array) replaces it wholesale.
 	credentialsProvided := req.Data.Relationships.Credentials.Data != nil
 	var credentialIDs []uuid.UUID
-	mayAddCredentials := false
-	if credentialsProvided {
-		for _, ref := range req.Data.Relationships.Credentials.Data {
-			cid, err := uuid.Parse(ref.ID)
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential ID")
-				return
-			}
-			credentialIDs = append(credentialIDs, cid)
-		}
-		var ok bool
-		if mayAddCredentials, ok = mayUseCredentials(c, h.rbacService, user.ID, &current.ProjectID); !ok {
+	for _, ref := range req.Data.Relationships.Credentials.Data {
+		cid, err := uuid.Parse(ref.ID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential ID")
 			return
 		}
+		credentialIDs = append(credentialIDs, cid)
+	}
+	// Whether the caller may use credentials decides two things on the locked row: whether the edit
+	// may add one, and whether it may change what the set it keeps is used with (templateCredentialUse).
+	namesCredentialUse := attrs.ExtraVars != nil || attrs.RunImageID != nil || newPlaybookID != nil || newInventoryID != nil || clearPool || newPoolID != nil
+	mayUseCreds := false
+	if credentialsProvided || namesCredentialUse {
+		var ok bool
+		if mayUseCreds, ok = mayUseCredentials(c, h.rbacService, user.ID, &current.ProjectID); !ok {
+			return
+		}
+	}
+	// Naming an inventory or a playbook is using it, so one the edit newly names takes read on it.
+	// Whether it is new is decided on the locked row.
+	readsInventory, readsPlaybook, ok := h.mayReadNamed(c, user.ID, current.ProjectID, newInventoryID, newPlaybookID)
+	if !ok {
+		return
 	}
 
 	updatedTemplate, err := h.templateRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, template *models.AnsibleJobTemplate) (map[string]any, error) {
 		b := h.boundTo(tx)
 		beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
+		usedWith, err := templateCredentialUse(template)
+		if err != nil {
+			return nil, err
+		}
 		columns := map[string]any{}
 		set := func(column string, value any) { columns[column] = value }
 
@@ -1587,10 +1661,19 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			newPlaybookID = nil
 		}
 		if newPlaybookID != nil {
+			if !readsPlaybook {
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "playbook not found")
+				return nil, errUpdateAnswered
+			}
 			template.PlaybookID = *newPlaybookID
 			set("playbook_id", template.PlaybookID)
 		}
 		if newInventoryID != nil {
+			// The stored inventory is sent with every update and stays editable around, like the playbook.
+			if *newInventoryID != template.InventoryID && !readsInventory {
+				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "inventory not found")
+				return nil, errUpdateAnswered
+			}
 			template.InventoryID = *newInventoryID
 			set("inventory_id", template.InventoryID)
 		}
@@ -1605,8 +1688,11 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			set("agent_pool_id", *newPoolID)
 		}
 
-		// Keeping what the locked template holds takes no more than editing it; adding does.
-		if len(credentialIDs) > 0 && !mayAddCredentials {
+		// Keeping what the locked template holds takes no more than editing it; adding does, and so
+		// does changing what a kept set is used with. An edit that empties the set may change that.
+		// keepsCredentials is set for a caller who may not use credentials and leaves the template one.
+		keepsCredentials := false
+		if !mayUseCreds && (len(credentialIDs) > 0 || namesCredentialUse) {
 			held, err := b.templateRepo.ListCredentials(template.ID)
 			if err != nil {
 				return nil, fmt.Errorf("listing the credentials of job template %s: %w", template.ID, err)
@@ -1617,12 +1703,27 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 				refuseCredentialUse(c)
 				return nil, errUpdateAnswered
 			}
+			keepsCredentials = len(held) > 0
+			if credentialsProvided {
+				keepsCredentials = len(credentialIDs) > 0
+			}
 		}
 
 		// What the update changes the template to name is held to the template's project and
 		// organization before anything is written. A relationship the request left out is not checked.
 		if !b.templateReferentsAccepted(c, template.ProjectID, newPlaybookID, newInventoryID, credentialIDs, "Failed to update job template") {
 			return nil, errUpdateAnswered
+		}
+		// After the referents: what the edit may not name at all is answered as that, whoever asks.
+		if keepsCredentials {
+			now, err := templateCredentialUse(template)
+			if err != nil {
+				return nil, err
+			}
+			if now != usedWith {
+				refuseCredentialUse(c)
+				return nil, errUpdateAnswered
+			}
 		}
 		if !b.checkTemplateIdentityOffered(c, template, &beforeBinding, &beforePool) {
 			return nil, errUpdateAnswered

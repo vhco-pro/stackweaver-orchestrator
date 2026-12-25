@@ -70,6 +70,13 @@ func resource(p string, f resolverFunc) routeEntry {
 
 // varset classifies a route under one variable set. Its variables are resolved through the set too: the
 // handler finds a variable only within the set the caller was authorized on.
+// team is a route that reads a team by id. A team the caller does not see is answered as a
+// missing one by the handler, so the wall answers a missing team the same way, and gives that
+// answer for every refusal of its own on a team that exists.
+func team() routeEntry {
+	return routeEntry{param: "id", resolve: rTeam, missing: "Team not found", concealed: true}
+}
+
 func varset() routeEntry {
 	return routeEntry{param: "id", resolve: rVariableSet, missing: "Variable set not found"}
 }
@@ -148,10 +155,10 @@ var wallRegistry = map[string]routeEntry{
 	// --- teams ---
 	"/api/v2/organizations/:name/teams":                        orgByName(),
 	"/api/v2/organizations/:name/teams/:teamName":              orgByName(),
-	"/api/v2/teams/:id":                                        resource("id", rTeam),
-	"/api/v2/teams/:id/authentication-token":                   resource("id", rTeam),
-	"/api/v2/teams/:id/relationships/organization-memberships": resource("id", rTeam),
-	"/api/v2/teams/:id/relationships/users":                    resource("id", rTeam),
+	"/api/v2/teams/:id":                                        team(),
+	"/api/v2/teams/:id/authentication-token":                   team(),
+	"/api/v2/teams/:id/relationships/organization-memberships": team(),
+	"/api/v2/teams/:id/relationships/users":                    team(),
 
 	// --- projects ---
 	"/api/v2/organizations/:name/projects":                      orgByName(),
@@ -208,7 +215,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/workspaces/:id/notification-configurations":                         resource("id", rWorkspace),
 	"/api/v2/notification-configurations/:id":                                    resource("id", rNotificationConfig),
 	"/api/v2/notification-configurations/:id/actions/verify":                     resource("id", rNotificationConfig),
-	"/api/v2/teams/:id/notification-configurations":                              resource("id", rTeam),
+	"/api/v2/teams/:id/notification-configurations":                              team(),
 	"/api/v2/workspaces/:id/change-requests":                                     resource("id", rWorkspace),
 	"/api/v2/workspaces/change-requests/:id":                                     resource("id", rChangeRequest),
 	// Run tasks (tfe_organization_run_task / tfe_workspace_run_task). The task-result callback and

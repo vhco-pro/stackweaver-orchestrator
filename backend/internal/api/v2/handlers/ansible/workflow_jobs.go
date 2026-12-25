@@ -180,7 +180,9 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 			if err != nil {
 				return fmt.Errorf("node %q: %w", nodes[i].Identifier, err)
 			}
-			if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], vars, nodeVars) {
+			// vars is what the run will hold: the workflow's stored variables under the ones this
+			// launch sends. Only the sent ones are new to the templates' credentials.
+			if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], []map[string]any{extraVars}, []map[string]any{vars, nodeVars}) {
 				return errLaunchAnswered
 			}
 		}

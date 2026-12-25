@@ -5,7 +5,7 @@
   "body": {
     "errors": [
       {
-        "detail": "resource not found",
+        "detail": "Team not found",
         "status": "404",
         "title": "Not Found"
       }

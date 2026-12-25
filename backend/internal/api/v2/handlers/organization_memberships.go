@@ -129,6 +129,13 @@ func (h *OrganizationMembershipHandlerV2) List(c *gin.Context) {
 	}
 
 	// Note: Teams are always included in the response (JSON:API pattern)
+	// Only the teams the caller may see are shown: a secret team and its membership stay hidden
+	// from a caller who is not in it and does not see every secret team (team visibility rule).
+	seesAllTeams, visibleTeams, err := h.rbacService.VisibleTeamIDs(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
+		return
+	}
 	// List members
 	members, total, err := h.orgRepo.ListMembers(org.ID, perPage, offset, emails, status, query)
 	if err != nil {
@@ -167,6 +174,9 @@ func (h *OrganizationMembershipHandlerV2) List(c *gin.Context) {
 		// Build teams relationship data
 		teamsData := make([]jsonapi.ResourceID, 0, len(teams))
 		for _, team := range teams {
+			if !seesAllTeams && !visibleTeams[team.ID] {
+				continue
+			}
 			teamsData = append(teamsData, jsonapi.ResourceID{ID: team.ID.String(), Type: "teams"})
 
 			// Include team data in included array if not already included
@@ -449,10 +459,19 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 		teams = []models.Team{}
 	}
 
+	// Only the teams the caller may see (team visibility rule).
+	seesAllTeams, visibleTeams, err := h.rbacService.VisibleTeamIDs(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
+		return
+	}
 	// Build teams relationship data
 	teamsData := make([]jsonapi.ResourceID, 0, len(teams))
 	seenTeamIDs := make(map[uuid.UUID]bool)
 	for _, team := range teams {
+		if !seesAllTeams && !visibleTeams[team.ID] {
+			continue
+		}
 		teamsData = append(teamsData, jsonapi.ResourceID{ID: team.ID.String(), Type: "teams"})
 
 		// Include team data in included array if not already included

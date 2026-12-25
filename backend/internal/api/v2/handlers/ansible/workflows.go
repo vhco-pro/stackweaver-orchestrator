@@ -567,7 +567,7 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to load workflow nodes")
 			return
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, vars) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{vars}, nil) {
 			return
 		}
 		for i := range nodes {
@@ -790,7 +790,7 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 			}
 			variables = append(variables, vars)
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, variables...) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, variables, nil) {
 			return
 		}
 	}
@@ -951,7 +951,7 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 				return
 			}
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, sent) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sent}, nil) {
 			return
 		}
 	}

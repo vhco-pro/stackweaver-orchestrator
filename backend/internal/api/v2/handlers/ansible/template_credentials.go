@@ -78,8 +78,23 @@ func (h *PlaybookHandler) GetTemplateAccess(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to compute team access")
 		return
 	}
+	// Only the teams the caller may see: a secret team's access is not shown to someone outside it
+	// (team visibility rule).
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	seesAll, visible, err := h.rbacService.VisibleTeamIDs(c.Request.Context(), user.ID, template.Project.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
+		return
+	}
 	data := make([]jsonapi.Resource[TeamAccessAttributes], 0, len(access))
 	for _, a := range access {
+		if !seesAll && !visible[a.TeamID] {
+			continue
+		}
 		data = append(data, jsonapi.Resource[TeamAccessAttributes]{
 			ID:   a.TeamID.String(),
 			Type: "team-access",

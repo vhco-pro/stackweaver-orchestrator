@@ -213,10 +213,10 @@ func (h *TeamWorkspaceAccessHandlerV2) List(c *gin.Context) {
 		return
 	}
 
-	// Callers who can manage teams see every access row; everyone else sees rows for
+	// Callers who see every secret team see every access row; everyone else sees rows for
 	// organization-visible teams plus secret teams they belong to, of a workspace they can read.
-	// See teamAccessVisible in team_access_visibility.go for the TFE rule this implements.
-	isTeamAdmin, memberOf, ok := h.teamAccessReader(c, user.ID, org.ID, workspace)
+	// See team_access_visibility.go for the TFE rule this implements.
+	viewer, ok := h.teamAccessReader(c, user.ID, org.ID, workspace)
 	if !ok {
 		return
 	}
@@ -231,7 +231,7 @@ func (h *TeamWorkspaceAccessHandlerV2) List(c *gin.Context) {
 	// Format response, hiding rows the caller is not entitled to see
 	data := make([]jsonapi.Resource[TeamWorkspaceAccessAttributes], 0, len(accessList))
 	for i := range accessList {
-		if !teamAccessVisible(accessList[i].Team, memberOf, isTeamAdmin) {
+		if !viewer.sees(&accessList[i].Team) {
 			continue
 		}
 		data = append(data, formatTeamWorkspaceAccessResponse(&accessList[i]))
@@ -359,6 +359,10 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 
 	if team.OrganizationID != org.ID {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Team must belong to the same organization as the workspace")
+		return
+	}
+	// Granting a team access takes seeing the team (team_access_visibility.go).
+	if !teamVisibleTo(c, h.rbacService, user.ID, team) {
 		return
 	}
 
@@ -533,29 +537,24 @@ func (h *TeamWorkspaceAccessHandlerV2) accessFromRoute(c *gin.Context) (access *
 }
 
 // teamAccessReader decides whether the caller may read the team access of workspace: a caller
-// who can manage teams may, as may anyone who can read the workspace. It returns whether the
-// caller manages teams and, if not, the teams it belongs to, which teamAccessVisible needs. It
+// who can manage teams may, as may anyone who can read the workspace. It returns what the caller
+// sees of the organization's teams, which decides the rows shown (team_access_visibility.go). It
 // writes the JSON:API error and returns false when refused.
-func (h *TeamWorkspaceAccessHandlerV2) teamAccessReader(c *gin.Context, userID, orgID uuid.UUID, workspace *models.Workspace) (isTeamAdmin bool, memberOf map[uuid.UUID]bool, ok bool) {
+func (h *TeamWorkspaceAccessHandlerV2) teamAccessReader(c *gin.Context, userID, orgID uuid.UUID, workspace *models.Workspace) (viewer teamViewer, ok bool) {
 	ctx := c.Request.Context()
-	isTeamAdmin, err := h.rbacService.CheckOrgManageTeams(ctx, userID, orgID)
-	if err != nil {
-		isTeamAdmin = false
+	if isTeamAdmin, err := h.rbacService.CheckOrgManageTeams(ctx, userID, orgID); err != nil || !isTeamAdmin {
+		canRead, err := h.rbacService.CheckWorkspacePermission(ctx, userID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+		if err != nil || !canRead {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
+			return teamViewer{}, false
+		}
 	}
-	if isTeamAdmin {
-		return true, nil, true
-	}
-	canRead, err := h.rbacService.CheckWorkspacePermission(ctx, userID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
-	if err != nil || !canRead {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
-		return false, nil, false
-	}
-	memberOf, err = callerTeamIDs(ctx, h.rbacService, userID, orgID)
+	viewer, err := newTeamViewer(ctx, h.rbacService, userID, orgID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team memberships")
-		return false, nil, false
+		return teamViewer{}, false
 	}
-	return false, memberOf, true
+	return viewer, true
 }
 
 // Get retrieves a team workspace access by ID
@@ -598,11 +597,11 @@ func (h *TeamWorkspaceAccessHandlerV2) Get(c *gin.Context) {
 		return
 	}
 	// The same rule as the listing: a workspace the caller can read, and a team it may see.
-	isTeamAdmin, memberOf, ok := h.teamAccessReader(c, user.ID, org.ID, workspace)
+	viewer, ok := h.teamAccessReader(c, user.ID, org.ID, workspace)
 	if !ok {
 		return
 	}
-	if !teamAccessVisible(access.Team, memberOf, isTeamAdmin) {
+	if !viewer.sees(&access.Team) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team workspace access not found")
 		return
 	}
@@ -757,6 +756,10 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		access.Access = nil
 	}
 
+	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
+		return
+	}
+
 	// Update access entry
 	if err := h.teamRepo.UpdateWorkspaceAccess(access); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team workspace access")
@@ -822,6 +825,10 @@ func (h *TeamWorkspaceAccessHandlerV2) Delete(c *gin.Context) {
 	}
 	if !admin {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
+		return
+	}
+
+	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
 		return
 	}
 

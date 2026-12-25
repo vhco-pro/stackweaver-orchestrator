@@ -360,6 +360,38 @@ func (h *TeamHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID) (u
 	return user.ID, true
 }
 
+// maySetSecret reports whether the caller may turn team secret: it would otherwise read back as
+// missing to them. A caller who sees every secret team or is a member of this team keeps sight of
+// it; anyone else is refused with a message that names the permission.
+func (h *TeamHandlerV2) maySetSecret(c *gin.Context, userID uuid.UUID, team *models.Team) bool {
+	seesAll, err := h.rbacService.SeesSecretTeams(c.Request.Context(), userID, team.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
+		return false
+	}
+	if seesAll {
+		return true
+	}
+	mine, err := h.rbacService.TeamsInOrg(c.Request.Context(), userID, team.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team memberships")
+		return false
+	}
+	for i := range mine {
+		if mine[i].ID == team.ID {
+			return true
+		}
+	}
+	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Making this team secret needs the Access Secret Teams permission or membership of the team.")
+	return false
+}
+
+// teamVisible reports whether the caller may read team, and answers a team the caller does not
+// see as one that does not exist (team_access_visibility.go).
+func (h *TeamHandlerV2) teamVisible(c *gin.Context, userID uuid.UUID, team *models.Team) bool {
+	return teamVisibleTo(c, h.rbacService, userID, team)
+}
+
 func (h *TeamHandlerV2) List(c *gin.Context) {
 	orgName := c.Param("name")
 
@@ -378,7 +410,19 @@ func (h *TeamHandlerV2) List(c *gin.Context) {
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	teams, total, err := h.teamRepo.List(org.ID, perPage, offset)
+	// A member sees the visible teams and the secret teams they belong to (team_access_visibility.go).
+	viewer, err := newTeamViewer(c.Request.Context(), h.rbacService, userID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list teams")
+		return
+	}
+	var teams []models.Team
+	var total int64
+	if viewer.all {
+		teams, total, err = h.teamRepo.List(org.ID, perPage, offset)
+	} else {
+		teams, total, err = h.teamRepo.ListVisible(org.ID, viewer.memberTeamIDs(), perPage, offset)
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list teams")
 		return
@@ -418,6 +462,9 @@ func (h *TeamHandlerV2) Get(c *gin.Context) {
 	team, err := h.teamRepo.GetByName(org.ID, teamName)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return
+	}
+	if !h.teamVisible(c, userID, team) {
 		return
 	}
 
@@ -487,6 +534,20 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	if visibility != "organization" && visibility != "secret" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Visibility must be 'organization' or 'secret'")
 		return
+	}
+
+	// A secret team the creator would not then see (they are not a member yet, and do not see
+	// every secret team) would read back as missing: refuse it with a message that names the
+	// permission, rather than create a team the caller cannot use. Owners and holders of the
+	// secret-teams permission are unaffected.
+	if visibility == "secret" {
+		if seesAll, err := h.rbacService.SeesSecretTeams(c.Request.Context(), user.ID, org.ID); err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
+			return
+		} else if !seesAll {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Creating a secret team needs the Access Secret Teams permission; create a visible team, or ask an owner.")
+			return
+		}
 	}
 
 	if _, ok := h.organizationAccessChange(c, user.ID, org.ID, attrs.Name, nil, attrs.OrganizationAccess); !ok {
@@ -648,6 +709,10 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return
 	}
+	// Changing a team takes seeing it (team_access_visibility.go).
+	if !h.teamVisible(c, user.ID, team) {
+		return
+	}
 
 	// Check if user has permission to manage teams
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
@@ -692,6 +757,9 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 	}
 	if attrs.Description != "" {
 		team.Description = attrs.Description
+	}
+	if attrs.Visibility == "secret" && team.Visibility != "secret" && !h.maySetSecret(c, user.ID, team) {
+		return
 	}
 	if attrs.Visibility != "" {
 		if attrs.Visibility != "organization" && attrs.Visibility != "secret" {
@@ -771,6 +839,10 @@ func (h *TeamHandlerV2) Delete(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return
 	}
+	// Changing a team takes seeing it (team_access_visibility.go).
+	if !h.teamVisible(c, user.ID, team) {
+		return
+	}
 
 	// Prevent deletion of "owners" and "viewers" teams - they are required system teams
 	if models.IsSystemTeamName(team.Name) {
@@ -817,7 +889,7 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 	}
 
 	userID, ok := h.requireOrgMembership(c, team.OrganizationID)
-	if !ok {
+	if !ok || !h.teamVisible(c, userID, team) {
 		return
 	}
 
@@ -962,6 +1034,10 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return
 	}
+	// Changing a team takes seeing it (team_access_visibility.go).
+	if !h.teamVisible(c, user.ID, team) {
+		return
+	}
 
 	// Get organization for authorization check
 	org, err := h.orgRepo.GetByID(team.OrganizationID)
@@ -1013,6 +1089,9 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 	}
 	if attrs.Description != "" {
 		team.Description = attrs.Description
+	}
+	if attrs.Visibility == "secret" && team.Visibility != "secret" && !h.maySetSecret(c, user.ID, team) {
+		return
 	}
 	if attrs.Visibility != "" {
 		if attrs.Visibility != "organization" && attrs.Visibility != "secret" {
@@ -1088,6 +1167,10 @@ func (h *TeamHandlerV2) DeleteByID(c *gin.Context) {
 	team, err := h.teamRepo.GetByID(teamID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return
+	}
+	// Changing a team takes seeing it (team_access_visibility.go).
+	if !h.teamVisible(c, user.ID, team) {
 		return
 	}
 

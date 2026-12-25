@@ -4,9 +4,13 @@ package handlers
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 )
@@ -20,9 +24,9 @@ import (
 //	 the full set of secret team accesses."
 //
 // So listing is gated on organization membership, not on team-management permission,
-// and a caller without that permission sees only the access rows they are entitled to:
-// rows for organization-visible teams, plus rows for secret teams they belong to.
-// Callers who can manage teams see every row.
+// and a caller sees only the access rows they are entitled to: rows for organization-visible
+// teams, plus rows for secret teams they belong to. Callers who see every secret team
+// (teamViewer below) see every row.
 //
 // See docs/internal/plans/features/teams/TEAMS_IMPLEMENTATION_PLAN.md and issue #679.
 
@@ -51,8 +55,11 @@ func callerTeamIDs(ctx context.Context, rbacService *rbac.Service, userID, orgID
 	return ids, nil
 }
 
-// teamAccessVisible reports whether a caller may see an access row belonging to team.
-// Pass isTeamAdmin=true for callers with team-management permission; they see everything.
+// teamAccessVisible is the batch form of rbac.Service.SeesTeam, for a teamViewer that resolved
+// the caller's reach once (all teams, or the visible teams plus its own): it reports whether an
+// access row's team is among them. The single-team rule lives in rbac.SeesTeam; this keeps the
+// same decision for a precomputed viewer. Pass isTeamAdmin/all=true for a caller that sees every
+// team.
 func teamAccessVisible(team models.Team, memberOf map[uuid.UUID]bool, isTeamAdmin bool) bool {
 	if isTeamAdmin {
 		return true
@@ -61,4 +68,60 @@ func teamAccessVisible(team models.Team, memberOf map[uuid.UUID]bool, isTeamAdmi
 		return true
 	}
 	return memberOf[team.ID]
+}
+
+// Team reads follow the rule Terraform Enterprise documents for its teams API:
+//
+//	"Any member of an organization can view visible teams and any secret teams they are a
+//	 member of. Only organization owners can modify teams or view the full set of secret teams."
+//
+// and for the secret teams permission, which "modifies existing team management permissions":
+// with it, a caller who manages teams, membership or organization access reaches secret teams
+// too; without it, those permissions reach visible teams only.
+//
+// teamViewer is what one caller sees of an organization's teams.
+type teamViewer struct {
+	all      bool               // sees every team, secret ones included
+	memberOf map[uuid.UUID]bool // the teams the caller belongs to; unset when all
+}
+
+// newTeamViewer resolves what the caller sees of orgID's teams.
+func newTeamViewer(ctx context.Context, rbacService *rbac.Service, userID, orgID uuid.UUID) (teamViewer, error) {
+	all, err := rbacService.SeesSecretTeams(ctx, userID, orgID)
+	if err != nil || all {
+		return teamViewer{all: all}, err
+	}
+	memberOf, err := callerTeamIDs(ctx, rbacService, userID, orgID)
+	return teamViewer{memberOf: memberOf}, err
+}
+
+// sees reports whether the caller may know that team exists. A team it does not see is answered
+// as a team that does not exist.
+func (v teamViewer) sees(team *models.Team) bool {
+	return teamAccessVisible(*team, v.memberOf, v.all)
+}
+
+// memberTeamIDs lists the teams the caller belongs to.
+func (v teamViewer) memberTeamIDs() []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(v.memberOf))
+	for id := range v.memberOf {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// teamVisibleTo reports whether the caller may read team. When not, it writes the answer a
+// missing team gets and returns false.
+func teamVisibleTo(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, team *models.Team) bool {
+	// A team whose visibility could not be decided is answered as one that does not exist too: an
+	// error here would tell a team id that exists from one that does not. The failure is logged.
+	viewer, err := newTeamViewer(c.Request.Context(), rbacService, userID, team.OrganizationID)
+	if err != nil {
+		logger.Warnf("team visibility: deciding whether user %s sees team %s failed: %v", userID, team.ID, err)
+	}
+	if err != nil || !viewer.sees(team) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return false
+	}
+	return true
 }

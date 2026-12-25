@@ -86,6 +86,40 @@ func (h *JobTemplateVariableHandlerV2) authorizeTemplate(c *gin.Context, templat
 	return template, true
 }
 
+// errVariableAnswered marks a variable write whose refusal writeVariable has already answered.
+var errVariableAnswered = errors.New("job template variable write answered")
+
+// writeVariable makes one change of the template's variables through write. A template's variables
+// of category env are passed to its jobs beside its extra variables, so they are part of what the
+// template's credentials are used with (templateCredentialUse): a caller who may not use credentials
+// changes none of them while the template holds a credential. That is decided under the template's
+// row lock, the lock that attaching a credential takes, and write then runs in the same transaction.
+// A caller who may use credentials writes without it.
+//
+// A refusal is answered here and returned as errVariableAnswered; any other error is write's.
+func (h *JobTemplateVariableHandlerV2) writeVariable(c *gin.Context, template *models.AnsibleJobTemplate, write func(*repository.AnsibleJobTemplateVariableRepository) error) error {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return errVariableAnswered
+	}
+	mayUse, ok := mayUseCredentials(c, h.rbacService, user.ID, &template.ProjectID)
+	if !ok {
+		return errVariableAnswered
+	}
+	if mayUse {
+		return write(h.templateVariableRepo)
+	}
+	_, err = h.templateRepo.UpdateLocked(c.Request.Context(), template.ID, func(tx *gorm.DB, locked *models.AnsibleJobTemplate) (map[string]any, error) {
+		if len(locked.Credentials) > 0 {
+			refuseCredentialUse(c)
+			return nil, errVariableAnswered
+		}
+		return nil, write(repository.NewAnsibleJobTemplateVariableRepository(tx))
+	})
+	return err
+}
+
 // formatVariableResponse formats a template variable in TFE-compatible JSON:API format
 func (h *JobTemplateVariableHandlerV2) formatVariableResponse(variable *models.AnsibleJobTemplateVariable, templateID uuid.UUID) jsonapi.Resource[TemplateVariableAttributes] {
 	// TFE-compatible response format
@@ -190,7 +224,8 @@ func (h *JobTemplateVariableHandlerV2) Create(c *gin.Context) {
 	}
 
 	// AUD-100: gate on the template's project-scoped write permission.
-	if _, ok := h.authorizeTemplate(c, templateID, true); !ok {
+	template, ok := h.authorizeTemplate(c, templateID, true)
+	if !ok {
 		return
 	}
 
@@ -240,7 +275,12 @@ func (h *JobTemplateVariableHandlerV2) Create(c *gin.Context) {
 		Sensitive:     req.Data.Attributes.Sensitive,
 	}
 
-	if err := h.templateVariableRepo.Create(variable); err != nil {
+	if err := h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository) error {
+		return repo.Create(variable)
+	}); err != nil {
+		if errors.Is(err, errVariableAnswered) {
+			return
+		}
 		// This used to compare the error for exact equality against a lib/pq-style message naming
 		// idx_job_template_key. The driver here is pgx (gorm.io/driver/postgres), whose text has a
 		// different prefix and a trailing sqlstate, so the comparison never matched: the branch was
@@ -286,7 +326,8 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 	}
 
 	// AUD-100: gate on the template's project-scoped write permission.
-	if _, ok := h.authorizeTemplate(c, templateID, true); !ok {
+	template, ok := h.authorizeTemplate(c, templateID, true)
+	if !ok {
 		return
 	}
 
@@ -316,57 +357,63 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 	// The variable is written under its row lock with only the named columns, and the value's
 	// encryption follows the locked row's sensitivity and the requested one, so a value written
 	// while another request makes the variable sensitive is never stored in plain text (#1330).
-	updated, err := h.templateVariableRepo.UpdateLocked(c.Request.Context(), variableID, func(_ *gorm.DB, variable *models.AnsibleJobTemplateVariable) (map[string]any, error) {
-		columns := map[string]any{}
-		if attrs.Key != "" {
-			columns["key"] = attrs.Key
-		}
-		sensitive := variable.Sensitive
-		if attrs.Sensitive != nil {
-			sensitive = *attrs.Sensitive
-		}
-		switch {
-		case attrs.Value != "":
-			// A new value is stored as the final sensitivity says.
-			if sensitive {
-				encrypted, err := h.variableService.Encrypt(attrs.Value)
+	var updated *models.AnsibleJobTemplateVariable
+	err = h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository) (err error) {
+		updated, err = repo.UpdateLocked(c.Request.Context(), variableID, func(_ *gorm.DB, variable *models.AnsibleJobTemplateVariable) (map[string]any, error) {
+			columns := map[string]any{}
+			if attrs.Key != "" {
+				columns["key"] = attrs.Key
+			}
+			sensitive := variable.Sensitive
+			if attrs.Sensitive != nil {
+				sensitive = *attrs.Sensitive
+			}
+			switch {
+			case attrs.Value != "":
+				// A new value is stored as the final sensitivity says.
+				if sensitive {
+					encrypted, err := h.variableService.Encrypt(attrs.Value)
+					if err != nil {
+						return nil, errVariableEncrypt
+					}
+					columns["value"], columns["encrypted"] = encrypted, true
+				} else {
+					columns["value"], columns["encrypted"] = attrs.Value, false
+				}
+			case sensitive && !variable.Sensitive:
+				// Turned sensitive: the stored value is encrypted.
+				plain, err := h.variableService.GetDecryptedTemplateVariableValue(variable)
+				if err != nil {
+					return nil, errVariableDecrypt
+				}
+				encrypted, err := h.variableService.Encrypt(plain)
 				if err != nil {
 					return nil, errVariableEncrypt
 				}
 				columns["value"], columns["encrypted"] = encrypted, true
-			} else {
-				columns["value"], columns["encrypted"] = attrs.Value, false
+			case !sensitive && variable.Sensitive:
+				// Turned not sensitive without a new value: the stored one would become readable.
+				return nil, errVariableNeedsValue
 			}
-		case sensitive && !variable.Sensitive:
-			// Turned sensitive: the stored value is encrypted.
-			plain, err := h.variableService.GetDecryptedTemplateVariableValue(variable)
-			if err != nil {
-				return nil, errVariableDecrypt
+			if sensitive != variable.Sensitive {
+				columns["sensitive"] = sensitive
 			}
-			encrypted, err := h.variableService.Encrypt(plain)
-			if err != nil {
-				return nil, errVariableEncrypt
+			if attrs.Description != "" {
+				columns["description"] = attrs.Description
 			}
-			columns["value"], columns["encrypted"] = encrypted, true
-		case !sensitive && variable.Sensitive:
-			// Turned not sensitive without a new value: the stored one would become readable.
-			return nil, errVariableNeedsValue
-		}
-		if sensitive != variable.Sensitive {
-			columns["sensitive"] = sensitive
-		}
-		if attrs.Description != "" {
-			columns["description"] = attrs.Description
-		}
-		if attrs.Category != "" {
-			columns["category"] = attrs.Category
-		}
-		if attrs.HCL != nil {
-			columns["hcl"] = *attrs.HCL
-		}
-		return columns, nil
+			if attrs.Category != "" {
+				columns["category"] = attrs.Category
+			}
+			if attrs.HCL != nil {
+				columns["hcl"] = *attrs.HCL
+			}
+			return columns, nil
+		})
+		return err
 	})
 	switch {
+	case errors.Is(err, errVariableAnswered):
+		return
 	case errors.Is(err, errVariableNeedsValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", variable.SensitiveNeedsNewValue)
 		return
@@ -414,7 +461,8 @@ func (h *JobTemplateVariableHandlerV2) Delete(c *gin.Context) {
 	}
 
 	// AUD-100: gate on the template's project-scoped write permission.
-	if _, ok := h.authorizeTemplate(c, templateID, true); !ok {
+	template, ok := h.authorizeTemplate(c, templateID, true)
+	if !ok {
 		return
 	}
 
@@ -423,7 +471,12 @@ func (h *JobTemplateVariableHandlerV2) Delete(c *gin.Context) {
 	}
 
 	// Delete variable
-	if err := h.templateVariableRepo.Delete(variableID); err != nil {
+	if err := h.writeVariable(c, template, func(repo *repository.AnsibleJobTemplateVariableRepository) error {
+		return repo.Delete(variableID)
+	}); err != nil {
+		if errors.Is(err, errVariableAnswered) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to delete variable")
 		return
 	}

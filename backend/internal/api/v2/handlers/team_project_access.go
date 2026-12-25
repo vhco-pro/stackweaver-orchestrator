@@ -272,25 +272,21 @@ func (h *TeamProjectAccessHandlerV2) List(c *gin.Context) {
 		return
 	}
 
-	// Callers who can manage teams see every access row; everyone else sees rows for
-	// organization-visible teams plus secret teams they belong to, of a project they can read.
-	isTeamAdmin, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		isTeamAdmin = false
-	}
-	var memberOf map[uuid.UUID]bool
-	if !isTeamAdmin {
+	// Callers who see every secret team see every access row; everyone else sees rows for
+	// organization-visible teams plus secret teams they belong to. A caller who cannot manage
+	// teams reads the list of a project they can read.
+	if isTeamAdmin, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID); err != nil || !isTeamAdmin {
 		canRead, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID,
 			rbac.ResourceTypeProject, project.ID.String(), rbac.PermissionProjectRead, &project.ID)
 		if err != nil || !canRead {
 			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
 			return
 		}
-		memberOf, err = callerTeamIDs(c.Request.Context(), h.rbacService, user.ID, org.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team memberships")
-			return
-		}
+	}
+	viewer, err := newTeamViewer(c.Request.Context(), h.rbacService, user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team memberships")
+		return
 	}
 
 	// Get all team project accesses for this project
@@ -303,7 +299,7 @@ func (h *TeamProjectAccessHandlerV2) List(c *gin.Context) {
 	// Format responses, hiding rows the caller is not entitled to see
 	data := make([]jsonapi.Resource[TeamProjectAccessAttributes], 0, len(accesses))
 	for i := range accesses {
-		if !teamAccessVisible(accesses[i].Team, memberOf, isTeamAdmin) {
+		if !viewer.sees(&accesses[i].Team) {
 			continue
 		}
 		data = append(data, formatTeamProjectAccessResponse(&accesses[i]))
@@ -391,6 +387,10 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 	// Verify team and project belong to the same organization
 	if team.OrganizationID != project.OrganizationID {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Team and project must belong to the same organization")
+		return
+	}
+	// Granting a team access takes seeing the team (team_access_visibility.go).
+	if !teamVisibleTo(c, h.rbacService, user.ID, team) {
 		return
 	}
 
@@ -726,6 +726,9 @@ func (h *TeamProjectAccessHandlerV2) GetByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
 		return
 	}
+	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
+		return
+	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, formatTeamProjectAccessResponse(access))
 }
@@ -953,6 +956,10 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.mayGrant(c, user.ID, access) {
 		return
 	}
+	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
+		return
+	}
+
 	if err := h.teamRepo.UpdateProjectAccess(access); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team project access")
 		return
@@ -1014,6 +1021,10 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// Delete access entry
+	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
+		return
+	}
+
 	if err := h.teamRepo.DeleteProjectAccess(access.ID); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete team project access")
 		return

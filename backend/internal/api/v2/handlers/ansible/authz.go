@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -164,8 +165,14 @@ func authorizeLaunchVariables(c *gin.Context, vars map[string]any, checkEdit fun
 	return mayEdit
 }
 
-// authorizeTemplateVariables is authorizeLaunchVariables for a job template.
-func authorizeTemplateVariables(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, template *models.AnsibleJobTemplate, vars map[string]any) bool {
+// templateCredentials reports whether a job template holds a credential.
+type templateCredentials func(ctx context.Context, templateID uuid.UUID) (bool, error)
+
+// authorizeStoredTemplateVariables is authorizeLaunchVariables for a job template. It is all that
+// variables the caller does not send are held to: ones a workflow or its node already stores, which a
+// launch runs as they are. Variables the caller sends are also held to the template's credentials,
+// by authorizeCredentialVariables or by the launch itself (launchWithoutCredentials).
+func authorizeStoredTemplateVariables(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, template *models.AnsibleJobTemplate, vars map[string]any) bool {
 	return authorizeLaunchVariables(c, vars, func() (bool, error) {
 		return rbacService.CheckAnsibleResourcePermission(
 			c.Request.Context(), userID, rbac.ResourceTypeAnsibleJobTemplate, template.ID.String(), rbac.PermissionAnsibleJobTemplateWrite, &template.ProjectID,
@@ -173,15 +180,64 @@ func authorizeTemplateVariables(c *gin.Context, rbacService *rbac.Service, userI
 	})
 }
 
+// authorizeCredentialVariables gates the variables a caller sends to a job template that holds
+// credentials. Those CheckLaunchVariables refuses decide how and where a play connects, so they are
+// part of what the template's credentials are used with (templateCredentialUse): sending them takes
+// credential read in the template's project, as storing them on the template does. Plain variables,
+// and any variable for a template that holds no credential, pass.
+//
+// It writes the JSON:API error response and returns false when the caller may not.
+func authorizeCredentialVariables(c *gin.Context, rbacService *rbac.Service, holds templateCredentials, userID uuid.UUID, template *models.AnsibleJobTemplate, vars map[string]any) bool {
+	refusal := ansible.CheckLaunchVariables(vars)
+	if refusal == nil {
+		return true
+	}
+	held, err := holds(c.Request.Context(), template.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return false
+	}
+	if !held {
+		return true
+	}
+	allowed, ok := mayUseCredentials(c, rbacService, userID, &template.ProjectID)
+	if ok && !allowed {
+		refuseCredentialVariables(c, refusal)
+	}
+	return ok && allowed
+}
+
+// refuseCredentialVariables answers a caller who sent the variables refusal names to a job template
+// that holds credentials, and may not use credentials in its project.
+func refuseCredentialVariables(c *gin.Context, refusal error) {
+	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden",
+		refusal.Error()+" for a job template that holds credentials without permission to use credentials in its project")
+}
+
+// launchWithoutCredentials reports whether a launch of the template with vars must be one that uses
+// no credential (ansible.TemplateLaunchOverrides.WithoutCredentials): the caller sends variables
+// CheckLaunchVariables refuses and may not use credentials in the template's project. The launch
+// itself then decides, on the credentials the job stores. When it cannot tell, it writes a 500 and
+// ok is false.
+func launchWithoutCredentials(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, template *models.AnsibleJobTemplate, vars map[string]any) (without, ok bool) {
+	if ansible.CheckLaunchVariables(vars) == nil {
+		return false, true
+	}
+	allowed, ok := mayUseCredentials(c, rbacService, userID, &template.ProjectID)
+	return !allowed, ok
+}
+
 // authorizeNodeTemplates gates a caller who sets what the workflow's nodes run, or launches it. The
 // workflow's own permissions are its project's, and a node may run a template of another project, so
 // the caller needs what launching each template directly needs: job execute in the template's
 // project and, for a template outside the workflow's project, variables authorizeLaunchVariables
-// accepts there.
+// accepts there. sent are the variables this request makes reach the templates, which are also held
+// to authorizeCredentialVariables; stored are ones a launch finds on the workflow's nodes, which it
+// runs as they are.
 //
 // It writes the JSON:API error response and returns false when the caller may not.
 func (h *WorkflowHandler) authorizeNodeTemplates(
-	c *gin.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow, nodes []models.AnsibleWorkflowNode, variables ...map[string]any,
+	c *gin.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow, nodes []models.AnsibleWorkflowNode, sent, stored []map[string]any,
 ) bool {
 	for i := range nodes {
 		template := nodes[i].JobTemplate
@@ -201,11 +257,18 @@ func (h *WorkflowHandler) authorizeNodeTemplates(
 			))
 			return false
 		}
-		if template.ProjectID == workflow.ProjectID {
-			continue
+		// In the workflow's own project the caller's permission to edit is the workflow's.
+		sameProject := template.ProjectID == workflow.ProjectID
+		for _, vars := range sent {
+			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, vars) {
+				return false
+			}
+			if !authorizeCredentialVariables(c, h.rbacService, h.workflowRepo.NodeTemplateHoldsCredentials, userID, template, vars) {
+				return false
+			}
 		}
-		for _, vars := range variables {
-			if !authorizeTemplateVariables(c, h.rbacService, userID, template, vars) {
+		for _, vars := range stored {
+			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, vars) {
 				return false
 			}
 		}

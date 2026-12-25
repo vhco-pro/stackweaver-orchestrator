@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -413,8 +414,12 @@ func TestTeamOrganizationAccess_NeedsItsOwnPermission(t *testing.T) {
 	}
 	f.call(t, "manager", http.MethodPatch, managers, raise, http.StatusForbidden)
 	f.call(t, "manager", http.MethodPatch, byName, raise, http.StatusForbidden)
-	f.call(t, "manager", http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams",
-		storedAsSentDocument(t, "teams", map[string]any{"name": "raised", "organization-access": map[string]any{"manage-workspaces": true}}), http.StatusForbidden)
+	// A visible team, so the refusal is the one for the access and not the one for a secret team.
+	code, refusal := storedAsSentCall(t, f.router, http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams", f.users["manager"].ID,
+		storedAsSentDocument(t, "teams", map[string]any{"name": "raised", "visibility": "organization", "organization-access": map[string]any{"manage-workspaces": true}}))
+	if code != http.StatusForbidden || !strings.Contains(string(refusal), "Manage organization access") {
+		t.Errorf("a create that raises the access = %d, want the organization access refusal (%s)", code, refusal)
+	}
 	if access().ManageWorkspaces {
 		t.Error("a refused update stored manage-workspaces")
 	}
@@ -427,8 +432,19 @@ func TestTeamOrganizationAccess_NeedsItsOwnPermission(t *testing.T) {
 	f.call(t, "manager", http.MethodPatch, managers, storedAsSentDocument(t, "teams", map[string]any{
 		"description": "edited", "organization-access": map[string]any{"manage-teams": true, "manage-workspaces": false},
 	}), http.StatusOK)
+	// A new team is secret unless the request says otherwise, as in Terraform Enterprise, and
+	// managing teams alone does not create a secret team: the manager names a visible one.
 	f.call(t, "manager", http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams",
-		storedAsSentDocument(t, "teams", map[string]any{"name": "plain", "organization-access": map[string]any{"manage-workspaces": false}}), http.StatusCreated)
+		storedAsSentDocument(t, "teams", map[string]any{"name": "plain", "organization-access": map[string]any{"manage-workspaces": false}}), http.StatusForbidden)
+	if code, refusal := storedAsSentCall(t, f.router, http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams", f.users["manager"].ID,
+		storedAsSentDocument(t, "teams", map[string]any{"name": "plain"})); code != http.StatusForbidden || !strings.Contains(string(refusal), "Access Secret Teams") {
+		t.Errorf("a create without a visibility = %d, want the secret team refusal (%s)", code, refusal)
+	}
+	if err := f.db.Model(&models.Team{}).Where("organization_id = ? AND name = ?", f.org.ID, "plain").Count(&created).Error; err != nil || created != 0 {
+		t.Errorf("a refused create of a secret team stored %d teams (%v)", created, err)
+	}
+	f.call(t, "manager", http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/teams",
+		storedAsSentDocument(t, "teams", map[string]any{"name": "plain", "visibility": "organization", "organization-access": map[string]any{"manage-workspaces": false}}), http.StatusCreated)
 
 	// Access that grants the same, as the web app sends it, passes and leaves the stored flags alone.
 	if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", f.teams["managers"].ID).Update("manage_membership", true).Error; err != nil {
