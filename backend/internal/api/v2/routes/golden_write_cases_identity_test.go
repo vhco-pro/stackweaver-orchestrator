@@ -154,10 +154,23 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				s := w.beginSignIn(w.newUser(true))
 				s.session()
-				return identityCookied(publicJSON(t, http.MethodPost, "/auth/sessions/search", map[string]any{
-					"query":         map[string]any{"limit": 20, "asc": true},
-					"sortingColumn": "SESSION_FIELD_NAME_CREATION_DATE",
-				}), s.cookies)
+				search := func() *http.Request {
+					return identityCookied(publicJSON(t, http.MethodPost, "/auth/sessions/search", map[string]any{
+						"query":         map[string]any{"limit": 20, "asc": true},
+						"sortingColumn": "SESSION_FIELD_NAME_CREATION_DATE",
+					}), s.cookies)
+				}
+				// The provider's search reads a copy it updates after the write, so the password check
+				// that session() just made can be missing from the first answers.
+				var last string
+				for attempt := 0; attempt < 60; attempt++ {
+					if last = w.send(search()).Body.String(); strings.Contains(last, `"password"`) {
+						return search()
+					}
+					time.Sleep(500 * time.Millisecond)
+				}
+				t.Fatalf("the session search never showed the password check: %s", last)
+				return nil
 			},
 		},
 	)
