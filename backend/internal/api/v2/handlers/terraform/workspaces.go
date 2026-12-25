@@ -2145,7 +2145,8 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// Check if workspace has active infrastructure (applied runs but no successful destroy)
+	// A workspace with an applied run that no destroy followed, or whose stored state still holds
+	// managed resources or cannot say, is kept (WorkspaceRepository.HasActiveInfrastructure).
 	// Skip this check if ?force=true query param OR workspace.ForceDelete attribute is set (TFE force_delete)
 	forceDelete := c.Query("force") == "true" || workspace.ForceDelete
 	removed, ok := h.removeWorkspace(c, user.ID, org, workspace.ID, forceDelete,
