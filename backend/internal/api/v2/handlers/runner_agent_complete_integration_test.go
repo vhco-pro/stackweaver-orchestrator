@@ -97,6 +97,24 @@ func (f *claimRouteFixture) startCompletion(t *testing.T, cfg startRouteCase) (s
 	return id, table, token
 }
 
+// storeApplyState records the state a successful apply uploads before it completes; an apply
+// without one is refused. It does nothing for any other phase.
+func (f *claimRouteFixture) storeApplyState(t *testing.T, cfg startRouteCase, id string) {
+	t.Helper()
+	if cfg.phase != "apply" {
+		return
+	}
+	var run models.Run
+	if err := f.db.First(&run, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	version := models.StateVersion{WorkspaceID: run.WorkspaceID, RunID: &id, Version: 1}
+	if err := f.db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", version.ID).Delete(&models.StateVersion{}) })
+}
+
 func (f *claimRouteFixture) completionSnapshot(t *testing.T, table, id string) string {
 	t.Helper()
 	var result string
@@ -617,6 +635,7 @@ func TestRunnerCompletion_ExternalLogFailurePreservesCommittedOutcome(t *testing
 		t.Run(cfg.name, func(t *testing.T) {
 			f := setupClaimRouteFixture(t)
 			id, table, token := f.startCompletion(t, cfg)
+			f.storeApplyState(t, cfg, id)
 			store := newSnapshotStore()
 			if err := store.Put(t.Context(), "runs/"+id+"/logs/"+cfg.phase+".log", []byte("successful user work\n")); err != nil {
 				t.Fatal(err)
@@ -840,6 +859,7 @@ func TestRunnerCompletion_SuccessPreservesOriginalOperation(t *testing.T) {
 		t.Run(cfg.name, func(t *testing.T) {
 			f := setupClaimRouteFixture(t)
 			id, table, token := f.startCompletion(t, cfg)
+			f.storeApplyState(t, cfg, id)
 			// Earlier executors omit completion phase. Their immutable token attempt
 			// still identifies the captured phase while that claim remains active.
 			body := runnercontract.JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Status: "completed", HasChanges: true, ResourceAdditions: 1}

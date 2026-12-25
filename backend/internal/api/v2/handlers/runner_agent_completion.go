@@ -322,8 +322,21 @@ func (h *RunnerAgentHandler) checkMutationCompletion(c *gin.Context, principal a
 		return err
 	}
 	if hold == nil {
-		if (guarded || h.mutationAuthority != nil) && status == "completed" && !effect.cancelMarker {
+		if status != "completed" || effect.cancelMarker {
+			return nil
+		}
+		if guarded || h.mutationAuthority != nil {
 			writePublicationConflict(c, "the original mutation has no confirmed state receipt")
+			return errCompletionAnswered
+		}
+		// Every successful apply leaves a state, even an empty one, so an apply that stored none
+		// lost it: the run must not read applied on the state from before it.
+		stored, err := repository.NewStateVersionRepository(h.db).ExistsForRun(run.ID)
+		if err != nil {
+			return err
+		}
+		if !stored {
+			writePublicationConflict(c, "the apply has stored no state")
 			return errCompletionAnswered
 		}
 		return nil

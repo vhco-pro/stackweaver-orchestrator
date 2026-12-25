@@ -139,6 +139,12 @@ func TestRequeuedApply_GoesOnWithTheLiveLog(t *testing.T) {
 	if code, token := f.mintJobToken(t, f.r, f.keys, "a1", run.ID, "job"); code != http.StatusOK || token.Attempt != 2 {
 		t.Fatalf("minting the second attempt's token: %d, attempt %d", code, token.Attempt)
 	}
+	// A completed apply has stored its state.
+	version := models.StateVersion{WorkspaceID: run.WorkspaceID, RunID: &run.ID, Version: 1}
+	if err := f.db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", version.ID).Delete(&models.StateVersion{}) })
 	if rec := runnerDo(t, f.r, "job", http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/complete", map[string]any{"runner_id": f.runnerA1.ID.String(), "status": "completed"}); rec.Code != http.StatusOK {
 		t.Fatalf("complete: %d %s", rec.Code, rec.Body.String())
 	}

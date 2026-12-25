@@ -16,6 +16,52 @@ import (
 	"github.com/michielvha/stackweaver/core/services/state"
 )
 
+// An apply is only completed once the state it left is stored.
+func TestRunnerCompletion_CompletedApplyNeedsItsStoredState(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, svc := f.jobDataRouter(t)
+	run := f.seedApplyingRun(t)
+	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
+		t.Fatalf("mint: %d", code)
+	}
+	// A version another run stored in the same workspace is not this apply's.
+	other := f.seedRun(t, f.runnerA1)
+	foreign := models.StateVersion{WorkspaceID: run.WorkspaceID, RunID: &other.ID, Version: 1}
+	if err := f.db.Create(&foreign).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", foreign.ID).Delete(&models.StateVersion{}) })
+
+	base := "/api/v2/runner/jobs/" + run.ID
+	complete := func(status string) jobDataCall {
+		return jobDataCall{method: http.MethodPost, path: base + "/complete", body: map[string]any{"runner_id": f.runnerA1.ID.String(), "status": status}}
+	}
+	status := func() models.RunStatus {
+		t.Helper()
+		var got models.Run
+		if err := f.db.First(&got, "id = ?", run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got.Status
+	}
+
+	if code, _, body := f.doJobData(t, r, "job", complete("completed")); code != http.StatusConflict {
+		t.Fatalf("completed apply without a state: %d %s, want 409", code, body)
+	}
+	if got := status(); got != models.RunStatusApplying {
+		t.Fatalf("run is %s after the refusal, want it still applying so its state can be stored", got)
+	}
+	if code, _, body := f.doJobData(t, r, "job", jobDataCall{method: http.MethodPost, path: base + "/state", body: f.stateUpload()}); code != http.StatusOK {
+		t.Fatalf("state upload: %d %s", code, body)
+	}
+	if code, _, body := f.doJobData(t, r, "job", complete("completed")); code != http.StatusOK {
+		t.Fatalf("completed apply with its state: %d %s", code, body)
+	}
+	if got := status(); got != models.RunStatusApplied {
+		t.Errorf("run is %s, want applied", got)
+	}
+}
+
 // partialState is what an apply left that created one of its resources.
 const partialState = `{
   "version": 4, "terraform_version": "1.13.1", "serial": 3, "lineage": "partial-apply",
