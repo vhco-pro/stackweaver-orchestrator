@@ -249,7 +249,8 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		}
 
 		// Each attempt writes new keys. A failed write or uncertain commit cannot overwrite
-		// referenced artifacts. The provider's existing deletion sweep still covers these keys.
+		// referenced artifacts. Keys of an attempt that stored no row, and the SHA256SUMS pair a
+		// later platform upload replaces, stay until the organization is deleted.
 		prefix := fmt.Sprintf("providers/%s/%s/%s", org.Name, provider.Name, uuid.NewString())
 		platform.BinaryPath = prefix + "/binary.zip"
 		providerVersion.ShasumsPath = prefix + "/SHA256SUMS"

@@ -601,9 +601,6 @@
                         "detail": {
                           "type": "string"
                         },
-                        "error_message": {
-                          "type": "string"
-                        },
                         "failed_at": {
                           "type": "string",
                           "format": "date-time"

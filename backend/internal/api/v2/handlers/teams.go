@@ -888,8 +888,15 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	userID, ok := h.requireOrgMembership(c, team.OrganizationID)
-	if !ok || !h.teamVisible(c, userID, team) {
+	// Read by its id, a team the caller does not see does not exist: one of another organization,
+	// or a secret one of their own.
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	userID := user.ID
+	if !h.teamVisible(c, userID, team) {
 		return
 	}
 

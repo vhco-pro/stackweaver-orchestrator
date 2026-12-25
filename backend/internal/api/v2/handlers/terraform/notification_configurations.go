@@ -352,6 +352,13 @@ func (h *NotificationConfigurationHandlerV2) authTeam(c *gin.Context, write bool
 // authTeamByID mirrors authProjectByID's asymmetry: managing a team's notifications is an org-admin
 // action (org:manage-teams), while reading them only requires membership of the organization.
 func (h *NotificationConfigurationHandlerV2) authTeamByID(c *gin.Context, teamID uuid.UUID, write bool) (*models.Team, bool) {
+	return h.authTeamAs(c, teamID, write, "Team not found")
+}
+
+// authTeamAs is authTeamByID with the answer for a team that does not exist to the caller: the
+// team's own for a route that names the team, the configuration's for one that names a
+// configuration of it, so that route says no more than it does for an id that names nothing.
+func (h *NotificationConfigurationHandlerV2) authTeamAs(c *gin.Context, teamID uuid.UUID, write bool, notFound string) (*models.Team, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		ncError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -359,18 +366,24 @@ func (h *NotificationConfigurationHandlerV2) authTeamByID(c *gin.Context, teamID
 	}
 	team, err := h.teamRepo.GetByID(teamID)
 	if err != nil {
-		ncError(c, http.StatusNotFound, "Not Found", "Team not found")
+		ncError(c, http.StatusNotFound, "Not Found", notFound)
 		return nil, false
 	}
 	// A team the caller does not see is answered as a team that does not exist, so its
 	// notification settings are neither read nor changed through its id (team visibility rule).
+	// A key scoped to a project acts within that project, and a team's notification settings are no
+	// part of one: to such a key they do not exist, whatever its owner sees.
+	if rbac.ProjectScoped(c.Request.Context()) {
+		ncError(c, http.StatusNotFound, "Not Found", notFound)
+		return nil, false
+	}
 	// One whose visibility could not be decided is answered the same way, and logged.
 	sees, err := h.rbacService.SeesTeam(c.Request.Context(), user.ID, team)
 	if err != nil {
 		logger.Warnf("team notifications: deciding whether user %s sees team %s failed: %v", user.ID, team.ID, err)
 	}
 	if err != nil || !sees {
-		ncError(c, http.StatusNotFound, "Not Found", "Team not found")
+		ncError(c, http.StatusNotFound, "Not Found", notFound)
 		return nil, false
 	}
 	if write {
@@ -407,7 +420,7 @@ func (h *NotificationConfigurationHandlerV2) loadForCaller(c *gin.Context, write
 			return nil, false
 		}
 	case nc.TeamID != nil:
-		if _, ok := h.authTeamByID(c, *nc.TeamID, write); !ok {
+		if _, ok := h.authTeamAs(c, *nc.TeamID, write, "Notification configuration not found"); !ok {
 			return nil, false
 		}
 	default:

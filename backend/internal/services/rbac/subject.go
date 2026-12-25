@@ -177,6 +177,11 @@ func isProjectSubject(ctx context.Context) bool {
 	return ok && subj.kind == subjectProject
 }
 
+// ProjectScoped reports whether the request is made with a key scoped to a project. Such a key acts
+// within its project: a handler for something that belongs to the organization and to no project,
+// such as a team's notification settings, answers it as it answers someone who may not see that.
+func ProjectScoped(ctx context.Context) bool { return isProjectSubject(ctx) }
+
 // inOrg and teamsOf are the membership lookups every check in this package goes through.
 func (s *Service) inOrg(ctx context.Context, userID, orgID uuid.UUID) (bool, error) {
 	return UserInOrg(ctx, s.orgRepo, userID, orgID)

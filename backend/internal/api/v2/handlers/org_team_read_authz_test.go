@@ -176,7 +176,9 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 		{"154 owner get, secret team", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", owner.ID, "", http.StatusOK},
 
 		// AUD-153 - Team.GetByID (?include=users leaks member email)
-		{"153 outsider getbyid", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", outsider.ID, "", http.StatusForbidden},
+		// Read by its id, a team does not exist to someone outside its organization.
+		{"153 outsider getbyid, secret team", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", outsider.ID, "", http.StatusNotFound},
+		{"153 outsider getbyid, visible team", http.MethodGet, "/teams/" + openTeam.ID.String() + "?include=users", outsider.ID, "", http.StatusNotFound},
 		{"153 anon getbyid", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", uuid.Nil, "", http.StatusUnauthorized},
 		{"153 member getbyid, visible team", http.MethodGet, "/teams/" + openTeam.ID.String() + "?include=users", member.ID, "", http.StatusOK},
 		{"153 member getbyid, secret team", http.MethodGet, "/teams/" + ownersTeam.ID.String() + "?include=users", member.ID, "", http.StatusNotFound},

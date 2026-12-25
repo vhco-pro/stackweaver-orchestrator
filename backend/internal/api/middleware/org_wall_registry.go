@@ -77,6 +77,14 @@ func team() routeEntry {
 	return routeEntry{param: "id", resolve: rTeam, missing: "Team not found", concealed: true}
 }
 
+// teamRow is a route that names something of a team by its own id: the team's access to a workspace
+// or a project, or a notification configuration, which may be a team's. The handler answers one
+// whose team the caller does not see as missing, so the wall answers a missing one the same way,
+// and gives that answer for every refusal of its own on one that exists.
+func teamRow(param string, resolve resolverFunc, missing string) routeEntry {
+	return routeEntry{param: param, resolve: resolve, missing: missing, concealed: true}
+}
+
 func varset() routeEntry {
 	return routeEntry{param: "id", resolve: rVariableSet, missing: "Variable set not found"}
 }
@@ -169,7 +177,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/projects/:id/effective-tag-bindings":               resource("id", rProject),
 	"/api/v2/projects/:id/ansible-config":                       resource("id", rProject),
 	"/api/v2/projects/:id/relationships/team-access":            resource("id", rProject),
-	"/api/v2/projects/:id/relationships/team-access/:access_id": resource("access_id", rTeamProjectAccess),
+	"/api/v2/projects/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamProjectAccess, "Team project access not found"),
 
 	// --- agent pools ---
 	"/api/v2/organizations/:name/agent-pools": orgByName(),
@@ -213,8 +221,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/workspaces/:id/relationships/ssh-key":                               resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/tag-bindings":                                        resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/notification-configurations":                         resource("id", rWorkspace),
-	"/api/v2/notification-configurations/:id":                                    resource("id", rNotificationConfig),
-	"/api/v2/notification-configurations/:id/actions/verify":                     resource("id", rNotificationConfig),
+	"/api/v2/notification-configurations/:id":                                    teamRow("id", rNotificationConfig, "Notification configuration not found"),
+	"/api/v2/notification-configurations/:id/actions/verify":                     teamRow("id", rNotificationConfig, "Notification configuration not found"),
 	"/api/v2/teams/:id/notification-configurations":                              team(),
 	"/api/v2/workspaces/:id/change-requests":                                     resource("id", rWorkspace),
 	"/api/v2/workspaces/change-requests/:id":                                     resource("id", rChangeRequest),
@@ -263,13 +271,13 @@ var wallRegistry = map[string]routeEntry{
 	// Target arrives in the body (POST) or filter[workspace][id] (GET); both handlers
 	// call AuthorizeBodyResolvedOrg themselves (#806).
 	"/api/v2/team-workspaces":                                     agnostic(),
-	"/api/v2/team-workspaces/:id":                                 resource("id", rTeamWorkspaceAccess),
+	"/api/v2/team-workspaces/:id":                                 teamRow("id", rTeamWorkspaceAccess, "Team workspace access not found"),
 	"/api/v2/workspaces/:id/relationships/team-access":            resource("id", rWorkspace),
-	"/api/v2/workspaces/:id/relationships/team-access/:access_id": resource("access_id", rTeamWorkspaceAccess),
+	"/api/v2/workspaces/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamWorkspaceAccess, "Team workspace access not found"),
 	// Target arrives in the body (POST) or filter[project][id] (GET); both handlers
 	// call AuthorizeBodyResolvedOrg themselves (#806).
 	"/api/v2/team-projects":     agnostic(),
-	"/api/v2/team-projects/:id": resource("id", rTeamProjectAccess),
+	"/api/v2/team-projects/:id": teamRow("id", rTeamProjectAccess, "Team project access not found"),
 
 	// --- runs ---
 	// POST /runs carries the workspace in the body, which the wall cannot read, so the

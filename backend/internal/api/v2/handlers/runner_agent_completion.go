@@ -259,6 +259,12 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 			return err
 		}
 	}
+	// The stored plan output's own names are the store's: a reported plan that uses one is refused
+	// before anything of it is kept.
+	if reservedPlanKey(req.PlanJSON) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the plan JSON uses a name reserved for the stored plan output")
+		return errCompletionAnswered
+	}
 	if phase == "plan" && req.Status == "completed" && !canceled {
 		if err := h.capturePrivatePlan(c.Request.Context(), &run, req.PlanJSON); err != nil {
 			return err
@@ -312,6 +318,24 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		return err
 	}
 	return repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID)
+}
+
+// reservedPlanKey reports whether a reported plan JSON has a top-level key that is one of the stored
+// plan output's own names (models.ReservedPlanOutputKey).
+func reservedPlanKey(planJSON string) bool {
+	if planJSON == "" {
+		return false
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal([]byte(planJSON), &keys) != nil {
+		return false
+	}
+	for name := range keys {
+		if models.ReservedPlanOutputKey(name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *RunnerAgentHandler) checkMutationCompletion(c *gin.Context, principal apikey.JobPrincipal, run *models.Run, status string, effect *completedClaim) error {

@@ -466,6 +466,66 @@ func TestTeamReads_SecretTeamsFollowTheirVisibility(t *testing.T) {
 		sameAnswer(t, map[string]string{"a member": callers["a member"], "a team manager": callers["a team manager"]})
 	})
 
+	// Giving a team access to a workspace or a project: a team of another organization is answered
+	// as one that does not exist, and a caller who may not grant access learns nothing about the team.
+	t.Run("a team access grant answers another organization's team as a missing one", func(t *testing.T) {
+		s := uuid.NewString()[:8]
+		elsewhere := models.Organization{ID: uuid.New(), Name: "vis-elsewhere-" + s}
+		foreign := models.Team{ID: uuid.New(), OrganizationID: elsewhere.ID, Name: "vis-foreign-" + s, Visibility: "organization"}
+		t.Cleanup(func() {
+			f.h.db.Where("id = ?", foreign.ID).Delete(&models.Team{})
+			f.h.db.Where("id = ?", elsewhere.ID).Delete(&models.Organization{})
+		})
+		for _, row := range []any{&elsewhere, &foreign} {
+			if err := f.h.db.Create(row).Error; err != nil {
+				t.Fatalf("seeding %T: %v", row, err)
+			}
+		}
+		grant := func(kind, parent, parentType, parentID, team string) map[string]any {
+			return map[string]any{"data": map[string]any{
+				"type": kind, "attributes": map[string]any{"access": "read"},
+				"relationships": map[string]any{
+					"team": map[string]any{"data": map[string]any{"type": "teams", "id": team}},
+					parent: map[string]any{"data": map[string]any{"type": parentType, "id": parentID}},
+				},
+			}}
+		}
+		routes := []struct {
+			path string
+			body func(team string) map[string]any
+		}{
+			{"/api/v2/team-workspaces", func(team string) map[string]any {
+				return grant("team-workspaces", "workspace", "workspaces", f.wsInP.ID, team)
+			}},
+			{"/api/v2/team-projects", func(team string) map[string]any {
+				return grant("team-projects", "project", "projects", f.project.ID.String(), team)
+			}},
+		}
+		for _, route := range routes {
+			// An owner, who may grant access.
+			other := f.do(t, f.h.token, http.MethodPost, route.path, route.body(foreign.ID.String()))
+			missing := f.do(t, f.h.token, http.MethodPost, route.path, route.body(uuid.NewString()))
+			if other.Code != http.StatusNotFound || other.Code != missing.Code || other.Body.String() != missing.Body.String() {
+				t.Errorf("an owner, POST %s: another organization's team = %d %s, a missing one = %d %s; want the same 404",
+					route.path, other.Code, other.Body.String(), missing.Code, missing.Body.String())
+			}
+			// A caller who may not grant access gets the same refusal whatever team is named: a member
+			// without team management, and a team manager who does not administer the workspace or project.
+			for name, token := range map[string]string{
+				"a member":       outsiders["a member of another team"],
+				"a team manager": outsiders["a member who manages teams"],
+			} {
+				existing := f.do(t, token, http.MethodPost, route.path, route.body(visible.ID.String()))
+				other = f.do(t, token, http.MethodPost, route.path, route.body(foreign.ID.String()))
+				missing = f.do(t, token, http.MethodPost, route.path, route.body(uuid.NewString()))
+				if existing.Code != http.StatusForbidden || existing.Body.String() != missing.Body.String() || other.Body.String() != missing.Body.String() {
+					t.Errorf("%s, POST %s: a team = %d %s, another organization's = %d %s, a missing one = %d %s; want the same 403",
+						name, route.path, existing.Code, existing.Body.String(), other.Code, other.Body.String(), missing.Code, missing.Body.String())
+				}
+			}
+		}
+	})
+
 	// A token whose scope does not allow writing is refused for that, for a team that exists and
 	// for one that does not.
 	t.Run("a read-only token is refused for its scope on a team and on a missing one", func(t *testing.T) {

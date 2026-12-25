@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "7b07303506781aee8e9cd0cba32ca6243599f478947aa663c9a8534c697068c0",
+  "fingerprint": "f8e5eacc8ea672772cf81bce32c22f3e9a1a75a8bbb703c61f79c9590be87a6a",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -8488,9 +8488,6 @@
                     "type": "object",
                     "properties": {
                       "detail": {
-                        "type": "string"
-                      },
-                      "error_message": {
                         "type": "string"
                       },
                       "failed_at": {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-// A project that still has inventories, credentials, variable sets, workflows or an Ansible
-// configuration is not deleted, by name or by ID.
+// A project that still has workspaces, inventories, credentials, variable sets, workflows or an
+// Ansible configuration is not deleted, by name or by ID.
 //
 //	go test -tags integration ./internal/api/v2/handlers/ -run TestProjectDelete
 
@@ -79,7 +79,8 @@ func TestProjectDelete_WithInventories(t *testing.T) {
 }
 
 // What a project owns is judged by the project's access, so it never outlives the project as the
-// organization's: the delete is refused, names each kind, and changes nothing until they are gone.
+// organization's, and a workspace is only ever deleted through its own checks: the delete is
+// refused, names each kind, and changes nothing until they are gone.
 func TestProjectDelete_WithOwnedResources(t *testing.T) {
 	f := setupOrgVersionFixture(t)
 	org := f.createOrg(t, "projdel-"+f.sfx)
@@ -97,6 +98,7 @@ func TestProjectDelete_WithOwnedResources(t *testing.T) {
 	resources := func(project uuid.UUID) []owned {
 		name := "projdel-" + uuid.NewString()[:8]
 		return []owned{
+			{"workspaces", "workspaces", &models.Workspace{ProjectID: project, Name: name}},
 			{"ansible_credentials", "Ansible credentials", &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project, Name: name, Type: models.CredentialTypeSSH}},
 			{"variable_sets", "variable sets", &models.VariableSet{ID: "varset-" + uuid.NewString()[:12], OrganizationID: org.ID, ProjectID: &project, Name: name}},
 			{"ansible_workflows", "Ansible workflows", &models.AnsibleWorkflow{ID: uuid.New(), OrganizationID: org.ID, ProjectID: project, Name: name}},

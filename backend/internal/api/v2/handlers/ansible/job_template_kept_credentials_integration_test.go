@@ -203,6 +203,104 @@ func TestCredentialUse_TemplateEditKeepingItsCredentials(t *testing.T) {
 	})
 }
 
+// TestCredentialUse_TemplateBecomeAndWaitingJobs: turning on privilege escalation is a new use of a
+// kept become password, and a job that has not finished keeps its credentials and takes the
+// template's run image when it is placed, also after the template gave its credentials up. Its pool
+// was stored on it at launch, so the template's pool is free to change.
+func TestCredentialUse_TemplateBecomeAndWaitingJobs(t *testing.T) {
+	f := setupCredentialUse(t)
+	template := "/api/v2/ansible/job-templates/" + f.template.String()
+	patch := func(attrs map[string]any, toOne map[string]string, creds []string) (int, []byte) {
+		if attrs == nil {
+			attrs = map[string]any{}
+		}
+		return f.call(t, http.MethodPatch, template, neighbourDocument(t, "ansible-job-templates", attrs, toOne, creds))
+	}
+	hold := func(t *testing.T) {
+		t.Helper()
+		f.exec(t, "DELETE FROM ansible_job_template_credentials WHERE ansible_job_template_id = ?", f.template)
+		f.exec(t, "INSERT INTO ansible_job_template_credentials (ansible_job_template_id, ansible_credential_id) VALUES (?, ?)", f.template, f.sshCred)
+	}
+	image := &models.RunImage{ID: uuid.New(), OrganizationID: f.org, Name: "tmplwait-" + uuid.NewString()[:8], Kind: models.RunImageKindAnsible, Image: "registry.example.test/ee:1"}
+	pool := &models.AgentPool{ID: uuid.New(), OrganizationID: f.org, Name: "tmplwait-" + uuid.NewString()[:8], OrganizationScoped: true}
+	t.Cleanup(func() {
+		f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Updates(map[string]any{"run_image_id": nil, "agent_pool_id": nil, "become_enabled": false})
+		f.db.Where("id = ?", image.ID).Delete(&models.RunImage{})
+		f.db.Where("id = ?", pool.ID).Delete(&models.AgentPool{})
+	})
+	for _, row := range []any{image, pool} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seeding %T: %v", row, err)
+		}
+	}
+
+	t.Run("privilege escalation", func(t *testing.T) {
+		hold(t)
+		f.grant(t, templateEditor(), nil)
+		code, body := patch(map[string]any{"become-enabled": true}, nil, nil)
+		assertCredentialUseRefused(t, "turning on privilege escalation without credential read", code, body)
+		code, body = patch(map[string]any{"become-enabled": false}, nil, nil)
+		assertStatus(t, "leaving privilege escalation off", code, body, http.StatusOK)
+		code, body = patch(map[string]any{"become-enabled": true}, nil, []string{})
+		assertStatus(t, "turning it on in an edit that empties the set", code, body, http.StatusOK)
+
+		hold(t)
+		// Already on: sent again with every save, and turning it off, are no new use.
+		code, body = patch(map[string]any{"become-enabled": true, "description": "edited"}, nil, nil)
+		assertStatus(t, "privilege escalation that is already on", code, body, http.StatusOK)
+		code, body = patch(map[string]any{"become-enabled": false}, nil, nil)
+		assertStatus(t, "turning privilege escalation off", code, body, http.StatusOK)
+		f.grant(t, &models.TeamOrganizationAccess{ManageAnsible: true}, nil)
+		code, body = patch(map[string]any{"become-enabled": true}, nil, nil)
+		assertStatus(t, "turning it on with credential read", code, body, http.StatusOK)
+	})
+
+	t.Run("a job that has not finished", func(t *testing.T) {
+		f.exec(t, "UPDATE ansible_job_templates SET run_image_id = NULL, agent_pool_id = NULL, become_enabled = false WHERE id = ?", f.template)
+		hold(t)
+		// A launch stores a pending job with the template's credentials.
+		f.grant(t, &models.TeamOrganizationAccess{ManageAnsible: true}, nil)
+		code, body := f.call(t, http.MethodPost, template+"/launch", "")
+		job := createdResource(t, code, body)
+		if n := f.rows(t, "SELECT count(*) FROM ansible_job_credentials WHERE ansible_job_id = ?", job.ID); n != 1 {
+			t.Fatalf("the launched job holds %d credentials, want 1", n)
+		}
+
+		f.grant(t, templateEditor(), nil)
+		refusedWhileWaiting := func(t *testing.T, what string, code int, body []byte) {
+			t.Helper()
+			if code != http.StatusForbidden || !bytes.Contains(body, []byte("have not finished")) {
+				t.Errorf("%s = %d, want the refusal that names the unfinished jobs (%s)", what, code, body)
+			}
+			var stored models.AnsibleJobTemplate
+			if err := f.db.First(&stored, "id = ?", f.template).Error; err != nil || stored.RunImageID != nil {
+				t.Errorf("%s left run image %v (%v), want none", what, stored.RunImageID, err)
+			}
+		}
+		for _, status := range []string{"pending", "running"} {
+			f.exec(t, "UPDATE ansible_jobs SET status = ? WHERE id = ?", status, job.ID)
+			code, body = patch(map[string]any{"run-image-id": image.ID.String()}, nil, []string{})
+			refusedWhileWaiting(t, "a run image in an edit that empties the set while a job is "+status, code, body)
+		}
+		if n := f.rows(t, "SELECT count(*) FROM ansible_job_template_credentials WHERE ansible_job_template_id = ?", f.template); n != 1 {
+			t.Errorf("the refused edits left %d credentials on the template, want 1", n)
+		}
+		// The job keeps the pool it was launched on, so the template's pool may change.
+		code, body = patch(nil, map[string]string{"agent-pool": pool.ID.String()}, []string{})
+		assertStatus(t, "an agent pool in an edit that empties the set while a job waits", code, body, http.StatusOK)
+		// What a waiting job does not take from the template at its start is still free to change.
+		code, body = patch(map[string]any{"description": "while a job waits"}, nil, []string{})
+		assertStatus(t, "an edit that only empties the set while a job waits", code, body, http.StatusOK)
+		code, body = patch(map[string]any{"run-image-id": image.ID.String()}, nil, nil)
+		refusedWhileWaiting(t, "a run image for a template without credentials while a job with them waits", code, body)
+
+		// Once the job has finished, the template is edited as any template without credentials.
+		f.exec(t, "UPDATE ansible_jobs SET status = 'successful' WHERE id = ?", job.ID)
+		code, body = patch(map[string]any{"run-image-id": image.ID.String()}, nil, nil)
+		assertStatus(t, "a run image once the job has finished", code, body, http.StatusOK)
+	})
+}
+
 // TestTemplateEdit_NamesWhatTheCallerMayRead: an inventory or a playbook the caller may not read is
 // answered as one that does not exist, and the one the template already names is never checked.
 func TestTemplateEdit_NamesWhatTheCallerMayRead(t *testing.T) {

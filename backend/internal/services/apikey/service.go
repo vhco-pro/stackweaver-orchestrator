@@ -5,6 +5,7 @@ package apikey
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -78,12 +80,24 @@ func GetKeyPrefix(key string) string {
 // Every API key MUST be bound to exactly one organization (single-org token
 // invariant). A key with no scopes, or whose scopes do not resolve to an
 // organization, is rejected - there is no instance-wide token for non-admins.
+// ErrInvalidScope is a refusal of the scopes a caller asked a key to carry: something the caller
+// corrects, unlike a failure to store the key. errors.Is matches it on every such refusal, and the
+// refusal's own text says what is wrong without repeating what the caller sent.
+var ErrInvalidScope = errors.New("invalid API key scope")
+
+type scopeRefusal struct{ msg string }
+
+func (e *scopeRefusal) Error() string        { return e.msg }
+func (e *scopeRefusal) Is(target error) bool { return target == ErrInvalidScope }
+
+func invalidScope(msg string) error { return &scopeRefusal{msg: msg} }
+
 func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, expiresAt *time.Time) (*models.APIKey, string, error) {
 	// Reject empty/nil scopes outright. Under the single-org token model an
 	// empty scope means "deny", not "full access" - the caller must declare a
 	// scope that binds the key to an organization.
 	if len(scopes) == 0 {
-		return nil, "", fmt.Errorf("API key must declare at least one scope bound to an organization")
+		return nil, "", invalidScope("API key must declare at least one scope bound to an organization")
 	}
 
 	// Generate the API key
@@ -101,7 +115,8 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 	// Validate and parse scopes
 	parsedScopes, err := ParseScopes(scopes)
 	if err != nil {
-		return nil, "", fmt.Errorf("invalid scopes: %w", err)
+		// The parser's error quotes the scope it could not read; the refusal names the form instead.
+		return nil, "", invalidScope("a scope must be of the form type:id:permission, with a valid id")
 	}
 
 	// Reject wildcard scopes outright: a `*` scope (or a `*` permission such as `org:<id>:*`)
@@ -110,20 +125,20 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 	// user token, never by a wildcard and never on an organization-bound key.
 	for _, scope := range parsedScopes {
 		if scope.Type == "*" || scope.Permission == "*" {
-			return nil, "", fmt.Errorf("wildcard scopes are not permitted")
+			return nil, "", invalidScope("wildcard scopes are not permitted")
 		}
 	}
 	for _, scope := range parsedScopes {
 		if scope.Type == ScopeTypePlatform {
-			return nil, "", fmt.Errorf("platform scopes are only valid on user tokens")
+			return nil, "", invalidScope("platform scopes are only valid on user tokens")
 		}
 		// A runner scope makes the key that launcher's identity on the control plane, so it is
 		// issued only by CreateRunnerToken when a launcher registers, never on request.
 		if scope.Type == "runner" {
-			return nil, "", fmt.Errorf("launcher scopes are only issued at launcher registration")
+			return nil, "", invalidScope("launcher scopes are only issued at launcher registration")
 		}
 		if scope.Permission == "runner:register" && scope.Type != "org" {
-			return nil, "", fmt.Errorf("runner:register is an organization permission")
+			return nil, "", invalidScope("runner:register is an organization permission")
 		}
 	}
 
@@ -140,14 +155,18 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 				return nil, "", fmt.Errorf("team not found: %w", err)
 			}
 
-			// Check if user has access to the team's organization (team-based)
+			// The team is one of an organization the user is in. One of another organization is
+			// answered as a team that does not exist.
 			if err := s.requireMember(userID, team.OrganizationID); err != nil {
+				if errors.Is(err, repository.ErrNotOrganizationMember) {
+					return nil, "", fmt.Errorf("team not found: %w", gorm.ErrRecordNotFound)
+				}
 				return nil, "", err
 			}
 
 			// If multiple team scopes, they must all be for the same team
 			if teamID != nil && *teamID != *scope.ResourceID {
-				return nil, "", fmt.Errorf("API key cannot be scoped to multiple teams")
+				return nil, "", invalidScope("API key cannot be scoped to multiple teams")
 			}
 			teamID = scope.ResourceID
 
@@ -155,7 +174,7 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 			if orgID == nil {
 				orgID = &team.OrganizationID
 			} else if *orgID != team.OrganizationID {
-				return nil, "", fmt.Errorf("team does not belong to the specified organization")
+				return nil, "", invalidScope("team does not belong to the specified organization")
 			}
 		}
 
@@ -174,7 +193,7 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 
 			// If multiple org scopes, they must all be for the same org
 			if orgID != nil && *orgID != *scope.ResourceID {
-				return nil, "", fmt.Errorf("API key cannot be scoped to multiple organizations")
+				return nil, "", invalidScope("API key cannot be scoped to multiple organizations")
 			}
 			orgID = scope.ResourceID
 		}
@@ -193,7 +212,7 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 
 			// If multiple project scopes, they must all be for the same project
 			if projectID != nil && *projectID != *scope.ResourceID {
-				return nil, "", fmt.Errorf("API key cannot be scoped to multiple projects")
+				return nil, "", invalidScope("API key cannot be scoped to multiple projects")
 			}
 			projectID = scope.ResourceID
 
@@ -201,7 +220,7 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 			if orgID == nil {
 				orgID = &project.OrganizationID
 			} else if *orgID != project.OrganizationID {
-				return nil, "", fmt.Errorf("project does not belong to the specified organization")
+				return nil, "", invalidScope("project does not belong to the specified organization")
 			}
 		}
 	}
@@ -210,7 +229,7 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 	// one organization. A key that binds to no org (e.g. only legacy/user/wildcard
 	// scopes) is rejected - there is no instance-wide token for non-admins.
 	if orgID == nil {
-		return nil, "", fmt.Errorf("API key must be scoped to exactly one organization (use an org, project, or team scope)")
+		return nil, "", invalidScope("API key must be scoped to exactly one organization (use an org, project, or team scope)")
 	}
 
 	// Create the API key record
@@ -228,6 +247,11 @@ func (s *Service) CreateAPIKey(userID uuid.UUID, name string, scopes []string, e
 	}
 
 	if err := s.apiKeyRepo.CreateForMember(apiKey); err != nil {
+		// A membership that ended between the check above and the insert: for a team's key the
+		// answer stays the one for a team that does not exist.
+		if teamID != nil && errors.Is(err, repository.ErrNotOrganizationMember) {
+			return nil, "", fmt.Errorf("team not found: %w", gorm.ErrRecordNotFound)
+		}
 		return nil, "", fmt.Errorf("failed to create API key: %w", err)
 	}
 

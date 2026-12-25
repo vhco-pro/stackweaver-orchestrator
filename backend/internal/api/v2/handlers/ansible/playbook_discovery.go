@@ -135,8 +135,17 @@ func (h *PlaybookHandler) resolveDiscoveryContext(c *gin.Context, connectionID s
 // if the same path is registered in several projects an arbitrary one wins,
 // which is fine for display purposes). The connection match implies the org
 // boundary: connections are org-scoped and validated by the caller.
-func (h *PlaybookHandler) findRegisteredPlaybooks(connID, projectID uuid.UUID, repository, branch string) (map[string]*models.AnsiblePlaybook, error) {
-	playbooks, err := h.playbookRepo.ListByVCSRepositoryAndBranch(repository, branch)
+//
+// On a GitHub connection the repository name is matched without regard to capitals, as a delivery
+// from GitHub is: a playbook stored as Acme/Infra is the one registered for acme/infra, so an import
+// does not add it a second time.
+func (h *PlaybookHandler) findRegisteredPlaybooks(conn *models.VCSConnection, projectID uuid.UUID, repository, branch string) (map[string]*models.AnsiblePlaybook, error) {
+	connID := conn.ID
+	list := h.playbookRepo.ListByVCSRepositoryAndBranch
+	if conn.Provider == models.VCSProviderGitHub {
+		list = h.playbookRepo.ListByGitHubRepositoryAndBranch
+	}
+	playbooks, err := list(repository, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +210,7 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 
 	candidates := ansiblefiles.Playbooks(files, scopePath)
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn.ID, uuid.Nil, repository, branch)
+	registered, err := h.findRegisteredPlaybooks(dc.conn, uuid.Nil, repository, branch)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
@@ -328,7 +337,7 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 		return
 	}
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn.ID, projectID, req.Repository, req.Branch)
+	registered, err := h.findRegisteredPlaybooks(dc.conn, projectID, req.Repository, req.Branch)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
@@ -411,7 +420,7 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		return
 	}
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn.ID, projectID, req.Repository, req.Branch)
+	registered, err := h.findRegisteredPlaybooks(dc.conn, projectID, req.Repository, req.Branch)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return

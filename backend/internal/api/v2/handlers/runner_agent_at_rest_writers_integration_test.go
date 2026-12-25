@@ -287,6 +287,49 @@ func TestAtRestWriters_PlanJSON(t *testing.T) {
 	}
 }
 
+// The names of the stored form belong to the store. A completion whose plan JSON uses one as a
+// top-level key is refused and stores nothing, so what a run's plan reads back is only ever what
+// the store sealed itself.
+func TestAtRestWriters_PlanJSONWithAStoredFormName(t *testing.T) {
+	f := setupAtRestWriters(t)
+	elsewhere, err := f.cs.EncryptAtRest([]byte(`{"secret":"` + atRestSecret + `"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{models.PlanOutputSealedKey, models.PlanOutputHasChangesKey} {
+		run := f.seedRun(t, f.runnerA1)
+		if err := f.db.Model(run).Updates(map[string]any{
+			"dispatched_at": time.Now(), "claimed_phase": "plan", "claimed_run_type": "plan", "phase_attempt": 1,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		token := "reserved-" + name
+		if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", run.ID, token); code != http.StatusOK {
+			t.Fatalf("mint: %d", code)
+		}
+		plan, _ := json.Marshal(map[string]any{"format_version": "1.2", name: string(elsewhere)})
+		done := JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Status: "completed", PlanJSON: string(plan), HasChanges: true}
+		rec := runnerDo(t, f.r, token, http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/complete", done)
+		if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), atRestSecret) {
+			t.Errorf("%s: POST complete = %d %s, want 400", name, rec.Code, rec.Body.String())
+		}
+		var stored *string
+		if err := f.db.Raw("SELECT plan_output::text FROM runs WHERE id = ?", run.ID).Scan(&stored).Error; err != nil {
+			t.Fatalf("reading the column: %v", err)
+		}
+		if stored != nil && strings.Contains(*stored, string(elsewhere)) {
+			t.Errorf("%s: the refused completion stored the value: %.160s", name, *stored)
+		}
+		read, err := repository.NewRunRepository(f.db).GetByID(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, opened := read.PlanOutput["secret"]; opened {
+			t.Errorf("%s: the run reads back the opened value: %v", name, read.PlanOutput)
+		}
+	}
+}
+
 // TestAtRestWriters_EveryDatabaseProcessSealsPlanOutput is the static half for the plan JSON: every
 // binary that opens the database sets the plan output sealer, so none writes a plan in plaintext or
 // fails to read a sealed one.
