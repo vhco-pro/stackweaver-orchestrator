@@ -92,9 +92,12 @@ func authzRequest(t *testing.T, router *gin.Engine, method, path string, asUser 
 
 type teamAuthzFixture struct {
 	router      *gin.Engine
+	db          *gorm.DB
 	teamRepo    *repository.TeamRepository
 	ownersTeam  *models.Team            // orgA "owners"
 	devTeam     *models.Team            // orgA "developers"
+	leadsTeam   *models.Team            // orgA "leads", holds ManageTeams
+	openTeam    *models.Team            // orgA, visible to every member; the others are secret
 	owner       *models.User            // in orgA owners
 	member      *models.User            // in orgA developers, no org-level permissions
 	lead        *models.User            // in orgA leads (ManageTeams grant, NOT an owner)
@@ -111,6 +114,7 @@ func setupTeamAuthzFixture(t *testing.T) *teamAuthzFixture {
 	orgB := &models.Organization{ID: uuid.New(), Name: "authz-b-" + sfx}
 	users := map[string]*models.User{
 		"owner":    {ID: uuid.New(), ZitadelSubject: "authz-owner-" + sfx, Email: "authz-owner-" + sfx + "@test.local"},
+		"owner2":   {ID: uuid.New(), ZitadelSubject: "authz-owner2-" + sfx, Email: "authz-owner2-" + sfx + "@test.local"},
 		"member":   {ID: uuid.New(), ZitadelSubject: "authz-member-" + sfx, Email: "authz-member-" + sfx + "@test.local"},
 		"lead":     {ID: uuid.New(), ZitadelSubject: "authz-lead-" + sfx, Email: "authz-lead-" + sfx + "@test.local"},
 		"outsider": {ID: uuid.New(), ZitadelSubject: "authz-out-" + sfx, Email: "authz-out-" + sfx + "@test.local"},
@@ -127,7 +131,7 @@ func setupTeamAuthzFixture(t *testing.T) *teamAuthzFixture {
 	}
 
 	memberships := map[uuid.UUID]uuid.UUID{}
-	for _, name := range []string{"owner", "member", "lead"} {
+	for _, name := range []string{"owner", "owner2", "member", "lead"} {
 		m := &models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: users[name].ID}
 		if err := db.Create(m).Error; err != nil {
 			t.Fatalf("create orgA membership: %v", err)
@@ -143,7 +147,8 @@ func setupTeamAuthzFixture(t *testing.T) *teamAuthzFixture {
 	ownersTeam := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "owners"}
 	devTeam := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "developers"}
 	leadsTeam := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "leads"}
-	for _, tm := range []*models.Team{ownersTeam, devTeam, leadsTeam} {
+	openTeam := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "open", Visibility: "organization"}
+	for _, tm := range []*models.Team{ownersTeam, devTeam, leadsTeam, openTeam} {
 		if err := db.Create(tm).Error; err != nil {
 			t.Fatalf("create team: %v", err)
 		}
@@ -151,18 +156,22 @@ func setupTeamAuthzFixture(t *testing.T) *teamAuthzFixture {
 	if err := db.Create(&models.TeamOrganizationAccess{ID: uuid.New(), TeamID: leadsTeam.ID, ManageTeams: true}).Error; err != nil {
 		t.Fatalf("create leads org access: %v", err)
 	}
-	for teamID, userID := range map[uuid.UUID]uuid.UUID{
-		ownersTeam.ID: users["owner"].ID,
-		devTeam.ID:    users["member"].ID,
-		leadsTeam.ID:  users["lead"].ID,
+	// Two owners, so that a refused removal of one is refused for the caller's permission and not
+	// because the owners team would be left empty.
+	for _, m := range []models.TeamMember{
+		{TeamID: ownersTeam.ID, UserID: users["owner"].ID},
+		{TeamID: ownersTeam.ID, UserID: users["owner2"].ID},
+		{TeamID: devTeam.ID, UserID: users["member"].ID},
+		{TeamID: leadsTeam.ID, UserID: users["lead"].ID},
 	} {
-		if err := db.Create(&models.TeamMember{ID: uuid.New(), TeamID: teamID, UserID: userID}).Error; err != nil {
+		m.ID = uuid.New()
+		if err := db.Create(&m).Error; err != nil {
 			t.Fatalf("create team member: %v", err)
 		}
 	}
 
 	t.Cleanup(func() {
-		teamIDs := []uuid.UUID{ownersTeam.ID, devTeam.ID, leadsTeam.ID}
+		teamIDs := []uuid.UUID{ownersTeam.ID, devTeam.ID, leadsTeam.ID, openTeam.ID}
 		db.Where("team_id IN ?", teamIDs).Delete(&models.TeamMember{})
 		db.Where("team_id IN ?", teamIDs).Delete(&models.TeamOrganizationAccess{})
 		db.Where("id IN ?", teamIDs).Delete(&models.Team{})
@@ -191,15 +200,33 @@ func setupTeamAuthzFixture(t *testing.T) *teamAuthzFixture {
 
 	return &teamAuthzFixture{
 		router:      router,
+		db:          db,
 		teamRepo:    teamRepo,
 		ownersTeam:  ownersTeam,
 		devTeam:     devTeam,
+		leadsTeam:   leadsTeam,
+		openTeam:    openTeam,
 		owner:       users["owner"],
 		member:      users["member"],
 		lead:        users["lead"],
 		outsider:    users["outsider"],
 		memberships: memberships,
 	}
+}
+
+// withSecretTeams gives the leads team the secret teams permission for the duration of fn, so the
+// lead sees every secret team, the owners team included.
+func (f *teamAuthzFixture) withSecretTeams(t *testing.T, fn func()) {
+	t.Helper()
+	set := func(on bool) {
+		if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("team_id = ?", f.leadsTeam.ID).
+			Update("access_secret_teams", on).Error; err != nil {
+			t.Fatalf("setting the secret teams permission: %v", err)
+		}
+	}
+	set(true)
+	defer set(false)
+	fn()
 }
 
 func membershipPayload(membershipID uuid.UUID) map[string]any {
@@ -251,20 +278,36 @@ func TestAuthzTeamMembers_AddOrganizationMemberships(t *testing.T) {
 		membership uuid.UUID
 		wantStatus int
 	}{
-		// The AUD-003 exploit: a plain member adds their own membership to the owners team.
-		{"member self-escalates to owners -> 403", f.member.ID, f.ownersTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
-		// ManageTeams grant is not enough for the owners team (would still be an escalation).
-		{"lead with ManageTeams touches owners -> 403", f.lead.ID, f.ownersTeam.ID, f.memberships[f.lead.ID], http.StatusForbidden},
+		// The AUD-003 exploit: a plain member adds their own membership to the owners team. The owners
+		// team is secret, so to someone outside it who does not see every secret team it does not exist.
+		{"member self-escalates to owners -> 404", f.member.ID, f.ownersTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
+		// ManageTeams alone does not reach a secret team.
+		{"lead with ManageTeams touches owners -> 404", f.lead.ID, f.ownersTeam.ID, f.memberships[f.lead.ID], http.StatusNotFound},
+		// A plain member sees a visible team and still may not change who is in it.
+		{"member adds to a visible team -> 403", f.member.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
 		// Plain member has no team-management permission at all.
 		{"member adds to developers -> 403", f.member.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
 		// Cross-tenant: an orgB user mutating an orgA team (JWT identities bypass the org wall).
-		{"outsider adds orgA member to developers -> 403", f.outsider.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
+		{"outsider adds orgA member to developers -> 404", f.outsider.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
+		{"outsider adds orgA member to a visible team -> 403", f.outsider.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
 		// Anonymous (no user in context).
 		{"anonymous -> 401", uuid.Nil, f.devTeam.ID, f.memberships[f.member.ID], http.StatusUnauthorized},
 		// Legitimate paths must keep working.
 		{"owner adds lead to developers -> 204", f.owner.ID, f.devTeam.ID, f.memberships[f.lead.ID], http.StatusNoContent},
-		{"lead with ManageTeams adds member to leads' sibling team -> 204", f.lead.ID, f.devTeam.ID, f.memberships[f.owner.ID], http.StatusNoContent},
+		// Managing teams reaches a visible team the lead is not in.
+		{"lead with ManageTeams adds a member to a visible team -> 204", f.lead.ID, f.openTeam.ID, f.memberships[f.owner.ID], http.StatusNoContent},
 		{"owner manages owners team -> 204", f.owner.ID, f.ownersTeam.ID, f.memberships[f.lead.ID], http.StatusNoContent},
+	}
+
+	// The owners team is manageable by owners only, also for a team manager who sees it.
+	f.withSecretTeams(t, func() {
+		rec := authzRequest(t, f.router, http.MethodPost, f.teamPath(f.ownersTeam.ID), f.lead.ID, membershipPayload(f.memberships[f.lead.ID]))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("a team manager who sees the owners team adds to it: status = %d, want 403 (body: %s)", rec.Code, rec.Body.String())
+		}
+	})
+	if f.userInTeam(t, f.ownersTeam.ID, f.lead.ID) {
+		t.Error("a team manager added themselves to the owners team")
 	}
 
 	for _, tc := range cases {
@@ -279,6 +322,9 @@ func TestAuthzTeamMembers_AddOrganizationMemberships(t *testing.T) {
 	// Denied additions must not have mutated membership.
 	if f.userInTeam(t, f.ownersTeam.ID, f.member.ID) {
 		t.Error("denied request still added member to owners team - escalation not closed")
+	}
+	if !f.userInTeam(t, f.openTeam.ID, f.owner.ID) {
+		t.Error("the team manager's addition to the visible team did not persist")
 	}
 	if f.userInTeam(t, f.ownersTeam.ID, f.lead.ID) == false {
 		// owner added lead to owners in the last legit case above
@@ -432,12 +478,23 @@ func TestAuthzTeamMembers_RemoveOrganizationMemberships(t *testing.T) {
 		membership uuid.UUID
 		wantStatus int
 	}{
-		{"member strips owner from owners -> 403", f.member.ID, f.ownersTeam.ID, f.memberships[f.owner.ID], http.StatusForbidden},
-		{"lead with ManageTeams strips owner from owners -> 403", f.lead.ID, f.ownersTeam.ID, f.memberships[f.owner.ID], http.StatusForbidden},
-		{"outsider removes orgA member -> 403", f.outsider.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
+		// The owners team is secret: to these callers it does not exist.
+		{"member strips owner from owners -> 404", f.member.ID, f.ownersTeam.ID, f.memberships[f.owner.ID], http.StatusNotFound},
+		{"lead with ManageTeams strips owner from owners -> 404", f.lead.ID, f.ownersTeam.ID, f.memberships[f.owner.ID], http.StatusNotFound},
+		{"outsider removes orgA member -> 404", f.outsider.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
+		{"member removes from a visible team -> 403", f.member.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
+		{"outsider removes from a visible team -> 403", f.outsider.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
 		{"anonymous -> 401", uuid.Nil, f.devTeam.ID, f.memberships[f.member.ID], http.StatusUnauthorized},
 		{"owner removes member from developers -> 204", f.owner.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusNoContent},
 	}
+
+	// The owners team is manageable by owners only, also for a team manager who sees it.
+	f.withSecretTeams(t, func() {
+		rec := authzRequest(t, f.router, http.MethodDelete, f.teamPath(f.ownersTeam.ID), f.lead.ID, membershipPayload(f.memberships[f.owner.ID]))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("a team manager who sees the owners team strips an owner: status = %d, want 403 (body: %s)", rec.Code, rec.Body.String())
+		}
+	})
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

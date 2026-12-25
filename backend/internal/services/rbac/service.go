@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
@@ -1115,6 +1116,79 @@ func (s *Service) CheckOrgManageTeams(ctx context.Context, userID, organizationI
 	}
 
 	return false, nil
+}
+
+// VisibleTeamIDs reports which of an organization's team ids the caller may know exist. seesAll is
+// true when the caller sees every team (an owner, or the secret-teams permission with a team
+// management permission); ids is then nil. Otherwise ids holds the visible teams and the caller's
+// own, by the same rule as SeesTeam.
+func (s *Service) VisibleTeamIDs(ctx context.Context, userID, orgID uuid.UUID) (seesAll bool, ids map[uuid.UUID]bool, err error) {
+	all, err := s.SeesSecretTeams(ctx, userID, orgID)
+	if err != nil || all {
+		return all, nil, err
+	}
+	if s.teamRepo == nil {
+		return false, nil, fmt.Errorf("team repository not available")
+	}
+	mine, err := s.TeamsInOrg(ctx, userID, orgID)
+	if err != nil {
+		return false, nil, err
+	}
+	memberOf := make([]uuid.UUID, 0, len(mine))
+	for i := range mine {
+		memberOf = append(memberOf, mine[i].ID)
+	}
+	list, err := s.teamRepo.WithContext(ctx).VisibleTeamIDs(orgID, memberOf)
+	if err != nil {
+		return false, nil, err
+	}
+	ids = make(map[uuid.UUID]bool, len(list))
+	for _, id := range list {
+		ids[id] = true
+	}
+	return false, ids, nil
+}
+
+// SeesTeam reports whether the caller may know team exists, by Terraform Enterprise's rule for
+// secret teams: a visible team is seen by every member of its organization, and a secret team
+// only by its members, by owners, and by callers who see every secret team (SeesSecretTeams).
+// It is the single source the handlers and the notification settings share.
+func (s *Service) SeesTeam(ctx context.Context, userID uuid.UUID, team *models.Team) (bool, error) {
+	if team == nil {
+		return false, nil
+	}
+	if strings.EqualFold(strings.TrimSpace(team.Visibility), "organization") {
+		return true, nil
+	}
+	all, err := s.SeesSecretTeams(ctx, userID, team.OrganizationID)
+	if err != nil || all {
+		return all, err
+	}
+	teams, err := s.TeamsInOrg(ctx, userID, team.OrganizationID)
+	if err != nil {
+		return false, err
+	}
+	for i := range teams {
+		if teams[i].ID == team.ID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SeesSecretTeams reports whether the caller sees every secret team of the organization, by
+// Terraform Enterprise's rule: the secret teams permission extends a team management permission
+// to secret teams and grants nothing by itself, and managing teams, membership or organization
+// access without it reaches visible teams only. Owners hold all of them. Everyone else sees
+// the visible teams and the secret teams they belong to.
+func (s *Service) SeesSecretTeams(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
+	byOrg, err := s.OrgPermissionsForOrganizations(ctx, userID, []uuid.UUID{organizationID})
+	if err != nil {
+		return false, err
+	}
+	perms := byOrg[organizationID]
+	return perms[PermissionOrgAccessSecretTeams] &&
+		(perms[PermissionOrgManageTeams] || perms[PermissionOrgManageMembership] || perms[PermissionOrgManageOrganizationAccess]), nil
 }
 
 // IsOrgOwner checks if the user is a member of the organization's "owners" team.

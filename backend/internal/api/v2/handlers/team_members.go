@@ -54,6 +54,11 @@ func (h *TeamMemberHandlerV2) requireTeamMembershipManagement(c *gin.Context, te
 		return false
 	}
 
+	// Changing who is in a team takes seeing the team (team_access_visibility.go).
+	if !teamVisibleTo(c, h.rbacService, user.ID, team) {
+		return false
+	}
+
 	ctx := c.Request.Context()
 	if team.Name == models.TeamNameOwners {
 		isOwner, err := h.rbacService.IsOrgOwner(ctx, user.ID, team.OrganizationID)
@@ -105,6 +110,10 @@ func (h *TeamMemberHandlerV2) ListOrganizationMemberships(c *gin.Context) {
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, team.OrganizationID)
 	if err != nil || !inOrg {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You are not a member of this team's organization")
+		return
+	}
+	// The roster of a secret team is for its members and for those who see every secret team.
+	if !teamVisibleTo(c, h.rbacService, user.ID, team) {
 		return
 	}
 

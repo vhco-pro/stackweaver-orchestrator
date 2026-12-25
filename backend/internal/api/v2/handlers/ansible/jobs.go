@@ -988,13 +988,22 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !authorizeTemplateVariables(c, h.rbacService, user.ID, template, overrides.ExtraVars) {
+	if !authorizeStoredTemplateVariables(c, h.rbacService, user.ID, template, overrides.ExtraVars) {
+		return
+	}
+	// Such variables for a template that holds credentials take credential read too. The launch
+	// decides that on the credential set it stores on the job, not on an earlier read of it.
+	if overrides.WithoutCredentials, ok = launchWithoutCredentials(c, h.rbacService, user.ID, template, overrides.ExtraVars); !ok {
 		return
 	}
 
 	createdBy := &user.ID
 
 	job, err := h.jobService.LaunchFromTemplateWithOverrides(context.Background(), id, overrides, createdBy)
+	if errors.Is(err, ansible.ErrLaunchCredentialUse) {
+		refuseCredentialVariables(c, ansible.CheckLaunchVariables(overrides.ExtraVars))
+		return
+	}
 	if !launchAccepted(c, err, "Failed to launch job from template") {
 		return
 	}

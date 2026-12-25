@@ -120,6 +120,10 @@ type routeEntry struct {
 	// answers a missing resource, and one in an organization the token does not belong to, as the
 	// handler answers one the caller may not read, so the three cannot be told apart.
 	missing string
+	// concealed marks a resource that its own organization may hide from a member (a secret team).
+	// Every refusal for one that exists is then answered as missing, so that an organization's
+	// policy, such as turning user tokens off, does not tell an existing id from one that is not.
+	concealed bool
 }
 
 // OrgResolutionWall enforces tenant isolation for programmatic (api-key)
@@ -217,6 +221,21 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 			return
 		}
 
+		if entry.concealed {
+			if detail := resolvedOrgDenial(c, resolver, kind, targetOrg, fullPath); detail != "" {
+				// A scope that does not allow the method is refused as that, as it is for a missing
+				// resource above: it says nothing about the team.
+				if detail == scopeDenied {
+					denyWall(c, http.StatusForbidden, scopeDenied)
+					return
+				}
+				denyWall(c, http.StatusNotFound, entry.missing)
+				return
+			}
+			c.Set("resolved_org_id", targetOrg)
+			c.Next()
+			return
+		}
 		if !authorizeResolvedOrg(c, resolver, kind, targetOrg, fullPath) {
 			return
 		}

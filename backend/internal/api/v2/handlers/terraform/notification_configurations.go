@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -358,6 +359,17 @@ func (h *NotificationConfigurationHandlerV2) authTeamByID(c *gin.Context, teamID
 	}
 	team, err := h.teamRepo.GetByID(teamID)
 	if err != nil {
+		ncError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return nil, false
+	}
+	// A team the caller does not see is answered as a team that does not exist, so its
+	// notification settings are neither read nor changed through its id (team visibility rule).
+	// One whose visibility could not be decided is answered the same way, and logged.
+	sees, err := h.rbacService.SeesTeam(c.Request.Context(), user.ID, team)
+	if err != nil {
+		logger.Warnf("team notifications: deciding whether user %s sees team %s failed: %v", user.ID, team.ID, err)
+	}
+	if err != nil || !sees {
 		ncError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return nil, false
 	}
