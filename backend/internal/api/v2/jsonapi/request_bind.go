@@ -21,7 +21,8 @@ type TypedDocument interface {
 
 // BindDocument binds the request body into req and answers, the one way every endpoint does,
 // the request that is not the document it expects: WriteDocumentRequired when there is no
-// data member (a flat object, {}, null, no body), gin's validator text for any other bind
+// data member (a flat object, {}, null, no body), WriteBodyTooLarge when the body is larger than its
+// route accepts, gin's validator text for any other bind
 // failure, and WriteWrongType when data.type is not resourceType. It reports whether the
 // handler may go on; when it returns false the answer is written.
 //
@@ -38,6 +39,10 @@ func BindOptionalDocument(c *gin.Context, req TypedDocument, resourceType string
 	if err := c.ShouldBindJSON(req); err != nil {
 		if errors.Is(err, io.EOF) {
 			return false, true
+		}
+		if isTooLarge(err) {
+			WriteBodyTooLarge(c)
+			return false, false
 		}
 		if _, hasData := req.PrimaryType(); !hasData && !isSyntaxError(err) {
 			WriteDocumentRequired(c, resourceType)
@@ -65,6 +70,10 @@ func BindIdentifier(c *gin.Context, req TypedDocument, resourceType string) bool
 // manifest's reading of which query parameters a handler reads can follow the context.
 func bind(c *gin.Context, req TypedDocument, resourceType string, identifier bool) bool {
 	if err := c.ShouldBindJSON(req); err != nil {
+		if isTooLarge(err) {
+			WriteBodyTooLarge(c)
+			return false
+		}
 		// A body without data gets the sentence that names the expected document; gin's
 		// validator text names a Go struct field instead.
 		if _, hasData := req.PrimaryType(); !hasData {
@@ -83,6 +92,12 @@ func bind(c *gin.Context, req TypedDocument, resourceType string, identifier boo
 		return false
 	}
 	return true
+}
+
+// isTooLarge reports a body that was cut off at the limit http.MaxBytesReader holds it to.
+func isTooLarge(err error) bool {
+	var tooLarge *http.MaxBytesError
+	return errors.As(err, &tooLarge)
 }
 
 // isSyntaxError reports a body that is not JSON at all, whose decoder text is more use to the

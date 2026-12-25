@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -503,6 +504,63 @@ func TestEndBrowserSession_WithoutASession(t *testing.T) {
 	if len(h.z.deletedSessions) != 0 {
 		t.Errorf("deleted Zitadel sessions %v without a session", h.z.deletedSessions)
 	}
+}
+
+// The sign-in pages' cookie forgets the account that signed out, and every account when the
+// form asks for all or the app itself was not signed in, so that an email code of another account is accepted afterwards.
+func TestEndBrowserSession_ForgetsTheSignIn(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		signedIn bool
+		form     string
+		want     []string
+	}{
+		{"signed in to the app", true, "", []string{"sid-2"}},
+		{"signed in to the app, out of all accounts", true, "all=true", []string{}},
+		{"not signed in to the app", false, "", []string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSignInHarness(t)
+			signIns := serve(func(c *gin.Context) {
+				h.proxy.writeSessionCookie(c, []sessionEntry{{ID: "sid-1", UserID: "u-1"}, {ID: "sid-2", UserID: "u-2"}})
+			}, http.MethodGet, "/").Result().Cookies()
+			cookies := signIns
+			if tc.signedIn {
+				cookies = append(cookies, h.signedIn(t))
+			}
+
+			w := serve(func(c *gin.Context) {
+				c.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				c.Request.Body = io.NopCloser(strings.NewReader(tc.form))
+				h.proxy.EndBrowserSession(c)
+			}, http.MethodPost, "/auth/session/end", cookies...)
+			if w.Code != http.StatusSeeOther {
+				t.Fatalf("sign-out answered %d, want 303", w.Code)
+			}
+			got := []string{}
+			serve(func(c *gin.Context) {
+				for _, e := range h.proxy.readSessionCookie(c) {
+					got = append(got, e.ID)
+				}
+			}, http.MethodGet, "/", latestCookie(SessionCookieName, signIns, w.Result().Cookies())...)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("sign-ins left = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// latestCookie returns the cookie of that name a browser holds after both sets were stored.
+func latestCookie(name string, sets ...[]*http.Cookie) []*http.Cookie {
+	var held []*http.Cookie
+	for _, set := range sets {
+		for _, c := range set {
+			if c.Name == name {
+				held = []*http.Cookie{c}
+			}
+		}
+	}
+	return held
 }
 
 // A redirect from Zitadel to a host the API does not trust is not followed: the browser goes to

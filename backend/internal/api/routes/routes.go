@@ -319,6 +319,7 @@ func newBaseRouter(cfg baseRouterConfig) *gin.Engine {
 	// CORS so preflight (OPTIONS) short-circuits before it, and so the /auth group
 	// no longer needs its own SecurityHeaders() registration.
 	r.Use(middleware.SecurityHeaders())
+	r.Use(middleware.DefaultBodyLimit(v2routes.LargeBodyLimits()))
 
 	// Health check (supports both GET and HEAD for healthchecks)
 	r.GET("/health", func(c *gin.Context) {

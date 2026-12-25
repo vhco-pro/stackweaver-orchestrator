@@ -254,10 +254,25 @@ func (p *AuthProxy) EndBrowserSession(c *gin.Context) {
 			return
 		}
 	}
+	p.forgetSignIns(c, session)
 	setSessionCookie(c, "", -1)
 	c.Header("Cache-Control", "no-store")
 	// 303, so the browser follows the end_session hop with a GET whatever method signed out.
 	c.Redirect(http.StatusSeeOther, p.signOutRedirect(c))
+}
+
+// forgetSignIns takes the sign-in that ended out of the sign-in pages' cookie, or every sign-in when
+// the form says all=true or the browser was not signed in to the app. An entry left behind would make the pages refuse the
+// email code of another account, as if the ended one were still signed in.
+func (p *AuthProxy) forgetSignIns(c *gin.Context, ended *models.BrowserSession) {
+	if len(p.readSessionCookie(c)) == 0 {
+		return
+	}
+	if ended == nil || c.PostForm("all") == "true" {
+		p.writeSessionCookie(c, []sessionEntry{})
+		return
+	}
+	p.clearSessionEntry(c, ended.ZitadelSID)
 }
 
 // signOutRedirect runs the end_session hop as the BFF client and returns where Zitadel sends the

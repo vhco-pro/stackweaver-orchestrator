@@ -5,7 +5,6 @@ package handlers
 import (
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
@@ -452,9 +452,7 @@ func (h *RegistryProviderHandler) streamObject(c *gin.Context, key, contentType,
 	}()
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	c.Header("Content-Type", contentType)
-	if _, err := io.Copy(c.Writer, obj); err != nil {
-		logger.Warnf("Failed to stream object %s: %v", key, err)
-	}
+	download.Stream(c, "object "+key, obj)
 }
 
 // protocolList splits a stored comma-separated protocols string into the JSON array Terraform

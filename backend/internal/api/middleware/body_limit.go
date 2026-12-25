@@ -31,12 +31,34 @@ import (
 func MaxBodyBytes(limit int64) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.Body != nil && c.Request.ContentLength > limit {
-			jsonapi.AbortError(c, http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge), "request body too large")
+			jsonapi.WriteBodyTooLarge(c)
+			c.Abort()
 			return
 		}
 		if c.Request.Body != nil {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		}
 		c.Next()
+	}
+}
+
+// DefaultMaxBodyBytes is the limit of a request body on every route that does not set its own.
+const DefaultMaxBodyBytes = 10 << 20
+
+// DefaultBodyLimit applies MaxBodyBytes to every route: the limit larger holds for the route, keyed
+// "METHOD path", or else DefaultMaxBodyBytes. It is outermost, so a limit the route or its handler
+// sets itself applies only when it is smaller.
+func DefaultBodyLimit(larger map[string]int64) gin.HandlerFunc {
+	general := MaxBodyBytes(DefaultMaxBodyBytes)
+	own := make(map[string]gin.HandlerFunc, len(larger))
+	for route, limit := range larger {
+		own[route] = MaxBodyBytes(limit)
+	}
+	return func(c *gin.Context) {
+		if limit, ok := own[c.Request.Method+" "+c.FullPath()]; ok {
+			limit(c)
+			return
+		}
+		general(c)
 	}
 }

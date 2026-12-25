@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -302,5 +303,5 @@ func (h *ConfigurationVersionHandlerV2) DownloadConfigurationVersion(c *gin.Cont
 	c.Header("Content-Type", "application/gzip")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", cv.ID+".tar.gz"))
 	c.Status(http.StatusOK)
-	_, _ = io.Copy(c.Writer, stream)
+	download.Stream(c, "configuration version "+cv.ID, stream)
 }
