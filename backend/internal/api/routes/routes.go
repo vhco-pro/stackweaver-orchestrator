@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
@@ -284,29 +283,19 @@ type baseRouterConfig struct {
 func newBaseRouter(cfg baseRouterConfig) *gin.Engine {
 	gin.DebugPrintFunc = debugLog
 	r := gin.New()
+	// The client address is resolved once, here, from TRUSTED_PROXIES and TRUSTED_PROXY_HOPS
+	// (middleware.ClientAddressPolicy), and gin's own proxy trust is off, so c.ClientIP() hands every
+	// reader that address. The API checks both settings at startup; a router built with settings that
+	// do not parse trusts no proxy.
+	clientAddress, err := middleware.ClientAddressPolicyFromEnv()
+	if err != nil {
+		logger.Errorf("Trusting no proxy for client addresses: %v", err)
+		clientAddress = middleware.ClientAddressPolicy{}
+	}
+	_ = r.SetTrustedProxies(nil)
+	r.Use(clientAddress.Middleware())
 	// The request log skips the probe paths, which the kubelet and Compose call every few seconds.
 	r.Use(keepRoute, requestLog(cfg.LogOutput), recovery(cfg.LogOutput))
-
-	// Round 25c Finding C-3 (CRITICAL): lock down trusted proxies.
-	// Gin's default trusts all proxies, so any peer can spoof the
-	// client IP via X-Forwarded-For. Combined with the per-IP rate
-	// limiter (and per-IP decoy keying) this neutralises every per-
-	// IP cap and lets an attacker mint unbounded fresh limiter
-	// buckets for memory exhaustion. Operators behind a reverse
-	// proxy/k8s ingress set TRUSTED_PROXIES (comma-separated CIDRs);
-	// when unset we trust no proxies and `c.ClientIP()` falls back
-	// to the direct connection address.
-	if trusted := os.Getenv("TRUSTED_PROXIES"); trusted != "" {
-		proxies := []string{}
-		for p := range strings.SplitSeq(trusted, ",") {
-			if p = strings.TrimSpace(p); p != "" {
-				proxies = append(proxies, p)
-			}
-		}
-		_ = r.SetTrustedProxies(proxies)
-	} else {
-		_ = r.SetTrustedProxies(nil)
-	}
 
 	// Middleware
 	r.Use(middleware.CORSMiddleware(cfg.Origins))

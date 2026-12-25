@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -88,9 +89,20 @@ func (h *NotificationHandler) resolveOrg(c *gin.Context, write bool) *models.Org
 	return org
 }
 
-func formatNotificationTemplate(t *models.AnsibleNotificationTemplate) jsonapi.Resource[NotificationTemplateAttributes] {
+// formatNotificationTemplate is a channel as the API returns it. A stored configuration that cannot
+// be opened is returned as null, never as empty settings, and the API log says why: a caller must
+// not take it for a channel without settings and save that.
+func (h *NotificationHandler) formatNotificationTemplate(t *models.AnsibleNotificationTemplate) jsonapi.Resource[NotificationTemplateAttributes] {
 	var config map[string]interface{}
-	_ = json.Unmarshal(t.Config, &config)
+	opened, err := ansible.OpenNotificationConfig(h.cryptoService, t)
+	if err != nil {
+		logger.Errorf("Notification template %s: %v", t.ID, err)
+	} else {
+		_ = json.Unmarshal(opened, &config)
+		if config == nil {
+			config = map[string]interface{}{}
+		}
+	}
 	return jsonapi.Resource[NotificationTemplateAttributes]{
 		ID:   t.ID.String(),
 		Type: "ansible-notification-templates",
@@ -204,8 +216,8 @@ func (h *NotificationHandler) List(c *gin.Context) {
 	}
 	data := make([]jsonapi.Resource[NotificationTemplateAttributes], 0, len(templates))
 	for i := range templates {
-		resource := formatNotificationTemplate(&templates[i])
-		if !manages {
+		resource := h.formatNotificationTemplate(&templates[i])
+		if !manages && resource.Attributes.Config != nil {
 			resource.Attributes.Config = readerConfig(templates[i].Type, resource.Attributes.Config)
 		}
 		data = append(data, resource)
@@ -261,7 +273,7 @@ func (h *NotificationHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Failed to create notification template (name may already exist)")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, formatNotificationTemplate(template))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.formatNotificationTemplate(template))
 }
 
 // Update a notification template.
@@ -308,8 +320,16 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 	updated, err := h.repo.UpdateLocked(c.Request.Context(), template.ID, func(_ *gorm.DB, current *models.AnsibleNotificationTemplate) (map[string]any, error) {
 		config, changesConfig := columns["config"].(datatypes.JSON)
 		_, changesSecret := columns["secret"]
+		// The stored configuration may be sealed. One that cannot be opened is never replaced by an
+		// ordinary save: the caller was shown no settings, and what is stored may be recoverable.
+		before, err := ansible.OpenNotificationConfig(h.cryptoService, current)
+		if err != nil && changesConfig {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict",
+				"The channel's stored settings cannot be read with the installation's encryption key, so they are not replaced. Restore the key they were stored with, or delete the channel and create it again.")
+			return nil, errUpdateAnswered
+		}
 		if current.Secret != "" && changesConfig && !changesSecret &&
-			!ansible.NotificationSecretMayStay(current.Type, current.Config, config) {
+			!ansible.NotificationSecretMayStay(current.Type, before, config) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 				"The channel's stored secret belongs to its current address, username and TLS settings. Send the secret again with the new ones, or an empty secret to remove it.")
 			return nil, errUpdateAnswered
@@ -326,7 +346,7 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update notification template")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatNotificationTemplate(updated))
+	jsonapi.WriteDocument(c, http.StatusOK, h.formatNotificationTemplate(updated))
 }
 
 // Delete a notification template (and its attachments).

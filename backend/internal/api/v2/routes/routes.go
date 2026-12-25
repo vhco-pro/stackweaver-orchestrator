@@ -1566,11 +1566,7 @@ func SetupV2Routes(
 
 	// Get encryption key for Ansible credentials. Fails loud on a missing/insecure
 	// key (AUD-013); DEV_INSECURE_KEY=1 is the local-dev escape hatch.
-	ansibleEncryptionKey := os.Getenv("ANSIBLE_ENCRYPTION_KEY")
-	if ansibleEncryptionKey == "" {
-		ansibleEncryptionKey = os.Getenv("ENCRYPTION_KEY")
-	}
-	encryptionKeyBytes := encryptionkey.Resolve(ansibleEncryptionKey)
+	encryptionKeyBytes := encryptionkey.Resolve(encryptionkey.AnsibleKey(os.Getenv))
 
 	// Setup Ansible routes
 	ansibleServices := SetupAnsibleRoutes(
@@ -1790,11 +1786,7 @@ func SetupV2Routes(
 // ANSIBLE_ENCRYPTION_KEY / ENCRYPTION_KEY, failing loud on a missing/insecure
 // key (AUD-013) unless DEV_INSECURE_KEY=1 is set.
 func ansibleEncryptionKeyBytes() []byte {
-	key := os.Getenv("ANSIBLE_ENCRYPTION_KEY")
-	if key == "" {
-		key = os.Getenv("ENCRYPTION_KEY")
-	}
-	return encryptionkey.Resolve(key)
+	return encryptionkey.Resolve(encryptionkey.AnsibleKey(os.Getenv))
 }
 
 // newWebhookTemplateLaunchService builds the job service used by VCS push
