@@ -16,7 +16,7 @@
           "group-by-instance-id": false,
           "group-by-region": true,
           "group-by-tag": "",
-          "hostname-var": "public_ip",
+          "hostname-var": "auto",
           "hosts-count": 0,
           "identity-binding-id": null,
           "instance-filters": "",

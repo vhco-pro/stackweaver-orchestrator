@@ -1,0 +1,4 @@
+auth_source: msi
+hostvar_expressions:
+    ansible_host: private_ipv4_addresses[0] if private_ipv4_addresses else public_ipv4_address[0] if public_ipv4_address else name
+plugin: azure.azcollection.azure_rm

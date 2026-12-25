@@ -1,0 +1,18 @@
+auth_kind: application
+compose:
+    ansible_host: networkInterfaces[0].networkIP
+    gcp_instance_id: id
+    gcp_machine_type: machineType.split('/')[-1]
+    gcp_project: project
+    gcp_zone: zone
+hostnames:
+    - name
+    - private_ip
+keyed_groups:
+    - key: zone
+      prefix: zone
+    - key: networkInterfaces[0].network.name
+      prefix: network
+plugin: google.cloud.gcp_compute
+projects:
+    - example-prod

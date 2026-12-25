@@ -1,0 +1,29 @@
+compose:
+    ansible_host: private_ip_address | default(public_ip_address)
+    ec2_availability_zone: placement.availability_zone
+    ec2_instance_id: instance_id
+    ec2_instance_type: instance_type
+    ec2_private_ip_address: private_ip_address
+    ec2_public_ip_address: public_ip_address | default('')
+    ec2_region: placement.region
+    ec2_security_groups: security_groups | map(attribute='group_name') | list
+    ec2_subnet_id: subnet_id
+    ec2_tags: tags
+    ec2_vpc_id: vpc_id
+hostnames:
+    - private-dns-name
+    - private-ip-address
+    - dns-name
+    - ip-address
+keyed_groups:
+    - key: placement.region
+      prefix: region
+    - key: placement.availability_zone
+      prefix: az
+    - key: ec2_tags['Environment']
+      prefix: tag_Environment
+    - key: ec2_tags['Environment']
+      prefix: tag_Environment
+plugin: amazon.aws.aws_ec2
+regions:
+    - eu-west-1
