@@ -254,12 +254,20 @@ func (h *NotificationHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	// The configuration is stored sealed for this channel, so the channel's id is chosen first.
+	id := uuid.New()
+	storedConfig, err := ansible.SealNotificationConfig(h.cryptoService, org.ID, id, configJSON)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encrypt the configuration")
+		return
+	}
 	template := &models.AnsibleNotificationTemplate{
+		ID:             id,
 		OrganizationID: org.ID,
 		Name:           req.Name,
 		Description:    derefString(req.Description),
 		Type:           nType,
-		Config:         datatypes.JSON(configJSON),
+		Config:         datatypes.JSON(storedConfig),
 	}
 	if req.Secret != nil && *req.Secret != "" && h.cryptoService != nil {
 		encrypted, err := h.cryptoService.Encrypt(*req.Secret)
@@ -296,13 +304,21 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 	if req.Description != nil {
 		columns["description"] = *req.Description
 	}
+	// newConfig is the configuration document the request sets; the column takes it sealed.
+	var newConfig []byte
 	if req.Config != nil {
 		if configJSON, err := json.Marshal(req.Config); err == nil {
 			if err := ansible.CheckNotificationConfig(template.Type, configJSON); err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 				return
 			}
-			columns["config"] = datatypes.JSON(configJSON)
+			stored, err := ansible.SealNotificationConfig(h.cryptoService, template.OrganizationID, template.ID, configJSON)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encrypt the configuration")
+				return
+			}
+			newConfig = configJSON
+			columns["config"] = datatypes.JSON(stored)
 		}
 	}
 	if req.Secret != nil && h.cryptoService != nil {
@@ -318,7 +334,7 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 		}
 	}
 	updated, err := h.repo.UpdateLocked(c.Request.Context(), template.ID, func(_ *gorm.DB, current *models.AnsibleNotificationTemplate) (map[string]any, error) {
-		config, changesConfig := columns["config"].(datatypes.JSON)
+		_, changesConfig := columns["config"]
 		_, changesSecret := columns["secret"]
 		// The stored configuration may be sealed. One that cannot be opened is never replaced by an
 		// ordinary save: the caller was shown no settings, and what is stored may be recoverable.
@@ -329,7 +345,7 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 			return nil, errUpdateAnswered
 		}
 		if current.Secret != "" && changesConfig && !changesSecret &&
-			!ansible.NotificationSecretMayStay(current.Type, before, config) {
+			!ansible.NotificationSecretMayStay(current.Type, before, newConfig) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 				"The channel's stored secret belongs to its current address, username and TLS settings. Send the secret again with the new ones, or an empty secret to remove it.")
 			return nil, errUpdateAnswered
