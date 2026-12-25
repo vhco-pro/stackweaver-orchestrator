@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -95,6 +97,36 @@ func (h *OrganizationTokenHandlerV2) resolveOrgOwner(c *gin.Context) (*models.Or
 	return org, true
 }
 
+// mayManageTokens holds an organization key that asks to mint or revoke one of the organization's
+// authentication tokens to the admin level, beside the owner check: the tokens it manages act for
+// the whole organization or a whole team, which a key of a lower level does not. The organization
+// token and the owners team token hold that level, as terraform-provider-tfe expects. It writes
+// the refusal and returns false.
+func mayManageTokens(c *gin.Context, orgID uuid.UUID) bool {
+	if middleware.TokenHoldsOrgAdmin(c, orgID) {
+		return true
+	}
+	jsonAPIError(c, http.StatusForbidden, "Forbidden", "Managing authentication tokens takes a token with the admin level")
+	return false
+}
+
+// mayMintUntil refuses a token that would outlive the organization key asking for it: a key that
+// expires mints only tokens that expire no later than it does. Sessions, user tokens and keys
+// without an expiry are not limited. It writes the refusal and returns false.
+func mayMintUntil(c *gin.Context, expiresAt *time.Time) bool {
+	raw, _ := c.Get("api_key")
+	key, ok := raw.(*models.APIKey)
+	if !ok || key.Kind != models.APIKeyKindOrg || key.ExpiresAt == nil {
+		return true
+	}
+	if expiresAt != nil && !expiresAt.After(*key.ExpiresAt) {
+		return true
+	}
+	jsonAPIError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+		"expired-at is required and must not be later than the expiry of the token making the request ("+jsonapi.FormatTime(*key.ExpiresAt)+")")
+	return false
+}
+
 // orgTokenResource builds the JSON:API resource for an org token. token is the plaintext, included only
 // on create (empty on read).
 func orgTokenResource(key *models.APIKey, token string) jsonapi.Document {
@@ -124,7 +156,7 @@ func (h *OrganizationTokenHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	org, ok := h.resolveOrgOwner(c)
-	if !ok {
+	if !ok || !mayManageTokens(c, org.ID) {
 		return
 	}
 
@@ -135,6 +167,9 @@ func (h *OrganizationTokenHandlerV2) Create(c *gin.Context) {
 			jsonAPIError(c, http.StatusBadRequest, "Bad Request", err.Error())
 			return
 		}
+	}
+	if !mayMintUntil(c, req.Data.Attributes.ExpiredAt) {
+		return
 	}
 
 	var key *models.APIKey
@@ -183,7 +218,7 @@ func (h *OrganizationTokenHandlerV2) Read(c *gin.Context) {
 // DELETE /api/v2/organizations/:name/authentication-token
 func (h *OrganizationTokenHandlerV2) Delete(c *gin.Context) {
 	org, ok := h.resolveOrgOwner(c)
-	if !ok {
+	if !ok || !mayManageTokens(c, org.ID) {
 		return
 	}
 

@@ -64,3 +64,56 @@ func TestAuthorizeTokenOrgWrite(t *testing.T) {
 		})
 	}
 }
+
+// TokenHoldsOrgAdmin answers for the key's own scope, never for the person who created it.
+func TestTokenHoldsOrgAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	org, elsewhere, ownersTeam := uuid.New(), uuid.New(), uuid.New()
+	orgKey := func(bound uuid.UUID, scopes ...string) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Set("token_kind", models.APIKeyKindOrg)
+			c.Set("token_org_id", bound)
+			c.Set("api_key", &models.APIKey{Kind: models.APIKeyKindOrg, OrganizationID: &bound, Scopes: scopes})
+		}
+	}
+	teamToken := func(bound, teamID uuid.UUID, level string) func(*gin.Context) {
+		return func(c *gin.Context) {
+			c.Set("token_kind", models.APIKeyKindOrg)
+			c.Set("token_org_id", bound)
+			c.Set("api_key", &models.APIKey{
+				Kind: models.APIKeyKindOrg, OrganizationID: &bound, TeamID: &teamID, IsTeamToken: true,
+				Scopes: models.StringArray{"team:" + teamID.String() + ":" + level},
+			})
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		identity func(*gin.Context)
+		want     bool
+	}{
+		{"a session", func(*gin.Context) {}, true},
+		{"a user token", func(c *gin.Context) { c.Set("token_kind", models.APIKeyKindUser) }, true},
+		{"an admin key", orgKey(org, "org:"+org.String()+":admin"), true},
+		{"an unrestricted key", orgKey(org), true},
+		{"the owners team token", teamToken(org, ownersTeam, "admin"), true},
+		{"a plain team-scoped admin key, not a team token", orgKey(org, "team:"+ownersTeam.String()+":admin"), false},
+		{"a team token whose scope is only write", teamToken(org, ownersTeam, "write"), false},
+		{"a write key", orgKey(org, "org:"+org.String()+":write"), false},
+		{"a read key", orgKey(org, "org:"+org.String()+":read"), false},
+		{"a registration key", orgKey(org, "org:"+org.String()+":runner:register"), false},
+		{"a team write key", orgKey(org, "team:"+uuid.NewString()+":write"), false},
+		{"a write key with an unrelated project admin scope", orgKey(org, "org:"+org.String()+":write", "project:"+uuid.NewString()+":admin"), false},
+		{"a write owners-team key with an unrelated project admin scope", orgKey(org, "team:"+ownersTeam.String()+":write", "project:"+uuid.NewString()+":admin"), false},
+		{"a key bound to another organization", orgKey(elsewhere, "org:"+elsewhere.String()+":admin"), false},
+		{"a key with a malformed scope", orgKey(org, "org:not-a-uuid:admin"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+			tc.identity(c)
+			if got := TokenHoldsOrgAdmin(c, org); got != tc.want {
+				t.Fatalf("TokenHoldsOrgAdmin = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

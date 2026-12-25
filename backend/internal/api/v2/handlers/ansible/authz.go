@@ -42,27 +42,7 @@ func authorizeInventoryResource(
 		return false
 	}
 
-	perm := rbac.PermissionAnsibleInventoryRead
-	if write {
-		perm = rbac.PermissionAnsibleInventoryWrite
-	}
-
-	var hasPermission bool
-	switch {
-	case inventory.ProjectID != nil:
-		hasPermission, err = rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			user.ID,
-			rbac.ResourceTypeAnsibleInventory,
-			inventory.ID.String(),
-			perm,
-			inventory.ProjectID,
-		)
-	case write:
-		hasPermission, err = rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, inventory.OrganizationID)
-	default:
-		hasPermission, err = rbacService.CheckOrgReadAnsible(c.Request.Context(), user.ID, inventory.OrganizationID)
-	}
+	hasPermission, err := inventoryPermission(c, rbacService, user.ID, inventory, write)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false
@@ -72,6 +52,24 @@ func authorizeInventoryResource(
 		return false
 	}
 	return true
+}
+
+// inventoryPermission reports whether the user may read the inventory, or write it: the permission on
+// the inventory in its project, or the organization's read or manage permission for an inventory of
+// no project. It writes no response, for a caller that answers in its own way.
+func inventoryPermission(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, inventory *models.AnsibleInventory, write bool) (bool, error) {
+	perm := rbac.PermissionAnsibleInventoryRead
+	if write {
+		perm = rbac.PermissionAnsibleInventoryWrite
+	}
+	switch {
+	case inventory.ProjectID != nil:
+		return rbacService.CheckAnsibleResourcePermission(c.Request.Context(), userID, rbac.ResourceTypeAnsibleInventory, inventory.ID.String(), perm, inventory.ProjectID)
+	case write:
+		return rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, inventory.OrganizationID)
+	default:
+		return rbacService.CheckOrgReadAnsible(c.Request.Context(), userID, inventory.OrganizationID)
+	}
 }
 
 // authorizeCredentialUse gates a caller who names a credential for something that will run with it.

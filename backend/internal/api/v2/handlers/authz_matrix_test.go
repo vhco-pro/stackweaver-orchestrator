@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -301,10 +302,11 @@ func TestAuthzTeamMembers_AddUsers(t *testing.T) {
 		// Permission gate (same as the org-membership path).
 		{"member without perms adds by email -> 403", f.member.ID, f.devTeam.ID, f.lead.Email, http.StatusForbidden},
 		{"anonymous -> 401", uuid.Nil, f.devTeam.ID, f.lead.Email, http.StatusUnauthorized},
-		// Tenant safety: the outsider is an orgB member, not orgA - must not resolve into an orgA team.
+		// Tenant safety and no existence oracle: a user of another organization and an unknown
+		// address both answer 422 "not a member of this organization", so a caller cannot tell
+		// from the status whether an address exists in some other organization.
 		{"owner adds cross-org user by email -> 422", f.owner.ID, f.devTeam.ID, f.outsider.Email, http.StatusUnprocessableEntity},
-		// Unknown email.
-		{"owner adds unknown email -> 404", f.owner.ID, f.devTeam.ID, "nobody-" + uuid.NewString()[:8] + "@test.local", http.StatusNotFound},
+		{"owner adds unknown email -> 422", f.owner.ID, f.devTeam.ID, "nobody-" + uuid.NewString()[:8] + "@test.local", http.StatusUnprocessableEntity},
 		// Happy path: owner adds an orgA member by email.
 		{"owner adds lead by email -> 204", f.owner.ID, f.devTeam.ID, f.lead.Email, http.StatusNoContent},
 		// Case-insensitive email resolution.
@@ -318,6 +320,50 @@ func TestAuthzTeamMembers_AddUsers(t *testing.T) {
 				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
 			}
 		})
+	}
+
+	// The cross-org answer and the unknown-address answer must match, not only in status, so
+	// nothing but the echoed address distinguishes an address that exists in another organization
+	// from one that does not exist at all.
+	unknownEmail := "nobody-" + uuid.NewString()[:8] + "@test.local"
+	crossOrg := authzRequest(t, f.router, http.MethodPost, f.usersPath(f.devTeam.ID), f.owner.ID, usernamePayload(f.outsider.Email))
+	unknown := authzRequest(t, f.router, http.MethodPost, f.usersPath(f.devTeam.ID), f.owner.ID, usernamePayload(unknownEmail))
+	if crossOrg.Code != unknown.Code {
+		t.Fatalf("cross-org %d vs unknown %d: statuses differ, an existence oracle", crossOrg.Code, unknown.Code)
+	}
+	// Compare the decoded error document with each body's own address blanked, and the headers,
+	// so neither the JSON structure nor a header distinguishes the two.
+	decode := func(rec *httptest.ResponseRecorder, email string) map[string]any {
+		var doc map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("decode %q: %v", rec.Body.String(), err)
+		}
+		// Blank each occurrence of the echoed address inside the decoded strings.
+		var blank func(any) any
+		blank = func(v any) any {
+			switch x := v.(type) {
+			case string:
+				return strings.ReplaceAll(x, email, "<addr>")
+			case []any:
+				for i := range x {
+					x[i] = blank(x[i])
+				}
+				return x
+			case map[string]any:
+				for k := range x {
+					x[k] = blank(x[k])
+				}
+				return x
+			}
+			return v
+		}
+		return blank(doc).(map[string]any)
+	}
+	if !reflect.DeepEqual(decode(crossOrg, f.outsider.Email), decode(unknown, unknownEmail)) {
+		t.Errorf("cross-org and unknown documents differ beyond the address:\n  cross-org: %s\n  unknown:   %s", crossOrg.Body.String(), unknown.Body.String())
+	}
+	if ct1, ct2 := crossOrg.Header().Get("Content-Type"), unknown.Header().Get("Content-Type"); ct1 != ct2 {
+		t.Errorf("cross-org and unknown Content-Type differ: %q vs %q", ct1, ct2)
 	}
 
 	// The happy-path add must have persisted; the cross-org add must not have.

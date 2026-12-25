@@ -327,6 +327,49 @@ func TestOrganizationMembershipDuplicateGuard(t *testing.T) {
 			t.Fatalf("a failed duplicate lookup created %d memberships, want 0", n)
 		}
 	})
+
+	// The invited address moved to another account between the resolve and the insert: the handler
+	// maps the repository's ErrInviteEmailMoved to a 409 that names the address, and creates no
+	// membership.
+	t.Run("an address that moved during the invite is refused", func(t *testing.T) {
+		movee := &models.User{
+			ID:             uuid.New(),
+			ZitadelSubject: "dupguard-movee-" + sfx,
+			Email:          fmt.Sprintf("dupguard-movee-%s@example.test", sfx),
+		}
+		if err := db.Create(movee).Error; err != nil {
+			t.Fatalf("seed the movee user: %v", err)
+		}
+		t.Cleanup(func() {
+			db.Delete(&models.OrganizationMember{}, "user_id = ?", movee.ID)
+			db.Delete(&models.User{}, "id = ?", movee.ID)
+		})
+		router := newRouter(movedEmailMember{OrganizationMembershipRepository: orgRepo})
+		code, body := invite(router, movee.Email)
+		if code != http.StatusConflict {
+			t.Fatalf("invite whose address moved: got %d, want 409 - body %s", code, body)
+		}
+		if detail := detailOf(t, body); !strings.Contains(detail, movee.Email) {
+			t.Errorf("detail %q does not name the address", detail)
+		}
+		if n := countMembershipsFor(t, movee.Email); n != 0 {
+			t.Fatalf("a moved-address invite created %d memberships, want 0", n)
+		}
+	})
+}
+
+// movedEmailMember stages the resolve-then-insert window: AddMemberForEmail reports the address no
+// longer belongs to the resolved user, as it does when a concurrent email change moved it.
+type movedEmailMember struct {
+	OrganizationMembershipRepository
+}
+
+func (movedEmailMember) GetMemberByEmail(uuid.UUID, string) (*models.OrganizationMember, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+
+func (movedEmailMember) AddMemberForEmail(uuid.UUID, uuid.UUID, string) error {
+	return repository.ErrInviteEmailMoved
 }
 
 // failingMemberByEmail is the real repository with only the duplicate lookup broken, which is the

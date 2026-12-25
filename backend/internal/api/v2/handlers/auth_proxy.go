@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1622,6 +1623,15 @@ func (p *AuthProxy) CreateSession(c *gin.Context) {
 		return
 	}
 
+	// A session is created by naming its user, or with an identity provider's intent. Every
+	// other check belongs in an update of the session, where it is counted against the
+	// session's user: in the same request as the user it would be a guess no limit sees.
+	kinds, ok := sessionCheckKinds(reqBody)
+	if !ok || slices.ContainsFunc(kinds, func(kind string) bool { return kind != sessionCheckUser && kind != sessionCheckIntent }) {
+		respondError(c, http.StatusBadRequest, "create the session with its user, then send its checks as updates")
+		return
+	}
+
 	// Notification mode handling (P1/DR-6 + Wave 14):
 	//
 	//   - return_code mode: force `returnCode: {}` on OTP challenges so
@@ -2282,63 +2292,32 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 		p.stripReturnCodeFlags(reqBody)
 	}
 
-	// F-sec-5/6: detect password-attempt PATCHes. The limiter applies
-	// to BOTH real and decoy sessions - Round 21 Finding 2 caught the
-	// decoy lockout gap: real users hit 429 at threshold but decoys
-	// returned 400 forever, giving an attacker a single-bit oracle
-	// for "user exists" by counting consecutive 400s.
-	//
-	// Limiter key: real users key on `entry.UserID` (server-derived,
-	// authoritative - Round 17 populates it via `fetchSessionUserID`).
-	// Decoys have UserID="" and key on `decoy:` + `entry.LoginName`
-	// (the loginName captured at decoy createSession time). Different
-	// keyspaces, but both produce identical 429-at-threshold behaviour
-	// from the client's perspective. The "decoy:" prefix prevents
-	// collision with a real loginName-shaped UserID.
-	//
-	// Round 21 Finding 4: the request must be a PURE password attempt
-	// (`checks.password.password` set AND no other factor checks in
-	// the same body). A mixed body - e.g. `password + totp` - that
-	// 4xxs upstream might 4xx because of the totp validation, not
-	// password mismatch; counting it as a password failure would let
-	// an attacker (or a transient SPA bug) accidentally lock a
-	// victim. By gating on a single-factor body shape, the post-flight
-	// "any 4xx is a password failure" rule is sound: with no other
-	// factor in play, the only meaningful 4xx is a password failure.
-	isPasswordAttempt := isPureSinglePasswordCheck(reqBody)
-	limiterKey := ""
-	if isPasswordAttempt && p.LoginNameLimiter != nil {
-		switch {
-		case entry.Decoy && entry.LoginName != "":
-			// Round 26 Wave 9 (HIGH-1): lowercase the loginName before
-			// keying the lockout. Without this, an attacker probing
-			// `Admin@x.com`, `ADMIN@x.com`, `aDmin@x.com` (etc.) gets
-			// a separate counter per casing and bypasses the per-user
-			// lockout entirely on the decoy path. The Wave 2 doc-block
-			// on `LoginNameRateLimiter` declares the canonicalisation
-			// invariant - caller must canonicalise - and this is the
-			// caller's responsibility.
-			limiterKey = "decoy:" + strings.ToLower(entry.LoginName)
-		case !entry.Decoy && entry.UserID != "":
-			// UserID is a Zitadel snowflake (numeric, no case
-			// ambiguity) - already canonical.
-			limiterKey = entry.UserID
-		}
+	// The session's user is set when the session is created, and the attempts below are counted
+	// against it. An update that names a user is refused, so a check is never counted against
+	// one user and made against another.
+	kinds, ok := sessionCheckKinds(reqBody)
+	if !ok {
+		respondError(c, http.StatusBadRequest, "invalid session check")
+		return
 	}
-	if limiterKey != "" {
-		// BeginAttempt atomically gates AND reserves a tentative
-		// failure slot. Race-safe under parallel PATCHes (Round 20).
-		if !p.LoginNameLimiter.BeginAttempt(limiterKey) {
-			// Round 27 Wave 15 - observability: emit a WARN log so an
-			// on-call grepping API logs can see lockouts as they
-			// happen ("yes, X is being attacked"). Structured
-			// `event=` field for easy filtering; the loginName/UserID
-			// is embedded in the key with the `decoy:` / bare
-			// namespace already prefixed by the caller.
-			logger.Warnf("event=loginname_lockout_denied key=%q reason=too_many_failed_password_attempts", limiterKey)
-			jsonapi.WriteError(c, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests), "too many failed password attempts - try again later")
-			return
-		}
+	if slices.Contains(kinds, sessionCheckUser) {
+		respondError(c, http.StatusBadRequest, "the user of a session cannot be changed")
+		return
+	}
+
+	// Every check a caller can try values of claims an attempt of the session's user before it
+	// is forwarded, whatever else the body holds (auth_proxy_attempt_limits.go). Real and decoy
+	// sessions are limited alike: a decoy that answered 400 for ever while a real user ran
+	// into a 429 would tell the two apart.
+	attempts, hasUser := p.sessionAttempts(c, entry, guessableChecks(kinds))
+	if !hasUser {
+		p.warnf("auth proxy: refusing a credential check on a session whose user could not be read")
+		respondError(c, http.StatusBadGateway, "failed to update session with identity provider")
+		return
+	}
+	if !p.claimAttempts(attempts) {
+		tooManyAttempts(c)
+		return
 	}
 
 	// F-sec-7: short-circuit decoy sessions. The decoy never forwards
@@ -2351,19 +2330,15 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 		return
 	}
 
-	// Added after the password-attempt check above, which must see the body the browser sent.
 	p.setSessionLifetime(reqBody)
 
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPatch, "/v2/sessions/"+url.PathEscape(sessionID), reqBody)
 	if err != nil {
-		// Transport-level error - no auth verdict. Roll back the
-		// tentative slot so an outage doesn't silently lock honest
-		// users on retry. (Round 20 Finding 5 documents the budget-
-		// farming risk during sustained Zitadel outages - accepted
-		// tradeoff vs locking honest users out.)
-		if limiterKey != "" {
-			p.LoginNameLimiter.RollbackAttempt(limiterKey)
-		}
+		// Transport-level error - no auth verdict. Give the attempts back so an outage
+		// doesn't silently lock honest users on retry. (Round 20 Finding 5 documents the
+		// budget-farming risk during sustained Zitadel outages - accepted tradeoff vs
+		// locking honest users out.)
+		p.settleAttempts(attempts, 0, true)
 		logger.Errorf("Failed to update session: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to update session with identity provider")
 		return
@@ -2375,27 +2350,9 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 		p.storeSessionFromResponse(c, sessionID, respBody)
 	}
 
-	// F-sec-5/6: post-flight bookkeeping. Round 21 Finding 4 moved the
-	// "is this a password attempt?" guard into the request-body shape
-	// (see isPureSinglePasswordCheck above); given that, ANY 4xx from
-	// Zitadel for a single-factor password body counts as a password
-	// failure (the request had no other check that could have caused
-	// the rejection). 5xx/transport rolls back so a Zitadel outage
-	// doesn't lock honest users.
-	//
-	//   - 200 → Reset (clears the bump + any prior failures).
-	//   - 4xx (any) → leave the bump in place; with a single-factor
-	//     body, 4xx implies password mismatch.
-	//   - 5xx (or transport) → Rollback.
-	if limiterKey != "" {
-		switch {
-		case statusCode == http.StatusOK:
-			p.LoginNameLimiter.Reset(limiterKey)
-		case statusCode >= 500:
-			p.LoginNameLimiter.RollbackAttempt(limiterKey)
-		}
-		// 4xx falls through - bump stays.
-	}
+	// An accepted check clears its count, a rejected one keeps its attempt, and a 5xx gives it
+	// back.
+	p.settleAttempts(attempts, statusCode, false)
 
 	c.Data(statusCode, "application/json", respBody)
 }
@@ -2422,47 +2379,6 @@ func (p *AuthProxy) zitadelSessionLifetime() time.Duration {
 		limits = p.config.BrowserSessions.Limits()
 	}
 	return limits.Absolute + zitadelSessionLifetimeMargin
-}
-
-// isPureSinglePasswordCheck reports whether the request body is
-// EXACTLY a `{checks: {password: {password: "<non-whitespace>"}}}`
-// shape - no other top-level keys, no other check siblings, no empty
-// or whitespace-only password. The post-flight lockout-bookkeeping
-// rule then treats any 4xx upstream as a real password failure
-// (with no other thing in the body, the only thing that could fail
-// is the password).
-//
-// Round 21 Finding 4 closed the `checks` siblings gap (`password +
-// totp` bundle). Round 22 Finding 4 tightens the gate further: the
-// previous version allowed top-level siblings (`lifetime`,
-// `metadata`, `challenges`) which Zitadel's UpdateSession also
-// validates and could 4xx on, letting an attacker (or transient
-// bug) trigger lockout on non-password code paths. Now the request
-// body must contain ONLY the `checks` key.
-//
-// Whitespace-only passwords are also rejected - they'd be forwarded
-// to Zitadel and 4xx as "password is invalid", but the attempt was
-// trivially malformed and shouldn't burn a slot.
-func isPureSinglePasswordCheck(reqBody map[string]any) bool {
-	if len(reqBody) != 1 {
-		return false
-	}
-	checks, ok := reqBody["checks"].(map[string]any)
-	if !ok {
-		return false
-	}
-	if len(checks) != 1 {
-		return false
-	}
-	pw, ok := checks["password"].(map[string]any)
-	if !ok {
-		return false
-	}
-	pwStr, ok := pw["password"].(string)
-	if !ok || strings.TrimSpace(pwStr) == "" {
-		return false
-	}
-	return true
 }
 
 // GetSession handles GET /auth/sessions/:id.
@@ -3280,7 +3196,21 @@ func (p *AuthProxy) PasswordReset(c *gin.Context) {
 		reqBody["returnCode"] = map[string]any{}
 	}
 
+	// Each request mails the user a new code, so the requests are capped per user id, as
+	// ResendEmailCode's are. The slot is kept on success: the cap is on mail sent, not on
+	// failures. An id no user has is capped the same way, so the cap does not say which exist.
+	rateLimitKey := "password-reset:" + userID
+	if !p.LoginNameLimiter.BeginAttempt(rateLimitKey) {
+		logger.Warnf("event=loginname_lockout_denied key=%q reason=too_many_password_resets_requested", rateLimitKey)
+		jsonapi.WriteError(c, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests), "too many password resets requested - try again later")
+		return
+	}
+
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/password_reset", reqBody)
+	if err != nil || statusCode >= http.StatusInternalServerError {
+		// An outage mailed nothing, so it does not count against the user.
+		p.LoginNameLimiter.RollbackAttempt(rateLimitKey)
+	}
 	if err != nil {
 		logger.Errorf("Failed to request password reset: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to request password reset")
@@ -3345,7 +3275,25 @@ func (p *AuthProxy) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/password", reqBody)
+	// The proof is a guess at the user's password or at a reset code, so it claims an attempt
+	// of the user id before Zitadel sees it (auth_proxy_attempt_limits.go). The current
+	// password shares the count of the sign-in password check: it is the same secret. The
+	// count is on the id in the URL, so an id no user has runs into the same limit.
+	proof, kind := "verificationCode", "reset_code"
+	if s, _ := reqBody["currentPassword"].(string); s != "" {
+		proof, kind = "currentPassword", sessionCheckPassword
+	}
+	attempts := []attempt{newAttempt(kind, userID)}
+	if !p.claimAttempts(attempts) {
+		tooManyAttempts(c)
+		return
+	}
+
+	// Only the new password and the one proof are forwarded: Zitadel reads a field under two
+	// spellings, and a second proof under the other one would ride along uncounted.
+	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, zitadelUserPath(userID)+"/password",
+		map[string]any{"newPassword": reqBody["newPassword"], proof: reqBody[proof]})
+	p.settleAttempts(attempts, statusCode, err != nil)
 	if err != nil {
 		logger.Errorf("Failed to change password: %s", failure.Class(err))
 		respondError(c, http.StatusBadGateway, "failed to change password")

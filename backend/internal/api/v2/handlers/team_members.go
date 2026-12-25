@@ -328,21 +328,22 @@ func (h *TeamMemberHandlerV2) RemoveOrganizationMemberships(c *gin.Context) {
 			continue
 		}
 
-		// Get organization membership
-		membership, err := h.orgRepo.GetMemberByID(membershipID)
+		// Resolve the membership to a user id only within the team's organization, so a membership
+		// id of another organization is answered exactly as a missing one (ErrRecordNotFound) and
+		// reads no more than a missing one: a foreign id is neither acted on nor an oracle for
+		// memberships elsewhere. A membership that is gone or in another organization is skipped,
+		// so the destroy path stays forgiving (a stale id does not fail the request).
+		userID, err := h.orgRepo.MemberUserIDInOrg(team.OrganizationID, membershipID)
 		if err != nil {
-			// If membership not found, it may have been deleted already or never existed
-			// This can happen during destroy operations or when Terraform state is out of sync
-			// Just log and continue - we can't remove a membership that doesn't exist
 			if err == gorm.ErrRecordNotFound {
-				logger.Warnf("TeamMember RemoveOrganizationMemberships - Membership %s not found (may have been deleted or state is out of sync), continuing", membershipRef.ID)
+				logger.Warnf("TeamMember RemoveOrganizationMemberships - Membership %s not in this team's organization (missing, foreign, or out of sync), continuing", membershipRef.ID)
 				continue
 			}
-			logger.Errorf("TeamMember RemoveOrganizationMemberships - Error getting membership %s: %v", membershipRef.ID, err)
+			logger.Errorf("TeamMember RemoveOrganizationMemberships - Error resolving membership %s: %v", membershipRef.ID, err)
 			continue
 		}
 
-		userIDs = append(userIDs, membership.UserID)
+		userIDs = append(userIDs, userID)
 	}
 	if !h.removeMembers(c, team, userIDs) {
 		return
@@ -352,10 +353,26 @@ func (h *TeamMemberHandlerV2) RemoveOrganizationMemberships(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// removeMembers removes the users from the team, all or none. It writes the JSON:API error and
-// returns false when they were not removed.
+// removeMembers removes team members by user id, for callers that already hold the membership ids
+// (RemoveOrganizationMemberships) and so have no address to recheck.
 func (h *TeamMemberHandlerV2) removeMembers(c *gin.Context, team *models.Team, userIDs []uuid.UUID) bool {
 	switch err := h.teamRepo.RemoveMembers(team, userIDs); {
+	case errors.Is(err, repository.ErrLastOwner):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)
+		return false
+	case err != nil:
+		logger.Errorf("Removing members from team %s: %v", team.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to remove users from team")
+		return false
+	}
+	return true
+}
+
+// removeByEmail removes team members resolved from invited addresses, confirming under a lock that
+// each still holds the address it was resolved from (RemoveMembersForEmails) so an email change
+// between the resolve and the delete cannot strip the wrong member.
+func (h *TeamMemberHandlerV2) removeByEmail(c *gin.Context, team *models.Team, pairs []repository.TeamMemberEmail) bool {
+	switch err := h.teamRepo.RemoveMembersForEmails(team, pairs); {
 	case errors.Is(err, repository.ErrLastOwner):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)
 		return false
@@ -377,18 +394,22 @@ const lastOwnerDetail = "The 'owners' team must keep at least one member. Add an
 // already be a member of the team's organization (tenant safety: no cross-org resolution, and you add
 // existing org members to teams, matching TFE). Returns the user, or writes a JSON:API error + false.
 func (h *TeamMemberHandlerV2) resolveTeamMemberIdentifier(c *gin.Context, team *models.Team, identifier string) (*models.User, bool) {
-	user, err := h.userRepo.GetByEmailCaseInsensitive(identifier)
-	if err != nil || user == nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("No user found for %q - Stackweaver identifies team members by email; ensure the user exists and is a member of the organization", identifier))
+	// One organization-scoped lookup, so the same work runs whether the address is unknown,
+	// belongs to a user of another organization, or is a member of this one: a caller cannot tell
+	// from the answer or its timing whether an address exists elsewhere. A real lookup failure is
+	// a 500, not the membership answer, so it does not tell an operator to fix membership.
+	member, err := h.orgRepo.GetMemberByEmail(team.OrganizationID, identifier)
+	switch {
+	case err == nil:
+		return &member.User, true
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("%q is not a member of this organization - add them to the organization before adding them to a team", identifier))
+		return nil, false
+	default:
+		logger.Errorf("TeamMember resolve %q in org %s: %v", identifier, team.OrganizationID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve the user")
 		return nil, false
 	}
-	// Tenant safety: the user must be a member of the team's organization. This both matches TFE
-	// (team members are drawn from org members) and prevents adding/probing users from other orgs.
-	if _, err := h.orgRepo.GetMember(team.OrganizationID, user.ID); err != nil {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("User %q is not a member of this organization - add them to the organization before adding them to a team", identifier))
-		return nil, false
-	}
-	return user, true
 }
 
 // AddUsers handles POST /api/v2/teams/:id/relationships/users
@@ -443,7 +464,20 @@ func (h *TeamMemberHandlerV2) AddUsers(c *gin.Context) {
 		if isMember, _ := h.teamRepo.IsMember(teamID, user.ID); isMember {
 			continue
 		}
-		if err := h.teamRepo.AddMember(teamID, user.ID); err != nil {
+		// AddMemberForEmail locks the resolved user row and confirms it still holds the invited
+		// address before inserting, so an email change between the resolve above and this insert
+		// cannot add the team membership to a user who no longer holds the address.
+		if err := h.teamRepo.AddMemberForEmail(teamID, user.ID, userRef.ID); err != nil {
+			// A concurrent add of the same (team, user) can win between the IsMember check above
+			// and this insert; the unique (team_id, user_id) index then rejects the loser. The
+			// request asked for that membership, which now exists, so it is idempotent, not a 500.
+			if repository.IsUniqueViolation(err) {
+				continue
+			}
+			if errors.Is(err, repository.ErrInviteEmailMoved) {
+				jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address %q no longer belongs to the account it matched; try again", userRef.ID))
+				return
+			}
 			if errors.Is(err, repository.ErrNotOrganizationMember) {
 				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("User %q is not a member of this organization - add them to the organization before adding them to a team", userRef.ID))
 				return
@@ -498,7 +532,7 @@ func (h *TeamMemberHandlerV2) RemoveUsers(c *gin.Context) {
 		return
 	}
 
-	userIDs := make([]uuid.UUID, 0, len(req.Data))
+	pairs := make([]repository.TeamMemberEmail, 0, len(req.Data))
 	for _, userRef := range req.Data {
 		if userRef.Type != "users" {
 			continue
@@ -510,9 +544,11 @@ func (h *TeamMemberHandlerV2) RemoveUsers(c *gin.Context) {
 			logger.Warnf("TeamMember RemoveUsers - No user for %q (may already be gone), continuing", userRef.ID)
 			continue
 		}
-		userIDs = append(userIDs, user.ID)
+		// Carry the address so the removal confirms the user still holds it under a lock, and does
+		// not strip a member whose address changed between this resolve and the delete.
+		pairs = append(pairs, repository.TeamMemberEmail{UserID: user.ID, Email: userRef.ID})
 	}
-	if !h.removeMembers(c, team, userIDs) {
+	if !h.removeByEmail(c, team, pairs) {
 		return
 	}
 

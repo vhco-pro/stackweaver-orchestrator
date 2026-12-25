@@ -58,6 +58,12 @@ var (
 
 func orgByName() routeEntry { return routeEntry{orgNameParam: "name"} }
 func agnostic() routeEntry  { return routeEntry{agnostic: true} }
+
+// handlerScopedRoute is an agnostic route whose handler performs the token's own authorization, so
+// the wall does not hold an org-bound key to a coarse scope level there (the launcher registration
+// routes, and the platform-admin routes whose handler answers a non-administrator 404).
+func handlerScopedRoute() routeEntry { return routeEntry{agnostic: true, handlerScoped: true} }
+
 func resource(p string, f resolverFunc) routeEntry {
 	return routeEntry{param: p, resolve: f}
 }
@@ -80,8 +86,8 @@ var wallRegistry = map[string]routeEntry{
 	// --- ping / global ---
 	"/api/v2/ping": agnostic(),
 	// The handler calls platformadmin.Service.Require (#132).
-	"/api/v2/admin/terraform-versions":     agnostic(),
-	"/api/v2/admin/terraform-versions/:id": agnostic(),
+	"/api/v2/admin/terraform-versions":     handlerScopedRoute(),
+	"/api/v2/admin/terraform-versions/:id": handlerScopedRoute(),
 	"/api/v2/terraform-versions":           agnostic(),
 	// TFE GitHub App installations (#938). No organization in the path: the handler answers only
 	// with installations connected in the caller's organizations, an organization token's own
@@ -91,14 +97,14 @@ var wallRegistry = map[string]routeEntry{
 	// Platform administration (#132): install-wide, no organization to resolve. The admin
 	// handlers call platformadmin.Service.Require, which is the whole check and never consults
 	// the key owner's memberships; the settings read answers every authenticated identity.
-	"/api/v2/admin/users":                          agnostic(),
-	"/api/v2/admin/users/:id/actions/grant_admin":  agnostic(),
-	"/api/v2/admin/users/:id/actions/revoke_admin": agnostic(),
-	"/api/v2/admin/organizations":                  agnostic(),
-	"/api/v2/admin/organizations/:name":            agnostic(),
+	"/api/v2/admin/users":                          handlerScopedRoute(),
+	"/api/v2/admin/users/:id/actions/grant_admin":  handlerScopedRoute(),
+	"/api/v2/admin/users/:id/actions/revoke_admin": handlerScopedRoute(),
+	"/api/v2/admin/organizations":                  handlerScopedRoute(),
+	"/api/v2/admin/organizations/:name":            handlerScopedRoute(),
 	// The platform audit verify route calls platformadmin.Service.Require like the routes above.
-	"/api/v2/admin/audit-events/actions/verify": agnostic(),
-	"/api/v2/platform/settings":                 agnostic(),
+	"/api/v2/admin/audit-events/actions/verify": handlerScopedRoute(),
+	"/api/v2/platform/settings":                 handlerScopedRoute(),
 	"/api/v2/activities":                        agnostic(),
 	"/api/v2/activities/recent":                 agnostic(),
 	// The dashboard is cross-organization by construction: it answers for every membership the
@@ -359,10 +365,10 @@ var wallRegistry = map[string]routeEntry{
 	// does the org enforcement itself - it resolves the pool, requires
 	// runner:register on THAT pool's organization, honours agent-token pool binding,
 	// and otherwise falls back to manage-agent-pools RBAC.
-	"/api/v2/agent-pools/:id/queue-depth": agnostic(),
+	"/api/v2/agent-pools/:id/queue-depth": handlerScopedRoute(),
 	// The pool's operator credential mints its JIT token; the handler binds it to the pool, never
 	// falling back to the key owner's RBAC (#933, D11).
-	"/api/v2/agent-pools/:id/jit-token":      agnostic(),
+	"/api/v2/agent-pools/:id/jit-token":      handlerScopedRoute(),
 	"/api/v2/runner/register":                agnostic(),
 	"/api/v2/runner/heartbeat":               agnostic(),
 	"/api/v2/runner/deregister":              agnostic(),

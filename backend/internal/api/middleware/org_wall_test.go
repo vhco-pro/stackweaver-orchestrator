@@ -732,3 +732,61 @@ func TestOrgWall_LauncherTokenKeepsToTheRunnerRoutes(t *testing.T) {
 		t.Error("a launcher token reaches the organization outside the runner routes")
 	}
 }
+
+// An organization key is held to its scope on a route the wall resolves no organization for, as it
+// is on every other route: a key whose scope grants no read reaches only the routes that judge a
+// registration key themselves, and a read key makes no mutating request.
+func TestOrgWall_AgnosticRouteHoldsAnOrganizationKeyToItsScope(t *testing.T) {
+	org, user, pool := uuid.New(), uuid.New(), uuid.New()
+	registration := &models.APIKey{
+		Kind: models.APIKeyKindOrg, OrganizationID: &org, UserID: &user, AgentPoolID: &pool, IsAgentToken: true,
+		Scopes: models.StringArray{"org:" + org.String() + ":runner:register"},
+	}
+	read := &models.APIKey{
+		Kind: models.APIKeyKindOrg, OrganizationID: &org, UserID: &user,
+		Scopes: models.StringArray{"org:" + org.String() + ":read"},
+	}
+	project := &models.APIKey{
+		Kind: models.APIKeyKindOrg, OrganizationID: &org, UserID: &user,
+		Scopes: models.StringArray{"project:" + uuid.NewString() + ":write"},
+	}
+	for _, tc := range []struct {
+		name          string
+		key           *models.APIKey
+		route, method string
+		want          int
+	}{
+		{"registration key, dashboard stats", registration, "/api/v2/dashboard/stats", http.MethodGet, http.StatusForbidden},
+		{"registration key, dashboard operations", registration, "/api/v2/dashboard/operations", http.MethodGet, http.StatusForbidden},
+		{"registration key, organization list", registration, "/api/v2/organizations", http.MethodGet, http.StatusForbidden},
+		{"registration key, account", registration, "/api/v2/account/details", http.MethodGet, http.StatusForbidden},
+		{"registration key, activities", registration, "/api/v2/activities", http.MethodGet, http.StatusForbidden},
+		{"registration key, registers", registration, "/api/v2/runner/register", http.MethodPost, http.StatusOK},
+		{"registration key, queue depth", registration, "/api/v2/agent-pools/:id/queue-depth", http.MethodGet, http.StatusOK},
+		{"registration key, just-in-time token", registration, "/api/v2/agent-pools/:id/jit-token", http.MethodPost, http.StatusOK},
+		{"read key, dashboard stats", read, "/api/v2/dashboard/stats", http.MethodGet, http.StatusOK},
+		{"read key, organization list", read, "/api/v2/organizations", http.MethodGet, http.StatusOK},
+		{"read key, account", read, "/api/v2/account/details", http.MethodGet, http.StatusOK},
+		{"read key, creates a run", read, "/api/v2/runs", http.MethodPost, http.StatusForbidden},
+		// The platform-admin routes judge the token themselves (platformadmin.Require answers a
+		// non-administrator 404), so the wall must not impose a scope level and turn that into a 403.
+		{"read key, grants platform admin", read, "/api/v2/admin/users/:id/actions/grant_admin", http.MethodPost, http.StatusOK},
+		{"registration key, lists admin users", registration, "/api/v2/admin/users", http.MethodGet, http.StatusOK},
+		{"registration key, reads platform settings", registration, "/api/v2/platform/settings", http.MethodGet, http.StatusOK},
+		{"read key, edits a terraform version", read, "/api/v2/admin/terraform-versions/:id", http.MethodPatch, http.StatusOK},
+		{"registration key, lists terraform versions", registration, "/api/v2/admin/terraform-versions", http.MethodGet, http.StatusOK},
+		{"project write key, creates a run", project, "/api/v2/runs", http.MethodPost, http.StatusOK},
+		{"project write key, dashboard stats", project, "/api/v2/dashboard/stats", http.MethodGet, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runWall(t, wallTestCase{
+				route: tc.route, reqPath: strings.Replace(tc.route, ":id", pool.String(), 1), method: tc.method,
+				tokenKind: models.APIKeyKindOrg, tokenOrgID: &org, userID: &user, apiKey: tc.key,
+				resolver: &fakeResolver{org: org, member: true},
+			})
+			if got != tc.want {
+				t.Errorf("%s %s = %d, want %d", tc.method, tc.route, got, tc.want)
+			}
+		})
+	}
+}

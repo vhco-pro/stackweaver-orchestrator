@@ -101,10 +101,15 @@ type routeEntry struct {
 	agnostic bool
 	// userBoundMutations further restricts an agnostic route: mutating
 	// methods are denied to ORG-BOUND tokens. Used for POST /organizations -
-	// org creation is a user-token capability (matching TFE), and because
-	// agnostic routes skip scope enforcement entirely, without this even a
-	// read-only org token could create orgs.
+	// org creation is a user-token capability (matching TFE), whatever the
+	// level of the org token's scope.
 	userBoundMutations bool
+	// handlerScoped marks an agnostic route whose handler performs the token's authorization itself
+	// (a launcher registration key on the runner-adjacent routes, or the platform-admin check on the
+	// install-wide routes). The wall then does not impose a coarse scope level, so the handler's own
+	// answer stands, including the 404 the platform routes give a non-administrator. The wall holds an
+	// org-bound token to its scope's level on every other agnostic route outside the runner plane.
+	handlerScoped bool
 	// orgNameParam, when set, resolves the org by name from this path param.
 	orgNameParam string
 	// param + resolve resolve a RESOURCE_ID route: load the resource named
@@ -167,6 +172,20 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 				logger.Warnf("org-wall: org-bound token denied mutation on user-bound-only route %s %s", c.Request.Method, fullPath)
 				denyWall(c, http.StatusForbidden, "organization-scoped tokens cannot create organizations; use a user token")
 				return
+			}
+			// The wall resolves no organization here, so the handler answers for the caller's
+			// memberships and judges an organization key as the person who created it. The key's
+			// scope still caps it, on the organization it is bound to: a key that grants no read
+			// (launcher registration only) reads nothing, and a read key makes no mutating request.
+			// The runner control plane and the routes that judge a registration key themselves are
+			// left to their handlers.
+			if kind == models.APIKeyKindOrg && !entry.handlerScoped && !strings.HasPrefix(fullPath, runnerRoutePrefix) {
+				boundVal, _ := c.Get("token_org_id")
+				if boundOrg, ok := boundVal.(uuid.UUID); ok && !scopeAllowsMethod(c, boundOrg) {
+					logger.Warnf("org-wall: org-bound token scope denies %s on %s (org %s)", c.Request.Method, fullPath, boundOrg)
+					denyWall(c, http.StatusForbidden, scopeDenied)
+					return
+				}
 			}
 			c.Next()
 			return
@@ -515,7 +534,52 @@ func TokenMayWriteOrg(c *gin.Context, orgID uuid.UUID) bool {
 	return scopeAllowsLevel(c, orgID, "write")
 }
 
-// scopeAllowsLevel is scopeAllowsMethod for a coarse level ("read" or "write").
+// TokenHoldsOrgAdmin reports whether the request's api-key identity holds the admin level of the
+// scope it is judged by in orgID, without writing a response. It is for a handler that hands out
+// or revokes a credential of the whole organization or a whole team (the organization token, the
+// audit trail token, a team token), so a key never manages a credential stronger than the scope
+// it acts under. It accepts: an organization-level admin scope (or an unrestricted key) on the
+// bound organization, which is how an owner's admin key and the organization token itself hold
+// it; and a team authentication token (IsTeamToken) whose own team scope is admin, which is how
+// the owners team token holds it. The owners-team restriction is the handler's own owner check;
+// this function only gates the level. A project-scoped key, a read or write organization key, or
+// a team-scoped key that is not a team authentication token never holds it. Identities the wall
+// does not cap by scope (sessions, user tokens) are reported true and left to the handler's
+// check.
+func TokenHoldsOrgAdmin(c *gin.Context, orgID uuid.UUID) bool {
+	kindVal, isToken := c.Get("token_kind")
+	if !isToken {
+		return true
+	}
+	if kind, _ := kindVal.(string); kind != models.APIKeyKindOrg {
+		return true
+	}
+	boundVal, _ := c.Get("token_org_id")
+	if boundOrg, ok := boundVal.(uuid.UUID); !ok || boundOrg != orgID {
+		return false
+	}
+	raw, _ := c.Get("api_key")
+	key, ok := raw.(*models.APIKey)
+	if !ok {
+		return false
+	}
+	checker, err := apikey.NewScopeChecker([]string(key.Scopes))
+	if err != nil {
+		return false
+	}
+	if checker.IsUnrestricted() {
+		return true
+	}
+	if granted, hasOrgScope := checker.GrantsOrgLevel(orgID, "admin"); hasOrgScope {
+		return granted
+	}
+	// No organization-level scope: the key is judged as a team or a project. Only a team
+	// authentication token holds the admin level here, and only on its own team, so an admin
+	// scope on an unrelated project or team cannot stand in for it.
+	return key.IsTeamToken && key.TeamID != nil && checker.GrantsTeamLevel(*key.TeamID, "admin")
+}
+
+// scopeAllowsLevel is scopeAllowsMethod for a coarse level ("read", "write" or "admin").
 func scopeAllowsLevel(c *gin.Context, targetOrg uuid.UUID, required string) bool {
 	mutating := required != "read"
 

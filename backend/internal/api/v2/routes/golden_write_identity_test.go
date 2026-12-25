@@ -686,12 +686,14 @@ func browserHeaders(req *http.Request) *http.Request {
 	return req
 }
 
-// sessionBody is what the login page posts to check a login name and a password.
+// sessionBody is what the login page posts first: the login name, which creates the session.
 func sessionBody(u identityUser) map[string]any {
-	return map[string]any{"checks": map[string]any{
-		"user":     map[string]any{"loginName": u.LoginName},
-		"password": map[string]any{"password": u.Password},
-	}}
+	return map[string]any{"checks": map[string]any{"user": map[string]any{"loginName": u.LoginName}}}
+}
+
+// passwordBody is the check the login page sends second, as an update of the session.
+func passwordBody(u identityUser) map[string]any {
+	return map[string]any{"checks": map[string]any{"password": map[string]any{"password": u.Password}}}
 }
 
 // randomHex is n random bytes as hex, for the part of a user name that is unique to a run.
@@ -829,36 +831,55 @@ func (s *signInSteps) authorize() {
 	}
 }
 
-// session checks the login name and password. The session it creates is this run's own.
+// session checks the login name and then the password, as the login page does. The session it
+// creates is this run's own.
 func (s *signInSteps) session() {
+	s.w.t.Helper()
+	s.check(http.MethodPost, "/auth/sessions", sessionBody(s.user))
+	s.w.guard.ownSession(s.sessionID)
+	s.check(http.MethodPatch, "/auth/sessions/"+s.sessionID, passwordBody(s.user))
+}
+
+// check sends one session request with the cookies held so far, and keeps the session, its newest
+// token and the cookies of the answer.
+func (s *signInSteps) check(method, target string, body map[string]any) {
 	s.w.t.Helper()
 	// The provider is shared with every session on the machine, and under load it has answered
 	// this step with its own timeout. That is a preparation step failing for a reason that has
 	// nothing to do with the case, so it is tried again; a refusal (a 4xx) is not.
 	var rec *httptest.ResponseRecorder
 	for attempt := 1; ; attempt++ {
-		rec = s.w.send(publicJSON(s.w.t, http.MethodPost, "/auth/sessions", sessionBody(s.user)))
+		req := publicJSON(s.w.t, method, target, body)
+		for _, c := range s.cookies {
+			req.AddCookie(c)
+		}
+		rec = s.w.send(req)
 		if rec.Code < 500 || attempt == 3 {
 			break
 		}
 		time.Sleep(time.Second)
 	}
 	if rec.Code < 200 || rec.Code > 299 {
-		s.w.t.Fatalf("POST /auth/sessions answered %d: %s", rec.Code, rec.Body.String())
+		s.w.t.Fatalf("%s %s answered %d: %s", method, target, rec.Code, rec.Body.String())
 	}
 	var out map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		s.w.t.Fatalf("POST /auth/sessions returned a body that is not JSON: %s", rec.Body.String())
+		s.w.t.Fatalf("%s %s returned a body that is not JSON: %s", method, target, rec.Body.String())
 	}
-	s.sessionID, _ = out["sessionId"].(string)
-	s.sessionToken, _ = out["sessionToken"].(string)
+	if id, _ := out["sessionId"].(string); id != "" {
+		s.sessionID = id
+	}
+	if token, _ := out["sessionToken"].(string); token != "" {
+		s.sessionToken = token
+	}
 	if s.sessionID == "" || s.sessionToken == "" {
-		s.w.t.Fatalf("creating a session returned no session: %v", keysOf(out))
+		s.w.t.Fatalf("%s %s returned no session: %v", method, target, keysOf(out))
 	}
 	resp := rec.Result()
 	defer func() { _ = resp.Body.Close() }()
-	s.cookies = resp.Cookies()
-	s.w.guard.ownSession(s.sessionID)
+	if cookies := resp.Cookies(); len(cookies) > 0 {
+		s.cookies = cookies
+	}
 }
 
 func (s *signInSteps) finalizeRequest() *http.Request {
