@@ -29,6 +29,7 @@ var (
 	inputFiles = []string{
 		"core/repository/run_status_migration.go",
 		"core/services/ansible/legacy_syncs.go",
+		"core/services/ansible/notification_seal.go",
 		"core/services/ansible/playbook_snapshot_upgrade.go",
 		"core/services/ansible/stored_sync_warnings.go",
 		"core/services/state/materializer.go",

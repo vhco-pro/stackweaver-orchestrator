@@ -29,6 +29,10 @@ type Options struct {
 	// StateCrypto encrypts sensitive outputs while legacy state history is materialized; nil keeps
 	// them in plaintext, as without an encryption key.
 	StateCrypto *crypto.CryptoService
+	// NotificationCrypto seals the notification channel configurations that are stored unsealed. It
+	// is the key the API reads them with, and only the API's own start passes it: a migration that
+	// may run while the previous release's API still serves leaves it nil and seals nothing.
+	NotificationCrypto *crypto.CryptoService
 
 	// hook, set only by tests in this package, runs at each named point of the sequence; an error it
 	// returns fails the migration there. connHook, also test-only, runs before each recorded step's
@@ -292,6 +296,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 			},
 		},
 		{name: stepCloudSourceOptions, kind: recorded, run: resetCloudSourceOptions},
+		{name: "ansible_notification_config_sealed", kind: mandatory, run: m.sealNotificationConfigs},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},
 		{name: "workspace_resource_count", kind: bestEffort, run: initializeResourceCounts},

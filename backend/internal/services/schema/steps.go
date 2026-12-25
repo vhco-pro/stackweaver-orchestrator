@@ -12,6 +12,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	statesvc "github.com/michielvha/stackweaver/core/services/state"
 	"gorm.io/gorm"
 )
@@ -415,5 +416,67 @@ func initializeResourceCounts(db *gorm.DB) error {
 		return fmt.Errorf("initializing workspace resource counts: %w", err)
 	}
 	logger.Info("Initialized workspace resource_count from materialized resources")
+	return nil
+}
+
+// sealBatch is how many notification channel configurations one round of sealNotificationConfigs reads.
+const sealBatch = 200
+
+// sealNotificationConfigs seals the notification channel configurations that are stored unsealed:
+// the rows written before configurations were sealed, and rows written while no encryption key was
+// configured. It runs at every start of the API that has the key and touches only such rows, in
+// batches by id. A row another session changes between the read and the write is left to that
+// session, which writes it sealed, and is counted. A row without a configuration (SQL NULL) holds
+// nothing to seal. A stored JSON string that is no sealed document is nothing the API wrote; it is
+// reported and left as it is.
+func (m *migration) sealNotificationConfigs(db *gorm.DB) error {
+	key := m.opts.NotificationCrypto
+	if key == nil {
+		return nil
+	}
+	sealed, skipped := 0, 0
+	last := uuid.Nil
+	for {
+		var rows []struct {
+			ID             uuid.UUID
+			OrganizationID uuid.UUID
+			Config         string
+		}
+		if err := db.Raw(`SELECT id, organization_id, config::text AS config FROM ansible_notification_templates
+			WHERE config IS NOT NULL AND jsonb_typeof(config) <> 'string' AND id > ? ORDER BY id LIMIT ?`, last, sealBatch).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("reading notification channel configurations: %w", err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			last = row.ID
+			stored, err := ansible.SealNotificationConfig(key, row.OrganizationID, row.ID, []byte(row.Config))
+			if err != nil {
+				return fmt.Errorf("notification template %s: %w", row.ID, err)
+			}
+			res := db.Exec(`UPDATE ansible_notification_templates SET config = ?::jsonb
+				WHERE id = ? AND config = ?::jsonb`, string(stored), row.ID, row.Config)
+			if res.Error != nil {
+				return fmt.Errorf("storing the sealed configuration of notification template %s: %w", row.ID, res.Error)
+			}
+			if res.RowsAffected == 1 {
+				sealed++
+			} else {
+				skipped++
+			}
+		}
+	}
+	var foreign int64
+	if err := db.Raw(`SELECT count(*) FROM ansible_notification_templates
+		WHERE jsonb_typeof(config) = 'string' AND left(config #>> '{}', ?) <> ?`, len(ansible.SealedNotificationConfigPrefix), ansible.SealedNotificationConfigPrefix).Scan(&foreign).Error; err != nil {
+		return fmt.Errorf("counting notification channel configurations: %w", err)
+	}
+	if sealed > 0 || skipped > 0 {
+		logger.Infof("Sealed the stored configuration of %d notification channels; %d changed meanwhile and were left to their writer", sealed, skipped)
+	}
+	if foreign > 0 {
+		logger.Warnf("%d notification channels hold a stored configuration that is neither settings nor a sealed document; they were left as they are", foreign)
+	}
 	return nil
 }
