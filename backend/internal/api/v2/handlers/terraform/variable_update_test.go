@@ -18,6 +18,7 @@ package terraform
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -308,6 +309,113 @@ func TestWorkspaceVariableUpdate(t *testing.T) {
 		}
 		if err := json.Unmarshal(doc["meta"], &meta); err != nil || meta.Keys == nil {
 			t.Errorf("meta.platform-variable-keys is not a list of names: %s", rec.Body.String())
+		}
+	})
+
+	// A create is held to what each part of a variable is, and stores nothing when it is refused.
+	t.Run("a create with a key or an HCL value a run cannot write is refused", func(t *testing.T) {
+		const secret = "hunter2-secret"
+		for name, c := range map[string]struct{ attrs, says string }{
+			"a key with a space":     {`{"key":"a b ` + sfx + `","value":"` + secret + `"}`, "identifier"},
+			"a name with an equals":  {`{"key":"A=B_` + sfx + `","value":"` + secret + `","category":"env"}`, "equals sign"},
+			"a value with more":      {`{"key":"refused_1_` + sfx + `","value":"1\nadmin = \"` + secret + `\"","hcl":true}`, "one complete expression"},
+			"a value with a call":    {`{"key":"refused_2_` + sfx + `","value":"false ? file(\"` + secret + `\") : 1","hcl":true}`, "one complete expression"},
+			"a value nested too far": {`{"key":"refused_3_` + sfx + `","value":"` + strings.Repeat("[", 3000) + strings.Repeat("]", 3000) + `","hcl":true}`, "levels deep"},
+		} {
+			var before, after int64
+			if err := db.Model(&models.Variable{}).Where("workspace_id = ?", workspace.ID).Count(&before).Error; err != nil {
+				t.Fatal(err)
+			}
+			code, resp := do(http.MethodPost, base, `{"data":{"type":"vars","attributes":`+c.attrs+`}}`)
+			raw, _ := json.Marshal(resp)
+			if code != http.StatusUnprocessableEntity || strings.Contains(string(raw), secret) || !strings.Contains(string(raw), c.says) {
+				t.Errorf("%s: the create = %d %.300s, want 422 that says %q, without the value", name, code, raw, c.says)
+			}
+			if err := db.Model(&models.Variable{}).Where("workspace_id = ?", workspace.ID).Count(&after).Error; err != nil {
+				t.Fatal(err)
+			}
+			if after != before {
+				t.Errorf("%s: the refused create stored a variable", name)
+			}
+		}
+	})
+
+	// A sensitive value is write-only. An edit that would have the stored one read as an expression
+	// for the first time is answered the same whatever that value holds, and needs a new value.
+	t.Run("a stored sensitive value is not read to check an edit", func(t *testing.T) {
+		const secret = "hunter2-secret"
+		answers := map[string]string{}
+		n := 0
+		for kind, value := range map[string]string{"an expression": `[\"a\"]`, "no expression": `[\"` + secret, "empty": ""} {
+			for transition, c := range map[string]struct{ stored, edit string }{
+				"marked HCL":                     {`"category":"terraform"`, `{"hcl":true}`},
+				"marked HCL, the mask sent back": {`"category":"terraform"`, `{"hcl":true,"value":"` + maskedVariableValue + `"}`},
+				"moved to terraform":             {`"category":"env","hcl":true`, `{"category":"terraform"}`},
+				"moved and marked":               {`"category":"env"`, `{"category":"terraform","hcl":true}`},
+			} {
+				if kind == "empty" && strings.Contains(c.stored, `"hcl":true`) {
+					continue // an empty HCL value cannot be stored
+				}
+				n++
+				id := create(fmt.Sprintf(`{"key":"s_%d_%s","value":"%s","sensitive":true,%s}`, n, sfx, value, c.stored))
+				before := load(id)
+				code, resp := patch(id, c.edit)
+				raw, _ := json.Marshal(resp)
+				if code != http.StatusUnprocessableEntity || strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "Enter a new value") {
+					t.Errorf("%s holding %s = %d %s, want 422 that asks for a new value", transition, kind, code, raw)
+				}
+				if after := load(id); after.HCL != before.HCL || after.Category != before.Category || after.Value != before.Value {
+					t.Errorf("%s holding %s: the refused edit changed the variable", transition, kind)
+				}
+				if first, seen := answers[transition]; seen && first != string(raw) {
+					t.Errorf("%s: the answer differs with the stored value:\n%s\n%s", transition, first, raw)
+				}
+				answers[transition] = string(raw)
+			}
+		}
+
+		// With the value entered again the edit is checked like any other.
+		id := create(`{"key":"s_new_` + sfx + `","value":"text","sensitive":true}`)
+		if code, resp := patch(id, `{"hcl":true,"value":"[\"`+secret+`"}`); code != http.StatusUnprocessableEntity {
+			t.Errorf("marking HCL with a new value that is no expression = %d %v, want 422", code, resp)
+		}
+		if code, resp := patch(id, `{"hcl":true,"value":"[\"a\"]"}`); code != http.StatusOK {
+			t.Errorf("marking HCL with a new value that is an expression = %d %v, want 200", code, resp)
+		}
+		// From then on a client that sends the whole variable back, mask and all, changes the one
+		// field it changed.
+		if code, resp := patch(id, `{"key":"s_new_`+sfx+`","category":"terraform","hcl":true,"sensitive":true,"value":"`+maskedVariableValue+`","description":"edited"}`); code != http.StatusOK {
+			t.Errorf("sending a sensitive expression back whole = %d %v, want 200", code, resp)
+		}
+		if v := load(id); !v.HCL || !v.Sensitive || v.Description != "edited" || plaintext(v) != `["a"]` {
+			t.Errorf("after the whole-variable edit: hcl=%v sensitive=%v description=%q", v.HCL, v.Sensitive, v.Description)
+		}
+	})
+
+	// A variable stored before the checks keeps what the edit leaves alone, also when a client
+	// sends the whole variable back to change one field.
+	t.Run("an edit is held to what it changes", func(t *testing.T) {
+		old := &models.Variable{ID: "var-" + uuid.NewString()[:16], WorkspaceID: workspace.ID, Key: "old key " + sfx, Value: "[unfinished", Category: "terraform", HCL: true}
+		if err := db.Create(old).Error; err != nil {
+			t.Fatal(err)
+		}
+		if code, resp := patch(old.ID, `{"key":"old key `+sfx+`","value":"[unfinished","category":"terraform","hcl":true,"sensitive":false,"description":"edited"}`); code != http.StatusOK {
+			t.Errorf("sending it back whole with another description = %d %v, want 200", code, resp)
+		}
+		if code, resp := patch(old.ID, `{"key":"still bad `+sfx+`"}`); code != http.StatusUnprocessableEntity {
+			t.Errorf("another key that is no identifier = %d %v, want 422", code, resp)
+		}
+		if code, resp := patch(old.ID, `{"value":"[other"}`); code != http.StatusUnprocessableEntity {
+			t.Errorf("another value that is no expression = %d %v, want 422", code, resp)
+		}
+		if v := load(old.ID); v.Key != "old key "+sfx || v.Value != "[unfinished" || v.Description != "edited" {
+			t.Errorf("after the refused edits: key %q, value %q, description %q", v.Key, v.Value, v.Description)
+		}
+		if code, resp := patch(old.ID, `{"value":"[1]"}`); code != http.StatusOK {
+			t.Errorf("a value that is an expression = %d %v, want 200", code, resp)
+		}
+		if code, resp := patch(old.ID, `{"key":"new_key_`+sfx+`"}`); code != http.StatusOK {
+			t.Errorf("a key that is an identifier = %d %v, want 200", code, resp)
 		}
 	})
 }
