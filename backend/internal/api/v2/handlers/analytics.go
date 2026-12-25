@@ -601,7 +601,6 @@ func failurePayload(runs, jobs []repository.RecentFailure, limit int) []Analytic
 			Name:          f.Name,
 			Detail:        f.Detail,
 			WorkspaceName: f.WorkspaceName,
-			ErrorMessage:  f.ErrorMessage,
 			FailedAt:      jsonapi.FormatTime(f.FailedAt),
 		})
 	}

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,9 @@ type analyticsFixture struct {
 	// plain is a member of the organization with no permission to view all of it, whom Terraform
 	// Enterprise's Explorer rule refuses.
 	plain *models.User
+	// projectViewer may view all projects and nothing else: usage is open to them, a run's output
+	// and a job's are not.
+	projectViewer *models.User
 	// dayStart is midnight UTC of the day every seeded row falls in. Tests that need an exact window
 	// derive it from here rather than from wall-clock arithmetic, so they do not depend on what time
 	// of day the suite happens to run.
@@ -147,12 +151,16 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 	member := &models.User{ID: uuid.New(), ZitadelSubject: "an-mem-" + sfx, Email: "an-mem-" + sfx + "@test.local"}
 	outsider := &models.User{ID: uuid.New(), ZitadelSubject: "an-out-" + sfx, Email: "an-out-" + sfx + "@test.local"}
 	plain := &models.User{ID: uuid.New(), ZitadelSubject: "an-pln-" + sfx, Email: "an-pln-" + sfx + "@test.local"}
+	projectViewer := &models.User{ID: uuid.New(), ZitadelSubject: "an-prj-" + sfx, Email: "an-prj-" + sfx + "@test.local"}
+	projectViewers := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "an-projects-" + sfx}
 	// Usage spans the whole organization, so the member reads it through "view all workspaces", as
 	// Terraform Enterprise's Explorer requires; membership alone reads nothing.
 	viewersA := &models.Team{ID: uuid.New(), OrganizationID: orgA.ID, Name: "an-view-" + sfx}
 	viewersEmpty := &models.Team{ID: uuid.New(), OrganizationID: orgEmpty.ID, Name: "an-view-" + sfx}
 	viewerRows := []interface{}{
-		viewersA, viewersEmpty,
+		viewersA, viewersEmpty, projectViewers,
+		&models.TeamOrganizationAccess{ID: uuid.New(), TeamID: projectViewers.ID, ReadProjects: true},
+		&models.TeamMember{ID: uuid.New(), TeamID: projectViewers.ID, UserID: projectViewer.ID},
 		&models.TeamOrganizationAccess{ID: uuid.New(), TeamID: viewersA.ID, ReadWorkspaces: true},
 		&models.TeamOrganizationAccess{ID: uuid.New(), TeamID: viewersEmpty.ID, ReadWorkspaces: true},
 		&models.TeamMember{ID: uuid.New(), TeamID: viewersA.ID, UserID: member.ID},
@@ -183,6 +191,9 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 			end := base.Add(time.Duration(durationSec) * time.Second)
 			run.StartedAt = &start
 			run.CompletedAt = &end
+		}
+		if status == models.RunStatusErrored {
+			run.ErrorMessage = analyticsFailureText
 		}
 		return run
 	}
@@ -221,6 +232,9 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 			job.StartedAt = &start
 			job.FinishedAt = &end
 		}
+		if status == models.AnsibleJobStatusFailed || status == models.AnsibleJobStatusError {
+			job.ErrorMessage = analyticsFailureText
+		}
 		return job
 	}
 	jobs := []*models.AnsibleJob{
@@ -239,7 +253,8 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 	}
 
 	seed := []interface{}{
-		orgA, orgB, orgEmpty, member, outsider, plain,
+		orgA, orgB, orgEmpty, member, outsider, plain, projectViewer,
+		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: projectViewer.ID},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: member.ID},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgA.ID, UserID: plain.ID},
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: orgEmpty.ID, UserID: member.ID},
@@ -284,13 +299,13 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 		db.Where("id = ?", invA.ID).Delete(&models.AnsibleInventory{})
 		db.Where("id = ?", wsA.ID).Delete(&models.Workspace{})
 		db.Where("id = ?", projA.ID).Delete(&models.Project{})
-		teamIDs := []uuid.UUID{viewersA.ID, viewersEmpty.ID}
+		teamIDs := []uuid.UUID{viewersA.ID, viewersEmpty.ID, projectViewers.ID}
 		db.Where("team_id IN ?", teamIDs).Delete(&models.TeamMember{})
 		db.Where("team_id IN ?", teamIDs).Delete(&models.TeamOrganizationAccess{})
 		db.Where("id IN ?", teamIDs).Delete(&models.Team{})
 		db.Where("organization_id IN ?", []uuid.UUID{orgA.ID, orgB.ID, orgEmpty.ID}).Delete(&models.OrganizationMember{})
 		db.Where("id IN ?", []uuid.UUID{orgA.ID, orgB.ID, orgEmpty.ID}).Delete(&models.Organization{})
-		db.Where("id IN ?", []uuid.UUID{member.ID, outsider.ID, plain.ID}).Delete(&models.User{})
+		db.Where("id IN ?", []uuid.UUID{member.ID, outsider.ID, plain.ID, projectViewer.ID}).Delete(&models.User{})
 	})
 
 	h := NewAnalyticsHandler(
@@ -321,8 +336,10 @@ func setupAnalyticsFixture(t *testing.T) *analyticsFixture {
 		member:   member,
 		outsider: outsider,
 		plain:    plain,
-		dayStart: dayStart,
-		wsID:     wsA.ID,
+
+		projectViewer: projectViewer,
+		dayStart:      dayStart,
+		wsID:          wsA.ID,
 	}
 }
 
@@ -353,6 +370,30 @@ func analyticsGet(t *testing.T, f *analyticsFixture, org, query string, asUser u
 	return rec.Code, body.Data.Attributes
 }
 
+// analyticsFailureText is the failure text of every failed run and job of the fixture.
+const analyticsFailureText = "analytics-fixture-failure-output"
+
+// testAnalyticsFailuresCarryNoFailureText: usage is readable with "view all projects", which reads
+// no run output and no job output, so a failure is listed without the text it failed with. Whoever
+// may read the run or the job reads the text there.
+func testAnalyticsFailuresCarryNoFailureText(t *testing.T, f *analyticsFixture) {
+	for _, path := range []string{"/analytics", "/analytics/executions?outcome=failed"} {
+		req := httptest.NewRequest(http.MethodGet, "/organizations/"+f.orgName+path, nil)
+		req.Header.Set("X-Test-User", f.projectViewer.ID.String())
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200 (body=%s)", path, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"platform":"ansible"`) || !strings.Contains(rec.Body.String(), `"platform":"terraform"`) {
+			t.Fatalf("GET %s lists no failed run and job of the fixture, so it proves nothing (body=%s)", path, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), analyticsFailureText) {
+			t.Errorf("GET %s carries the failure text of a run or job", path)
+		}
+	}
+}
+
 // TestAnalytics runs every check that only reads the seeded rows against one fixture, because each
 // fixture copies a whole database. A check that writes keeps a fixture of its own, as
 // TestAnalyticsExecutionsReportTruncation does.
@@ -363,6 +404,7 @@ func TestAnalytics(t *testing.T) {
 		run  func(*testing.T, *analyticsFixture)
 	}{
 		{"Authz", testAnalyticsAuthz},
+		{"FailuresCarryNoFailureText", testAnalyticsFailuresCarryNoFailureText},
 		{"RunTotals", testAnalyticsRunTotals},
 		{"RunDurations", testAnalyticsRunDurations},
 		{"JobTotals", testAnalyticsJobTotals},

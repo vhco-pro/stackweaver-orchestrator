@@ -1152,10 +1152,16 @@ func (s *Service) VisibleTeamIDs(ctx context.Context, userID, orgID uuid.UUID) (
 // SeesTeam reports whether the caller may know team exists, by Terraform Enterprise's rule for
 // secret teams: a visible team is seen by every member of its organization, and a secret team
 // only by its members, by owners, and by callers who see every secret team (SeesSecretTeams).
+// Someone outside the organization sees none of its teams.
 // It is the single source the handlers and the notification settings share.
 func (s *Service) SeesTeam(ctx context.Context, userID uuid.UUID, team *models.Team) (bool, error) {
 	if team == nil {
 		return false, nil
+	}
+	// Inside its organization only: to anyone else also a visible team does not exist.
+	inOrg, err := s.UserInOrg(ctx, userID, team.OrganizationID)
+	if err != nil || !inOrg {
+		return false, err
 	}
 	if strings.EqualFold(strings.TrimSpace(team.Visibility), "organization") {
 		return true, nil

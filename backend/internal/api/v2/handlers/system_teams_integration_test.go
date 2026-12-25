@@ -128,6 +128,8 @@ func setupSystemTeams(t *testing.T) *systemTeamsFixture {
 	projAccessH := NewTeamProjectAccessHandlerV2(teamRepo, projectRepo, f.orgRepo, authService, f.rbac, nil)
 	f.router.PATCH("/api/v2/organizations/:name", orgH.Update)
 	f.router.DELETE("/api/v2/organizations/:name", orgH.Delete)
+	f.router.GET("/api/v2/team-workspaces/:id", wsAccessH.Get)
+	f.router.GET("/api/v2/team-projects/:id", projAccessH.GetByID)
 	f.router.POST("/api/v2/team-workspaces", wsAccessH.Create)
 	f.router.PATCH("/api/v2/team-workspaces/:id", wsAccessH.Update)
 	f.router.DELETE("/api/v2/team-workspaces/:id", wsAccessH.Delete)
@@ -723,4 +725,50 @@ func TestTeamProjectAccess_IsCappedAtTheCallersOwn(t *testing.T) {
 	give("managers", map[string]any{"access": "admin"})
 	devs = give("devs", map[string]any{"access": "read"})
 	f.call(t, "manager", patch, devs, level("admin"), http.StatusOK)
+}
+
+// TestTeamAccessRows_DoNotExistOutsideTheOrganization: a team's access to a workspace or a project,
+// named by the access's own id, answers someone outside the organization as an id that names nothing.
+func TestTeamAccessRows_DoNotExistOutsideTheOrganization(t *testing.T) {
+	f := setupSystemTeams(t)
+	outsider := &models.User{ID: uuid.New(), ZitadelSubject: "systeams-out-" + uuid.NewString()[:8], Email: "systeams-out-" + uuid.NewString()[:8] + "@test.local"}
+	f.users["outsider"] = outsider // removed with the fixture's users
+	read := "read"
+	projectAccess := &models.TeamProjectAccess{ID: uuid.New(), TeamID: f.teams["devs"].ID, ProjectID: f.project.ID, Access: &read}
+	for _, row := range []any{outsider, projectAccess} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seeding %T: %v", row, err)
+		}
+	}
+	var workspaceAccess models.TeamWorkspaceAccess
+	if err := f.db.First(&workspaceAccess, "team_id = ? AND workspace_id = ?", f.teams["devs"].ID, f.workspace.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	patch := `{"data":{"type":"team-workspaces","attributes":{"access":"read"}}}`
+	for _, route := range []struct{ path, existing, body string }{
+		{"/api/v2/team-workspaces/", workspaceAccess.ID.String(), patch},
+		{"/api/v2/team-projects/", projectAccess.ID.String(), strings.Replace(patch, "team-workspaces", "team-projects", 1)},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodPatch, http.MethodDelete} {
+			body := ""
+			if method == http.MethodPatch {
+				body = route.body
+			}
+			code, existing := storedAsSentCall(t, f.router, method, route.path+route.existing, outsider.ID, body)
+			missingCode, missing := storedAsSentCall(t, f.router, method, route.path+uuid.NewString(), outsider.ID, body)
+			if code != http.StatusNotFound || code != missingCode || string(existing) != string(missing) {
+				t.Errorf("%s %s:id as an outsider: an access = %d %s, a missing one = %d %s; want the same 404",
+					method, route.path, code, existing, missingCode, missing)
+			}
+		}
+		// A member of the organization still reads it.
+		if code, body := storedAsSentCall(t, f.router, http.MethodGet, route.path+route.existing, f.users["owner"].ID, ""); code != http.StatusOK {
+			t.Errorf("GET %s:id as an owner = %d, want 200 (%s)", route.path, code, body)
+		}
+	}
+	var kept int64
+	f.db.Model(&models.TeamWorkspaceAccess{}).Where("id = ?", workspaceAccess.ID).Count(&kept)
+	if kept != 1 {
+		t.Error("an outsider's request removed the workspace access")
+	}
 }

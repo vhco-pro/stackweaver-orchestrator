@@ -1313,7 +1313,8 @@ func (h *PlaybookHandler) checkTemplateIdentityOffered(c *gin.Context, t *models
 // templateCredentialUse is what a job of the template hands the template's credentials to: the
 // inventory, whose hosts are offered them, the playbook that runs with them, the run image, which is
 // the program that receives them, the agent pool, whose launcher does, and the extra variables, which
-// can say how and where a play connects. A change of any is a new use of the credentials. The
+// can say how and where a play connects. A change of any is a new use of the credentials, and so
+// is turning privilege escalation on, which UpdateTemplate judges beside this. The
 // identity binding is no part of it: a job runs on the pool its template, project or organization
 // gives it (resolveLaunchPool), and a binding of another pool is refused there, so a binding cannot
 // move the credentials to another launcher.
@@ -1334,6 +1335,24 @@ func templateCredentialUse(t *models.AnsibleJobTemplate) (string, error) {
 		return "", fmt.Errorf("reading what the credentials of job template %s are used with: %w", t.ID, err)
 	}
 	return string(raw), nil
+}
+
+// waitingJobsHoldCredentials reports whether a job of the template that holds credentials is pending
+// or running. Such a job has its own copy of the credentials and takes the run image the template
+// names when it is placed, so changing that is a use of those credentials although the template
+// holds none any more. Its pool is the one stored on it at launch, which a template edit does not move.
+//
+// This goes when a waiting job keeps the settings it was launched with
+// (docs/internal/plans/features/ansible/waiting-job-keeps-its-playbook-snapshot.md).
+func waitingJobsHoldCredentials(tx *gorm.DB, templateID uuid.UUID) (bool, error) {
+	var waiting bool
+	err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM ansible_jobs WHERE template_id = ? AND status IN ?
+		AND EXISTS (SELECT 1 FROM ansible_job_credentials WHERE ansible_job_id = ansible_jobs.id))`,
+		templateID, []models.AnsibleJobStatus{models.AnsibleJobStatusPending, models.AnsibleJobStatusRunning}).Scan(&waiting).Error
+	if err != nil {
+		return false, fmt.Errorf("reading whether jobs of job template %s that hold credentials have not finished: %w", templateID, err)
+	}
+	return waiting, nil
 }
 
 // mayReadNamed reports whether the caller may read the inventory and the playbook an edit of a
@@ -1499,7 +1518,8 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	}
 	// Whether the caller may use credentials decides two things on the locked row: whether the edit
 	// may add one, and whether it may change what the set it keeps is used with (templateCredentialUse).
-	namesCredentialUse := attrs.ExtraVars != nil || attrs.RunImageID != nil || newPlaybookID != nil || newInventoryID != nil || clearPool || newPoolID != nil
+	namesCredentialUse := attrs.ExtraVars != nil || attrs.RunImageID != nil || attrs.BecomeEnabled != nil ||
+		newPlaybookID != nil || newInventoryID != nil || clearPool || newPoolID != nil
 	mayUseCreds := false
 	if credentialsProvided || namesCredentialUse {
 		var ok bool
@@ -1517,6 +1537,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	updatedTemplate, err := h.templateRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, template *models.AnsibleJobTemplate) (map[string]any, error) {
 		b := h.boundTo(tx)
 		beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
+		beforeRunImage, beforeBecome := template.RunImageID, template.BecomeEnabled
 		usedWith, err := templateCredentialUse(template)
 		if err != nil {
 			return nil, err
@@ -1715,13 +1736,29 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			return nil, errUpdateAnswered
 		}
 		// After the referents: what the edit may not name at all is answered as that, whoever asks.
+		// Turning privilege escalation on is a new use of a kept become password; leaving it on or
+		// turning it off is none.
 		if keepsCredentials {
 			now, err := templateCredentialUse(template)
 			if err != nil {
 				return nil, err
 			}
-			if now != usedWith {
+			if now != usedWith || (!beforeBecome && template.BecomeEnabled) {
 				refuseCredentialUse(c)
+				return nil, errUpdateAnswered
+			}
+		}
+		// An edit that leaves the template no credentials may change everything, except the one
+		// thing a job that has not finished still takes from the template: its run image
+		// (waitingJobsHoldCredentials). The job's pool was stored on it at launch.
+		if !mayUseCreds && !keepsCredentials && !sameUUID(beforeRunImage, template.RunImageID) {
+			waiting, err := waitingJobsHoldCredentials(tx, template.ID)
+			if err != nil {
+				return nil, err
+			}
+			if waiting {
+				jsonapi.WriteError(c, http.StatusForbidden, "Forbidden",
+					"Jobs of this job template that hold credentials have not finished. Until they have, changing its run image takes permission to use credentials in this project; try again once they are done.")
 				return nil, errUpdateAnswered
 			}
 		}

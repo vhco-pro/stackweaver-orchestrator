@@ -28,6 +28,11 @@ type ConfigurationVersionHandlerV2 struct {
 	rbacService       *rbac.Service // used by the download endpoint's normal-bearer leg
 }
 
+// uploadAddressLifetime is how long a configuration version's upload address is taken after the
+// version was created. The address carries its own authorization, so one that was never used does
+// not stay good for ever.
+const uploadAddressLifetime = time.Hour
+
 func NewConfigurationVersionHandlerV2(
 	configVersionRepo *repository.ConfigurationVersionRepository,
 	workspaceRepo *repository.WorkspaceRepository,
@@ -245,6 +250,12 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 	// be used to recover the token byte-by-byte (ConstantTimeCompare is also length-safe).
 	if subtle.ConstantTimeCompare([]byte(configVersion.UploadToken), []byte(uploadToken)) != 1 {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Invalid upload token")
+		return
+	}
+	// The address is good for uploadAddressLifetime from the version's creation. Checked after
+	// the token, so only the holder of the address learns that it expired.
+	if time.Since(configVersion.CreatedAt) > uploadAddressLifetime {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "The upload address of this configuration version has expired; create a new configuration version and upload to its address")
 		return
 	}
 	logger.Infof("Receiving the upload of configuration version %s", configVersion.ID)

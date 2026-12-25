@@ -110,16 +110,33 @@ func (v teamViewer) memberTeamIDs() []uuid.UUID {
 	return ids
 }
 
+// accessRowVisible reports whether the caller sees the team an access row belongs to (rbac.SeesTeam).
+// A team's access to a workspace or a project, named by the row's own id, does not exist to anyone
+// else, in the organization or outside it: the caller answers it as an id that names nothing,
+// before any answer that depends on the row. A failed lookup is answered the same way and logged.
+func accessRowVisible(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, team *models.Team) bool {
+	sees, err := rbacService.SeesTeam(c.Request.Context(), userID, team)
+	if err != nil {
+		logger.Warnf("team access: deciding whether user %s sees team %s failed: %v", userID, team.ID, err)
+	}
+	return err == nil && sees
+}
+
 // teamVisibleTo reports whether the caller may read team. When not, it writes the answer a
 // missing team gets and returns false.
 func teamVisibleTo(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, team *models.Team) bool {
 	// A team whose visibility could not be decided is answered as one that does not exist too: an
 	// error here would tell a team id that exists from one that does not. The failure is logged.
-	viewer, err := newTeamViewer(c.Request.Context(), rbacService, userID, team.OrganizationID)
+	// A team is seen inside its organization only: to anyone else also a visible one does not exist.
+	inOrg, err := rbacService.UserInOrg(c.Request.Context(), userID, team.OrganizationID)
+	var viewer teamViewer
+	if err == nil && inOrg {
+		viewer, err = newTeamViewer(c.Request.Context(), rbacService, userID, team.OrganizationID)
+	}
 	if err != nil {
 		logger.Warnf("team visibility: deciding whether user %s sees team %s failed: %v", userID, team.ID, err)
 	}
-	if err != nil || !viewer.sees(team) {
+	if err != nil || !inOrg || !viewer.sees(team) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return false
 	}

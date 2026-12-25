@@ -1258,7 +1258,7 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 	logger.Infof("Processing tag push - tag=%s, repository=%s", tagName, repositoryFullName)
 
 	// Find modules connected to this repository with auto-publish enabled
-	modules, err := h.moduleRepo.FindByVCSRepository(repositoryFullName)
+	modules, err := h.moduleRepo.FindByGitHubRepository(repositoryFullName)
 	if err != nil {
 		logger.Errorf("Error finding modules for repository %s: %v", repositoryFullName, err)
 		response.Message(c, http.StatusOK, fmt.Sprintf("No modules found for repository: %v", err))
@@ -1371,7 +1371,7 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	// Find workspaces that match this repository and branch with AutoQueueRuns enabled. Finding
 	// none does not end the delivery: the repository's playbooks and inventories are synced below
 	// either way, because an Ansible resource is linked to its repository, not to a workspace.
-	workspaces, err := h.workspaceRepo.FindByVCSRepositoryAndBranch(repositoryFullName, branchName)
+	workspaces, err := h.workspaceRepo.FindByGitHubRepositoryAndBranch(repositoryFullName, branchName)
 	if err != nil {
 		logger.Errorf("Error finding workspaces for repository %s, branch %s: %v", repositoryFullName, branchName, err)
 		workspaces = nil
@@ -1438,7 +1438,7 @@ type pushCommitFiles = struct {
 // workspace. Only resources connected through the delivery's installation, and whose path the
 // push changed, are synced. Returns how many inventories and playbooks were synced.
 func (h *VCSAppInstallationHandlerV2) syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID string, commits []pushCommitFiles, attribution deliveryAttribution, reached tallies) (syncedInventories, syncedPlaybooks int) {
-	inventories, err := h.inventoryRepo.FindByVCSRepositoryAndBranch(repositoryFullName, branchName)
+	inventories, err := h.inventoryRepo.FindByGitHubRepositoryAndBranch(repositoryFullName, branchName)
 	if err != nil {
 		logger.Errorf("Error finding inventories for repository %s, branch %s: %v", repositoryFullName, branchName, err)
 	}
@@ -1458,7 +1458,7 @@ func (h *VCSAppInstallationHandlerV2) syncAnsibleOnGitHubPush(repositoryFullName
 	if h.playbookRepo == nil {
 		return syncedInventories, syncedPlaybooks
 	}
-	playbooks, err := h.playbookRepo.ListByVCSRepositoryAndBranch(repositoryFullName, branchName)
+	playbooks, err := h.playbookRepo.ListByGitHubRepositoryAndBranch(repositoryFullName, branchName)
 	if err != nil {
 		logger.Errorf("Error finding playbooks for repository %s, branch %s: %v", repositoryFullName, branchName, err)
 	}
@@ -1587,7 +1587,7 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 
 	// Find workspaces that match this repository and base branch (target branch)
 	// Only trigger speculative plans for workspaces connected to the target branch
-	workspaces, err := h.workspaceRepo.ListSpeculativeByVCSRepositoryAndBranch(repositoryFullName, baseBranch)
+	workspaces, err := h.workspaceRepo.ListSpeculativeByGitHubRepositoryAndBranch(repositoryFullName, baseBranch)
 	if err != nil {
 		logger.Errorf("Error finding workspaces for repository %s, branch %s: %v", repositoryFullName, baseBranch, err)
 		ignored(fmt.Sprintf("No workspaces found or error: %v", err))

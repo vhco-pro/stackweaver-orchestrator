@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -191,16 +192,19 @@ func init() {
 					[2]string{"environment", "production"}))
 			},
 		},
+		// A project is deleted once it holds nothing: the seeded projects hold workspaces, so each
+		// delete takes an empty project of its own.
 		writeCase{
 			route: "DELETE /api/v2/organizations/:name/projects/:project_name",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				return w.jsonRequest(t, http.MethodDelete, w.path("/api/v2/organizations/:name/projects/:project_name"), nil)
+				project := platformEmptyProject(t, w)
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/organizations/"+w.org()+"/projects/"+project.Name, nil)
 			},
 		},
 		writeCase{
 			route: "DELETE /api/v2/projects/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				return w.jsonRequest(t, http.MethodDelete, w.path("/api/v2/projects/:id"), nil)
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/projects/"+platformEmptyProject(t, w).ID.String(), nil)
 			},
 		},
 		writeCase{
@@ -707,4 +711,19 @@ func init() {
 			},
 		},
 	)
+}
+
+// platformEmptyProject creates a project of the seeded organization that holds nothing, which is
+// the only kind a project delete removes.
+func platformEmptyProject(t *testing.T, w *writeRun) *models.Project {
+	t.Helper()
+	var org models.Organization
+	if err := w.db.Select("id").First(&org, "name = ?", w.org()).Error; err != nil {
+		t.Fatalf("loading the seeded organization: %v", err)
+	}
+	project := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "golden-write-empty-" + uuid.NewString()[:8]}
+	if err := w.db.Create(project).Error; err != nil {
+		t.Fatalf("creating an empty project: %v", err)
+	}
+	return project
 }

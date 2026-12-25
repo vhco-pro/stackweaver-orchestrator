@@ -337,6 +337,14 @@ func TestSettingsContract(t *testing.T) {
 	t.Run("API keys are created from a document, listed and deleted", func(t *testing.T) {
 		f.refused(t, http.MethodPost, "/api/v2/settings/api-keys", `{"name":"ci"}`, settingsDocumentRequired("api-keys"))
 		f.refused(t, http.MethodPost, "/api/v2/settings/api-keys", `{"data":{"type":"tokens","attributes":{"name":"ci"}}}`, `data.type must be "api-keys" (got "tokens")`)
+		// A scope the service refuses is the caller's to correct: 400 with the service's sentence,
+		// which never repeats what was sent.
+		f.refused(t, http.MethodPost, "/api/v2/settings/api-keys", `{"data":{"type":"api-keys","attributes":{"name":"ci","scopes":[]}}}`,
+			"API key must declare at least one scope bound to an organization")
+		f.refused(t, http.MethodPost, "/api/v2/settings/api-keys", `{"data":{"type":"api-keys","attributes":{"name":"ci","scopes":["user:read"]}}}`,
+			"API key must be scoped to exactly one organization (use an org, project, or team scope)")
+		f.refused(t, http.MethodPost, "/api/v2/settings/api-keys", `{"data":{"type":"api-keys","attributes":{"name":"ci","scopes":["org:not-a-uuid:read"]}}}`,
+			"a scope must be of the form type:id:permission, with a valid id")
 		created := oneSettingsResource(t, f.doc(t, http.MethodPost, "/api/v2/settings/api-keys",
 			`{"data":{"type":"api-keys","attributes":{"name":"contract-ci","scopes":["org:`+f.orgID+`:read"],"expires-at":"2030-01-01T00:00:00Z"}}}`, http.StatusCreated), "api-keys")
 		var org struct {

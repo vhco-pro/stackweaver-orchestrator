@@ -19,6 +19,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -289,7 +290,8 @@ func TestAuthzTeamMembers_AddOrganizationMemberships(t *testing.T) {
 		{"member adds to developers -> 403", f.member.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
 		// Cross-tenant: an orgB user mutating an orgA team (JWT identities bypass the org wall).
 		{"outsider adds orgA member to developers -> 404", f.outsider.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
-		{"outsider adds orgA member to a visible team -> 403", f.outsider.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
+		// Someone outside the organization sees none of its teams, visible or not.
+		{"outsider adds orgA member to a visible team -> 404", f.outsider.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
 		// Anonymous (no user in context).
 		{"anonymous -> 401", uuid.Nil, f.devTeam.ID, f.memberships[f.member.ID], http.StatusUnauthorized},
 		// Legitimate paths must keep working.
@@ -483,7 +485,7 @@ func TestAuthzTeamMembers_RemoveOrganizationMemberships(t *testing.T) {
 		{"lead with ManageTeams strips owner from owners -> 404", f.lead.ID, f.ownersTeam.ID, f.memberships[f.owner.ID], http.StatusNotFound},
 		{"outsider removes orgA member -> 404", f.outsider.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
 		{"member removes from a visible team -> 403", f.member.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
-		{"outsider removes from a visible team -> 403", f.outsider.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusForbidden},
+		{"outsider removes from a visible team -> 404", f.outsider.ID, f.openTeam.ID, f.memberships[f.member.ID], http.StatusNotFound},
 		{"anonymous -> 401", uuid.Nil, f.devTeam.ID, f.memberships[f.member.ID], http.StatusUnauthorized},
 		{"owner removes member from developers -> 204", f.owner.ID, f.devTeam.ID, f.memberships[f.member.ID], http.StatusNoContent},
 	}
@@ -524,7 +526,8 @@ func TestAuthzTeamMembers_ListOrganizationMemberships(t *testing.T) {
 		wantStatus int
 	}{
 		{"org member lists -> 200", f.member.ID, http.StatusOK},
-		{"outsider lists orgA team -> 403", f.outsider.ID, http.StatusForbidden},
+		// The roster stays with the organization's members: to anyone else the team does not exist.
+		{"outsider lists orgA team -> 404", f.outsider.ID, http.StatusNotFound},
 		{"anonymous -> 401", uuid.Nil, http.StatusUnauthorized},
 	}
 
@@ -535,5 +538,43 @@ func TestAuthzTeamMembers_ListOrganizationMemberships(t *testing.T) {
 				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
 			}
 		})
+	}
+
+	// An outsider gets one answer for a secret team, a visible team and no team at all.
+	missing := authzRequest(t, f.router, http.MethodGet, f.teamPath(uuid.New()), f.outsider.ID, nil)
+	for name, team := range map[string]uuid.UUID{"a secret team": f.devTeam.ID, "a visible team": f.openTeam.ID} {
+		rec := authzRequest(t, f.router, http.MethodGet, f.teamPath(team), f.outsider.ID, nil)
+		if rec.Code != http.StatusNotFound || rec.Body.String() != missing.Body.String() {
+			t.Errorf("an outsider listing %s = %d %s, a missing team = %d %s; want the same 404", name, rec.Code, rec.Body.String(), missing.Code, missing.Body.String())
+		}
+	}
+	// A member who is in neither team still reads a visible team's roster.
+	if rec := authzRequest(t, f.router, http.MethodGet, f.teamPath(f.openTeam.ID), f.lead.ID, nil); rec.Code != http.StatusOK {
+		t.Errorf("a member listing a visible team = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestSeesTeam_InsideItsOrganizationOnly: a visible team is seen by every member of its organization
+// and by nobody outside it; a secret team by its members and by owners.
+func TestSeesTeam_InsideItsOrganizationOnly(t *testing.T) {
+	f := setupTeamAuthzFixture(t)
+	service := rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), f.teamRepo, repository.NewProjectRepository(f.db))
+	for _, tc := range []struct {
+		name   string
+		caller *models.User
+		team   *models.Team
+		want   bool
+	}{
+		{"a member sees a visible team", f.member, f.openTeam, true},
+		{"an outsider sees no visible team", f.outsider, f.openTeam, false},
+		{"an outsider sees no secret team", f.outsider, f.devTeam, false},
+		{"a member sees the secret team they are in", f.member, f.devTeam, true},
+		{"a member sees no secret team they are not in", f.member, f.ownersTeam, false},
+		{"an owner sees every secret team", f.owner, f.devTeam, true},
+	} {
+		got, err := service.SeesTeam(context.Background(), tc.caller.ID, tc.team)
+		if err != nil || got != tc.want {
+			t.Errorf("%s: sees = %t (%v), want %t", tc.name, got, err, tc.want)
+		}
 	}
 }

@@ -370,27 +370,10 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Verify team exists
-	team, err := h.teamRepo.GetByID(teamID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
-		return
-	}
-
 	// Verify project exists
 	project, err := h.projectRepo.GetByID(projectID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
-		return
-	}
-
-	// Verify team and project belong to the same organization
-	if team.OrganizationID != project.OrganizationID {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Team and project must belong to the same organization")
-		return
-	}
-	// Granting a team access takes seeing the team (team_access_visibility.go).
-	if !teamVisibleTo(c, h.rbacService, user.ID, team) {
 		return
 	}
 
@@ -425,6 +408,18 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 	}
 	if !admin {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
+		return
+	}
+
+	// The team is looked at only now, after the caller's right to grant access on the project, so a
+	// caller without it learns nothing about a team id. One of another organization is answered as
+	// one that does not exist, and granting a team access takes seeing it (team_access_visibility.go).
+	team, err := h.teamRepo.GetByID(teamID)
+	if err != nil || team.OrganizationID != project.OrganizationID {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return
+	}
+	if !teamVisibleTo(c, h.rbacService, user.ID, team) {
 		return
 	}
 
@@ -655,7 +650,7 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 // it; the TFE shape names none, so there is nothing to compare.
 //
 // When there is no access to return, the response has been written and ok is false.
-func (h *TeamProjectAccessHandlerV2) accessFromRoute(c *gin.Context) (access *models.TeamProjectAccess, ok bool) {
+func (h *TeamProjectAccessHandlerV2) accessFromRoute(c *gin.Context, userID uuid.UUID) (access *models.TeamProjectAccess, ok bool) {
 	accessIDStr, projectIDStr := c.Param("id"), ""
 	if scoped := c.Param("access_id"); scoped != "" {
 		accessIDStr, projectIDStr = scoped, c.Param("id")
@@ -681,6 +676,10 @@ func (h *TeamProjectAccessHandlerV2) accessFromRoute(c *gin.Context) (access *mo
 			return nil, false
 		}
 	}
+	if !accessRowVisible(c, h.rbacService, userID, &access.Team) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team project access not found")
+		return nil, false
+	}
 
 	return access, true
 }
@@ -702,7 +701,7 @@ func (h *TeamProjectAccessHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	access, ok := h.accessFromRoute(c)
+	access, ok := h.accessFromRoute(c, user.ID)
 	if !ok {
 		return
 	}
@@ -720,14 +719,15 @@ func (h *TeamProjectAccessHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	// Check if user has permission to manage teams (team project access requires team management permission)
-	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
-		return
-	}
-	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
-		return
+	// The same rule as the listing: a caller who manages teams, or one who can read the project.
+	// The team is one the caller sees (accessFromRoute).
+	if isTeamAdmin, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID); err != nil || !isTeamAdmin {
+		canRead, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID,
+			rbac.ResourceTypeProject, access.ProjectID.String(), rbac.PermissionProjectRead, &access.ProjectID)
+		if err != nil || !canRead {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
+			return
+		}
 	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, formatTeamProjectAccessResponse(access))
@@ -750,7 +750,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	access, ok := h.accessFromRoute(c)
+	access, ok := h.accessFromRoute(c, user.ID)
 	if !ok {
 		return
 	}
@@ -956,9 +956,6 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.mayGrant(c, user.ID, access) {
 		return
 	}
-	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
-		return
-	}
 
 	if err := h.teamRepo.UpdateProjectAccess(access); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team project access")
@@ -985,7 +982,7 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 		return
 	}
 
-	access, ok := h.accessFromRoute(c)
+	access, ok := h.accessFromRoute(c, user.ID)
 	if !ok {
 		return
 	}
@@ -1017,11 +1014,6 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 	}
 	if !admin {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
-		return
-	}
-
-	// Delete access entry
-	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
 		return
 	}
 

@@ -382,7 +382,6 @@
         "recent_failures": [
           {
             "detail": "baseline-compliance",
-            "error_message": "fatal: [web-04]: FAILED! =\u003e task 'restart nginx' returned non-zero exit status",
             "failed_at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "name": "baseline-compliance - 2026-08-23 11:01",
@@ -391,7 +390,6 @@
           },
           {
             "detail": "baseline-compliance",
-            "error_message": "fatal: [web-04]: FAILED! =\u003e task 'restart nginx' returned non-zero exit status",
             "failed_at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "name": "baseline-compliance - 2026-08-30 17:24",
@@ -400,7 +398,6 @@
           },
           {
             "detail": "plan-and-apply",
-            "error_message": "Error: creating resource: timeout while waiting for state to become 'available'",
             "failed_at": "\u003ctimestamp\u003e",
             "id": "\u003cid\u003e",
             "name": "payments-staging",
@@ -409,7 +406,6 @@
           },
           {
             "detail": "plan-and-apply",
-            "error_message": "Error: creating resource: timeout while waiting for state to become 'available'",
             "failed_at": "\u003ctimestamp\u003e",
             "id": "\u003cid\u003e",
             "name": "prod-network",
@@ -418,7 +414,6 @@
           },
           {
             "detail": "rotate-certificates",
-            "error_message": "fatal: [web-04]: FAILED! =\u003e task 'restart nginx' returned non-zero exit status",
             "failed_at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "name": "rotate-certificates - 2026-08-22 09:35",
@@ -427,7 +422,6 @@
           },
           {
             "detail": "rotate-certificates",
-            "error_message": "fatal: [web-04]: FAILED! =\u003e task 'restart nginx' returned non-zero exit status",
             "failed_at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
             "name": "rotate-certificates - 2026-08-24 12:05",

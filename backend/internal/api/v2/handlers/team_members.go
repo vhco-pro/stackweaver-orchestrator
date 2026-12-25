@@ -109,7 +109,8 @@ func (h *TeamMemberHandlerV2) ListOrganizationMemberships(c *gin.Context) {
 	}
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, team.OrganizationID)
 	if err != nil || !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You are not a member of this team's organization")
+		// To someone outside the organization the team does not exist.
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return
 	}
 	// The roster of a secret team is for its members and for those who see every secret team.

@@ -9,10 +9,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
@@ -145,8 +147,17 @@ func (h *APIKeyHandler) CreateAPIKey(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "the organization, project or team a scope names does not exist")
 		return
 	}
+	// A scope the service refuses is the caller's to correct. The sentence is the service's own
+	// and repeats nothing the caller sent.
+	if errors.Is(err, apikey.ErrInvalidScope) {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return
+	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to create API key"+": "+err.Error())
+		// The cause may name rows the caller does not know of and quote what they sent, so the
+		// answer carries none of it and the log its class.
+		logger.Warnf("creating an API key for user %s: %s", user.ID, failure.Class(err))
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to create API key")
 		return
 	}
 
@@ -176,7 +187,8 @@ func (h *APIKeyHandler) ListAPIKeys(c *gin.Context) {
 	// List API keys
 	apiKeys, err := h.apiKeyService.ListAPIKeys(user.ID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to list API keys"+": "+err.Error())
+		logger.Warnf("listing the API keys of user %s: %s", user.ID, failure.Class(err))
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to list API keys")
 		return
 	}
 
@@ -215,7 +227,8 @@ func (h *APIKeyHandler) DeleteAPIKey(c *gin.Context) {
 	// Delete the API key; the event is recorded only when this request's delete removed it.
 	removed, err := h.apiKeyService.RemoveAPIKey(id, user.ID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to delete API key"+": "+err.Error())
+		logger.Warnf("deleting an API key of user %s: %s", user.ID, failure.Class(err))
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "failed to delete API key")
 		return
 	}
 	if removed && h.recorder != nil {

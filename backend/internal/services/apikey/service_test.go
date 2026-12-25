@@ -3,6 +3,7 @@
 package apikey
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -79,6 +80,24 @@ func TestCreateAPIKey_RejectsUnboundScopes(t *testing.T) {
 			if !strings.Contains(err.Error(), tc.wantErrContains) {
 				t.Fatalf("error %q does not contain %q", err.Error(), tc.wantErrContains)
 			}
+			// A refused scope is the caller's to correct, and is told apart from any other failure.
+			if !errors.Is(err, ErrInvalidScope) {
+				t.Errorf("error %q is not ErrInvalidScope", err.Error())
+			}
 		})
+	}
+}
+
+// TestCreateAPIKey_AScopeThatDoesNotParseIsNotQuoted: the refusal names the form a scope takes and
+// does not repeat what the caller sent.
+func TestCreateAPIKey_AScopeThatDoesNotParseIsNotQuoted(t *testing.T) {
+	svc := NewService(nil, nil, nil, nil)
+	const typed = "org:not-a-uuid-<script>:read"
+	_, _, err := svc.CreateAPIKey(uuid.New(), "test-key", []string{typed}, nil)
+	if !errors.Is(err, ErrInvalidScope) {
+		t.Fatalf("error = %v, want ErrInvalidScope", err)
+	}
+	if strings.Contains(err.Error(), "not-a-uuid") || strings.Contains(err.Error(), "script") {
+		t.Errorf("the refusal repeats the scope the caller sent: %q", err.Error())
 	}
 }

@@ -248,11 +248,12 @@ func (h *RegistryProviderResourceHandler) DeleteProvider(c *gin.Context) {
 	if !h.requireManageProviders(c, provider.OrganizationID) {
 		return
 	}
-	if err := h.providerRepo.Delete(provider.ID); err != nil {
+	files, err := h.providerRepo.Remove(provider.ID)
+	if err != nil {
 		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
-	h.gcProviderStorage(c.Request.Context(), provider)
+	h.removeProviderFiles(c.Request.Context(), provider, files)
 	c.Status(http.StatusNoContent)
 }
 
@@ -277,39 +278,33 @@ func (h *RegistryProviderResourceHandler) DeleteProviderByID(c *gin.Context) {
 	if !h.requireManageProviders(c, provider.OrganizationID) {
 		return
 	}
-	if err := h.providerRepo.Delete(provider.ID); err != nil {
+	files, err := h.providerRepo.Remove(provider.ID)
+	if err != nil {
 		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
-	h.gcProviderStorage(c.Request.Context(), provider)
+	h.removeProviderFiles(c.Request.Context(), provider, files)
 	c.Status(http.StatusNoContent)
 }
 
-// gcProviderStorage best-effort deletes a deleted provider's artifacts (binaries, SHA256SUMS,
-// signatures) from object storage. The DB cascade has already removed the rows, so any failure here
-// only leaves orphaned objects - it is logged, never fatal. Objects live under
-// providers/{org}/{name}/... ; the trailing slash keeps "foo" from also matching "foobar".
-func (h *RegistryProviderResourceHandler) gcProviderStorage(ctx context.Context, provider *models.Provider) {
-	if h.storage == nil {
-		return
-	}
-	prefix := fmt.Sprintf("providers/%s/%s/", provider.Organization.Name, provider.Name)
-	objs, err := h.storage.List(ctx, prefix)
-	if err != nil {
-		logger.Warnf("registry provider delete: failed to list storage for GC (%s): %v", prefix, err)
+// removeProviderFiles best-effort deletes a deleted provider's files (binaries, SHA256SUMS,
+// signatures) from object storage: the keys its own versions and platforms named, as
+// ProviderRepository.Remove returned them. The rows are already gone, so a failure here only leaves
+// objects behind - it is logged, never fatal. A file is never taken by its path: a private and a
+// public provider of one name store under the same providers/{org}/{name}/ prefix.
+func (h *RegistryProviderResourceHandler) removeProviderFiles(ctx context.Context, provider *models.Provider, files []string) {
+	if h.storage == nil || len(files) == 0 {
 		return
 	}
 	removed := 0
-	for _, o := range objs {
-		if err := h.storage.Delete(ctx, o.Key); err != nil {
-			logger.Warnf("registry provider delete: failed to GC storage object %s: %v", o.Key, err)
+	for _, key := range files {
+		if err := h.storage.Delete(ctx, key); err != nil {
+			logger.Warnf("registry provider delete: failed to remove storage object %s: %v", key, err)
 			continue
 		}
 		removed++
 	}
-	if len(objs) > 0 {
-		logger.Infof("registry provider delete: GC'd %d/%d storage objects under %s", removed, len(objs), prefix)
-	}
+	logger.Infof("registry provider delete: removed %d/%d storage objects of provider %s", removed, len(files), provider.ID)
 }
 
 // resolveComposite authenticates, resolves the org from :name, and loads the provider by the

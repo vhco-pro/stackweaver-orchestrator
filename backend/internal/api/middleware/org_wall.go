@@ -229,6 +229,7 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 					denyWall(c, http.StatusForbidden, scopeDenied)
 					return
 				}
+				logger.Warnf("org-wall: refusal on %s answered as missing: %s", fullPath, detail)
 				denyWall(c, http.StatusNotFound, entry.missing)
 				return
 			}

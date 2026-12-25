@@ -106,7 +106,6 @@ type AnalyticsFailureEntry struct {
 	Name          string `json:"name"`
 	Detail        string `json:"detail"`
 	WorkspaceName string `json:"workspace_name"`
-	ErrorMessage  string `json:"error_message"`
 	FailedAt      string `json:"failed_at"`
 }
 

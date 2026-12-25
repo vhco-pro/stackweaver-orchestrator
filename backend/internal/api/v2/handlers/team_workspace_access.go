@@ -350,15 +350,11 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Verify team exists and belongs to same organization
+	// The team is one of the workspace's organization; one of another organization is answered
+	// as one that does not exist.
 	team, err := h.teamRepo.GetByID(teamID)
-	if err != nil {
+	if err != nil || team.OrganizationID != org.ID {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
-		return
-	}
-
-	if team.OrganizationID != org.ID {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Team must belong to the same organization as the workspace")
 		return
 	}
 	// Granting a team access takes seeing the team (team_access_visibility.go).
@@ -510,7 +506,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 // workspace is not found under it; the TFE shape names none, so there is nothing to compare.
 //
 // When there is no access to return, the response has been written and ok is false.
-func (h *TeamWorkspaceAccessHandlerV2) accessFromRoute(c *gin.Context) (access *models.TeamWorkspaceAccess, ok bool) {
+func (h *TeamWorkspaceAccessHandlerV2) accessFromRoute(c *gin.Context, userID uuid.UUID) (access *models.TeamWorkspaceAccess, ok bool) {
 	accessIDStr, workspaceID := c.Param("id"), ""
 	if scoped := c.Param("access_id"); scoped != "" {
 		accessIDStr, workspaceID = scoped, c.Param("id")
@@ -529,6 +525,10 @@ func (h *TeamWorkspaceAccessHandlerV2) accessFromRoute(c *gin.Context) (access *
 	}
 
 	if workspaceID != "" && access.WorkspaceID != workspaceID {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team workspace access not found")
+		return nil, false
+	}
+	if !accessRowVisible(c, h.rbacService, userID, &access.Team) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team workspace access not found")
 		return nil, false
 	}
@@ -567,7 +567,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	access, ok := h.accessFromRoute(c)
+	access, ok := h.accessFromRoute(c, user.ID)
 	if !ok {
 		return
 	}
@@ -619,7 +619,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	access, ok := h.accessFromRoute(c)
+	access, ok := h.accessFromRoute(c, user.ID)
 	if !ok {
 		return
 	}
@@ -756,10 +756,6 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		access.Access = nil
 	}
 
-	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
-		return
-	}
-
 	// Update access entry
 	if err := h.teamRepo.UpdateWorkspaceAccess(access); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team workspace access")
@@ -786,7 +782,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	access, ok := h.accessFromRoute(c)
+	access, ok := h.accessFromRoute(c, user.ID)
 	if !ok {
 		return
 	}
@@ -825,10 +821,6 @@ func (h *TeamWorkspaceAccessHandlerV2) Delete(c *gin.Context) {
 	}
 	if !admin {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
-		return
-	}
-
-	if !teamVisibleTo(c, h.rbacService, user.ID, &access.Team) {
 		return
 	}
 

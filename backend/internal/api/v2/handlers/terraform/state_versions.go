@@ -215,6 +215,23 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 		return
 	}
 
+	// A caller outside the workspace's organization gets the answer for a workspace that does not
+	// exist; a member who may not read state is told so by the check that follows.
+	project, err := h.projectRepo.GetByID(workspace.ProjectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, project.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !member {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		return
+	}
+
 	hasPermission, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspaceID, workspace.ProjectID, "read")
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")

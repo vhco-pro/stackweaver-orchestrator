@@ -2149,20 +2149,9 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 	// managed resources or cannot say, is kept (WorkspaceRepository.HasActiveInfrastructure).
 	// Skip this check if ?force=true query param OR workspace.ForceDelete attribute is set (TFE force_delete)
 	forceDelete := c.Query("force") == "true" || workspace.ForceDelete
-	removed, ok := h.removeWorkspace(c, user.ID, org, workspace.ID, forceDelete,
-		"Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.")
-	if !ok {
+	if !h.deleteWorkspace(c, user.ID, org, workspace, forceDelete,
+		"Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.") {
 		return
-	}
-	// The event is recorded only when this request's delete removed the workspace.
-	if removed && org != nil {
-		if h.recorder != nil {
-			wsID := workspace.ID
-			ev := audit.ResourceEvent("delete", "workspace", wsID, workspace.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
-			if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
-				audit.ReportWriteFailure(c.Request.Context(), "delete workspace", err)
-			}
-		}
 	}
 
 	c.Status(http.StatusNoContent)
@@ -2262,11 +2251,29 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// Force delete by ID (TFE behavior: DELETE /workspaces/:id is force delete)
-	if _, ok := h.removeWorkspace(c, user.ID, &org, workspace.ID, true, ""); !ok {
+	if !h.deleteWorkspace(c, user.ID, &org, workspace, true, "") {
 		return
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// deleteWorkspace is the delete every workspace delete route ends in, by name or by id, forced or
+// safe: it removes the workspace (removeWorkspace) and records the delete, once, when this request
+// is the one that removed it. It reports false when it has answered the request with a refusal.
+func (h *WorkspaceHandlerV2) deleteWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, force bool, activeDetail string) bool {
+	removed, ok := h.removeWorkspace(c, userID, org, workspace.ID, force, activeDetail)
+	if !ok {
+		return false
+	}
+	if removed && h.recorder != nil {
+		wsID := workspace.ID
+		ev := audit.ResourceEvent("delete", "workspace", wsID, workspace.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
+		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+			audit.ReportWriteFailure(c.Request.Context(), "delete workspace", err)
+		}
+	}
+	return true
 }
 
 // removeWorkspace deletes a workspace and reports whether this request removed it. A workspace that
@@ -2333,8 +2340,8 @@ func (h *WorkspaceHandlerV2) SafeDeleteByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if _, ok := h.removeWorkspace(c, user.ID, &workspace.Project.Organization, workspace.ID, false,
-		"Cannot delete workspace with active infrastructure. Please run a destroy operation first."); !ok {
+	if !h.deleteWorkspace(c, user.ID, &workspace.Project.Organization, workspace, false,
+		"Cannot delete workspace with active infrastructure. Please run a destroy operation first.") {
 		return
 	}
 
