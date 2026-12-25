@@ -213,6 +213,7 @@ const (
 	stepJobCredentialSets       = "ansible_job_credential_sets"          //nolint:gosec // G101: a step name, not a credential
 	stepSharedCredentials       = "ansible_shared_credentials"           //nolint:gosec // G101: a step name, not a credential
 	stepProjectOwnedSets        = "project_owned_variable_set_attachments"
+	stepCloudSourceOptions      = "cloud_inventory_source_options"
 	stepNameAutoMigrate         = "auto_migrate"
 	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
@@ -290,6 +291,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 				return nil
 			},
 		},
+		{name: stepCloudSourceOptions, kind: recorded, run: resetCloudSourceOptions},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},
 		{name: "workspace_resource_count", kind: bestEffort, run: initializeResourceCounts},

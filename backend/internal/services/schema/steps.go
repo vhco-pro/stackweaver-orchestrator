@@ -307,6 +307,17 @@ func keylessAzureSources(db *gorm.DB) ([]string, error) {
 	return keyless, nil
 }
 
+// resetCloudSourceOptions stores on every existing AWS, Azure and GCP inventory source what its syncs
+// did while the address and grouping options had no effect: the automatic address and no groups
+// beyond those of its config. It runs once, so an option set afterwards is kept. A VMware source is
+// left alone, because its generator still reads none of them.
+func resetCloudSourceOptions(db *gorm.DB) error {
+	return db.Exec(`UPDATE ansible_inventory_sources
+		SET hostname_var = 'auto', group_by_region = false, group_by_availability_zone = false,
+		    group_by_instance_id = false, group_by_tag = ''
+		WHERE type IN ('aws', 'azure', 'gcp')`).Error
+}
+
 // consolidateTemplateSchedules turns the embedded per-template cron fields, which nothing executed,
 // into real schedules and switches the embedded flag off. After the first run no template has the flag.
 func consolidateTemplateSchedules(db *gorm.DB) error {

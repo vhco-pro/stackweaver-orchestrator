@@ -516,6 +516,12 @@ func formatInventorySourceResponse(source *models.AnsibleInventorySource) jsonap
 		relationships.Credential = &r
 	}
 
+	// A cloud source ignores the filters an earlier release stored and accepts no new ones.
+	instanceFilters := source.InstanceFilters
+	if source.Type.IsCloud() {
+		instanceFilters = ""
+	}
+
 	return jsonapi.Resource[InventorySourceAttributes]{
 		ID:   source.ID.String(),
 		Type: "inventory-sources",
@@ -537,7 +543,7 @@ func formatInventorySourceResponse(source *models.AnsibleInventorySource) jsonap
 			GroupByAvailabilityZone: source.GroupByAvailabilityZone,
 			GroupByTag:              source.GroupByTag,
 			HostnameVar:             source.HostnameVar,
-			InstanceFilters:         source.InstanceFilters,
+			InstanceFilters:         instanceFilters,
 			Status:                  string(source.Status),
 			LastSyncAt:              jsonapi.FormatTimePtr(source.LastSyncAt),
 			LastSyncError:           source.LastSyncError,
