@@ -712,10 +712,21 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 				continue
 			}
 
+			// As for a variable added to the set later: the whole create is refused, never one
+			// variable dropped from it. A variable needs a key; its value may be empty text.
 			key, _ := attrs["key"].(string)
-			value, _ := attrs["value"].(string)
-			if key == "" || value == "" {
-				continue
+			if key == "" {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Every variable of the set needs a key.")
+				return
+			}
+			value := ""
+			if raw, given := attrs["value"]; given && raw != nil {
+				text, isText := raw.(string)
+				if !isText {
+					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "A variable's value must be a string.")
+					return
+				}
+				value = text
 			}
 
 			category := "terraform"
@@ -736,6 +747,16 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 			description := ""
 			if desc, ok := attrs["description"].(string); ok {
 				description = desc
+			}
+
+			if varsvc.IncompleteHCLValue(hcl, value) {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+					"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars.")
+				return
+			}
+			if err := varsvc.CheckEngineInput(category, key, hcl, value); err != nil {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.EngineInputDetail(err))
+				return
 			}
 
 			variable := &models.VariableSetVariable{
@@ -1355,6 +1376,12 @@ func (h *VariableSetHandlerV2) CreateVariableSetVariable(c *gin.Context) {
 		return
 	}
 
+	// The key and an HCL value are written as they are into the run's variable file or environment.
+	if err := varsvc.CheckEngineInput(category, attrs.Key, attrs.HCL, attrs.Value); err != nil {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.EngineInputDetail(err))
+		return
+	}
+
 	variable := &models.VariableSetVariable{
 		VariableSetID: variableSetID,
 		Key:           attrs.Key,
@@ -1475,15 +1502,32 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 			hcl = *attrs.HCL
 			columns["hcl"] = hcl
 		}
-		// #674: reject the HCL-plus-empty combination against the state this request would leave
-		// behind, not just against an incoming empty value - setting hcl on a variable that is
-		// already empty reaches it just as well.
-		resultingValue := h.storedPlaintext(locked)
+		edit := varsvc.EngineEdit{
+			Key: locked.Key, Category: locked.Category, HCL: locked.HCL, Sensitive: locked.Sensitive,
+			NewKey: attrs.Key, NewCategory: attrs.Category, NewHCL: attrs.HCL, NewValue: newValue,
+		}
+		if edit.NeedsNewValue() {
+			return nil, errStoredValueUnchecked
+		}
+		// The checks below read the value this edit leaves: the incoming one when one was supplied,
+		// the stored one otherwise. A stored sensitive value is not read for them, so no answer
+		// depends on it.
+		storedValue := ""
+		if !locked.Sensitive {
+			storedValue = h.storedPlaintext(locked)
+		}
+		resultingValue := storedValue
 		if newValue != nil {
 			resultingValue = *newValue
 		}
-		if varsvc.IncompleteHCLValue(hcl, resultingValue) {
+		// #674: the create path refuses an empty value on an HCL variable, and the same state is
+		// reachable here two ways - clearing the value of an HCL variable, or flipping hcl on a
+		// variable that is already empty.
+		if (newValue != nil || (hcl && !locked.HCL && !locked.Sensitive)) && varsvc.IncompleteHCLValue(hcl, resultingValue) {
 			return nil, errIncompleteHCLValue
+		}
+		if err := edit.Check(storedValue); err != nil {
+			return nil, err
 		}
 		sensitive := locked.Sensitive
 		if attrs.Sensitive != nil {
@@ -1505,9 +1549,15 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 	case errors.Is(err, errSensitiveNeedsValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.SensitiveNeedsNewValue)
 		return
+	case errors.Is(err, errStoredValueUnchecked):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.SensitiveNeedsNewValueForHCL)
+		return
 	case errors.Is(err, errIncompleteHCLValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 			"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Supply a value in the same request, or leave hcl unset.")
+		return
+	case varsvc.EngineInputRefused(err):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.EngineInputDetail(err))
 		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable not found")
@@ -1529,6 +1579,10 @@ var errSensitiveNeedsValue = errors.New("a sensitive variable needs a new value 
 
 // errIncompleteHCLValue refuses an edit that would leave an HCL variable without a value.
 var errIncompleteHCLValue = errors.New("an HCL variable cannot have an empty value")
+
+// errStoredValueUnchecked aborts an update that would make a sensitive variable an HCL expression
+// and keep its stored value.
+var errStoredValueUnchecked = errors.New("a sensitive variable needs a new value to become an HCL expression")
 
 // DeleteVariableSetVariable handles DELETE /api/v2/varsets/:id/relationships/vars/:variable_id
 // TFE spec: DELETE /api/v2/varsets/:varset_id/relationships/vars/:var_id

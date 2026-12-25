@@ -349,6 +349,12 @@ func (h *VariableHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	// The key and an HCL value are written as they are into the run's variable file or environment.
+	if err := varsvc.CheckEngineInput(category, attrs.Key, attrs.HCL, attrs.Value); err != nil {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.EngineInputDetail(err))
+		return
+	}
+
 	// Check if variable with same key already exists
 	existing, _ := h.variableRepo.GetByWorkspaceAndKey(workspaceID, attrs.Key)
 	if existing != nil {
@@ -504,16 +510,32 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 			hcl = *attrs.HCL
 			columns["hcl"] = hcl
 		}
-		// #674: the create path refuses an empty value on an HCL variable, and the same state is
-		// reachable here two ways - clearing the value of an HCL variable, or flipping hcl on a
-		// variable that is already empty - so the check runs against the resulting variable: the
-		// incoming value when one was supplied, the decrypted stored one otherwise.
-		resultingValue := h.storedPlaintext(locked)
+		edit := varsvc.EngineEdit{
+			Key: locked.Key, Category: locked.Category, HCL: locked.HCL, Sensitive: locked.Sensitive,
+			NewKey: attrs.Key, NewCategory: attrs.Category, NewHCL: attrs.HCL, NewValue: newValue,
+		}
+		if edit.NeedsNewValue() {
+			return nil, errStoredValueUnchecked
+		}
+		// The checks below read the value this edit leaves: the incoming one when one was supplied,
+		// the stored one otherwise. A stored sensitive value is not read for them, so no answer
+		// depends on it.
+		storedValue := ""
+		if !locked.Sensitive {
+			storedValue = h.storedPlaintext(locked)
+		}
+		resultingValue := storedValue
 		if newValue != nil {
 			resultingValue = *newValue
 		}
-		if varsvc.IncompleteHCLValue(hcl, resultingValue) {
+		// #674: the create path refuses an empty value on an HCL variable, and the same state is
+		// reachable here two ways - clearing the value of an HCL variable, or flipping hcl on a
+		// variable that is already empty.
+		if (newValue != nil || (hcl && !locked.HCL && !locked.Sensitive)) && varsvc.IncompleteHCLValue(hcl, resultingValue) {
 			return nil, errIncompleteHCLValue
+		}
+		if err := edit.Check(storedValue); err != nil {
+			return nil, err
 		}
 		// AUD-044: a sensitivity change with no new value (a round-tripped mask included) also
 		// re-encrypts the stored value, so encrypted always says how it is stored.
@@ -535,9 +557,15 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 	case errors.Is(err, errSensitiveNeedsValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.SensitiveNeedsNewValue)
 		return
+	case errors.Is(err, errStoredValueUnchecked):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.SensitiveNeedsNewValueForHCL)
+		return
 	case errors.Is(err, errIncompleteHCLValue):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 			"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Supply a value in the same request, or leave hcl unset.")
+		return
+	case varsvc.EngineInputRefused(err):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.EngineInputDetail(err))
 		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Variable not found")
@@ -560,6 +588,10 @@ var errSensitiveNeedsValue = errors.New("a sensitive variable needs a new value 
 
 // errIncompleteHCLValue refuses an edit that would leave an HCL variable without a value.
 var errIncompleteHCLValue = errors.New("an HCL variable cannot have an empty value")
+
+// errStoredValueUnchecked aborts an update that would make a sensitive variable an HCL expression
+// and keep its stored value.
+var errStoredValueUnchecked = errors.New("a sensitive variable needs a new value to become an HCL expression")
 
 // Delete deletes a variable by ID (TFE-compatible)
 // DELETE /api/v2/workspaces/:id/variables/:variable_id
