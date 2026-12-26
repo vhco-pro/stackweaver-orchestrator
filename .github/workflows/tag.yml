@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: Mint release-bot installation token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
@@ -36,6 +36,6 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
 
       - name: Tag with GitVersion
-        uses: michielvha/gitversion-tag-action@dd09a0658c2f067492a8e4a9d598f0fd824d5a93 # v7.0.10
+        uses: michielvha/gitversion-tag-action@edd24f53fc70559e3337cd3dcf1ccc56b4d57f57 # v7.0.11
         with:
           configFilePath: 'gitversion.yml'
