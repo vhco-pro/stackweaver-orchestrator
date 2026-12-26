@@ -106,6 +106,7 @@
         "hosts-unreachable": 0,
         "inventory-sync-warnings": [],
         "job-type": "adhoc",
+        "launch-type": "manual",
         "limit": "webservers",
         "module": "shell",
         "module-args": "uptime",

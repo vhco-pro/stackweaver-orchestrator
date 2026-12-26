@@ -16,12 +16,7 @@
         "diff-mode": false,
         "error-message": "",
         "exit-code": null,
-        "extra-vars": {
-          "stackweaver_inventory_id": "\u003cuuid\u003e",
-          "stackweaver_job_template_id": "\u003cuuid\u003e",
-          "stackweaver_playbook_id": "\u003cuuid\u003e",
-          "stackweaver_project_id": "\u003cuuid\u003e"
-        },
+        "extra-vars": {},
         "extra-vars-withheld": false,
         "finished-at": null,
         "forks": 5,
@@ -36,6 +31,7 @@
         "hosts-unreachable": 0,
         "inventory-sync-warnings": [],
         "job-type": "run",
+        "launch-type": "relaunch",
         "limit": "",
         "name": "Relaunch: baseline-compliance - \u003ctimestamp\u003e",
         "placement": {

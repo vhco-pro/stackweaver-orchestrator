@@ -6,7 +6,9 @@ package ansible
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -134,8 +136,8 @@ func TestEffectiveVariables_OwnerSeesTheMergeWithSecretsMasked(t *testing.T) {
 	if len(pw) != 1 || pw[0]["value"] != nil || pw[0]["sensitive"] != true || pw[0]["source"] != "template-variable" {
 		t.Fatalf("the sensitive template variable = %v, want a masked entry", pw)
 	}
-	if p := entriesFor(entries, "stackweaver_job_template_id"); len(p) != 1 || p[0]["value"] != tpl.ID.String() || p[0]["source"] != "platform" {
-		t.Fatalf("platform entry = %v", p)
+	if p := entriesFor(entries, "stackweaver_job_template_id"); len(p) != 0 {
+		t.Fatalf("the merge has an entry for a variable the job sets when it is queued: %v", p)
 	}
 }
 
@@ -171,7 +173,7 @@ func TestEffectiveVariables_AFailedSetReadIsIncomplete(t *testing.T) {
 
 	svc := variable.NewServiceWithTemplateVariables(repository.NewVariableRepository(f.db), repository.NewVariableSetRepository(f.db), nil,
 		repository.NewAnsibleJobTemplateVariableRepository(f.db), []byte("0123456789abcdef0123456789abcdef"))
-	merged, _, err := svc.GetVariablesForAnsibleJob(context.Background(), tpl.ProjectID, &tpl.ID, nil, nil, nil, &tpl.InventoryID, &tpl.PlaybookID)
+	merged, _, err := svc.GetVariablesForAnsibleJob(context.Background(), tpl.ProjectID, &tpl.ID, nil, nil, nil)
 	if err == nil {
 		t.Fatalf("a launch's merge = %v, want the read error", merged)
 	}
@@ -231,5 +233,90 @@ func TestEffectiveVariables_RefusesACallerWithoutTemplateRead(t *testing.T) {
 	}
 	if code, _ := f.get(t, "/ansible/job-templates/"+uuid.NewString()+"/effective-variables"); code != http.StatusNotFound {
 		t.Fatalf("an unknown template answered %d, want 404", code)
+	}
+}
+
+// TestEffectiveVariables_JobCatalog (#1620, AC-09): the preview names the variables a job sets itself,
+// the same for everybody, and marks an entry stored under a reserved name where its reader sees it.
+func TestEffectiveVariables_JobCatalog(t *testing.T) {
+	f := setupPlaybookDetail(t)
+	f.effectiveVariablesRoute()
+	tpl := f.template(t, "catalog")
+	tpl.ExtraVars = models.InventoryVariables{"awx_job_id": "7", "tower_user_name": "from-template", "region": "eu-west"}
+	if err := f.db.Model(tpl).Update("extra_vars", tpl.ExtraVars).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.varset(t, "closed", true, false, map[string]string{"tower_user_name": "hidden"})
+
+	shared := map[string]string{
+		"job_id": "Always", "job_launch_type": "Always",
+		"user_id":       "When a person or a token launched the job",
+		"user_name":     "When the user who launched the job has a user name",
+		"user_email":    "When the user who launched the job has an email address",
+		"schedule_id":   "When the job came from a schedule that still exists",
+		"schedule_name": "When the job came from a schedule that still exists",
+
+		"workflow_job_id":          "When a workflow started the job",
+		"workflow_job_name":        "When a workflow of the job's own project started the job",
+		"workflow_job_launch_type": "When a workflow of the job's own project started the job",
+		"inventory_id":             "Always", "inventory_name": "Always",
+		"job_template_id": "When the job has a job template", "job_template_name": "When the job has a job template",
+		"project_revision": "When the job runs a snapshot of its playbook's repository", "project_scm_branch": "When the job runs a snapshot of its playbook's repository",
+	}
+	want := map[string]string{"stackweaver_project_id": "Always", "stackweaver_playbook_id": "When the job runs a playbook"}
+	for name, condition := range shared {
+		want["stackweaver_"+name], want["awx_"+name], want["tower_"+name] = condition, condition, condition
+	}
+	wantCatalog := func(who string, ev map[string]any) {
+		t.Helper()
+		list, _ := ev["job-variables"].([]any)
+		got := map[string]string{}
+		for _, item := range list {
+			v, _ := item.(map[string]any)
+			name, _ := v["name"].(string)
+			got[name], _ = v["condition"].(string)
+			if len(v) != 2 {
+				t.Errorf("%s: a job variable is %v, want its name and condition alone", who, v)
+			}
+		}
+		if len(list) != len(want) || !maps.Equal(got, want) {
+			t.Errorf("%s: job-variables are\n%v\nwant\n%v", who, got, want)
+		}
+	}
+
+	code, ev, entries := f.preview(t, tpl)
+	if code != http.StatusOK {
+		t.Fatalf("preview = %d %v", code, ev)
+	}
+	wantCatalog("the owner", ev)
+	for name, reserved := range map[string]int{"awx_job_id": 1, "tower_user_name": 2, "region": 0} {
+		marked := 0
+		for _, e := range entriesFor(entries, name) {
+			if e["reserved"] == true {
+				marked++
+			}
+		}
+		if marked != reserved {
+			t.Errorf("%s has %d entries marked reserved, want %d: %v", name, marked, reserved, entriesFor(entries, name))
+		}
+	}
+
+	// A reader who may not read the set learns nothing of the name it defines: the entries are the ones
+	// the preview had before a name could be reserved, and the one they may see is marked.
+	_, ev, entries = f.preview(t, tpl, f.templateReader(t))
+	wantCatalog("the reader", ev)
+	if ev["withheld"] != true {
+		t.Errorf("withheld = %v, want true", ev["withheld"])
+	}
+	raw, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		awx    = `{"name":"awx_job_id","overridden-by":null,"priority":false,"reserved":true,"sensitive":false,"source":"template-extra-vars","source-id":null,"source-name":null,"value":"7","wins":true}`
+		region = `{"name":"region","overridden-by":null,"priority":false,"sensitive":false,"source":"template-extra-vars","source-id":null,"source-name":null,"value":"eu-west","wins":true}`
+	)
+	if got := string(raw); got != "["+awx+","+region+"]" {
+		t.Errorf("the reader's entries are\n%s\nwant\n%s", got, "["+awx+","+region+"]")
 	}
 }

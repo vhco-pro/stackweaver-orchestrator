@@ -207,7 +207,7 @@ func TestUpgradeKeepsTheReachOfProjectOwnedSets(t *testing.T) {
 			if after := values(); !maps.Equal(after, wantValues) {
 				t.Errorf("runs receive %v after the upgrade, want %v", after, wantValues)
 			}
-			job, _, err := svc.GetVariablesForAnsibleJob(t.Context(), w.project, nil, nil, nil, nil, nil, nil)
+			job, _, err := svc.GetVariablesForAnsibleJob(t.Context(), w.project, nil, nil, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

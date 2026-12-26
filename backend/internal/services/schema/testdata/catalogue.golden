@@ -1,5 +1,5 @@
-version: 35
-inputs: b96053a889c39b83345c4ff165d96f7a378c27fd72e3d8219fa529721bfda24d
+version: 36
+inputs: daf345a064ac5e85af3f690127802f6127a7b5fb3b7e950bc0c53bdafb0a69f9
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -264,13 +264,16 @@ column ansible_jobs.id uuid nullable=NO default uuid_generate_v4()
 column ansible_jobs.inventory_id uuid nullable=NO
 column ansible_jobs.inventory_sync_warnings jsonb nullable=YES
 column ansible_jobs.job_type character varying(50) nullable=NO default 'run'::character varying
+column ansible_jobs.job_variables jsonb nullable=YES default jsonb_build_object()
 column ansible_jobs.launch_overrides jsonb nullable=YES
+column ansible_jobs.launch_type character varying(20) nullable=NO default 'manual'::character varying
 column ansible_jobs.limit character varying(500) nullable=YES
 column ansible_jobs.module character varying(255) nullable=YES
 column ansible_jobs.module_args text nullable=YES
 column ansible_jobs.name character varying(255) nullable=YES
 column ansible_jobs.notified_finished_at timestamp with time zone nullable=YES
 column ansible_jobs.notified_started_at timestamp with time zone nullable=YES
+column ansible_jobs.occurrence_started boolean nullable=NO default false
 column ansible_jobs.output_bytes bigint nullable=NO default 0
 column ansible_jobs.output_dropped_bytes bigint nullable=NO default 0
 column ansible_jobs.output_truncated_counter bigint nullable=NO default 0
@@ -318,6 +321,7 @@ column ansible_jobs.updated_at timestamp with time zone nullable=YES
 column ansible_jobs.variable_set_names jsonb nullable=YES
 column ansible_jobs.verbosity bigint nullable=YES default 0
 column ansible_jobs.warnings_count bigint nullable=YES default 0
+column ansible_jobs.workflow_job_id uuid nullable=YES
 column ansible_notification_attachments.created_at timestamp with time zone nullable=YES
 column ansible_notification_attachments.id uuid nullable=NO default uuid_generate_v4()
 column ansible_notification_attachments.job_template_id uuid nullable=YES
@@ -357,6 +361,11 @@ column ansible_playbooks.updated_at timestamp with time zone nullable=YES
 column ansible_playbooks.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_playbooks.vcs_connection_id uuid nullable=YES
 column ansible_playbooks.vcs_repository character varying(500) nullable=YES
+column ansible_schedule_skips.id uuid nullable=NO default uuid_generate_v4()
+column ansible_schedule_skips.reason character varying(50) nullable=NO
+column ansible_schedule_skips.schedule_id uuid nullable=NO
+column ansible_schedule_skips.scheduled_for timestamp with time zone nullable=NO
+column ansible_schedule_skips.skipped_at timestamp with time zone nullable=NO
 column ansible_schedules.config jsonb nullable=YES default jsonb_build_object()
 column ansible_schedules.created_at timestamp with time zone nullable=YES
 column ansible_schedules.created_by uuid nullable=YES
@@ -368,6 +377,7 @@ column ansible_schedules.inventory_id uuid nullable=YES
 column ansible_schedules.inventory_source_id uuid nullable=YES
 column ansible_schedules.job_template_id uuid nullable=YES
 column ansible_schedules.last_job_id uuid nullable=YES
+column ansible_schedules.last_occurrence_skipped boolean nullable=NO default false
 column ansible_schedules.last_run_at timestamp with time zone nullable=YES
 column ansible_schedules.last_run_error text nullable=YES
 column ansible_schedules.last_run_status character varying(50) nullable=YES
@@ -375,6 +385,7 @@ column ansible_schedules.last_skip_reason text nullable=YES
 column ansible_schedules.last_skipped_at timestamp with time zone nullable=YES
 column ansible_schedules.last_work_item_id character varying(64) nullable=YES
 column ansible_schedules.last_workflow_job_id uuid nullable=YES
+column ansible_schedules.misfire_grace_seconds bigint nullable=NO default 3600
 column ansible_schedules.name character varying(255) nullable=NO
 column ansible_schedules.next_run_at timestamp with time zone nullable=YES
 column ansible_schedules.organization_id uuid nullable=NO
@@ -406,6 +417,7 @@ column ansible_workflow_jobs.finished_at timestamp with time zone nullable=YES
 column ansible_workflow_jobs.id uuid nullable=NO default gen_random_uuid()
 column ansible_workflow_jobs.inventory_id uuid nullable=YES
 column ansible_workflow_jobs.launch_extra_vars jsonb nullable=YES
+column ansible_workflow_jobs.launch_type character varying(20) nullable=NO default 'manual'::character varying
 column ansible_workflow_jobs.launched_by uuid nullable=YES
 column ansible_workflow_jobs.limit text nullable=YES
 column ansible_workflow_jobs.name text nullable=NO
@@ -1563,6 +1575,9 @@ index CREATE UNIQUE INDEX idx_org_notification ON public.ansible_notification_te
 index CREATE UNIQUE INDEX ansible_playbooks_pkey ON public.ansible_playbooks USING btree (id)
 index CREATE INDEX idx_ansible_playbooks_vcs_connection_id ON public.ansible_playbooks USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX idx_project_playbook ON public.ansible_playbooks USING btree (project_id, name)
+index CREATE UNIQUE INDEX ansible_schedule_skips_pkey ON public.ansible_schedule_skips USING btree (id)
+index CREATE INDEX idx_ansible_schedule_skips_schedule_skipped ON public.ansible_schedule_skips USING btree (schedule_id, skipped_at)
+index CREATE INDEX idx_ansible_schedule_skips_skipped_at ON public.ansible_schedule_skips USING btree (skipped_at)
 index CREATE UNIQUE INDEX ansible_schedules_pkey ON public.ansible_schedules USING btree (id)
 index CREATE INDEX idx_ansible_schedules_created_by ON public.ansible_schedules USING btree (created_by)
 index CREATE INDEX idx_ansible_schedules_inventory_id ON public.ansible_schedules USING btree (inventory_id)
@@ -1928,6 +1943,8 @@ constraint ansible_schedules fk_ansible_schedules_job_template FOREIGN KEY (job_
 constraint ansible_schedules fk_ansible_schedules_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_schedules fk_ansible_schedules_playbook FOREIGN KEY (playbook_id) REFERENCES ansible_playbooks(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_workflow FOREIGN KEY (workflow_id) REFERENCES ansible_workflows(id) ON DELETE SET NULL
+constraint ansible_schedule_skips ansible_schedule_skips_pkey PRIMARY KEY (id)
+constraint ansible_schedule_skips fk_ansible_schedule_skips_schedule FOREIGN KEY (schedule_id) REFERENCES ansible_schedules(id) ON DELETE CASCADE
 constraint ansible_workflow_edges ansible_workflow_edges_pkey PRIMARY KEY (id)
 constraint ansible_workflow_edges fk_ansible_workflow_edges_source_node FOREIGN KEY (source_node_id) REFERENCES ansible_workflow_nodes(id) ON DELETE CASCADE
 constraint ansible_workflow_edges fk_ansible_workflow_edges_target_node FOREIGN KEY (target_node_id) REFERENCES ansible_workflow_nodes(id) ON DELETE CASCADE
@@ -2435,13 +2452,16 @@ column ansible_jobs.id uuid nullable=NO default uuid_generate_v4()
 column ansible_jobs.inventory_id uuid nullable=NO
 column ansible_jobs.inventory_sync_warnings jsonb nullable=YES
 column ansible_jobs.job_type character varying(50) nullable=NO default 'run'::character varying
+column ansible_jobs.job_variables jsonb nullable=YES default jsonb_build_object()
 column ansible_jobs.launch_overrides jsonb nullable=YES
+column ansible_jobs.launch_type character varying(20) nullable=NO default 'manual'::character varying
 column ansible_jobs.limit character varying(500) nullable=YES
 column ansible_jobs.module character varying(255) nullable=YES
 column ansible_jobs.module_args text nullable=YES
 column ansible_jobs.name character varying(255) nullable=YES
 column ansible_jobs.notified_finished_at timestamp with time zone nullable=YES
 column ansible_jobs.notified_started_at timestamp with time zone nullable=YES
+column ansible_jobs.occurrence_started boolean nullable=NO default false
 column ansible_jobs.output_bytes bigint nullable=NO default 0
 column ansible_jobs.output_dropped_bytes bigint nullable=NO default 0
 column ansible_jobs.output_truncated_counter bigint nullable=NO default 0
@@ -2489,6 +2509,7 @@ column ansible_jobs.updated_at timestamp with time zone nullable=YES
 column ansible_jobs.variable_set_names jsonb nullable=YES
 column ansible_jobs.verbosity bigint nullable=YES default 0
 column ansible_jobs.warnings_count bigint nullable=YES default 0
+column ansible_jobs.workflow_job_id uuid nullable=YES
 column ansible_notification_attachments.created_at timestamp with time zone nullable=YES
 column ansible_notification_attachments.id uuid nullable=NO default uuid_generate_v4()
 column ansible_notification_attachments.job_template_id uuid nullable=YES
@@ -2528,6 +2549,11 @@ column ansible_playbooks.updated_at timestamp with time zone nullable=YES
 column ansible_playbooks.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_playbooks.vcs_connection_id uuid nullable=YES
 column ansible_playbooks.vcs_repository character varying(500) nullable=YES
+column ansible_schedule_skips.id uuid nullable=NO default uuid_generate_v4()
+column ansible_schedule_skips.reason character varying(50) nullable=NO
+column ansible_schedule_skips.schedule_id uuid nullable=NO
+column ansible_schedule_skips.scheduled_for timestamp with time zone nullable=NO
+column ansible_schedule_skips.skipped_at timestamp with time zone nullable=NO
 column ansible_schedules.config jsonb nullable=YES default jsonb_build_object()
 column ansible_schedules.created_at timestamp with time zone nullable=YES
 column ansible_schedules.created_by uuid nullable=YES
@@ -2539,6 +2565,7 @@ column ansible_schedules.inventory_id uuid nullable=YES
 column ansible_schedules.inventory_source_id uuid nullable=YES
 column ansible_schedules.job_template_id uuid nullable=YES
 column ansible_schedules.last_job_id uuid nullable=YES
+column ansible_schedules.last_occurrence_skipped boolean nullable=NO default false
 column ansible_schedules.last_run_at timestamp with time zone nullable=YES
 column ansible_schedules.last_run_error text nullable=YES
 column ansible_schedules.last_run_status character varying(50) nullable=YES
@@ -2546,6 +2573,7 @@ column ansible_schedules.last_skip_reason text nullable=YES
 column ansible_schedules.last_skipped_at timestamp with time zone nullable=YES
 column ansible_schedules.last_work_item_id character varying(64) nullable=YES
 column ansible_schedules.last_workflow_job_id uuid nullable=YES
+column ansible_schedules.misfire_grace_seconds bigint nullable=NO default 3600
 column ansible_schedules.name character varying(255) nullable=NO
 column ansible_schedules.next_run_at timestamp with time zone nullable=YES
 column ansible_schedules.organization_id uuid nullable=NO
@@ -2577,6 +2605,7 @@ column ansible_workflow_jobs.finished_at timestamp with time zone nullable=YES
 column ansible_workflow_jobs.id uuid nullable=NO default gen_random_uuid()
 column ansible_workflow_jobs.inventory_id uuid nullable=YES
 column ansible_workflow_jobs.launch_extra_vars jsonb nullable=YES
+column ansible_workflow_jobs.launch_type character varying(20) nullable=NO default 'manual'::character varying
 column ansible_workflow_jobs.launched_by uuid nullable=YES
 column ansible_workflow_jobs.limit text nullable=YES
 column ansible_workflow_jobs.name text nullable=NO
@@ -3746,6 +3775,9 @@ index CREATE UNIQUE INDEX idx_org_notification ON public.ansible_notification_te
 index CREATE UNIQUE INDEX ansible_playbooks_pkey ON public.ansible_playbooks USING btree (id)
 index CREATE INDEX idx_ansible_playbooks_vcs_connection_id ON public.ansible_playbooks USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX idx_project_playbook ON public.ansible_playbooks USING btree (project_id, name)
+index CREATE UNIQUE INDEX ansible_schedule_skips_pkey ON public.ansible_schedule_skips USING btree (id)
+index CREATE INDEX idx_ansible_schedule_skips_schedule_skipped ON public.ansible_schedule_skips USING btree (schedule_id, skipped_at)
+index CREATE INDEX idx_ansible_schedule_skips_skipped_at ON public.ansible_schedule_skips USING btree (skipped_at)
 index CREATE UNIQUE INDEX ansible_schedules_pkey ON public.ansible_schedules USING btree (id)
 index CREATE INDEX idx_ansible_schedules_created_by ON public.ansible_schedules USING btree (created_by)
 index CREATE INDEX idx_ansible_schedules_inventory_id ON public.ansible_schedules USING btree (inventory_id)
@@ -4116,6 +4148,8 @@ constraint ansible_schedules fk_ansible_schedules_job_template FOREIGN KEY (job_
 constraint ansible_schedules fk_ansible_schedules_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_schedules fk_ansible_schedules_playbook FOREIGN KEY (playbook_id) REFERENCES ansible_playbooks(id) ON DELETE SET NULL
 constraint ansible_schedules fk_ansible_schedules_workflow FOREIGN KEY (workflow_id) REFERENCES ansible_workflows(id) ON DELETE SET NULL
+constraint ansible_schedule_skips ansible_schedule_skips_pkey PRIMARY KEY (id)
+constraint ansible_schedule_skips fk_ansible_schedule_skips_schedule FOREIGN KEY (schedule_id) REFERENCES ansible_schedules(id) ON DELETE CASCADE
 constraint ansible_workflow_edges ansible_workflow_edges_pkey PRIMARY KEY (id)
 constraint ansible_workflow_edges fk_ansible_workflow_edges_source_node FOREIGN KEY (source_node_id) REFERENCES ansible_workflow_nodes(id) ON DELETE CASCADE
 constraint ansible_workflow_edges fk_ansible_workflow_edges_target_node FOREIGN KEY (target_node_id) REFERENCES ansible_workflow_nodes(id) ON DELETE CASCADE

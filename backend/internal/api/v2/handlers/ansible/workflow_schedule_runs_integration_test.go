@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -245,14 +246,14 @@ func TestWorkflowSchedule_WithheldRunsAreNotRead(t *testing.T) {
 	f.runNow(t, f.owner.ID)
 	reads := 0
 	name := "test:count-run-reads:" + uuid.NewString()
-	if err := f.db.Callback().Query().After("gorm:query").Register(name, func(tx *gorm.DB) {
-		if tx.Statement.Table == "ansible_workflow_jobs" && slices.Contains(tx.Statement.Vars, any(f.schedule.ID)) {
+	if err := f.db.Callback().Row().After("gorm:row").Register(name, func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "FROM ansible_workflow_jobs") && slices.Contains(tx.Statement.Vars, any(f.schedule.ID)) {
 			reads++
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(name) })
+	t.Cleanup(func() { _ = f.db.Callback().Row().Remove(name) })
 	f.getSchedule(t, f.owner.ID)
 	f.listedSchedule(t, f.owner.ID)
 	if reads != 2 {

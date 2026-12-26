@@ -31,6 +31,10 @@ type scheduleAttrs struct {
 	RecentRunCounts     ScheduleRunCountsJSON `json:"recent-run-counts"`
 	LatestFailure       *ScheduleFailureJSON  `json:"latest-failure"`
 	LastRunFollowed     *bool                 `json:"last-run-followed"`
+	LastSkippedAt       *string               `json:"last-skipped-at"`
+	LastSkipReason      *string               `json:"last-skip-reason"`
+
+	LastOccurrenceSkipped *bool `json:"last-occurrence-skipped"`
 }
 
 func (f *errorEnvelopeFixture) scheduleRuns(t *testing.T, id string) scheduleAttrs {

@@ -73,11 +73,7 @@
         "error-message": "",
         "exit-code": null,
         "extra-vars": {
-          "release": "1.4.2",
-          "stackweaver_inventory_id": "\u003cuuid\u003e",
-          "stackweaver_job_template_id": "\u003cuuid\u003e",
-          "stackweaver_playbook_id": "\u003cuuid\u003e",
-          "stackweaver_project_id": "\u003cuuid\u003e"
+          "release": "1.4.2"
         },
         "extra-vars-withheld": false,
         "finished-at": null,
@@ -93,6 +89,7 @@
         "hosts-unreachable": 0,
         "inventory-sync-warnings": [],
         "job-type": "run",
+        "launch-type": "manual",
         "limit": "web",
         "name": "baseline-compliance - \u003ctimestamp\u003e",
         "placement": {

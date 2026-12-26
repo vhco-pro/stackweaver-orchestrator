@@ -1399,6 +1399,7 @@ func SetupV2Routes(
 	// v1 provider-install protocol handler (public download/discovery + signed SHA256SUMS streaming).
 	// authService + orgRepo let it gate PRIVATE providers on org membership (AUD-123).
 	providerHandler := handlers.NewRegistryProviderHandler(providerService, gpgKeyRepo, authService, orgRepo, storageClient, orgResolver)
+	providerHandler.SetPublicURL(os.Getenv("STACKWEAVER_PUBLIC_URL"))
 
 	// AUD-147: sign short-TTL provider-artifact capability URLs so `terraform init` can fetch a
 	// private provider's binary/SHA256SUMS/.sig (Terraform sends no credentials to those URLs, which

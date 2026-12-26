@@ -65,4 +65,8 @@ func TestWebhookLaunch_CheckTemplateRunsAsCheck(t *testing.T) {
 	if job.JobType != models.AnsibleJobTypeCheck || !job.DiffMode {
 		t.Errorf("the webhook started a %q job with diff mode %v, want a check job with diff mode", job.JobType, job.DiffMode)
 	}
+	// A push is nobody's launch (#1620, AC-01).
+	if job.LaunchType != "webhook" || job.CreatedBy != nil {
+		t.Errorf("the job records launch type %q and actor %v, want webhook and none", job.LaunchType, job.CreatedBy)
+	}
 }

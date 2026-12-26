@@ -2684,6 +2684,10 @@
                     "job-type": {
                       "type": "string"
                     },
+                    "launch-type": {
+                      "type": "string",
+                      "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."
+                    },
                     "limit": {
                       "type": "string"
                     },
@@ -2891,6 +2895,23 @@
                           }
                         }
                       }
+                    },
+                    "workflow-job": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
                     }
                   }
                 },
@@ -2977,22 +2998,6 @@
                     "properties": {
                       "release": {
                         "type": "string"
-                      },
-                      "stackweaver_inventory_id": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "stackweaver_job_template_id": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "stackweaver_playbook_id": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "stackweaver_project_id": {
-                        "type": "string",
-                        "format": "uuid"
                       }
                     }
                   },
@@ -3071,6 +3076,10 @@
                   },
                   "job-type": {
                     "type": "string"
+                  },
+                  "launch-type": {
+                    "type": "string",
+                    "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."
                   },
                   "limit": {
                     "type": "string"
@@ -3312,6 +3321,23 @@
                     }
                   },
                   "template": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workflow-job": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -8418,10 +8444,24 @@
                           "type": "string"
                         },
                         "overridden-by": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "source": {
+                              "type": "string"
+                            },
+                            "source-name": {
+                              "type": "string",
+                              "nullable": true
+                            }
+                          }
                         },
                         "priority": {
                           "type": "boolean"
+                        },
+                        "reserved": {
+                          "type": "boolean",
+                          "description": "Present, and true, on an entry with a name that is reserved for a variable the platform sets. The entry is not passed to the job, also when the job has no value of its own for the name. An inventory or the playbook can still define a variable of that name then."
                         },
                         "sensitive": {
                           "type": "boolean"
@@ -8430,22 +8470,37 @@
                           "type": "string"
                         },
                         "source-id": {
+                          "type": "string",
                           "nullable": true
                         },
                         "source-name": {
+                          "type": "string",
                           "nullable": true
                         },
-                        "value": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
+                        "value": {},
                         "wins": {
                           "type": "boolean"
                         }
                       }
                     }
                   },
+                  "job-variables": {
+                    "type": "array",
+                    "description": "The variables that describe a job to its play, which the platform sets when it is queued, and the condition under which a job has each. The list is the same for every template and has no values: they exist per job, and a play receives them as extra vars. A user name is a label its user can change and is not unique; the user_id identifies the user. The values are in the files the runner gets, not in the job resource. When a play prints one or a task result holds one, the name of its schedule or the email address of its user for example, it is in the job's output and events, which everyone who may read the job can read.",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "condition": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
                   "reason": {
+                    "type": "string",
                     "nullable": true
                   },
                   "withheld": {
@@ -16465,6 +16520,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "misfire-grace": {
+                    "type": "integer",
+                    "nullable": true
+                  },
                   "name": {
                     "type": "string",
                     "nullable": true
@@ -22279,6 +22338,9 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "last-occurrence-skipped": {
+                    "type": "boolean"
+                  },
                   "last-run-at": {
                     "type": "string",
                     "format": "date-time"
@@ -22292,8 +22354,18 @@
                   "last-run-status": {
                     "type": "string"
                   },
+                  "last-skip-reason": {
+                    "type": "string"
+                  },
+                  "last-skipped-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
                   "latest-failure": {
                     "nullable": true
+                  },
+                  "misfire-grace": {
+                    "type": "integer"
                   },
                   "name": {
                     "type": "string"
@@ -22315,6 +22387,9 @@
                         "type": "integer"
                       },
                       "running": {
+                        "type": "integer"
+                      },
+                      "skipped": {
                         "type": "integer"
                       },
                       "successful": {
@@ -22341,7 +22416,12 @@
                         "kind": {
                           "type": "string"
                         },
+                        "reason": {
+                          "type": "string"
+                        },
                         "scheduled-for": {
+                          "type": "string",
+                          "format": "date-time",
                           "nullable": true
                         },
                         "status": {
@@ -24854,11 +24934,17 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "last-occurrence-skipped": {
+                    "type": "boolean"
+                  },
                   "last-run-followed": {
                     "type": "boolean"
                   },
                   "latest-failure": {
                     "nullable": true
+                  },
+                  "misfire-grace": {
+                    "type": "integer"
                   },
                   "name": {
                     "type": "string"
@@ -24880,6 +24966,9 @@
                         "type": "integer"
                       },
                       "running": {
+                        "type": "integer"
+                      },
+                      "skipped": {
                         "type": "integer"
                       },
                       "successful": {
@@ -25062,6 +25151,10 @@
                   },
                   "job-template-id": {
                     "type": "string",
+                    "nullable": true
+                  },
+                  "misfire-grace": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "name": {
@@ -34525,6 +34618,9 @@
                       "type": "string",
                       "format": "uuid"
                     },
+                    "last-occurrence-skipped": {
+                      "type": "boolean"
+                    },
                     "last-run-at": {
                       "type": "string",
                       "format": "date-time"
@@ -34562,6 +34658,9 @@
                         }
                       }
                     },
+                    "misfire-grace": {
+                      "type": "integer"
+                    },
                     "name": {
                       "type": "string"
                     },
@@ -34582,6 +34681,9 @@
                           "type": "integer"
                         },
                         "running": {
+                          "type": "integer"
+                        },
+                        "skipped": {
                           "type": "integer"
                         },
                         "successful": {
@@ -34607,6 +34709,9 @@
                             "format": "uuid"
                           },
                           "kind": {
+                            "type": "string"
+                          },
+                          "reason": {
                             "type": "string"
                           },
                           "scheduled-for": {
@@ -34921,6 +35026,9 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "last-occurrence-skipped": {
+                    "type": "boolean"
+                  },
                   "last-run-at": {
                     "type": "string",
                     "format": "date-time"
@@ -34958,6 +35066,9 @@
                       }
                     }
                   },
+                  "misfire-grace": {
+                    "type": "integer"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -34978,6 +35089,9 @@
                         "type": "integer"
                       },
                       "running": {
+                        "type": "integer"
+                      },
+                      "skipped": {
                         "type": "integer"
                       },
                       "successful": {
@@ -35003,6 +35117,9 @@
                           "format": "uuid"
                         },
                         "kind": {
+                          "type": "string"
+                        },
+                        "reason": {
                           "type": "string"
                         },
                         "scheduled-for": {

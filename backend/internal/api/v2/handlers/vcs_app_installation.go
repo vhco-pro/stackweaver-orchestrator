@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +89,14 @@ type VCSAppInstallationHandlerV2 struct {
 	// captureTimeout bounds the creation of one delivered run; zero means defaultCaptureTimeout.
 	// Only tests set it.
 	captureTimeout time.Duration
+
+	// branchHead reads the commit a workspace's branch points at. Nil asks the VCS provider; a test
+	// replaces it.
+	branchHead func(ctx context.Context, ws *models.Workspace) (string, error)
+
+	// pushDecided, when set, runs between the decision that a push may run and the transaction that
+	// creates its run. Only tests set it.
+	pushDecided func()
 }
 
 // SetTemplateLauncher wires webhook-triggered template launches. Optional;
@@ -114,7 +123,7 @@ func (h *VCSAppInstallationHandlerV2) launchWebhookTemplates(playbookID uuid.UUI
 	for i := range templates {
 		template := &templates[i]
 		job, err := h.webhookJobService.LaunchFromTemplateWithOverrides(context.Background(), template.ID,
-			coreansible.TemplateLaunchOverrides{PlaybookCapture: capture.ID}, nil)
+			coreansible.TemplateLaunchOverrides{PlaybookCapture: capture.ID, LaunchType: models.JobLaunchWebhook}, nil)
 		if err != nil {
 			logger.Warnf("Webhook launch: template %q failed to launch: %v", template.Name, err)
 			continue
@@ -549,6 +558,15 @@ func (h *VCSAppInstallationHandlerV2) HandleAzureDevOpsWebhook(c *gin.Context) {
 
 // handleAzureDevOpsPushEvent handles Azure DevOps git.push events - triggers plan-and-apply runs.
 func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context, wp *vcs.WebhookPayload, payload []byte) {
+	// A push can update several branches. The first one is the workspaces' branch below; the deletion of
+	// every one starts nothing at all.
+	deleted := branchDeleted(wp.Commit)
+	if deleted && !slices.ContainsFunc(wp.BranchUpdates, func(u vcs.BranchUpdate) bool { return !branchDeleted(u.Commit) }) {
+		h.recordAttributed(h.adoAttribution(wp.Organization), nil, fixedSummary("ignored", branchDeletedIgnored),
+			"push", "azure_devops", wp.Repository, wp.Branch, wp.Commit, http.StatusOK, string(payload))
+		response.Message(c, http.StatusOK, branchDeletedIgnored)
+		return
+	}
 	// Finding no workspace does not end the delivery: the repository's playbooks and inventories
 	// are synced below either way, because an Ansible resource is linked to its repository, not to
 	// a workspace.
@@ -562,6 +580,9 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 
 	filteredWorkspaces := make([]models.Workspace, 0, len(workspaces))
 	for _, workspace := range workspaces {
+		if deleted {
+			break
+		}
 		if len(wp.ChangedFiles) == 0 || h.isWorkspaceAffectedByFiles(workspace, wp.ChangedFiles) {
 			filteredWorkspaces = append(filteredWorkspaces, workspace)
 		} else {
@@ -573,13 +594,17 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 	branchName := wp.Branch
 	committer := wp.Committer
 
-	var queued, failed []models.Workspace
+	var queued, failed, stale []models.Workspace
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
 		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		switch {
+		case errors.Is(err, errStalePush):
+			logger.Infof("Azure DevOps push: %v", err)
+			stale = append(stale, ws)
+			continue
 		case err != nil:
 			logger.Errorf("Azure DevOps push: %v", err)
 			failed = append(failed, ws)
@@ -595,7 +620,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 	// Sync inventories and playbooks for the repo and branch, whether or not a workspace matched.
 	attribution := h.adoAttribution(wp.Organization)
 	reached := tallies{}
-	attribution.addWorkspaces(reached, queued, failed)
+	attribution.addWorkspaces(reached, queued, failed, stale)
 	var synced ansibleTally
 	for _, update := range wp.BranchUpdates {
 		if !branchDeleted(update.Commit) {
@@ -603,7 +628,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 		}
 	}
 
-	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, ansibleTally: synced})
+	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, stale: stale, ansibleTally: synced})
 	h.recordAttributed(attribution, reached, pushTallySummary,
 		"push", "azure_devops", wp.Repository, branchName, commitHash, http.StatusOK, string(payload))
 
@@ -632,6 +657,9 @@ func (h *VCSAppInstallationHandlerV2) syncAnsibleOnADOPush(repositoryName, branc
 	}
 	return synced
 }
+
+// branchDeletedIgnored is the recorded reason the deletion of a branch starts nothing.
+const branchDeletedIgnored = "The branch was deleted"
 
 // forkPullRequestIgnored is the recorded reason a pull request from a fork starts no run.
 const forkPullRequestIgnored = "Pull requests from forks do not start speculative plans"
@@ -808,7 +836,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 
 	adoPRAttribution := h.adoAttribution(wp.Organization)
 	adoPRReached := tallies{}
-	adoPRAttribution.addWorkspaces(adoPRReached, queued, failed)
+	adoPRAttribution.addWorkspaces(adoPRReached, queued, failed, nil)
 	h.recordAttributed(adoPRAttribution, adoPRReached, pullRequestTallySummary(wp.PRNumber),
 		"pull_request", "azure_devops", wp.Repository, wp.BaseBranch, commitHash, http.StatusOK, string(payload))
 
@@ -1350,6 +1378,8 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	var pushEvent struct {
 		Ref        string `json:"ref"`
 		After      string `json:"after"` // Commit SHA
+		Deleted    bool   `json:"deleted"`
+		Forced     bool   `json:"forced"`
 		Repository struct {
 			FullName string `json:"full_name"`
 			ID       int64  `json:"id"`
@@ -1396,6 +1426,12 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	logger.Infof("Received branch push event - ref=%s, branch=%s, repository=%s, commit=%s", pushEvent.Ref, branchName, repositoryFullName, commitHash)
 
 	installationID := strconv.FormatInt(pushEvent.Installation.ID, 10)
+	if pushEvent.Deleted || branchDeleted(commitHash) {
+		h.recordAttributed(h.installationAttribution(installationID), nil, fixedSummary("ignored", branchDeletedIgnored),
+			"push", "github", repositoryFullName, branchName, commitHash, http.StatusOK, string(payload))
+		response.Message(c, http.StatusOK, branchDeletedIgnored)
+		return
+	}
 
 	// Collect all changed files from commits for path-based filtering
 	commitsForCheck := make([]pushCommitFiles, len(pushEvent.Commits))
@@ -1407,6 +1443,9 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 		allChangedFilesList = append(allChangedFilesList, commit.Removed...)
 	}
 	logger.Infof("Changed files in push: %v", allChangedFilesList)
+	// A push that rewrites the branch, or moves it without a new commit, does not list the files that
+	// differ from before. Without a list it reaches every workspace on the branch, as in Terraform Enterprise.
+	filesKnown := !pushEvent.Forced && len(pushEvent.Commits) > 0
 
 	// Find workspaces that match this repository and branch with AutoQueueRuns enabled. Finding
 	// none does not end the delivery: the repository's playbooks and inventories are synced below
@@ -1423,7 +1462,7 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	// Filter workspaces based on changed files and their WorkingDirectory paths (GitOps-style filtering)
 	filteredWorkspaces := make([]models.Workspace, 0)
 	for _, workspace := range workspaces {
-		if h.isWorkspaceAffected(workspace, commitsForCheck) {
+		if !filesKnown || h.isWorkspaceAffected(workspace, commitsForCheck) {
 			filteredWorkspaces = append(filteredWorkspaces, workspace)
 			logger.Infof("Workspace %s (path: %q) will be triggered - files in its path were changed", workspace.ID, workspace.WorkingDirectory)
 		} else {
@@ -1431,15 +1470,19 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 		}
 	}
 
-	var queued, failed []models.Workspace
+	var queued, failed, stale []models.Workspace
 	for _, workspace := range filteredWorkspaces {
 		ws := workspace
 		// TFE-compatible: a VCS push runs plan and apply, after cancelling the workspace's other
 		// pending plan-and-apply runs (the same auto-cancel a UI-triggered run applies).
-		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{commit: commitHash, committer: committer}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+		run, created, err := h.queueDeliveredRun(c, &ws, captureSpec{commit: commitHash, committer: committer, checkHead: !filesKnown}, func(_ *gorm.DB, runs *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			terraform.AutoCancelConflictingRuns(runs, ws.ID, models.RunOperationPlanAndApply)
 		})
 		switch {
+		case errors.Is(err, errStalePush):
+			logger.Infof("GitHub push: %v", err)
+			stale = append(stale, ws)
+			continue
 		case err != nil:
 			logger.Errorf("GitHub push: %v", err)
 			failed = append(failed, ws)
@@ -1454,13 +1497,10 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 
 	attribution := h.installationAttribution(installationID)
 	reached := tallies{}
-	attribution.addWorkspaces(reached, queued, failed)
-	var synced ansibleTally
-	if !branchDeleted(commitHash) {
-		synced = h.syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID, attribution, reached)
-	}
+	attribution.addWorkspaces(reached, queued, failed, stale)
+	synced := h.syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID, attribution, reached)
 
-	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, ansibleTally: synced})
+	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, stale: stale, ansibleTally: synced})
 	h.recordAttributed(attribution, reached, pushTallySummary,
 		"push", "github", repositoryFullName, branchName, commitHash, http.StatusOK, string(payload))
 
@@ -1826,7 +1866,7 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 
 	prAttribution := h.installationAttribution(strconv.FormatInt(prEvent.Installation.ID, 10))
 	prReached := tallies{}
-	prAttribution.addWorkspaces(prReached, queued, failed)
+	prAttribution.addWorkspaces(prReached, queued, failed, nil)
 	h.recordAttributed(prAttribution, prReached, pullRequestTallySummary(prNumber),
 		"pull_request", "github", repositoryFullName, headBranch, headSHA, http.StatusOK, string(payload))
 

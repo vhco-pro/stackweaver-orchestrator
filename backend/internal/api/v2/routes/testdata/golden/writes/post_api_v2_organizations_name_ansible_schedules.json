@@ -58,6 +58,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "misfire-grace": {
+                  "type": "integer",
+                  "nullable": true
+                },
                 "name": {
                   "type": "string"
                 },
@@ -120,8 +124,10 @@
         "cron-expression": "30 3 * * 1-5",
         "description": "Recorded by the golden write harness",
         "end-date-time": "\u003ctimestamp\u003e",
+        "last-occurrence-skipped": false,
         "last-run-followed": false,
         "latest-failure": null,
+        "misfire-grace": 3600,
         "name": "golden-write-schedule",
         "next-run-at": "\u003ctimestamp\u003e",
         "recent-run-counts": {
@@ -129,6 +135,7 @@
           "failed": 0,
           "pending": 0,
           "running": 0,
+          "skipped": 0,
           "successful": 0
         },
         "recent-runs": [],
@@ -174,8 +181,10 @@
             "cron-expression": "0 * * * *",
             "description": "Recorded by the golden write harness",
             "inventory-id": "\u003cuuid\u003e",
+            "last-occurrence-skipped": false,
             "last-run-followed": false,
             "latest-failure": null,
+            "misfire-grace": 3600,
             "name": "golden-write-inventory-sync",
             "next-run-at": "\u003ctimestamp\u003e",
             "recent-run-counts": {
@@ -183,6 +192,7 @@
               "failed": 0,
               "pending": 0,
               "running": 0,
+              "skipped": 0,
               "successful": 0
             },
             "recent-runs": [],

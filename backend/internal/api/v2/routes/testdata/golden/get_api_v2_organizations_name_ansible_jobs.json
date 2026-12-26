@@ -27,6 +27,104 @@
           "hosts-skipped": "\u003cinteger\u003e",
           "hosts-total": "\u003cinteger\u003e",
           "hosts-unreachable": "\u003cinteger\u003e",
+          "inventory-sync-warnings": [],
+          "job-type": "run",
+          "launch-type": "workflow",
+          "limit": "",
+          "name": "zz-state-workflow-step",
+          "placement": {
+            "attempt": "\u003cinteger\u003e",
+            "driver": "",
+            "identity-binding-id": null,
+            "image": "",
+            "image-digest": "",
+            "image-level": "",
+            "node": "",
+            "placement-id": "",
+            "queue-cap": null,
+            "queue-in-flight": null,
+            "queue-position": null,
+            "queue-reason": ""
+          },
+          "playbook-name": "",
+          "runner-id": null,
+          "skip-tags": "",
+          "slice-count": "\u003cinteger\u003e",
+          "slice-group-id": null,
+          "slice-number": "\u003cinteger\u003e",
+          "source-commit": "",
+          "source-repository": "",
+          "source-vcs-account": "",
+          "source-vcs-provider": "",
+          "started-at": "\u003ctimestamp\u003e",
+          "status": "failed",
+          "tags": "",
+          "timed-out": false,
+          "timeout-level": "",
+          "timeout-phase": "",
+          "timeout-seconds": "\u003cinteger\u003e",
+          "updated-at": "\u003ctimestamp\u003e",
+          "verbosity": "\u003cinteger\u003e",
+          "warnings-count": "\u003cinteger\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "inventory": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-inventories"
+            }
+          },
+          "playbook": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-playbooks"
+            }
+          },
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          },
+          "template": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-job-templates"
+            }
+          },
+          "workflow-job": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-workflow-jobs"
+            }
+          }
+        },
+        "type": "ansible-jobs"
+      },
+      {
+        "attributes": {
+          "agent-pool-source": "",
+          "ansible-version": "",
+          "become-enabled": false,
+          "check-mode": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "diff-mode": false,
+          "error-message": "",
+          "exit-code": null,
+          "extra-vars": {},
+          "extra-vars-withheld": false,
+          "finished-at": "\u003ctimestamp\u003e",
+          "forks": "\u003cinteger\u003e",
+          "has-warnings": false,
+          "hosts-changed": "\u003cinteger\u003e",
+          "hosts-failed": "\u003cinteger\u003e",
+          "hosts-ignored": "\u003cinteger\u003e",
+          "hosts-ok": "\u003cinteger\u003e",
+          "hosts-rescued": "\u003cinteger\u003e",
+          "hosts-skipped": "\u003cinteger\u003e",
+          "hosts-total": "\u003cinteger\u003e",
+          "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [
             {
               "error": "the sync failed",
@@ -46,6 +144,7 @@
             }
           ],
           "job-type": "run",
+          "launch-type": "scheduled",
           "limit": "",
           "name": "zz-state-history-run",
           "placement": {
@@ -144,6 +243,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-25 09:48",
           "placement": {
@@ -235,6 +335,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "patch-linux-fleet - 2026-08-28 10:40",
           "placement": {
@@ -333,6 +434,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "patch-linux-fleet - 2026-08-26 09:37",
           "placement": {
@@ -431,6 +533,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-27 09:13",
           "placement": {
@@ -522,6 +625,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-24 16:50",
           "placement": {
@@ -613,6 +717,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "patch-linux-fleet - 2026-08-26 09:05",
           "placement": {
@@ -711,6 +816,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "patch-linux-fleet - 2026-08-27 07:14",
           "placement": {
@@ -809,6 +915,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-25 16:42",
           "placement": {
@@ -900,6 +1007,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "rotate-certificates - 2026-08-29 07:49",
           "placement": {
@@ -991,6 +1099,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "baseline-compliance - 2026-08-23 17:43",
           "placement": {
@@ -1089,6 +1198,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "rotate-certificates - 2026-08-29 14:44",
           "placement": {
@@ -1180,6 +1290,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-26 10:24",
           "placement": {
@@ -1271,6 +1382,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-25 12:12",
           "placement": {
@@ -1362,6 +1474,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "deploy-web-tier - 2026-08-30 07:46",
           "placement": {
@@ -1453,6 +1566,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "patch-linux-fleet - 2026-08-31 17:41",
           "placement": {
@@ -1544,6 +1658,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "rotate-certificates - 2026-08-31 11:01",
           "placement": {
@@ -1635,6 +1750,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "rotate-certificates - 2026-08-24 12:05",
           "placement": {
@@ -1726,6 +1842,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "baseline-compliance - 2026-08-30 17:24",
           "placement": {
@@ -1781,104 +1898,6 @@
             "data": {
               "id": "\u003cuuid\u003e",
               "type": "projects"
-            }
-          },
-          "template": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-job-templates"
-            }
-          }
-        },
-        "type": "ansible-jobs"
-      },
-      {
-        "attributes": {
-          "agent-pool-source": "",
-          "ansible-version": "",
-          "become-enabled": false,
-          "check-mode": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "diff-mode": false,
-          "error-message": "fatal: [web-04]: FAILED! =\u003e task 'restart nginx' returned non-zero exit status",
-          "exit-code": null,
-          "extra-vars": {},
-          "extra-vars-withheld": false,
-          "finished-at": "\u003ctimestamp\u003e",
-          "forks": "\u003cinteger\u003e",
-          "has-warnings": false,
-          "hosts-changed": "\u003cinteger\u003e",
-          "hosts-failed": "\u003cinteger\u003e",
-          "hosts-ignored": "\u003cinteger\u003e",
-          "hosts-ok": "\u003cinteger\u003e",
-          "hosts-rescued": "\u003cinteger\u003e",
-          "hosts-skipped": "\u003cinteger\u003e",
-          "hosts-total": "\u003cinteger\u003e",
-          "hosts-unreachable": "\u003cinteger\u003e",
-          "inventory-sync-warnings": [],
-          "job-type": "run",
-          "limit": "",
-          "name": "baseline-compliance - 2026-08-23 11:01",
-          "placement": {
-            "attempt": "\u003cinteger\u003e",
-            "driver": "",
-            "identity-binding-id": null,
-            "image": "",
-            "image-digest": "",
-            "image-level": "",
-            "node": "",
-            "placement-id": "",
-            "queue-cap": null,
-            "queue-in-flight": null,
-            "queue-position": null,
-            "queue-reason": ""
-          },
-          "playbook-name": "site",
-          "runner-id": null,
-          "scheduled-for": "\u003ctimestamp\u003e",
-          "skip-tags": "",
-          "slice-count": "\u003cinteger\u003e",
-          "slice-group-id": null,
-          "slice-number": "\u003cinteger\u003e",
-          "source-commit": "",
-          "source-repository": "",
-          "source-vcs-account": "",
-          "source-vcs-provider": "",
-          "started-at": "\u003ctimestamp\u003e",
-          "status": "error",
-          "tags": "",
-          "timed-out": false,
-          "timeout-level": "",
-          "timeout-phase": "",
-          "timeout-seconds": "\u003cinteger\u003e",
-          "updated-at": "\u003ctimestamp\u003e",
-          "verbosity": "\u003cinteger\u003e",
-          "warnings-count": "\u003cinteger\u003e"
-        },
-        "id": "\u003cuuid\u003e",
-        "relationships": {
-          "inventory": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-inventories"
-            }
-          },
-          "playbook": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-playbooks"
-            }
-          },
-          "project": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "projects"
-            }
-          },
-          "schedule": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "schedules"
             }
           },
           "template": {

@@ -98,6 +98,7 @@ func (h *ProvisioningCallbackHandler) Handle(c *gin.Context) {
 		Limit:       hostName, // callbacks only configure the requesting host
 		// The executor keeps the job's ansible.cfg from connecting to another host.
 		CallbackAddress: clientIP,
+		LaunchType:      models.JobLaunchCallback,
 		Tags:            template.Tags,
 		SkipTags:        template.SkipTags,
 		Verbosity:       template.Verbosity,

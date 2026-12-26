@@ -29,6 +29,7 @@ type RegistryProviderHandler struct {
 	orgRepo         *repository.OrganizationRepository
 	orgResolver     middleware.OrgResolver
 	storage         storage.Client
+	publicOrigin    string // see SetPublicURL
 }
 
 func NewRegistryProviderHandler(
@@ -47,6 +48,14 @@ func NewRegistryProviderHandler(
 		orgResolver:     orgResolver,
 		storage:         storageClient,
 	}
+}
+
+// SetPublicURL sets the API's configured public address (STACKWEAVER_PUBLIC_URL), on whose origin the
+// download links are handed out: the registry is served at the root, also when the address carries the
+// frontend's path prefix. The links carry capability tokens, so what a request says about its address is
+// used only when none is configured, as for the sign-in discovery document.
+func (h *RegistryProviderHandler) SetPublicURL(address string) {
+	h.publicOrigin = middleware.OriginOf(address)
 }
 
 // listVisible lists the providers of a namespace (or of all) that the caller may see: every public
@@ -341,7 +350,7 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 		}
 	}
 
-	base := fmt.Sprintf("%s/v1/providers/%s/%s/%s", externalBaseURL(c), namespace, name, version)
+	base := fmt.Sprintf("%s/v1/providers/%s/%s/%s", h.publicBaseURL(c), namespace, name, version)
 
 	// AUD-123 gates the artifact byte-streams on membership, but Terraform fetches these URLs
 	// without registry credentials. Embed a short-TTL capability token (this request already
@@ -485,9 +494,12 @@ func protocolList(protocols string) []string {
 	return out
 }
 
-// externalBaseURL reconstructs the scheme+host Terraform used to reach this API, honoring the
-// reverse-proxy / tunnel forwarded headers so download URLs are reachable from the client.
-func externalBaseURL(c *gin.Context) string {
+// publicBaseURL is the configured public origin, else the scheme and host the client used to reach this
+// API as the request and its forwarded headers report them.
+func (h *RegistryProviderHandler) publicBaseURL(c *gin.Context) string {
+	if h.publicOrigin != "" {
+		return h.publicOrigin
+	}
 	scheme := forwardedScheme(c)
 	if scheme == "" {
 		scheme = "http"

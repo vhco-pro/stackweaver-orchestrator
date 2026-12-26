@@ -78,6 +78,7 @@ func (h *VCSAppInstallationHandlerV2) adoAttribution(adoOrg string) deliveryAttr
 type orgTally struct {
 	workspaces []models.Workspace // each has a run at the delivered commit
 	failed     []models.Workspace // matched, but their run could not be queued
+	stale      []models.Workspace // matched, but their branch has left the delivered commit
 	ansibleTally
 }
 
@@ -93,29 +94,38 @@ func (t *ansibleTally) add(other ansibleTally) {
 	t.failedPlaybooks = append(t.failedPlaybooks, other.failedPlaybooks...)
 }
 
-// withFailures adds the workspaces whose run could not be queued, and the playbooks whose sync could
-// not be requested, to an event's status and message.
+// withFailures adds the workspaces that got no run, and the playbooks whose sync could not be
+// requested, to an event's status and message. A workspace whose branch has moved on is not a failure.
 // They come first, because the Webhooks page reads the triggered workspaces from the message's end.
 func (e *orgTally) withFailures(status, message string) (string, string) {
-	var failures []string
-	if len(e.failed) > 0 {
-		names := make([]string, 0, len(e.failed))
-		for _, ws := range e.failed {
-			names = append(names, ws.Name)
+	names := func(workspaces []models.Workspace) string {
+		out := make([]string, 0, len(workspaces))
+		for _, ws := range workspaces {
+			out = append(out, ws.Name)
 		}
-		failures = append(failures, fmt.Sprintf("%d workspace(s) failed to queue: %s", len(e.failed), strings.Join(names, ", ")))
+		return strings.Join(out, ", ")
+	}
+	var parts []string
+	if n := len(e.failed); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d workspace(s) failed to queue: %s", n, names(e.failed)))
 	}
 	if n := len(e.failedPlaybooks); n > 0 {
-		failures = append(failures, fmt.Sprintf("%d playbook(s) failed to sync: %s", n, strings.Join(e.failedPlaybooks, ", ")))
+		parts = append(parts, fmt.Sprintf("%d playbook(s) failed to sync: %s", n, strings.Join(e.failedPlaybooks, ", ")))
 	}
-	if len(failures) == 0 {
+	failed := len(parts) > 0
+	if n := len(e.stale); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d workspace(s) not run, the branch is at another commit: %s", n, names(e.stale)))
+	}
+	if len(parts) == 0 {
 		return status, message
 	}
-	failure := strings.Join(failures, "; ")
-	if status == "ignored" {
-		return "failed", failure
+	if status != "ignored" {
+		parts = append(parts, message)
 	}
-	return "failed", failure + "; " + message
+	if failed {
+		status = "failed"
+	}
+	return status, strings.Join(parts, "; ")
 }
 
 // tallies groups what a delivery reached by organization.
@@ -135,8 +145,12 @@ func (a deliveryAttribution) tally(t tallies, conn *uuid.UUID) *orgTally {
 }
 
 // addWorkspaces files each workspace under its connection's organization: those with a run at the
-// delivered commit, and those whose run could not be queued.
-func (a deliveryAttribution) addWorkspaces(t tallies, queued, failed []models.Workspace) {
+// delivered commit, those whose run could not be queued, and those whose branch has moved on.
+func (a deliveryAttribution) addWorkspaces(t tallies, queued, failed, stale []models.Workspace) {
+	for _, ws := range stale {
+		e := a.tally(t, ws.VCSConnectionID)
+		e.stale = append(e.stale, ws)
+	}
 	for _, ws := range queued {
 		e := a.tally(t, ws.VCSConnectionID)
 		e.workspaces = append(e.workspaces, ws)
@@ -158,6 +172,7 @@ func (h *VCSAppInstallationHandlerV2) recordAttributed(a deliveryAttribution, t 
 		for _, e := range t {
 			all.workspaces = append(all.workspaces, e.workspaces...)
 			all.failed = append(all.failed, e.failed...)
+			all.stale = append(all.stale, e.stale...)
 			all.add(e.ansibleTally)
 		}
 		status, message := summarize(all)

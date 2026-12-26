@@ -12,16 +12,21 @@
         "created-at": "\u003ctimestamp\u003e",
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
+        "last-occurrence-skipped": true,
         "last-run-at": "\u003ctimestamp\u003e",
         "last-run-followed": false,
         "last-run-status": "pending",
+        "last-skip-reason": "previous_occurrence_queued",
+        "last-skipped-at": "\u003ctimestamp\u003e",
         "latest-failure": null,
+        "misfire-grace": 3600,
         "name": "nightly-patch-baseline",
         "recent-run-counts": {
           "canceled": 0,
           "failed": 0,
           "pending": 1,
           "running": 0,
+          "skipped": 1,
           "successful": 0
         },
         "recent-runs": [
@@ -32,6 +37,15 @@
             "kind": "job",
             "scheduled-for": null,
             "status": "pending"
+          },
+          {
+            "created-at": "\u003ctimestamp\u003e",
+            "finished-at": null,
+            "id": "\u003cuuid\u003e",
+            "kind": "skipped",
+            "reason": "previous_occurrence_queued",
+            "scheduled-for": "\u003ctimestamp\u003e",
+            "status": "skipped"
           }
         ],
         "recent-runs-truncated": false,
@@ -76,11 +90,13 @@
             "cron-expression": "0 * * * *",
             "description": "",
             "inventory-id": "\u003cuuid\u003e",
+            "last-occurrence-skipped": false,
             "last-run-at": "\u003ctimestamp\u003e",
             "last-run-error": "the inventory has no repository to sync from",
             "last-run-followed": false,
             "last-run-status": "failed",
             "latest-failure": null,
+            "misfire-grace": 3600,
             "name": "golden-write-inventory-sync",
             "next-run-at": "\u003ctimestamp\u003e",
             "recent-run-counts": {
@@ -88,6 +104,7 @@
               "failed": 0,
               "pending": 0,
               "running": 0,
+              "skipped": 0,
               "successful": 0
             },
             "recent-runs": [],
@@ -132,10 +149,12 @@
             "created-at": "\u003ctimestamp\u003e",
             "cron-expression": "0 * * * *",
             "description": "",
+            "last-occurrence-skipped": false,
             "last-run-at": "\u003ctimestamp\u003e",
             "last-run-followed": false,
             "last-run-status": "running",
             "latest-failure": null,
+            "misfire-grace": 3600,
             "name": "golden-write-workflow-schedule",
             "next-run-at": "\u003ctimestamp\u003e",
             "recent-run-counts": {
@@ -143,6 +162,7 @@
               "failed": 0,
               "pending": 0,
               "running": 1,
+              "skipped": 0,
               "successful": 0
             },
             "recent-runs": [

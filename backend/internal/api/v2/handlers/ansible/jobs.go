@@ -1142,6 +1142,7 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLe
 		HasWarnings:       job.HasWarnings,
 		WarningsCount:     job.WarningsCount,
 		ScheduledFor:      scheduledSlotOf(job.ScheduleID, job.ScheduledFor),
+		LaunchType:        job.LaunchType,
 		CreatedAt:         jsonapi.FormatTime(job.CreatedAt),
 		UpdatedAt:         jsonapi.FormatTime(job.UpdatedAt),
 
@@ -1191,6 +1192,10 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLe
 	if job.ScheduleID != nil {
 		r := jsonapi.ToOne(job.ScheduleID.String(), "schedules")
 		relationships.Schedule = &r
+	}
+	if job.WorkflowJobID != nil {
+		r := jsonapi.ToOne(job.WorkflowJobID.String(), "ansible-workflow-jobs")
+		relationships.WorkflowJob = &r
 	}
 	// The job's own credential set, as snapshotted at launch. Preloaded by the
 	// job repository; an empty set simply omits the relationship.

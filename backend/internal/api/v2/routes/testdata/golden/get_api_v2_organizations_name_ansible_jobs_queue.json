@@ -29,6 +29,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "patch-linux-fleet - 2026-08-31 17:41",
           "placement": {
@@ -120,6 +121,7 @@
           "hosts-unreachable": "\u003cinteger\u003e",
           "inventory-sync-warnings": [],
           "job-type": "run",
+          "launch-type": "manual",
           "limit": "",
           "name": "rotate-certificates - 2026-08-31 11:01",
           "placement": {

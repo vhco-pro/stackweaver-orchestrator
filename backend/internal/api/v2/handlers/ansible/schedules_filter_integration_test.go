@@ -27,7 +27,7 @@ func (f *playbookDetailFixture) scheduleListRoute() {
 	inventoryRepo := repository.NewAnsibleInventoryRepository(db)
 	sourceService := ansiblesvc.NewInventorySourceService(repository.NewAnsibleInventorySourceRepository(db), inventoryRepo, repository.NewAnsibleCredentialRepository(db), nil)
 	jobService := ansiblesvc.NewJobService(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, nil)
-	scheduler := ansiblesvc.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, sourceService, jobService, orgRepo)
+	scheduler := ansiblesvc.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, sourceService, jobService)
 	h := NewScheduleHandler(scheduler, orgRepo, auth.NewService(repository.NewUserRepository(db)), rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo))
 	f.router.GET("/organizations/:name/ansible/schedules", h.ListByOrganization)
 }

@@ -50,9 +50,12 @@ type errorEnvelopeFixture struct {
 	db     *gorm.DB
 	// schedules is the schedule handler router serves, for a test that sets its seams.
 	schedules *ScheduleHandler
-	orgID     uuid.UUID
-	projectID uuid.UUID
-	otherOrg  string
+	// jobs is the job handler router serves, and jobService the service behind it and the schedules.
+	jobs       *JobHandler
+	jobService *ansiblesvc.JobService
+	orgID      uuid.UUID
+	projectID  uuid.UUID
+	otherOrg   string
 	// itemsRouter mounts the manual source sync with a work item service, which router's
 	// handler deliberately lacks; it serves the same path.
 	itemsRouter *gin.Engine
@@ -90,6 +93,12 @@ func setupErrorEnvelope(t *testing.T) *errorEnvelopeFixture {
 	if err != nil {
 		t.Fatalf("connecting to the test database: %v", err)
 	}
+	return setupErrorEnvelopeOn(t, db)
+}
+
+// setupErrorEnvelopeOn is setupErrorEnvelope on a database the caller opened.
+func setupErrorEnvelopeOn(t *testing.T, db *gorm.DB) *errorEnvelopeFixture {
+	t.Helper()
 	// The orphan schedule below is built by deleting the job template under it, which only works
 	// once fk_ansible_schedules_job_template is ON DELETE SET NULL. AutoMigrate creates that
 	// constraint bare; testschema.Ensure applies the API's delete rules as well.
@@ -143,7 +152,7 @@ func setupErrorEnvelope(t *testing.T) *errorEnvelopeFixture {
 	// the "Syncs are not available" 500 reachable.
 	jobService := ansiblesvc.NewJobService(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, nil)
 	jobService.SetOrganizationRepo(orgRepo)
-	schedulerService := ansiblesvc.NewSchedulerService(scheduleRepo, jobRepo, templateRepo, playbookRepo, sourceService, jobService, orgRepo)
+	schedulerService := ansiblesvc.NewSchedulerService(scheduleRepo, jobRepo, templateRepo, playbookRepo, sourceService, jobService)
 	// An inventory source schedule requests its sync as a work item; no launcher takes it here.
 	workItems := ansiblesvc.NewWorkItemService(db, nil)
 	schedulerService.SetWorkItems(workItems)
@@ -295,6 +304,8 @@ func setupErrorEnvelope(t *testing.T) *errorEnvelopeFixture {
 		owner:                    owner,
 		db:                       db,
 		schedules:                scheduleHandler,
+		jobs:                     jobHandler,
+		jobService:               jobService,
 		orgID:                    orgA.ID,
 		projectID:                projA.ID,
 		otherOrg:                 orgB.Name,

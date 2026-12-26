@@ -77,8 +77,10 @@ type JobAttributes struct {
 	// ScheduledFor is the slot the schedule that started the job dispatched it for, null for Run
 	// now; a job no schedule started is served without it (the Schedules spec, S2 and AC-06).
 	ScheduledFor *ScheduledSlot `json:"scheduled-for,omitempty"`
-	CreatedAt    string         `json:"created-at"`
-	UpdatedAt    string         `json:"updated-at"`
+	// LaunchType is the stored value, also when this release does not know it.
+	LaunchType models.JobLaunchType `json:"launch-type" doc:"How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."`
+	CreatedAt  string               `json:"created-at"`
+	UpdatedAt  string               `json:"updated-at"`
 
 	// InventorySyncWarnings lists each update-on-launch source, the inventory's own repository file, and
 	// a constructed inventory's rebuild, whose sync did not refresh the job's inventory; empty when
@@ -147,6 +149,8 @@ type JobRelationships struct {
 	// Schedule is the schedule that started the job, by cron or Run now; omitted otherwise. A
 	// deleted schedule leaves its id here.
 	Schedule *jsonapi.Relationship `json:"schedule,omitempty"`
+	// WorkflowJob is the workflow run the job belongs to; omitted for any other job.
+	WorkflowJob *jsonapi.Relationship `json:"workflow-job,omitempty"`
 }
 
 // EventAttributes is a full ansible-job-events resource. EventData is the runner's own payload,
@@ -377,25 +381,31 @@ type ScheduleAttributes struct {
 	UpdatedAt      string                `json:"updated-at"`
 	StartDateTime  string                `json:"start-date-time,omitempty"`
 	EndDateTime    string                `json:"end-date-time,omitempty"`
-	NextRunAt      string                `json:"next-run-at,omitempty"`
-	LastRunAt      string                `json:"last-run-at,omitempty"`
-	LastRunStatus  string                `json:"last-run-status,omitempty"`
+	// MisfireGrace is how many seconds late the scheduler may reach an occurrence and still launch it;
+	// a later one is skipped. 0 is no limit.
+	MisfireGrace  int    `json:"misfire-grace"`
+	NextRunAt     string `json:"next-run-at,omitempty"`
+	LastRunAt     string `json:"last-run-at,omitempty"`
+	LastRunStatus string `json:"last-run-status,omitempty"`
 	// LastRunError is why the last run of an inventory_sync schedule requested no sync (#1112).
 	LastRunError string `json:"last-run-error,omitempty"`
 	// RunCount is left out of a workflow schedule whose runs are withheld, as RecentRuns is.
 	RunCount int `json:"run-count,omitempty"`
-	// LastSkippedAt and LastSkipReason are when and why the timer last skipped an occurrence of a
-	// workflow schedule: previous_occurrence_queued or queue_full. They are left out until one was
-	// skipped, and for a caller who may not read the workflow's runs.
+	// LastSkippedAt and LastSkipReason are when and why the timer last skipped an occurrence: late,
+	// previous_occurrence_queued or, for a workflow, queue_full. They are left out until one was
+	// skipped, and of a workflow schedule for a caller who may not read the workflow's runs.
 	LastSkippedAt  string `json:"last-skipped-at,omitempty"`
 	LastSkipReason string `json:"last-skip-reason,omitempty"`
+	// LastOccurrenceSkipped is whether the timer skipped the last occurrence it decided. A Run now does
+	// not change it. It is left out of a workflow schedule as the last skip is.
+	LastOccurrenceSkipped *bool `json:"last-occurrence-skipped,omitempty"`
 	// InventoryID is the VCS inventory an inventory_sync schedule syncs (#1112).
 	InventoryID string `json:"inventory-id,omitempty"`
 	// RecentRuns, RecentRunsTruncated, RecentRunCounts and LatestFailure are the runs the schedule
-	// created in the last 24 hours (the Schedules spec, S2): the newest 100, whether more exist, the
-	// counts over every run and the newest failure, null when none failed. All four are left out of a
-	// workflow schedule for a caller who may not read the workflow's runs, and for every caller once
-	// the workflow is deleted.
+	// created and the occurrences it skipped in the last 24 hours (the Schedules spec, S2): the newest
+	// 100, whether more exist, the counts over all of them and the newest failure, null when none
+	// failed. All four are left out of a workflow schedule for a caller who may not read the workflow's
+	// runs, and for every caller once the workflow is deleted.
 	RecentRuns          []ScheduleRunJSON      `json:"recent-runs,omitzero"`
 	RecentRunsTruncated *bool                  `json:"recent-runs-truncated,omitempty"`
 	RecentRunCounts     *ScheduleRunCountsJSON `json:"recent-run-counts,omitempty"`
@@ -405,7 +415,8 @@ type ScheduleAttributes struct {
 	LastRunFollowed bool `json:"last-run-followed"`
 }
 
-// ScheduleRunJSON is one run in a schedule's recent-runs.
+// ScheduleRunJSON is one entry of a schedule's recent-runs: a run it created, or an occurrence it
+// skipped, whose kind and status are skipped and whose created-at is when it was skipped.
 type ScheduleRunJSON struct {
 	Kind         string  `json:"kind"`
 	ID           string  `json:"id"`
@@ -413,15 +424,19 @@ type ScheduleRunJSON struct {
 	CreatedAt    string  `json:"created-at"`
 	ScheduledFor *string `json:"scheduled-for"`
 	FinishedAt   *string `json:"finished-at"`
+	// Reason is why an occurrence was skipped, on an entry of kind skipped only: late,
+	// previous_occurrence_queued or queue_full.
+	Reason string `json:"reason,omitempty"`
 }
 
-// ScheduleRunCountsJSON counts a schedule's recent runs by status.
+// ScheduleRunCountsJSON counts a schedule's recent runs by status, and its skipped occurrences.
 type ScheduleRunCountsJSON struct {
 	Pending    int `json:"pending"`
 	Running    int `json:"running"`
 	Successful int `json:"successful"`
 	Failed     int `json:"failed"`
 	Canceled   int `json:"canceled"`
+	Skipped    int `json:"skipped"`
 }
 
 // ScheduleFailureJSON is a schedule's newest failed run in the window.
