@@ -78,6 +78,7 @@
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
         "name": "webservers",
+        "synced-variables": {},
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {
           "http_port": 8080,

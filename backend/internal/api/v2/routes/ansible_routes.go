@@ -146,6 +146,8 @@ func SetupAnsibleRoutes(
 	jobService.SetDeploymentRunTimeout(settings.DeploymentRunTimeout(os.Getenv))
 	workItems := workItemService(db, redisQueue)
 	jobService.SetWorkItems(workItems)
+	// An edit of a VCS inventory's source requests a sync of the new one when launches wait for it.
+	inventoryService.SetWorkItems(workItems)
 
 	// Initialize new repositories for inventory sources and schedules
 	inventorySourceRepo := repository.NewAnsibleInventorySourceRepository(db)

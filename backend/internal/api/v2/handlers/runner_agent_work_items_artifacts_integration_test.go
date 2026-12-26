@@ -37,6 +37,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
 )
@@ -686,4 +687,37 @@ func TestFileSyncArtifacts_SettingDisabledDuringTheRequest(t *testing.T) {
 			t.Errorf("work item = %s %q, want failed with the stored-credential reason", got.Status, got.ErrorMessage)
 		}
 	})
+}
+
+// A sync a launch requested clones with the inventory's own connection, on the inventory's own pool
+// (#1321, AC-07).
+func TestFileSyncArtifacts_SyncRequestedByALaunch(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	g, conn := f.githubApp(t)
+	f.kubernetesRunners(t)
+	b := f.binding(t, f.poolA, "files")
+	inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
+	if err := f.db.Model(inv).Updates(map[string]any{"vcs_connection_id": conn.ID, "identity_binding_id": b.ID, "update_on_launch": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	jobs := ansible.NewJobService(repository.NewAnsibleJobRepository(f.db), repository.NewAnsiblePlaybookRepository(f.db),
+		repository.NewAnsibleInventoryRepository(f.db), repository.NewAnsibleJobTemplateRepository(f.db), repository.NewProjectRepository(f.db), nil)
+	jobs.SetWorkItems(f.items)
+	job, err := jobs.LaunchAdHoc(t.Context(), ansible.LaunchAdHocInput{ProjectID: *inv.ProjectID, InventoryID: inv.ID, Module: "ping"})
+	if err != nil {
+		t.Fatalf("launching: %v", err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", job.ID).Delete(&models.AnsibleJob{}) })
+	var item models.WorkItem
+	if err := f.db.First(&item, "inventory_id = ? AND triggered_by = ?", inv.ID, "launch").Error; err != nil {
+		t.Fatalf("the launch requested no sync: %v", err)
+	}
+	f.claim(t, "a1", item.ID, "fs-launch")
+	rec, art := f.artifacts(t, "fs-launch", item.ID)
+	if rec.Code != http.StatusOK || art.Clone == nil || art.Clone.Token != "ghs_narrowed_1" {
+		t.Fatalf("artifacts = %d %s, want a clone with the inventory's connection", rec.Code, rec.Body.String())
+	}
+	if n := len(g.requests()); n != 1 {
+		t.Errorf("GitHub received %d token requests, want the one for the inventory's connection", n)
+	}
 }

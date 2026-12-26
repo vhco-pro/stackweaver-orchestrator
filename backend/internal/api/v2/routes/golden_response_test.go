@@ -208,6 +208,9 @@ var goldenVariants = map[string][]map[string]string{
 		{"schedule_id": "recording_vcs_inventory_schedule_id"},
 		{"schedule_id": "recording_inventory_source_schedule_id"},
 	},
+	// The main recording's job has no inventory sync warning; the history schedule's job has one of
+	// each kind.
+	"GET /api/v2/ansible/jobs/:id":                                    {{"id": "recording_history_job_id"}},
 	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {{"schedule_id": "recording_removed_schedule_id"}},
 	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {{"schedule_id": "recording_removed_schedule_id"}},
 }
@@ -543,6 +546,13 @@ func seedScheduleStates(t *testing.T, db *gorm.DB) {
 		TemplateID: &template.ID, Name: historySchedule + "-run", JobType: models.AnsibleJobTypeRun,
 		Status: models.AnsibleJobStatusFailed, ScheduleID: &history.ID, ScheduledFor: &ran,
 		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran,
+		// One warning of each kind, so the API reference has their schema. A fixture sorts
+		// a list by its text, and the first entry decides a member's format: "the sync failed" puts
+		// the one with the empty source-id first, so the reference does not call it a UUID.
+		InventorySyncWarnings: models.InventorySyncWarnings{
+			{Kind: models.InventorySyncWarningInventoryFile, SourceName: "inventory file", FailedAt: ran, Error: "the sync failed"},
+			{SourceID: uuid.New(), SourceName: "cloud", FailedAt: ran, Error: "the sync was canceled", LastSuccessfulSyncAt: &ran},
+		},
 	}
 	create(&job, "the history schedule's job")
 	if err := db.Model(&history).Updates(map[string]any{
@@ -1304,6 +1314,10 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 		if err := db.Raw(`SELECT id::text FROM ansible_schedules WHERE name = ?`, name).Scan(&id).Error; err == nil && id != "" {
 			p[param] = id
 		}
+	}
+	var historyJob string
+	if err := db.Raw(`SELECT id::text FROM ansible_jobs WHERE name = ?`, historySchedule+"-run").Scan(&historyJob).Error; err == nil && historyJob != "" {
+		p["recording_history_job_id"] = historyJob
 	}
 	// :variable_id under a varset means a variable-set variable, not a workspace variable.
 	// Resolving it from the workspace `variables` table made every varset relationship route

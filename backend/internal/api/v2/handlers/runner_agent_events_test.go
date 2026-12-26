@@ -237,6 +237,7 @@ func TestRunnerJobEvents_StoresEventWithNextCounter(t *testing.T) {
 
 	posts := []JobEventRequest{
 		{Event: "galaxy_cache_seeded", Task: "Galaxy cache reused", Stdout: "Seeded the Galaxy staging directory from the project's warm cache (collections)\n"},
+		{Event: "credential_defaults", Task: "Machine credential", Stdout: "Defaults from the machine credential: become user app.\n"},
 		{Event: "galaxy_install", Task: "Installing Galaxy Requirements", Stdout: "Installing collections/roles from requirements.yml\n"},
 		{Event: "galaxy_install_failed", Task: "Galaxy Installation Failed", Stderr: "ERROR! could not resolve\n", Failed: true},
 		{Event: "galaxy_install_complete", Task: "Galaxy Requirements Installed", Stdout: "Nothing to do.\n"},

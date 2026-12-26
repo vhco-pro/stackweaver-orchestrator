@@ -960,6 +960,9 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "applies-connection-settings": {
+                      "type": "boolean"
+                    },
                     "azure-client-id": {
                       "type": "string"
                     },
@@ -967,6 +970,9 @@
                       "type": "string"
                     },
                     "azure-tenant-id": {
+                      "type": "string"
+                    },
+                    "become-method": {
                       "type": "string"
                     },
                     "created-at": {
@@ -985,6 +991,9 @@
                     "has-password": {
                       "type": "boolean"
                     },
+                    "has-ssh-passphrase": {
+                      "type": "boolean"
+                    },
                     "has-ssh-private-key": {
                       "type": "boolean"
                     },
@@ -998,7 +1007,8 @@
                       "type": "string"
                     },
                     "ssh-port": {
-                      "type": "integer"
+                      "type": "integer",
+                      "nullable": true
                     },
                     "updated-at": {
                       "type": "string",
@@ -1052,6 +1062,12 @@
           "meta": {
             "type": "object",
             "properties": {
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "pagination": {
                 "type": "object",
                 "properties": {
@@ -1092,6 +1108,9 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "applies-connection-settings": {
+                    "type": "boolean"
+                  },
                   "azure-client-id": {
                     "type": "string"
                   },
@@ -1099,6 +1118,9 @@
                     "type": "string"
                   },
                   "azure-tenant-id": {
+                    "type": "string"
+                  },
+                  "become-method": {
                     "type": "string"
                   },
                   "created-at": {
@@ -1117,6 +1139,9 @@
                   "has-password": {
                     "type": "boolean"
                   },
+                  "has-ssh-passphrase": {
+                    "type": "boolean"
+                  },
                   "has-ssh-private-key": {
                     "type": "boolean"
                   },
@@ -1130,7 +1155,8 @@
                     "type": "string"
                   },
                   "ssh-port": {
-                    "type": "integer"
+                    "type": "integer",
+                    "nullable": true
                   },
                   "updated-at": {
                     "type": "string",
@@ -1215,6 +1241,10 @@
                     },
                     "name": {
                       "type": "string"
+                    },
+                    "synced-variables": {
+                      "type": "object",
+                      "additionalProperties": true
                     },
                     "updated-at": {
                       "type": "string",
@@ -1334,6 +1364,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "synced-variables": {
+                    "type": "object",
+                    "additionalProperties": true
                   },
                   "updated-at": {
                     "type": "string",
@@ -1694,6 +1728,16 @@
                     "sync-schedulable": {
                       "type": "boolean"
                     },
+                    "synced-variables": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "update-cache-timeout": {
+                      "type": "integer"
+                    },
+                    "update-on-launch": {
+                      "type": "boolean"
+                    },
                     "updated-at": {
                       "type": "string",
                       "format": "date-time"
@@ -1845,6 +1889,16 @@
                   "sync-schedulable": {
                     "type": "boolean"
                   },
+                  "synced-variables": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer"
+                  },
+                  "update-on-launch": {
+                    "type": "boolean"
+                  },
                   "updated-at": {
                     "type": "string",
                     "format": "date-time"
@@ -1968,6 +2022,8 @@
                       "type": "string"
                     },
                     "identity-binding-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "job-slice-count": {
@@ -2017,9 +2073,12 @@
                       }
                     },
                     "retention-days": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "run-image-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "schedule-cron": {
@@ -2470,7 +2529,34 @@
                       "type": "array",
                       "items": {
                         "type": "object",
-                        "additionalProperties": true
+                        "properties": {
+                          "error": {
+                            "type": "string",
+                            "description": "Why, as one of these reasons: the sync failed; the sync was canceled; the sync did not finish within 30 minutes; the sync could not be requested. The sync's own error is in the inventory's sync history."
+                          },
+                          "failed-at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "description": "What was not refreshed: inventory_file for the inventory's own repository file, empty for an inventory source."
+                          },
+                          "last-successful-sync-at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true,
+                            "description": "Null when it never synced successfully."
+                          },
+                          "source-id": {
+                            "type": "string",
+                            "description": "The inventory source's identifier. Empty when kind is inventory_file."
+                          },
+                          "source-name": {
+                            "type": "string",
+                            "description": "The inventory source's name, or the text inventory file when kind is inventory_file."
+                          }
+                        }
                       }
                     },
                     "job-type": {
@@ -2813,7 +2899,34 @@
                     "type": "array",
                     "items": {
                       "type": "object",
-                      "additionalProperties": true
+                      "properties": {
+                        "error": {
+                          "type": "string",
+                          "description": "Why, as one of these reasons: the sync failed; the sync was canceled; the sync did not finish within 30 minutes; the sync could not be requested. The sync's own error is in the inventory's sync history."
+                        },
+                        "failed-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "description": "What was not refreshed: inventory_file for the inventory's own repository file, empty for an inventory source."
+                        },
+                        "last-successful-sync-at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "nullable": true,
+                          "description": "Null when it never synced successfully."
+                        },
+                        "source-id": {
+                          "type": "string",
+                          "description": "The inventory source's identifier. Empty when kind is inventory_file."
+                        },
+                        "source-name": {
+                          "type": "string",
+                          "description": "The inventory source's name, or the text inventory file when kind is inventory_file."
+                        }
+                      }
                     }
                   },
                   "job-type": {
@@ -12570,6 +12683,8 @@
                       "type": "boolean"
                     },
                     "run-image-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "source-type": {
@@ -13614,6 +13729,8 @@
                       "type": "integer"
                     },
                     "ansible-run-image-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "assessments-enforced": {
@@ -13649,6 +13766,8 @@
                       "format": "uuid"
                     },
                     "identity-binding-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "is-disabled": {
@@ -13792,6 +13911,8 @@
                       "type": "boolean"
                     },
                     "tofu-run-image-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "two-factor-conformant": {
@@ -14497,6 +14618,36 @@
           }
         }
       },
+      "patch-api-v2-ansible-credentials-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-credentials-id-request": {
         "type": "object",
         "properties": {
@@ -14527,6 +14678,10 @@
                     "nullable": true
                   },
                   "azure-tenant-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "become-method": {
                     "type": "string",
                     "nullable": true
                   },
@@ -14861,6 +15016,28 @@
           }
         }
       },
+      "patch-api-v2-ansible-inventories-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-inventories-id-request": {
         "type": "object",
         "properties": {
@@ -14907,6 +15084,16 @@
                   "source-vars": {
                     "type": "string",
                     "nullable": true
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer",
+                    "nullable": true,
+                    "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422."
+                  },
+                  "update-on-launch": {
+                    "type": "boolean",
+                    "nullable": true,
+                    "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422."
                   },
                   "variables": {
                     "type": "object",
@@ -22155,6 +22342,36 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-credentials-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-credentials-request": {
         "type": "object",
         "properties": {
@@ -22180,6 +22397,9 @@
                     "type": "string"
                   },
                   "azure-tenant-id": {
+                    "type": "string"
+                  },
+                  "become-method": {
                     "type": "string"
                   },
                   "become-password": {
@@ -22275,6 +22495,28 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-inventories-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-inventories-request": {
         "type": "object",
         "properties": {
@@ -22317,6 +22559,16 @@
                   },
                   "source-vars": {
                     "type": "string"
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer",
+                    "nullable": true,
+                    "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null means 0. Only a VCS inventory accepts a value above 0; another type answers 422."
+                  },
+                  "update-on-launch": {
+                    "type": "boolean",
+                    "nullable": true,
+                    "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null means false. Only a VCS inventory accepts true; another type answers 422."
                   },
                   "variables": {
                     "type": "object",
@@ -30721,6 +30973,8 @@
                   "type": "object",
                   "properties": {
                     "ansible-run-image-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "created-at": {
@@ -30734,6 +30988,8 @@
                       "type": "string"
                     },
                     "identity-binding-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "is-unified": {
@@ -30757,6 +31013,8 @@
                       }
                     },
                     "tofu-run-image-id": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "tofu-version": {
@@ -31992,6 +32250,8 @@
                       "type": "string"
                     },
                     "drain-requested-at": {
+                      "type": "string",
+                      "format": "date-time",
                       "nullable": true
                     },
                     "driver": {
@@ -34803,6 +35063,7 @@
                       }
                     },
                     "sso-team-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "users-count": {
@@ -35308,6 +35569,8 @@
                       "type": "string"
                     },
                     "expires_at": {
+                      "type": "string",
+                      "format": "date-time",
                       "nullable": true
                     },
                     "last_used_at": {
@@ -36699,9 +36962,13 @@
                   "type": "object",
                   "properties": {
                     "archived-at": {
+                      "type": "string",
+                      "format": "date-time",
                       "nullable": true
                     },
                     "archived-by": {
+                      "type": "string",
+                      "format": "uuid",
                       "nullable": true
                     },
                     "created-at": {
@@ -36936,6 +37203,7 @@
                       "type": "boolean"
                     },
                     "locked-reason": {
+                      "type": "string",
                       "nullable": true
                     },
                     "name": {
@@ -39419,6 +39687,7 @@
               "example": {
                 "data": {
                   "attributes": {
+                    "become-method": "sudo",
                     "description": "Updated by the golden write harness",
                     "password": "\u003csecret\u003e",
                     "ssh-become-user": "admin",
@@ -39455,6 +39724,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-connection-settings": {
+                    "summary": "The credential's become user, become method, port, private key or passphrase is not usable; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "ssh-port must be a port from 1 to 65535",
+                          "source": {
+                            "pointer": "/data/attributes/ssh-port"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credentials-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/credentials/:id",
@@ -39523,6 +39819,7 @@
         ]
       },
       "get": {
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
         "operationId": "get-api-v2-ansible-groups-id",
         "parameters": [
           {
@@ -40118,6 +40415,7 @@
         ]
       },
       "get": {
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory.",
         "operationId": "get-api-v2-ansible-inventories-id",
         "parameters": [
           {
@@ -40187,7 +40485,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -40257,6 +40555,42 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "cache-timeout-range": {
+                    "summary": "The cache timeout is outside 0 to 2147483647 seconds.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "not-a-vcs-inventory": {
+                    "summary": "Update on launch or a cache timeout above 0 was sent for an inventory that is not a VCS inventory.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "update-on-launch and update-cache-timeout apply only to VCS inventories",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-inventories-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/inventories/:id",
@@ -40414,6 +40748,7 @@
     },
     "/api/v2/ansible/inventories/{id}/groups": {
       "get": {
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
         "operationId": "get-api-v2-ansible-inventories-id-groups",
         "parameters": [
           {
@@ -40790,6 +41125,7 @@
     },
     "/api/v2/ansible/inventories/{id}/ini": {
       "get": {
+        "description": "Answers 422 when a host, group or variable has a name an INI inventory file cannot hold. The JSON form holds every name, and lists, maps and vault-encrypted values.",
         "operationId": "get-api-v2-ansible-inventories-id-ini",
         "parameters": [
           {
@@ -46347,11 +46683,12 @@
               "example": {
                 "data": {
                   "attributes": {
+                    "become-method": "su",
                     "become-password": "\u003csecret\u003e",
                     "credential-type": "ssh",
                     "description": "Recorded by the golden write harness",
                     "name": "golden-write-ssh",
-                    "ssh-become-user": "root",
+                    "ssh-become-user": "oracle",
                     "ssh-passphrase": "\u003csecret\u003e",
                     "ssh-port": 2222,
                     "ssh-private-key": "\u003csecret\u003e",
@@ -46395,6 +46732,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-connection-settings": {
+                    "summary": "The credential's become user, become method, port, private key or passphrase is not usable; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "ssh-become-user must be an account name of at most 100 characters, such as name, DOMAIN\\name or name@domain, made of letters, digits, dots, dashes and underscores",
+                          "source": {
+                            "pointer": "/data/attributes/ssh-become-user"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-credentials-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/credentials",
@@ -46405,6 +46769,7 @@
     },
     "/api/v2/organizations/{name}/ansible/inventories": {
       "get": {
+        "description": "Holds the inventories the caller may read. synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory.",
         "operationId": "get-api-v2-organizations-name-ansible-inventories",
         "parameters": [
           {
@@ -46504,7 +46869,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {
@@ -46526,6 +46891,42 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "cache-timeout-range": {
+                    "summary": "The cache timeout is outside 0 to 2147483647 seconds.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "not-a-vcs-inventory": {
+                    "summary": "Update on launch or a cache timeout above 0 was sent for an inventory that is not a VCS inventory.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "update-on-launch and update-cache-timeout apply only to VCS inventories",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-inventories-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/inventories",

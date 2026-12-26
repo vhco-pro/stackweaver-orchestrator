@@ -219,6 +219,18 @@ func (s *Service) ProjectReadScope(ctx context.Context, userID, orgID uuid.UUID)
 	return c.scope(ResourceTypeProject, PermissionProjectRead), nil
 }
 
+// InventoryReadScope is WorkspaceReadScope for the read of inventories: the projects whose inventories
+// the caller may read, and whether they may read those that belong to no project, which take the
+// organization-level Ansible read.
+func (s *Service) InventoryReadScope(ctx context.Context, userID, orgID uuid.UUID) (projects repository.ReadScope, orgInventories bool, err error) {
+	c, err := s.callerGrants(ctx, userID, orgID)
+	if err != nil {
+		return repository.ReadScope{}, false, err
+	}
+	orgInventories, err = s.CheckOrgReadAnsible(ctx, userID, orgID)
+	return c.scope(ResourceTypeAnsibleInventory, PermissionAnsibleInventoryRead), orgInventories, err
+}
+
 // ReadableWorkspaces returns the candidate workspaces, all of orgID, on which the caller holds
 // permission. It is for a few workspaces already loaded; a list filters on WorkspaceReadScope.
 func (s *Service) ReadableWorkspaces(ctx context.Context, userID, orgID uuid.UUID, candidates []models.Workspace, permission Permission) ([]models.Workspace, error) {

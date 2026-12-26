@@ -9,6 +9,7 @@
           "created-at": "\u003ctimestamp\u003e",
           "description": "Demo group.",
           "name": "webservers",
+          "synced-variables": {},
           "updated-at": "\u003ctimestamp\u003e",
           "variables": {}
         },

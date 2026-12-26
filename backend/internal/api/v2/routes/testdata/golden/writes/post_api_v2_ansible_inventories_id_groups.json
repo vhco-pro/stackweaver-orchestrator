@@ -86,6 +86,7 @@
         "created-at": "\u003ctimestamp\u003e",
         "description": "Recorded by the golden write harness",
         "name": "webservers-eu",
+        "synced-variables": {},
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {
           "region": "eu-west-1"

@@ -3,10 +3,12 @@
 package ansible
 
 import (
+	"cmp"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -128,7 +130,13 @@ func (h *GroupHandler) List(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatGroupsResponse(groups), jsonapi.NewPaginationMeta(page, perPage, total))
+	synced, err := h.inventoryService.SyncedGroups(inventoryID, groups...)
+	if err != nil {
+		logger.Errorf("Listing the groups of inventory %s: %v", inventoryID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list groups")
+		return
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatGroupsResponse(groups, synced), jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
 // Create creates a new group in an inventory
@@ -174,7 +182,7 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatGroupResponse(group))
+	h.writeGroup(c, http.StatusCreated, group)
 }
 
 // Get retrieves a group by ID
@@ -192,7 +200,7 @@ func (h *GroupHandler) Get(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatGroupResponse(group))
+	h.writeGroup(c, http.StatusOK, group)
 }
 
 // Update updates a group
@@ -240,7 +248,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatGroupResponse(group))
+	h.writeGroup(c, http.StatusOK, group)
 }
 
 // Delete deletes a group
@@ -265,16 +273,37 @@ func (h *GroupHandler) Delete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// writeGroup answers with the group and what the inventory's syncs set on it.
+func (h *GroupHandler) writeGroup(c *gin.Context, status int, group *models.AnsibleInventoryGroup) {
+	synced, err := h.inventoryService.SyncedGroups(group.InventoryID, *group)
+	if err != nil {
+		logger.Errorf("Reading what the syncs set on group %s: %v", group.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the group")
+		return
+	}
+	jsonapi.WriteDocument(c, status, formatGroupResponse(group, synced[group.ID]))
+}
+
 // formatGroupResponse formats a group for JSON:API response
-func formatGroupResponse(group *models.AnsibleInventoryGroup) jsonapi.Resource[GroupAttributes] {
+func formatGroupResponse(group *models.AnsibleInventoryGroup, synced ansible.SyncedGroup) jsonapi.Resource[GroupAttributes] {
 	hosts := make([]jsonapi.ResourceID, len(group.Hosts))
 	for i, host := range group.Hosts {
 		hosts[i] = jsonapi.ResourceID{ID: host.ID.String(), Type: "ansible-hosts"}
 	}
 
-	children := make([]jsonapi.ResourceID, len(group.Children))
-	for i, child := range group.Children {
-		children[i] = jsonapi.ResourceID{ID: child.ID.String(), Type: "ansible-groups"}
+	children := make([]jsonapi.ResourceID, 0, len(group.Children)+len(synced.ChildIDs))
+	listed := make(map[uuid.UUID]bool, cap(children))
+	addChild := func(id uuid.UUID) {
+		if !listed[id] {
+			listed[id] = true
+			children = append(children, jsonapi.ResourceID{ID: id.String(), Type: "ansible-groups"})
+		}
+	}
+	for i := range group.Children {
+		addChild(group.Children[i].ID)
+	}
+	for _, id := range synced.ChildIDs {
+		addChild(id)
 	}
 
 	relationships := GroupRelationships{
@@ -282,8 +311,8 @@ func formatGroupResponse(group *models.AnsibleInventoryGroup) jsonapi.Resource[G
 		Hosts:     jsonapi.ManyRelationship{Data: hosts},
 		Children:  jsonapi.ManyRelationship{Data: children},
 	}
-	if group.ParentID != nil {
-		r := jsonapi.ToOne(group.ParentID.String(), "ansible-groups")
+	if parent := cmp.Or(group.ParentID, synced.ParentID); parent != nil {
+		r := jsonapi.ToOne(parent.String(), "ansible-groups")
 		relationships.Parent = &r
 	}
 
@@ -291,21 +320,22 @@ func formatGroupResponse(group *models.AnsibleInventoryGroup) jsonapi.Resource[G
 		ID:   group.ID.String(),
 		Type: "ansible-groups",
 		Attributes: GroupAttributes{
-			Name:        group.Name,
-			Description: group.Description,
-			Variables:   group.Variables,
-			CreatedAt:   jsonapi.FormatTime(group.CreatedAt),
-			UpdatedAt:   jsonapi.FormatTime(group.UpdatedAt),
+			Name:            group.Name,
+			Description:     group.Description,
+			Variables:       group.Variables,
+			SyncedVariables: synced.Variables,
+			CreatedAt:       jsonapi.FormatTime(group.CreatedAt),
+			UpdatedAt:       jsonapi.FormatTime(group.UpdatedAt),
 		},
 		Relationships: relationships,
 	}
 }
 
 // formatGroupsResponse formats multiple groups for JSON:API response
-func formatGroupsResponse(groups []models.AnsibleInventoryGroup) []jsonapi.Resource[GroupAttributes] {
+func formatGroupsResponse(groups []models.AnsibleInventoryGroup, synced map[uuid.UUID]ansible.SyncedGroup) []jsonapi.Resource[GroupAttributes] {
 	result := make([]jsonapi.Resource[GroupAttributes], len(groups))
 	for i, group := range groups {
-		result[i] = formatGroupResponse(&group)
+		result[i] = formatGroupResponse(&group, synced[group.ID])
 	}
 	return result
 }

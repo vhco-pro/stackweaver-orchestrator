@@ -36,6 +36,13 @@ type Error struct {
 	Code   string  `json:"code,omitempty"`
 	Title  string  `json:"title,omitempty"`
 	Detail *string `json:"detail,omitempty"`
+	// Source names the part of the request the error is about, for a client that shows it there.
+	Source *ErrorSource `json:"source,omitempty"`
+}
+
+// ErrorSource is a JSON:API error's source: a JSON pointer to the member of the request document.
+type ErrorSource struct {
+	Pointer string `json:"pointer"`
 }
 
 // ErrorDocument is the top-level JSON:API error response: {"errors": [...]}.
@@ -65,6 +72,17 @@ func WriteCodedError(c *gin.Context, status int, code, title, detail string) {
 		Code:   code,
 		Title:  title,
 		Detail: &detail,
+	}}})
+}
+
+// WriteAttributeError sends a single 422 document for an attribute whose value the server cannot accept.
+// Its source points at the attribute, so a form can show the detail at the attribute's field.
+func WriteAttributeError(c *gin.Context, attribute, detail string) {
+	c.JSON(http.StatusUnprocessableEntity, ErrorDocument{Errors: []Error{{
+		Status: strconv.Itoa(http.StatusUnprocessableEntity),
+		Title:  "Unprocessable Entity",
+		Detail: &detail,
+		Source: &ErrorSource{Pointer: "/data/attributes/" + attribute},
 	}}})
 }
 

@@ -1185,10 +1185,13 @@ func formatInventorySyncWarnings(warnings models.InventorySyncWarnings) []JobInv
 	out := make([]JobInventorySyncWarning, 0, len(warnings))
 	for _, w := range warnings {
 		entry := JobInventorySyncWarning{
-			SourceID:   w.SourceID.String(),
+			Kind:       w.Kind,
 			SourceName: w.SourceName,
 			FailedAt:   jsonapi.FormatTime(w.FailedAt),
 			Error:      w.Error,
+		}
+		if w.SourceID != uuid.Nil {
+			entry.SourceID = w.SourceID.String()
 		}
 		if w.LastSuccessfulSyncAt != nil {
 			v := jsonapi.FormatTime(*w.LastSuccessfulSyncAt)

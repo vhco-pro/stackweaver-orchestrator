@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -70,6 +71,29 @@ func (h *InventoryHandler) identityBinding(c *gin.Context, typ models.InventoryT
 		return nil, false, false
 	}
 	return id, set, true
+}
+
+// maxUpdateCacheTimeout is the longest cache timeout an inventory takes, in seconds.
+const maxUpdateCacheTimeout = math.MaxInt32
+
+// updateOnLaunch checks the launch refresh a create or update sends for an inventory of type typ: only
+// a VCS inventory can turn it on or have a timeout. Another type may send the values it always has. It
+// writes the error and returns false when the request must stop.
+func updateOnLaunch(c *gin.Context, typ models.InventoryType, enabled *bool, timeout *int64) (edit ansible.InventoryEdit, ok bool) {
+	if timeout != nil && (*timeout < 0 || *timeout > maxUpdateCacheTimeout) {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("update-cache-timeout must be between 0 and %d seconds", maxUpdateCacheTimeout))
+		return edit, false
+	}
+	if typ != models.InventoryTypeVCS && ((enabled != nil && *enabled) || (timeout != nil && *timeout > 0)) {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "update-on-launch and update-cache-timeout apply only to VCS inventories")
+		return edit, false
+	}
+	edit.UpdateOnLaunch = enabled
+	if timeout != nil {
+		seconds := int(*timeout)
+		edit.UpdateCacheTimeout = &seconds
+	}
+	return edit, true
 }
 
 // identityRefusal is the reason a refused identity binding is reported with, without the wrapping
@@ -181,6 +205,10 @@ type CreateInventoryRequest struct {
 			InputInventoryIDs       []string `json:"input-inventory-ids"`
 			// IdentityBindingID is a VCS inventory's identity binding (#1113, D1).
 			IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id"`
+			// UpdateOnLaunch and UpdateCacheTimeout (seconds) apply to a VCS inventory; an absent one
+			// is false or 0.
+			UpdateOnLaunch     *bool  `json:"update-on-launch" doc:"Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null means false. Only a VCS inventory accepts true; another type answers 422."`
+			UpdateCacheTimeout *int64 `json:"update-cache-timeout" doc:"How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null means 0. Only a VCS inventory accepts a value above 0; another type answers 422."`
 		} `json:"attributes"`
 		Relationships struct {
 			VCSConnection struct {
@@ -219,6 +247,10 @@ type UpdateInventoryRequest struct {
 			// IdentityBindingID is a VCS inventory's identity binding: null or empty inherits
 			// (#1113, D1).
 			IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id"`
+			// UpdateOnLaunch and UpdateCacheTimeout (seconds) apply to a VCS inventory; an absent one
+			// is left as it is.
+			UpdateOnLaunch     *bool  `json:"update-on-launch" doc:"Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422."`
+			UpdateCacheTimeout *int64 `json:"update-cache-timeout" doc:"How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422."`
 		} `json:"attributes"`
 		Relationships struct {
 			VCSConnection jsonapi.RelationshipUpdate `json:"vcs_connection"`
@@ -227,7 +259,7 @@ type UpdateInventoryRequest struct {
 	} `json:"data"`
 }
 
-// List lists all inventories for an organization
+// List lists the inventories of an organization that the caller may read
 // GET /api/v2/organizations/:name/ansible/inventories
 func (h *InventoryHandler) List(c *gin.Context) {
 	orgName := c.Param("name")
@@ -253,16 +285,27 @@ func (h *InventoryHandler) List(c *gin.Context) {
 		return
 	}
 
+	// The list holds what the caller may read one by one (Get), so its total and its pages do too.
+	projects, orgInventories, err := h.rbacService.InventoryReadScope(c.Request.Context(), user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+
 	page, perPage := jsonapi.PageParams(c, 20, 100)
 	offset := (page - 1) * perPage
 
-	inventories, total, err := h.inventoryService.ListInventories(org.ID, perPage, offset)
+	inventories, total, err := h.inventoryService.ListInventories(org.ID, projects, orgInventories, perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list inventories")
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatInventoriesResponse(inventories), jsonapi.NewPaginationMeta(page, perPage, total))
+	resources := formatInventoriesResponse(inventories)
+	if !h.addSyncedVariables(c, resources...) {
+		return
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jsonapi.NewPaginationMeta(page, perPage, total))
 }
 
 // getOrCreateDefaultProject gets or creates the default project for an organization
@@ -381,7 +424,11 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 
 	// A constructed inventory's ordered inputs are validated before anything is written, and its
 	// rules and inputs are inserted with the row in one transaction (#1166, D2 rule 1).
-	var edits []ansible.InventoryEdit
+	launchRefresh, ok := updateOnLaunch(c, invType, req.Data.Attributes.UpdateOnLaunch, req.Data.Attributes.UpdateCacheTimeout)
+	if !ok {
+		return
+	}
+	edits := []ansible.InventoryEdit{launchRefresh}
 	if invType == models.InventoryTypeConstructed {
 		inputs, _, ok := h.constructedInputs(c, user.ID, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
 		if !ok {
@@ -460,7 +507,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 				inventory.LastSyncStatus, inventory.LastSyncError = "syncing", ""
 			}
 		}
-		jsonapi.WriteDocument(c, http.StatusCreated, formatInventoryResponse(inventory))
+		h.writeInventory(c, http.StatusCreated, inventory)
 		return
 	}
 
@@ -490,7 +537,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		}
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatInventoryResponse(inventory))
+	h.writeInventory(c, http.StatusCreated, inventory)
 }
 
 // Get retrieves an inventory by ID
@@ -538,6 +585,9 @@ func (h *InventoryHandler) Get(c *gin.Context) {
 	}
 
 	resp := formatInventoryResponse(inventory)
+	if !h.addSyncedVariables(c, resp) {
+		return
+	}
 	// Constructed inventories also list their ordered inputs
 	if inventory.Type == models.InventoryTypeConstructed {
 		if inputs, err := h.inventoryRepo.ListConstructedInputs(inventory.ID); err == nil {
@@ -593,10 +643,10 @@ func (h *InventoryHandler) keepsProject(c *gin.Context, inventory *models.Ansibl
 
 // updateInventory writes every attribute the request changes, the binding included, in one
 // transaction on the locked row; the binding only when the request sends it (#1113, D1).
-func (h *InventoryHandler) updateInventory(id uuid.UUID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edit ansible.InventoryEdit) (*models.AnsibleInventory, error) {
+func (h *InventoryHandler) updateInventory(id uuid.UUID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edits ...ansible.InventoryEdit) (*models.AnsibleInventory, error) {
 	attrs := &req.Data.Attributes
 	return h.inventoryService.UpdateInventory(id, attrs.Name, attrs.Description, attrs.Source, attrs.Variables,
-		vcsConnectionID, attrs.VCSRepository, attrs.VCSBranch, attrs.InventoryPath, identity, edit)
+		vcsConnectionID, attrs.VCSRepository, attrs.VCSBranch, attrs.InventoryPath, identity, edits...)
 }
 
 // Update updates an inventory
@@ -630,6 +680,11 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		return
 	}
 	identityID, identitySet, ok := h.identityBinding(c, rbacInventory.Type, rbacInventory.OrganizationID, req.Data.Attributes.IdentityBindingID)
+	if !ok {
+		return
+	}
+
+	launchRefresh, ok := updateOnLaunch(c, rbacInventory.Type, req.Data.Attributes.UpdateOnLaunch, req.Data.Attributes.UpdateCacheTimeout)
 	if !ok {
 		return
 	}
@@ -706,7 +761,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
 		ConstructedInputs:       inputs,
 		ConstructedInputsKept:   inputsKept,
-	})
+	}, launchRefresh)
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
 		return
@@ -724,7 +779,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	// Register ADO webhooks if this inventory is linked to an Azure DevOps repository
 	h.maybeRegisterADOWebhook(h.storedVCSConnection(c.Request.Context(), inventory), inventory.VCSRepository)
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatInventoryResponse(inventory))
+	h.writeInventory(c, http.StatusOK, inventory)
 }
 
 // constructedInputs validates the ordered input list of a constructed inventory. On failure it writes
@@ -919,6 +974,10 @@ func (h *InventoryHandler) GetInventoryINI(c *gin.Context) {
 
 	content, err := h.inventoryService.GenerateInventoryINI(id)
 	if err != nil {
+		if errors.Is(err, ansible.ErrInvalidInput) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
@@ -1047,7 +1106,7 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 			}
 			inventory.LastSyncStatus, inventory.LastSyncError = "syncing", ""
 		}
-		jsonapi.WriteDocument(c, http.StatusAccepted, formatInventoryResponse(inventory))
+		h.writeInventory(c, http.StatusAccepted, inventory)
 		return
 	}
 
@@ -1067,10 +1126,38 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 		inventory.LastSyncStatus, inventory.LastSyncError = "syncing", ""
 	}
 
-	jsonapi.WriteDocument(c, http.StatusAccepted, formatInventoryResponse(inventory))
+	h.writeInventory(c, http.StatusAccepted, inventory)
 }
 
-// formatInventoryResponse formats an inventory for JSON:API response
+// writeInventory answers with the inventory and what its syncs set on all.
+func (h *InventoryHandler) writeInventory(c *gin.Context, status int, inventory *models.AnsibleInventory) {
+	resource := formatInventoryResponse(inventory)
+	if h.addSyncedVariables(c, resource) {
+		jsonapi.WriteDocument(c, status, resource)
+	}
+}
+
+// addSyncedVariables sets what the syncs set on all of each inventory. It writes the response and
+// returns false on a failure.
+func (h *InventoryHandler) addSyncedVariables(c *gin.Context, resources ...*jsonapi.Resource[InventoryAttributes]) bool {
+	ids := make([]uuid.UUID, len(resources))
+	for i, resource := range resources {
+		ids[i] = uuid.MustParse(resource.ID)
+	}
+	synced, err := h.inventoryService.SyncedInventoryVariables(ids...)
+	if err != nil {
+		logger.Errorf("Reading what the syncs set on inventories: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the synced variables")
+		return false
+	}
+	for i, resource := range resources {
+		resource.Attributes.SyncedVariables = synced[ids[i]]
+	}
+	return true
+}
+
+// formatInventoryResponse formats an inventory for JSON:API response. The caller adds the synced
+// variables (addSyncedVariables).
 func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[InventoryAttributes] {
 	attributes := InventoryAttributes{
 		Name:                    inv.Name,
@@ -1099,6 +1186,7 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 	attributes.VCSBranch = inv.VCSBranch
 	attributes.InventoryPath = inv.InventoryPath
 	attributes.IdentityBindingID = levelrefs.UUIDString(inv.IdentityBindingID)
+	attributes.UpdateOnLaunch, attributes.UpdateCacheTimeout = inv.UpdateOnLaunch, inv.UpdateCacheTimeout
 
 	relationships := InventoryRelationships{
 		Organization: jsonapi.ToOne(inv.OrganizationID.String(), "organizations"),

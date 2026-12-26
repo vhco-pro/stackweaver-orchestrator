@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -92,8 +93,10 @@ type CreateCredentialRequest struct {
 			AzureClientSecret   string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
 			AzureSubscriptionID string `json:"azure-subscription-id"`
 			GCPServiceAccount   string `json:"gcp-service-account"`
-			SSHPort             int    `json:"ssh-port"`
-			SSHBecomeUser       string `json:"ssh-become-user"`
+			// Empty, null and 0 mean none, as an absent attribute does.
+			SSHPort       int    `json:"ssh-port"`
+			SSHBecomeUser string `json:"ssh-become-user"`
+			BecomeMethod  string `json:"become-method"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project credentialProject `json:"project"`
@@ -121,8 +124,10 @@ type UpdateCredentialRequest struct {
 			AzureClientSecret   *string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
 			AzureSubscriptionID *string `json:"azure-subscription-id"`
 			GCPServiceAccount   *string `json:"gcp-service-account"`
-			SSHPort             *int    `json:"ssh-port"`
-			SSHBecomeUser       *string `json:"ssh-become-user"`
+			// Null and 0 clear the port, and an empty string clears the become user or method.
+			SSHPort       jsonapi.Nullable[int] `json:"ssh-port"`
+			SSHBecomeUser *string               `json:"ssh-become-user"`
+			BecomeMethod  *string               `json:"become-method"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project credentialProject `json:"project"`
@@ -178,7 +183,26 @@ func (h *CredentialHandler) List(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatCredentialsResponse(credentials), jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatCredentialsResponse(credentials), CredentialListMeta{
+		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total),
+		Capabilities:   []string{capabilityConnectionSettings},
+	})
+}
+
+// capabilityConnectionSettings tells a client of the credentials list that credentials hold a become
+// method, that an empty become user and port mean none, and that a key can be replaced (#1626).
+const capabilityConnectionSettings = "connection-settings"
+
+// writeCredentialError answers a failed create or update: 422 at the attribute whose value was refused,
+// and for anything else 500, whose cause goes to the log and not to the client.
+func writeCredentialError(c *gin.Context, err error) {
+	var refusal *ansible.CredentialAttributeError
+	if errors.As(err, &refusal) {
+		jsonapi.WriteAttributeError(c, refusal.Attribute, refusal.Detail)
+		return
+	}
+	logger.Errorf("Saving an Ansible credential: %v", err)
+	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to save the credential")
 }
 
 // validSubscriptionID reports whether a credential of the type may store the Azure subscription ID,
@@ -254,25 +278,6 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !req.Data.Relationships.Project.Data.Present {
-		defaultProject, err := h.projectRepo.GetByOrganizationAndName(org.ID, "default")
-		if err == nil && defaultProject != nil {
-			projectID = &defaultProject.ID
-		} else {
-			// Create default project if it doesn't exist
-			defaultProject = &models.Project{
-				OrganizationID: org.ID,
-				Name:           "default",
-				Description:    "Default project for your organization",
-			}
-			if err := h.projectRepo.Create(defaultProject); err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get default project")
-				return
-			}
-			projectID = &defaultProject.ID
-		}
-	}
-
 	input := ansible.CreateCredentialInput{
 		OrganizationID:      org.ID,
 		ProjectID:           projectID,
@@ -294,11 +299,35 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
 		SSHPort:             req.Data.Attributes.SSHPort,
 		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
+		BecomeMethod:        req.Data.Attributes.BecomeMethod,
+	}
+	// Before the default project is created below, so that a refusal leaves nothing behind.
+	if err := ansible.CheckCreate(input); err != nil {
+		writeCredentialError(c, err)
+		return
+	}
+	if !req.Data.Relationships.Project.Data.Present {
+		defaultProject, err := h.projectRepo.GetByOrganizationAndName(org.ID, "default")
+		if err == nil && defaultProject != nil {
+			input.ProjectID = &defaultProject.ID
+		} else {
+			// Create default project if it doesn't exist
+			defaultProject = &models.Project{
+				OrganizationID: org.ID,
+				Name:           "default",
+				Description:    "Default project for your organization",
+			}
+			if err := h.projectRepo.Create(defaultProject); err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get default project")
+				return
+			}
+			input.ProjectID = &defaultProject.ID
+		}
 	}
 
 	credential, err := h.credentialService.CreateCredential(input)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		writeCredentialError(c, err)
 		return
 	}
 
@@ -530,8 +559,11 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		AzureClientSecret:   req.Data.Attributes.AzureClientSecret,
 		AzureSubscriptionID: req.Data.Attributes.AzureSubscriptionID,
 		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
-		SSHPort:             req.Data.Attributes.SSHPort,
 		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
+		BecomeMethod:        req.Data.Attributes.BecomeMethod,
+	}
+	if port := req.Data.Attributes.SSHPort; port.Present {
+		input.SSHPort = &port.Value // 0 for null
 	}
 
 	var credential *models.AnsibleCredential
@@ -546,7 +578,7 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		writeCredentialError(c, err)
 		return
 	}
 
@@ -609,25 +641,38 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 	if cred.ProjectID != nil {
 		relationships.Project = jsonapi.ToOne(cred.ProjectID.String(), "projects")
 	}
+	// Only a machine credential has connection settings. A row of another type may still hold some, from
+	// before they were refused, which a client could not send back.
+	var settings ansible.ConnectionSettings
+	var port *int
+	if cred.IsMachine() {
+		settings = ansible.ConnectionSettings{BecomeUser: cred.SSHBecomeUser, BecomeMethod: cred.BecomeMethod}
+		if cred.SSHPort != 0 {
+			port = &cred.SSHPort
+		}
+	}
 	return jsonapi.Resource[CredentialAttributes]{
 		ID:   cred.ID.String(),
 		Type: "ansible-credentials",
 		Attributes: CredentialAttributes{
-			Name:                cred.Name,
-			Description:         cred.Description,
-			CredentialType:      cred.Type,
-			Username:            cred.Username,
-			AzureTenantID:       cred.AzureTenantID,
-			AzureClientID:       cred.AzureClientID,
-			AzureSubscriptionID: cred.AzureSubscriptionID,
-			SSHPort:             cred.SSHPort,
-			SSHBecomeUser:       cred.SSHBecomeUser,
-			HasSSHPrivateKey:    cred.HasSSHPrivateKey,
-			HasPassword:         cred.HasPassword,
-			HasVaultPassword:    cred.HasVaultPassword,
-			HasBecomePassword:   cred.HasBecomePassword,
-			CreatedAt:           jsonapi.FormatTime(cred.CreatedAt),
-			UpdatedAt:           jsonapi.FormatTime(cred.UpdatedAt),
+			Name:                      cred.Name,
+			Description:               cred.Description,
+			CredentialType:            cred.Type,
+			Username:                  cred.Username,
+			AzureTenantID:             cred.AzureTenantID,
+			AzureClientID:             cred.AzureClientID,
+			AzureSubscriptionID:       cred.AzureSubscriptionID,
+			SSHPort:                   port,
+			SSHBecomeUser:             settings.BecomeUser,
+			BecomeMethod:              settings.BecomeMethod,
+			HasSSHPrivateKey:          cred.HasSSHPrivateKey,
+			HasSSHPassphrase:          cred.HasSSHPassphrase,
+			HasPassword:               cred.HasPassword,
+			HasVaultPassword:          cred.HasVaultPassword,
+			HasBecomePassword:         cred.HasBecomePassword,
+			AppliesConnectionSettings: cred.AppliesConnectionSettings(),
+			CreatedAt:                 jsonapi.FormatTime(cred.CreatedAt),
+			UpdatedAt:                 jsonapi.FormatTime(cred.UpdatedAt),
 		},
 		Relationships: relationships,
 	}

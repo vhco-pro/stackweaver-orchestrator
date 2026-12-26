@@ -82,3 +82,25 @@ func init() {
 		}),
 	)
 }
+
+// The connection settings 422 (#1626): a machine credential refuses a become user, a method, a port, a
+// key or a passphrase that no job could use, and names the attribute.
+func init() {
+	const name, summary = "invalid-connection-settings", "The credential's become user, become method, port, private key or passphrase is not usable; the source names the attribute."
+	registerErrorCases(
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/credentials", name: name, summary: summary, status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/credentials"),
+					document("ansible-credentials", map[string]any{"name": "golden-refused", "credential-type": "ssh", "ssh-become-user": "not an account"}))
+			},
+		},
+		errorCase{
+			route: "PATCH /api/v2/ansible/credentials/:id", name: name, summary: summary, status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/credentials/:id"),
+					document("ansible-credentials", map[string]any{"ssh-port": 70000}))
+			},
+		},
+	)
+}

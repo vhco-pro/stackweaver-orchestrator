@@ -480,3 +480,17 @@ func (m *migration) sealNotificationConfigs(db *gorm.DB) error {
 	}
 	return nil
 }
+
+// clearCredentialDefaults makes the become user root and the port 22 that earlier releases stored on
+// every credential none (#1626). No job used either value, and a typed one cannot be told from the
+// default. Another user or port was typed by somebody and stays. The step runs once, so a root or 22
+// stored after it is somebody's choice.
+func clearCredentialDefaults(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE ansible_credentials SET ssh_become_user = '' WHERE ssh_become_user = 'root'`).Error; err != nil {
+		return fmt.Errorf("clearing the default become user: %w", err)
+	}
+	if err := db.Exec(`UPDATE ansible_credentials SET ssh_port = 0 WHERE ssh_port = 22`).Error; err != nil {
+		return fmt.Errorf("clearing the default port: %w", err)
+	}
+	return nil
+}

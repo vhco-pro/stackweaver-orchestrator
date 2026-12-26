@@ -354,8 +354,9 @@ func TestWorkItemRunner_NoSnapshotIsStoredForADeletedPlaybook(t *testing.T) {
 	}
 }
 
-func TestWorkItemRunner_InventoryFileSyncPersistsTheResult(t *testing.T) {
-	f := setupWorkItemRunner(t)
+// claimedFileSync seeds a VCS inventory of project A with a claimed file sync on pool A.
+func (f *workItemRunnerFixture) claimedFileSync(t *testing.T) (*models.AnsibleInventory, models.WorkItem) {
+	t.Helper()
 	// A project inventory: the test moves its sync onto pool A, which lets project A use it, and an
 	// organization-scoped inventory may use only an organization-scoped pool (#1113, D2).
 	inv := &models.AnsibleInventory{
@@ -385,6 +386,38 @@ func TestWorkItemRunner_InventoryFileSyncPersistsTheResult(t *testing.T) {
 	if claimed.SyncRunID == nil {
 		t.Fatal("the claim opened no sync history row")
 	}
+	return inv, claimed
+}
+
+// A file sync whose executor reports that it was stopped ends canceled, not failed: on the work item,
+// in its history and as the inventory's status, which a waiting job's warning is taken from (#1321).
+func TestWorkItemRunner_CanceledInventoryFileSync(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	inv, item := f.claimedFileSync(t)
+	done := JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Status: "canceled", ErrorMessage: "the work item was stopped", WorkResult: &runnercontract.WorkResult{}}
+	if rec := runnerDo(t, f.r, "wi", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/complete", done); rec.Code != http.StatusOK {
+		t.Fatalf("complete: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := f.reload(t, item.ID); got.Status != models.WorkItemStatusCanceled {
+		t.Errorf("work item status = %q, want canceled", got.Status)
+	}
+	var stored models.AnsibleInventory
+	if err := f.db.First(&stored, "id = ?", inv.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var history models.AnsibleInventorySync
+	if err := f.db.First(&history, "id = ?", *item.SyncRunID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.LastSyncStatus != "canceled" || history.Status != models.InventorySyncStatusCanceled {
+		t.Errorf("inventory shows %q and its history %q, want canceled in both", stored.LastSyncStatus, history.Status)
+	}
+}
+
+func TestWorkItemRunner_InventoryFileSyncPersistsTheResult(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	inv, claimed := f.claimedFileSync(t)
+	item := &claimed
 
 	rec := runnerDo(t, f.r, "wi", http.MethodGet, "/api/v2/runner/jobs/"+item.ID+"/artifacts", nil)
 	var art runnercontract.WorkItemArtifacts

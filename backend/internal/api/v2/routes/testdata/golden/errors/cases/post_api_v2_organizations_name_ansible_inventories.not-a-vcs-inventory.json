@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/ansible/inventories",
+  "case": "not-a-vcs-inventory",
+  "summary": "Update on launch or a cache timeout above 0 was sent for an inventory that is not a VCS inventory.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "update-on-launch and update-cache-timeout apply only to VCS inventories",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}
