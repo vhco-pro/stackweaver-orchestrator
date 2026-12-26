@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
@@ -192,6 +193,38 @@ type UpdateNodeRequest struct {
 			} `json:"inventory-source"`
 		} `json:"relationships"`
 	} `json:"data"`
+}
+
+// nodeSourceModeProbe reads a playbook source mode sent with a node. A node has none: its job runs the
+// playbook with the playbook's own mode, so a write naming one is refused rather than saved without it
+// (#725). It is read apart from the request structs so the API reference does not list source-mode as a
+// node attribute.
+type nodeSourceModeProbe struct {
+	Data struct {
+		Attributes struct {
+			SourceMode json.RawMessage `json:"source-mode"`
+		} `json:"attributes"`
+	} `json:"data"`
+}
+
+const nodeSourceModeDetail = "source-mode is not a workflow node attribute; a node's job runs the playbook with the playbook's own source mode"
+
+// bindNodeWrite binds a node create or update document into req. On a body that cannot be bound, or one
+// that names a source mode, it writes the 400 itself and returns false.
+func bindNodeWrite(c *gin.Context, req any) bool {
+	var probe nodeSourceModeProbe
+	for _, into := range []any{req, &probe} {
+		if err := c.ShouldBindBodyWith(into, binding.JSON); err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+			return false
+		}
+	}
+	if probe.Data.Attributes.SourceMode == nil {
+		return true
+	}
+	jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
+		jsonapi.PointedDetail{Pointer: attributePointer("source-mode"), Detail: nodeSourceModeDetail})
+	return false
 }
 
 // Sentences of the inventory-source rules of a node (#1057).
@@ -468,7 +501,7 @@ func (h *WorkflowHandler) Get(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to view this workflow", "Workflow not found")
 		return
 	}
 
@@ -518,7 +551,7 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to update this workflow", "Workflow not found")
 		return
 	}
 
@@ -593,7 +626,8 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		}
 		if limitChanges {
 			// After the permission checks: what the caller may not do is said first (#1118).
-			if !promptsAccepted(c, h.engine.CheckWorkflowLimit(*attrs.Limit, nodes), attributePointer, "Failed to update workflow") {
+			unread, ok := h.unreadTemplates(c, user.ID, nodes...)
+			if !ok || !promptsAccepted(c, h.engine.CheckWorkflowLimit(*attrs.Limit, nodes, unread), attributePointer, "Failed to update workflow") {
 				return
 			}
 		}
@@ -658,7 +692,7 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to delete this workflow", "Workflow not found")
 		return
 	}
 
@@ -707,13 +741,12 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to modify this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to modify this workflow", "Workflow not found")
 		return
 	}
 
 	var req CreateNodeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	if !bindNodeWrite(c, &req) {
 		return
 	}
 
@@ -806,10 +839,6 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 	if !referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, node), "Failed to create node") {
 		return
 	}
-	if !referentsAccepted(c, h.engine.CheckNodeOverrides(node), "Failed to create node") {
-		return
-	}
-
 	if node.JobTemplateID != nil && node.NodeType == models.WorkflowNodeTypeJobTemplate {
 		template, err := h.workflowRepo.GetNodeTemplate(c.Request.Context(), *node.JobTemplateID)
 		if err != nil {
@@ -834,12 +863,16 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 			}
 		}
 		// After the permission checks: what the caller may not do is said first (#1118).
-		if !promptsAccepted(c, h.engine.CheckNodePrompts(node, workflow.Limit), attributePointer, "Failed to create node") {
+		unread, ok := h.unreadTemplates(c, user.ID, candidate)
+		if !ok || !referentsAccepted(c, h.engine.CheckNodeOverrides(node, unread[template.ID]), "Failed to create node") {
+			return
+		}
+		if !promptsAccepted(c, h.engine.CheckNodePrompts(node, workflow.Limit, unread[template.ID]), attributePointer, "Failed to create node") {
 			return
 		}
 		// The workflow's limit reaches the node as well. The request names the template it is refused for.
 		templatePointer := func(string) string { return "/data/relationships/job-template" }
-		if !promptsAccepted(c, h.engine.CheckWorkflowLimit(workflow.Limit, []models.AnsibleWorkflowNode{*node}), templatePointer, "Failed to create node") {
+		if !promptsAccepted(c, h.engine.CheckWorkflowLimit(workflow.Limit, []models.AnsibleWorkflowNode{*node}, unread), templatePointer, "Failed to create node") {
 			return
 		}
 	}
@@ -893,7 +926,7 @@ func (h *WorkflowHandler) ListNodes(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to view this workflow", "Workflow not found")
 		return
 	}
 
@@ -945,13 +978,12 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to modify this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to modify this workflow", "Node not found")
 		return
 	}
 
 	var req UpdateNodeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	if !bindNodeWrite(c, &req) {
 		return
 	}
 
@@ -1010,7 +1042,8 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 			candidate.ExtraVars = datatypes.JSON(*attrs.ExtraVars)
 		}
 		candidate.Limit, candidate.Tags, candidate.SkipTags = deref(attrs.Limit), deref(attrs.Tags), deref(attrs.SkipTags)
-		if !promptsAccepted(c, h.engine.CheckNodePrompts(&candidate, workflow.Limit), attributePointer, "Failed to update node") {
+		unread, ok := h.unreadTemplates(c, user.ID, *node)
+		if !ok || !promptsAccepted(c, h.engine.CheckNodePrompts(&candidate, workflow.Limit, node.JobTemplate != nil && unread[node.JobTemplate.ID]), attributePointer, "Failed to update node") {
 			return
 		}
 	}
@@ -1096,7 +1129,7 @@ func (h *WorkflowHandler) DeleteNode(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to modify this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to modify this workflow", "Node not found")
 		return
 	}
 
@@ -1140,7 +1173,7 @@ func (h *WorkflowHandler) CreateEdge(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to modify this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to modify this workflow", "Workflow not found")
 		return
 	}
 
@@ -1217,7 +1250,7 @@ func (h *WorkflowHandler) ListEdges(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to view this workflow", "Workflow not found")
 		return
 	}
 
@@ -1269,7 +1302,7 @@ func (h *WorkflowHandler) DeleteEdge(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to modify this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to modify this workflow", "Edge not found")
 		return
 	}
 

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
 // Admission of an attempt at its first job token against its customer pool's policy (#1276, D1 to
-// D3; AC-01, AC-02, AC-03, AC-06): a revoked pool refuses a new run, file sync or dynamic source sync
-// attempt and settles it failed with a message naming the setting that chose the pool, an admitted
-// attempt keeps its token, and Ansible jobs and hosted capacity are not checked.
+// D3; AC-01, AC-02, AC-03, AC-06; Ansible jobs #1377): a revoked pool refuses a new run, Ansible job,
+// file sync or dynamic source sync attempt and settles it failed with a message naming the setting
+// that chose the pool, an admitted attempt keeps its token, and hosted capacity is not checked.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Cleanup is row-scoped.
 
@@ -461,19 +461,13 @@ func TestPoolAdmission_ApplyAfterARevocationIsRefused(t *testing.T) {
 	}
 }
 
-// Ansible jobs and hosted capacity carry no pool policy and are not checked: on an organization
-// whose only customer pool allows nothing, an Ansible job on that pool, a run on the hosted pool and
-// a source sync, a constructed rebuild and a playbook snapshot on the hosted pool each get a token
-// (AC-06).
-func TestPoolAdmission_AnsibleAndHostedAreNotChecked(t *testing.T) {
+// Hosted capacity carries no pool policy and is not checked: on an organization whose only customer
+// pool allows nothing, a run, an Ansible job, a source sync, a constructed rebuild and a playbook
+// snapshot on the hosted pool each get a token (AC-06).
+func TestPoolAdmission_HostedIsNotChecked(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	f.kubernetesRunners(t)
 	f.revokeProject(t)
-	job := f.queuedJob(t, f.poolA, f.runnerA1)
-	f.startA1(t, job.ID.String())
-	if code, _ := f.token(t, job.ID.String()); code != http.StatusOK {
-		t.Errorf("Ansible job token = %d, want 200", code)
-	}
 	hostedBinding, hostedPool, hostedRunner := f.hostedCapacity(t, "admission")
 	sync := f.hostedSourceSync(t, hostedPool, hostedRunner)
 	if _, err := f.tokenAs(t, hostedRunner, sync.ID); err != nil {
@@ -482,6 +476,11 @@ func TestPoolAdmission_AnsibleAndHostedAreNotChecked(t *testing.T) {
 	run := f.hostedRun(t, hostedPool, hostedBinding, hostedRunner)
 	if _, err := f.tokenAs(t, hostedRunner, run.ID); err != nil {
 		t.Errorf("hosted run token: %v", err)
+	}
+	job := f.queuedJob(t, hostedPool, hostedRunner)
+	f.startAs(t, hostedRunner, job.ID.String())
+	if _, err := f.tokenAs(t, hostedRunner, job.ID.String()); err != nil {
+		t.Errorf("hosted Ansible job token: %v", err)
 	}
 	// A constructed rebuild and a playbook snapshot run on the hosted pool.
 	rebuild, err := f.items.RequestInventorySync(t.Context(), f.fileSyncInventory(t, models.InventoryTypeConstructed), "manual")
@@ -502,6 +501,154 @@ func TestPoolAdmission_AnsibleAndHostedAreNotChecked(t *testing.T) {
 			t.Errorf("%s token: %v", name, err)
 		}
 	}
+}
+
+// An Ansible job whose customer pool no longer lets its project use it is refused at its first token
+// for each setting that can choose the pool, and settled failed with a message naming that setting:
+// no token or decision exists, its execution is closed and the launcher is free (#1377).
+func TestPoolAdmission_AnsibleJobRefusedForEachSource(t *testing.T) {
+	const template = "admit-template"
+	cases := []struct {
+		name   string
+		source models.AgentPoolSource
+		remedy func(project string) string
+	}{
+		{"job", models.AgentPoolSourceJob, func(string) string {
+			return "Allow the project on the pool, or launch the job on another pool."
+		}},
+		{"template", models.AgentPoolSourceTemplate, func(string) string {
+			return fmt.Sprintf("Allow the project on the pool, or change the agent pool of job template %q.", template)
+		}},
+		{"deleted template", models.AgentPoolSourceTemplate, func(string) string {
+			return "Allow the project on the pool, or launch the job on another pool."
+		}},
+		{"project default", models.AgentPoolSourceProject, func(p string) string {
+			return fmt.Sprintf("Allow the project on the pool, or change the default agent pool of project %q.", p)
+		}},
+		{"organization default", models.AgentPoolSourceOrganization, func(string) string {
+			return "Allow the project on the pool, or change the default agent pool of the organization."
+		}},
+		{"no source", "", func(string) string {
+			return "Allow it on the pool, or change the setting that selects the pool."
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			f.allowProject(t)
+			job := f.queuedJob(t, f.poolA, f.runnerA1)
+			columns := map[string]any{"agent_pool_source": tc.source}
+			if tc.name == "template" {
+				columns["template_id"] = f.jobTemplate(t, job, template)
+			}
+			if err := f.db.Model(job).Updates(columns).Error; err != nil {
+				t.Fatal(err)
+			}
+			f.startA1(t, job.ID.String())
+			f.markBusy(t)
+			f.revokeProject(t)
+
+			project := f.projectName(t)
+			want := fmt.Sprintf("Agent pool %q no longer allows project %q. %s", f.poolName(t, f.poolA), project, tc.remedy(project))
+			if got := f.tokenRefusal(t, job.ID.String()); got != want {
+				t.Errorf("detail = %q\nwant     %q", got, want)
+			}
+			f.wantJobRefused(t, job.ID, want)
+			f.wantRunnerFreed(t)
+			// A second request for the refused attempt finds no active claim.
+			if detail := f.tokenRefusal(t, job.ID.String()); detail != "the job has no active claim" {
+				t.Errorf("a repeated token request = %q", detail)
+			}
+		})
+	}
+}
+
+// wantJobRefused asserts an Ansible job is settled failed with msg, without a token or a decision and
+// with its execution closed.
+func (f *workItemRunnerFixture) wantJobRefused(t *testing.T, id uuid.UUID, msg string) {
+	t.Helper()
+	var job models.AnsibleJob
+	if err := f.db.First(&job, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if job.Status != models.AnsibleJobStatusFailed || job.ErrorMessage != msg || job.FinishedAt == nil {
+		t.Errorf("job = %s %q finished %v, want failed with the message", job.Status, job.ErrorMessage, job.FinishedAt)
+	}
+	if job.Placement.IdentityAttempt != 0 || job.Placement.Identity != nil {
+		t.Errorf("a refused job recorded a decision: %+v", job.Placement)
+	}
+	if n := f.jobTokenRows(t, models.JobTypeAnsibleJob, id.String()); n != 0 {
+		t.Errorf("a refused job holds %d job tokens", n)
+	}
+	exec, err := repository.NewRunnerJobExecutionRepository(f.db).GetByJobID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exec.Status != models.JobExecutionStatusFailed {
+		t.Errorf("the refused job's execution = %s, want failed", exec.Status)
+	}
+}
+
+// jobTemplate is a job template of job's playbook and inventory.
+func (f *workItemRunnerFixture) jobTemplate(t *testing.T, job *models.AnsibleJob, name string) uuid.UUID {
+	t.Helper()
+	tpl := &models.AnsibleJobTemplate{ProjectID: f.projectA, Name: name, PlaybookID: *job.PlaybookID, InventoryID: job.InventoryID}
+	if err := f.db.Create(tpl).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Model(&models.AnsibleJob{}).Where("template_id = ?", tpl.ID).Update("template_id", nil)
+		f.db.Unscoped().Delete(&models.AnsibleJobTemplate{}, "id = ?", tpl.ID)
+	})
+	return tpl.ID
+}
+
+// A job admitted before the revocation keeps its token, an organization-wide pool admits a job of
+// every project, and a failed start reported with the launcher key settles an unadmitted job with the
+// pool's message (#1377).
+func TestPoolAdmission_AnsibleJobAdmittedAndFailedStart(t *testing.T) {
+	t.Run("admitted before the revocation", func(t *testing.T) {
+		f := setupWorkItemRunner(t)
+		f.allowProject(t)
+		job := f.queuedJob(t, f.poolA, f.runnerA1)
+		f.startA1(t, job.ID.String())
+		if code, _ := f.token(t, job.ID.String()); code != http.StatusOK {
+			t.Fatalf("first token = %d, want 200", code)
+		}
+		f.revokeProject(t)
+		if code, _ := f.token(t, job.ID.String()); code != http.StatusOK {
+			t.Errorf("later token = %d, want 200", code)
+		}
+	})
+	t.Run("organization-wide pool", func(t *testing.T) {
+		f := setupWorkItemRunner(t)
+		f.revokeProject(t) // the grant of the fixture, so only the pool's own scope admits the job
+		if err := f.db.Model(&models.AgentPool{}).Where("id = ?", f.poolA).Update("organization_scoped", true).Error; err != nil {
+			t.Fatal(err)
+		}
+		job := f.queuedJob(t, f.poolA, f.runnerA1)
+		f.startA1(t, job.ID.String())
+		if code, _ := f.token(t, job.ID.String()); code != http.StatusOK {
+			t.Errorf("token = %d, want 200", code)
+		}
+	})
+	t.Run("failed start after the revocation", func(t *testing.T) {
+		f := setupWorkItemRunner(t)
+		f.allowProject(t)
+		job := f.queuedJob(t, f.poolA, f.runnerA1)
+		if err := f.db.Model(job).Update("agent_pool_source", models.AgentPoolSourceOrganization).Error; err != nil {
+			t.Fatal(err)
+		}
+		f.startA1(t, job.ID.String())
+		f.revokeProject(t)
+		rec := runnerDo(t, f.launcherRouter(), "a1", http.MethodPost, "/api/v2/runner/jobs/"+job.ID.String()+"/complete", runnercontract.JobCompleteRequest{
+			RunnerID: f.runnerA1.ID.String(), Attempt: 1, Status: "failed", ErrorMessage: "the launcher could not start the job",
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("failed start = %d %s", rec.Code, rec.Body.String())
+		}
+		f.wantJobRefused(t, job.ID, fmt.Sprintf("Agent pool %q no longer allows project %q. Allow the project on the pool, or change the default agent pool of the organization.", f.poolName(t, f.poolA), f.projectName(t)))
+	})
 }
 
 // startA1 claims id as a1 through the start route.

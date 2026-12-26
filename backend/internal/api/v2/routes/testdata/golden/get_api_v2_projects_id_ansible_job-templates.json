@@ -14,7 +14,8 @@
         "total-pages": 1
       },
       "supports": [
-        "launch-prompts"
+        "launch-prompts",
+        "launch-source-mode"
       ]
     }
   }

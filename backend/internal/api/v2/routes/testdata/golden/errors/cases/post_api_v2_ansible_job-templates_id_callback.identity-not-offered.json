@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "identity-not-offered",
+  "summary": "The agent pool does not offer the identity binding of the job.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "the job's identity binding is not offered by agent pool \"hosted\": identity binding not offered by the pool: identity binding \"deploy\" belongs to another pool than the one the job runs on; select a binding its pool offers, or none for the platform identity",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

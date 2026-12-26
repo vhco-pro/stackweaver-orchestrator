@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -282,7 +283,7 @@ func agentPoolAttributes(p *models.AgentPool, agentCount int) AgentPoolAttribute
 	return a
 }
 
-func (h *AgentPoolHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUID) bool {
+func (h *AgentPoolHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUID, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -294,7 +295,7 @@ func (h *AgentPoolHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.
 		return false
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage agent pools")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You do not have permission to manage agent pools", missing)
 		return false
 	}
 	return true
@@ -309,7 +310,7 @@ func (h *AgentPoolHandlerV2) List(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return
 	}
-	if !h.requireManageAgentPools(c, org.ID) {
+	if !h.requireManageAgentPools(c, org.ID, "Organization not found") {
 		return
 	}
 
@@ -354,7 +355,7 @@ func (h *AgentPoolHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return
 	}
-	if !h.requireManageAgentPools(c, org.ID) {
+	if !h.requireManageAgentPools(c, org.ID, "Organization not found") {
 		return
 	}
 
@@ -446,7 +447,7 @@ func (h *AgentPoolHandlerV2) GetByID(c *gin.Context) {
 	if org != nil {
 		orgName = org.Name
 	}
-	if !h.requireManageAgentPools(c, pool.OrganizationID) {
+	if !h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found") {
 		return
 	}
 
@@ -497,7 +498,7 @@ func (h *AgentPoolHandlerV2) Update(c *gin.Context) {
 	if org != nil {
 		orgName = org.Name
 	}
-	if !h.requireManageAgentPools(c, pool.OrganizationID) {
+	if !h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found") {
 		return
 	}
 	if a := req.Data.Attributes; a != nil && (a.MaxConcurrentJobs != nil || a.PlacementGroup != nil) {
@@ -572,7 +573,7 @@ func (h *AgentPoolHandlerV2) Delete(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get agent pool")
 		return
 	}
-	if !h.requireManageAgentPools(c, pool.OrganizationID) {
+	if !h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found") {
 		return
 	}
 
@@ -610,7 +611,7 @@ func (h *AgentPoolHandlerV2) ListAgents(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get agent pool")
 		return
 	}
-	if !h.requireManageAgentPools(c, pool.OrganizationID) {
+	if !h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found") {
 		return
 	}
 
@@ -746,7 +747,7 @@ func (h *AgentPoolHandlerV2) authorizeQueueDepth(c *gin.Context, pool *models.Ag
 				jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "This token may not be used in this organization")
 				return false
 			}
-			return h.requireManageAgentPools(c, pool.OrganizationID)
+			return h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found")
 		}
 		if !grantsRunnerRegister(checker, pool.OrganizationID) {
 			// Deny outright - do NOT fall back to the key owner's RBAC. This route is
@@ -783,7 +784,7 @@ func (h *AgentPoolHandlerV2) authorizeQueueDepth(c *gin.Context, pool *models.Ag
 		return true
 	}
 
-	return h.requireManageAgentPools(c, pool.OrganizationID)
+	return h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found")
 }
 
 // JITTokenRequest is the optional body of POST /agent-pools/:id/jit-token.

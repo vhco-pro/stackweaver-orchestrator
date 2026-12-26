@@ -1619,7 +1619,6 @@ func SetupV2Routes(
 	// router (outside the auth middleware), like the VCS webhooks.
 	provisioningCallbackHandler := ansibleHandlers.NewProvisioningCallbackHandler(
 		repository.NewAnsibleJobTemplateRepository(db),
-		repository.NewAnsibleInventoryRepository(db),
 		ansibleServices.JobService,
 	)
 	// The body is one short key, so anything past 64 KiB is refused before it is read.
@@ -1743,6 +1742,8 @@ func SetupV2Routes(
 			// Git credentials for private module sources during tofu init (#1384); DELETE closes the window.
 			runnerAuthed.POST("/jobs/:id/git-credential", middleware.JobData(), middleware.MaxBodyBytes(16<<10), runnerAgentHandler.GitCredential)
 			runnerAuthed.DELETE("/jobs/:id/git-credential", middleware.JobData(), runnerAgentHandler.CloseGitCredentialWindow)
+			// The token of one submodule's repository, for the capture that clones it (#1628).
+			runnerAuthed.POST("/work-items/:id/submodule-tokens", middleware.JobData(), middleware.MaxBodyBytes(16<<10), runnerAgentHandler.SubmoduleToken)
 			runnerAuthed.POST("/jobs/:id/admit-mutation", middleware.JobData(), middleware.MaxBodyBytes(runnercontract.MaxMutationAdmissionBodyBytes), runnerAgentHandler.AdmitMutation)
 			runnerAuthed.POST("/jobs/:id/reattach", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), runnerAgentHandler.ReattachMutation)
 			runnerAuthed.POST("/jobs/:id/settle-failure", middleware.RequireRunnerToken(), middleware.MaxBodyBytes(runnercontract.MaxMutationIsolationBodyBytes), runnerAgentHandler.SettleMutationFailure)

@@ -160,8 +160,8 @@ func TestRunAuthz_CrossTenantDenied(t *testing.T) {
 
 	for _, e := range append(append([]struct{ m, p string }{}, reads...), actions...) {
 		t.Run("outsider "+e.p, func(t *testing.T) {
-			if code := runAuthzReq(t, f, e.m, e.p, f.outsider.ID); code != http.StatusForbidden {
-				t.Fatalf("outsider %s %s = %d, want 403", e.m, e.p, code)
+			if code := runAuthzReq(t, f, e.m, e.p, f.outsider.ID); code != http.StatusNotFound {
+				t.Fatalf("outsider %s %s = %d, want 404", e.m, e.p, code)
 			}
 		})
 		t.Run("anon "+e.p, func(t *testing.T) {
@@ -184,17 +184,17 @@ func TestRunAuthz_OwnerAllowedRead(t *testing.T) {
 // TestRunAuthz_RunListings covers the AUD-010 residual: the run listings (GET
 // /organizations/:name/runs, .../runs/queue and /workspaces/:id/runs) listed runs
 // with no membership or run-read check, so any JWT caller read another tenant's
-// run history. A non-member now gets 403, anonymous 401, an unknown org 404, and
-// a member still lists with 200.
+// run history. A non-member gets 403 for an organization's runs and 404 for a
+// workspace's, anonymous 401, an unknown org 404, and a member still lists with 200.
 func TestRunAuthz_RunListings(t *testing.T) {
 	f := setupRunAuthzFixture(t)
-	for _, p := range []string{
-		"/organizations/" + f.orgName + "/runs",
-		"/organizations/" + f.orgName + "/runs/queue",
-		"/workspaces/" + f.workspaceID + "/runs",
+	for p, outsider := range map[string]int{
+		"/organizations/" + f.orgName + "/runs":       http.StatusForbidden,
+		"/organizations/" + f.orgName + "/runs/queue": http.StatusForbidden,
+		"/workspaces/" + f.workspaceID + "/runs":      http.StatusNotFound,
 	} {
-		if code := runAuthzReq(t, f, http.MethodGet, p, f.outsider.ID); code != http.StatusForbidden {
-			t.Fatalf("outsider GET %s = %d, want 403", p, code)
+		if code := runAuthzReq(t, f, http.MethodGet, p, f.outsider.ID); code != outsider {
+			t.Fatalf("outsider GET %s = %d, want %d", p, code, outsider)
 		}
 		if code := runAuthzReq(t, f, http.MethodGet, p, uuid.Nil); code != http.StatusUnauthorized {
 			t.Fatalf("anon GET %s = %d, want 401", p, code)

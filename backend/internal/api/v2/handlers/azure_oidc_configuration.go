@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -196,7 +197,7 @@ func (h *AzureOIDCConfigurationHandlerV2) Read(c *gin.Context) {
 	}
 	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read OIDC configurations")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to read OIDC configurations", "OIDC configuration not found")
 		return
 	}
 
@@ -226,7 +227,7 @@ func (h *AzureOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 	}
 	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage OIDC configurations")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to manage OIDC configurations", "OIDC configuration not found")
 		return
 	}
 
@@ -287,7 +288,7 @@ func (h *AzureOIDCConfigurationHandlerV2) Delete(c *gin.Context) {
 	}
 	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage OIDC configurations")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to manage OIDC configurations", "OIDC configuration not found")
 		return
 	}
 

@@ -403,7 +403,15 @@ func (f *moduleCaptureFixture) claimedCapture(t *testing.T, tag, name string) *m
 
 func (f *moduleCaptureFixture) uploadAs(t *testing.T, name, id, commit string, body []byte) int {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+id+"/snapshot", bytes.NewReader(body))
+	return f.uploadWithManifest(t, name, id, commit, body, `{"lfs_pointer_count":0}`)
+}
+
+func (f *moduleCaptureFixture) uploadWithManifest(t *testing.T, name, id, commit string, body []byte, manifest string) int {
+	t.Helper()
+	// The body is not copied: TestModuleTagCapture_SpoolsTheSnapshot measures what receiving it allocates.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+id+"/snapshot", io.MultiReader(bytes.NewReader(body), strings.NewReader(manifest)))
+	req.ContentLength = int64(len(body) + len(manifest))
+	req.Header.Set(runnercontract.HeaderSnapshotManifestSize, strconv.Itoa(len(manifest)))
 	req.Header.Set("X-Test-Key", name)
 	req.Header.Set(runnercontract.HeaderSnapshotCommit, commit)
 	rec := httptest.NewRecorder()
@@ -459,6 +467,28 @@ func TestModuleTagCapture_SnapshotPublishesTheVersion(t *testing.T) {
 	}
 	if f.versions.Exists(f.module.ID, "1.4.0") {
 		t.Error("a capture that uploaded nothing published its version")
+	}
+}
+
+// A module version records nothing of its capture, but an upload whose manifest is not valid is refused
+// as for any other capture, before anything is published (#1628).
+func TestModuleTagCapture_InvalidManifestPublishesNothing(t *testing.T) {
+	f := setupModuleCapture(t)
+	item := f.claimedCapture(t, "v1.5.0", "wi")
+	archive := moduleTarball(t, `variable "a" {}`)
+	for _, manifest := range []string{"not a manifest", `{"submodules":[{"path":"a","repository":"user:secret@github.com/acme/a","commit":"` + captureCommit + `"}]}`} {
+		if code := f.uploadWithManifest(t, "wi", item.ID, captureCommit, archive, manifest); code != http.StatusBadRequest {
+			t.Errorf("an upload with the manifest %s answered %d, want 400", manifest, code)
+		}
+		if f.versions.Exists(f.module.ID, "1.5.0") {
+			t.Fatalf("an upload with the manifest %s published its version", manifest)
+		}
+	}
+	if code := f.uploadAs(t, "wi", item.ID, captureCommit, archive); code != http.StatusOK {
+		t.Fatalf("the upload with a valid manifest answered %d, want 200", code)
+	}
+	if _, body := f.published(t, "1.5.0"); body != `variable "a" {}` {
+		t.Errorf("version 1.5.0 holds %q", body)
 	}
 }
 

@@ -1207,7 +1207,7 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		return
 	}
 	validStatus := req.Status == "completed" || req.Status == "failed" || req.Status == "canceled" || (isWorkItem(jobID) && req.Status == "successful")
-	if !validStatus || req.Attempt < 0 || !validTimeoutReport(req) {
+	if !validStatus || req.Attempt < 0 || req.ArtifactsDropped < 0 || !validTimeoutReport(req) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid completion")
 		return
 	}
@@ -1261,7 +1261,8 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	}
 	if req.Attempt <= 0 || !validPhase || req.Status != "failed" || req.Output != "" || req.PlanJSON != "" ||
 		req.ResourceAdditions != 0 || req.ResourceChanges != 0 || req.ResourceDestructions != 0 ||
-		req.OutputChanges != 0 || req.HasChanges || req.WorkResult != nil || req.CacheManifest != nil || req.TimedOut || req.TimeoutPhase != "" {
+		req.OutputChanges != 0 || req.HasChanges || req.WorkResult != nil || req.CacheManifest != nil || req.TimedOut || req.TimeoutPhase != "" ||
+		len(req.Artifacts) != 0 || req.ArtifactsDropped != 0 {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "launcher completion requires a bound failed startup without result data")
 		return
 	}
@@ -1967,6 +1968,12 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		if refuseFinishedAnsibleJob(c, job) {
 			return
 		}
+		// A provisioning callback's job runs on the host that called and on nothing else (#1647).
+		if ansible.WaitsForCallbackHost(job) {
+			jobFailure = ansible.CallbackHostChanged
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+			return
+		}
 
 		// A runner that announces playbook-snapshot gets the playbook-source contract:
 		// project_id, playbook_source, and a clone URL only when this run clones. One that
@@ -2144,7 +2151,20 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 
 		// Generate inventory content using the inventory service (same approach as platform-managed runner)
 		if h.inventoryService != nil {
-			inventoryJSON, err := h.inventoryService.GenerateInventoryJSON(job.InventoryID)
+			var inventoryJSON string
+			var err error
+			if job.CallbackAddress == "" {
+				inventoryJSON, err = h.inventoryService.GenerateInventoryJSON(job.InventoryID)
+			} else {
+				var ok bool
+				if inventoryJSON, ok, err = h.inventoryService.GenerateCallbackInventoryJSON(job); err == nil && !ok {
+					jobFailure = ansible.CallbackHostChanged
+					jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+					return
+				}
+				// The inventory is the one host, and a limit would read the host's name as a pattern.
+				response.JobConfig.Limit = ""
+			}
 			if err != nil {
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return

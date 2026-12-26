@@ -131,6 +131,21 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return
 	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	// Before anything the request names is judged by the inventory's organization.
+	inside, err := apierror.InsideOrganization(c, h.rbacService, user.ID, inventory.OrganizationID)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	if !inside {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
+		return
+	}
 
 	// Resolve the project the job runs under: explicit attribute, else the
 	// inventory's own project scope.
@@ -165,12 +180,7 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		}
 	}
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, projectID, inventory, attrs.CredentialID != "") {
+	if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, projectID, inventory, attrs.CredentialID != "", "Inventory not found") {
 		return
 	}
 

@@ -157,18 +157,18 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 		{"151 outsider update, valid document", http.MethodPatch, "/organizations/" + orgA.Name, outsider.ID, emptyOrgDoc, http.StatusForbidden},
 
 		// AUD-152 - OrganizationMembership.GetByID (member's own org-A membership row)
-		{"152 outsider read", http.MethodGet, "/organization-memberships/" + memberMembership.ID.String(), outsider.ID, "", http.StatusForbidden},
+		{"152 outsider read", http.MethodGet, "/organization-memberships/" + memberMembership.ID.String(), outsider.ID, "", http.StatusNotFound},
 		{"152 anon read", http.MethodGet, "/organization-memberships/" + memberMembership.ID.String(), uuid.Nil, "", http.StatusUnauthorized},
 		{"152 self read", http.MethodGet, "/organization-memberships/" + memberMembership.ID.String(), member.ID, "", http.StatusOK},
 		{"152 owner read", http.MethodGet, "/organization-memberships/" + memberMembership.ID.String(), owner.ID, "", http.StatusOK},
 
 		// AUD-154 - Team.List
-		{"154 outsider list", http.MethodGet, "/organizations/" + orgA.Name + "/teams", outsider.ID, "", http.StatusForbidden},
+		{"154 outsider list", http.MethodGet, "/organizations/" + orgA.Name + "/teams", outsider.ID, "", http.StatusNotFound},
 		{"154 anon list", http.MethodGet, "/organizations/" + orgA.Name + "/teams", uuid.Nil, "", http.StatusUnauthorized},
 		{"154 member list", http.MethodGet, "/organizations/" + orgA.Name + "/teams", member.ID, "", http.StatusOK},
 
 		// AUD-154 - Team.Get (by name)
-		{"154 outsider get", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", outsider.ID, "", http.StatusForbidden},
+		{"154 outsider get", http.MethodGet, "/organizations/" + orgA.Name + "/teams/owners", outsider.ID, "", http.StatusNotFound},
 		// A member reads a visible team. A secret team they are not in answers as one that does not
 		// exist, which is Terraform Enterprise's rule for its teams API.
 		{"154 member get, visible team", http.MethodGet, "/organizations/" + orgA.Name + "/teams/" + openTeam.Name, member.ID, "", http.StatusOK},

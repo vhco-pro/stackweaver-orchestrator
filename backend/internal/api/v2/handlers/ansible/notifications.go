@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -421,7 +422,7 @@ func (h *NotificationHandler) resolveTemplate(c *gin.Context, write bool) *model
 		hasPermission, err = h.rbacService.CheckOrgReadAnsible(c.Request.Context(), user.ID, template.OrganizationID)
 	}
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this notification template")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, template.OrganizationID, "You do not have permission to manage this notification template", "Notification template not found")
 		return nil
 	}
 	return template
@@ -598,7 +599,7 @@ func (h *NotificationHandler) ListForJobTemplate(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to view this template's notifications")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, template.Project.OrganizationID, "You don't have permission to view this template's notifications", "Job template not found")
 		return
 	}
 	attachments, err := h.repo.ListAttachmentsByJobTemplate(id)

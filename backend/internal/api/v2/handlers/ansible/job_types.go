@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/core/models"
@@ -27,6 +28,9 @@ type JobAttributes struct {
 	// SourceCommit is the commit of the playbook snapshot the job is bound to; empty until it is bound,
 	// for ad hoc jobs and for jobs from before it was recorded.
 	SourceCommit string `json:"source-commit" doc:"The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."`
+	// SourceMode is the playbook source mode the job was launched with: the launch's own, or else the
+	// playbook's.
+	SourceMode string `json:"source-mode" doc:"The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."`
 	// SourceVCSProvider, SourceRepository and SourceVCSAccount name the provider, repository and
 	// connection account the source commit came from, recorded with it; empty when it is.
 	SourceVCSProvider string                  `json:"source-vcs-provider"`
@@ -46,6 +50,7 @@ type JobAttributes struct {
 	SliceNumber       int     `json:"slice-number"`
 	SliceCount        int     `json:"slice-count"`
 	SliceGroupID      *string `json:"slice-group-id"`
+	CallbackAddress   string  `json:"callback-address" doc:"The address of the host whose provisioning callback started the job. Empty for a job that no callback started."`
 	RunnerID          *string `json:"runner-id"`
 	CheckMode         bool    `json:"check-mode" doc:"The mode that was requested: true for a check job and for an ad hoc command launched in check mode, also while the job is pending and when it was refused. It does not say that no host was changed: a module that ignores check mode can change hosts."`
 	DiffMode          bool    `json:"diff-mode"`
@@ -105,6 +110,15 @@ type JobAttributes struct {
 
 	// Placement is where the job's latest attempt ran (#933, D4, AC77), read-only.
 	Placement placement.Attributes `json:"placement"`
+}
+
+// JobDetailAttributes are the attributes of one job read on its own: those a list has, and what the
+// job's play published.
+type JobDetailAttributes struct {
+	JobAttributes
+	Artifacts        models.JobArtifacts `json:"artifacts" doc:"What the job's play published with set_stats for the whole run, by name, with every number as the play wrote it. Empty while the job runs, when its play published nothing, when nothing of what it published was kept and when the kept part is hidden (artifacts-hidden). With artifacts-dropped it holds the entries that were kept, if any. The marker _ansible_no_log is never in it. Only the read of one job has it."`
+	ArtifactsHidden  bool                `json:"artifacts-hidden" doc:"Whether what the play published is not to be logged: the play marked it so with the key _ansible_no_log, or it holds a secret value the job was given. It is stored encrypted and not returned. In a workflow it can be passed to later nodes that may receive it."`
+	ArtifactsDropped bool                `json:"artifacts-dropped" doc:"Whether the play published data that was not kept, because it is over 64 KiB, nested deeper than 16 levels, not acceptable, holds a secret value of the job in a name, or could not be stored. For a name, only the top-level members that hold it are left out, and the others are kept. The job's output says so."`
 }
 
 // ScheduledSlot is the scheduled-for value of a scheduled job or workflow run: the slot, or null for
@@ -322,24 +336,30 @@ type JobTemplateAttributes struct {
 	AskJobTypeOnLaunch  bool                  `json:"ask-job-type-on-launch"`
 	AskDiffModeOnLaunch bool                  `json:"ask-diff-mode-on-launch"`
 	// The four flags that let a launch set its own variables, limit, tags and skip tags (#1118).
-	AskVariablesOnLaunch bool    `json:"ask-variables-on-launch"`
-	AskLimitOnLaunch     bool    `json:"ask-limit-on-launch"`
-	AskTagsOnLaunch      bool    `json:"ask-tags-on-launch"`
-	AskSkipTagsOnLaunch  bool    `json:"ask-skip-tags-on-launch"`
-	ScheduleEnabled      bool    `json:"schedule-enabled"`
-	ScheduleCron         string  `json:"schedule-cron"`
-	Enabled              bool    `json:"enabled"`
-	TimeoutSeconds       int     `json:"timeout-seconds"`
-	RunImageID           *string `json:"run-image-id"`
-	IdentityBindingID    *string `json:"identity-binding-id"`
-	AllowSimultaneous    bool    `json:"allow-simultaneous"`
-	RetentionDays        *int    `json:"retention-days"`
-	JobSliceCount        int     `json:"job-slice-count"`
-	AllowCallbacks       bool    `json:"allow-callbacks"`
-	LaunchOnWebhook      bool    `json:"launch-on-webhook"`
-	HostConfigKey        string  `json:"host-config-key"`
-	CreatedAt            string  `json:"created-at"`
-	UpdatedAt            string  `json:"updated-at"`
+	AskVariablesOnLaunch bool `json:"ask-variables-on-launch"`
+	AskLimitOnLaunch     bool `json:"ask-limit-on-launch"`
+	AskTagsOnLaunch      bool `json:"ask-tags-on-launch"`
+	AskSkipTagsOnLaunch  bool `json:"ask-skip-tags-on-launch"`
+	// AskSourceModeOnLaunch lets a launch run its job with another source mode than the playbook's (#725).
+	AskSourceModeOnLaunch bool `json:"ask-source-mode-on-launch"`
+	// PlaybookSourceMode is the source mode a launch runs when it names none, the playbook's own. Null
+	// when the playbook is not from a repository, so that a launch takes no source-mode. It is here
+	// because a caller who may launch the template need not be able to read its playbook.
+	PlaybookSourceMode *string `json:"playbook-source-mode"`
+	ScheduleEnabled    bool    `json:"schedule-enabled"`
+	ScheduleCron       string  `json:"schedule-cron"`
+	Enabled            bool    `json:"enabled"`
+	TimeoutSeconds     int     `json:"timeout-seconds"`
+	RunImageID         *string `json:"run-image-id"`
+	IdentityBindingID  *string `json:"identity-binding-id"`
+	AllowSimultaneous  bool    `json:"allow-simultaneous"`
+	RetentionDays      *int    `json:"retention-days"`
+	JobSliceCount      int     `json:"job-slice-count"`
+	AllowCallbacks     bool    `json:"allow-callbacks"`
+	LaunchOnWebhook    bool    `json:"launch-on-webhook"`
+	HostConfigKey      string  `json:"host-config-key"`
+	CreatedAt          string  `json:"created-at"`
+	UpdatedAt          string  `json:"updated-at"`
 	// RecentRuns is the template's eight newest runs, newest first, a sliced launch counted once.
 	// Null for a caller who may read the template but not the jobs of its project.
 	RecentRuns *[]TemplateRunAttributes `json:"recent-runs"`
@@ -522,6 +542,11 @@ type WorkflowNodeJobAttributes struct {
 	Denied     bool                         `json:"denied"`
 	// StatusReason says why the step ended as it did where its status does not; empty otherwise.
 	StatusReason string `json:"status-reason"`
+	// The names a reader of the workflow may see, who may not be allowed to read the jobs: never a value.
+	ReceivedArtifactNames []string                      `json:"received-artifact-names" doc:"The names of the values the launch of the node's job accepted of what the jobs of earlier nodes published with set_stats. A priority variable set can still replace one. Never a value, nor the name of a value published as not to be logged."`
+	WithheldArtifactNames []models.WithheldArtifactName `json:"withheld-artifact-names" doc:"The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut."`
+	OmittedArtifactCount  int                           `json:"omitted-artifact-count" doc:"How many plain values the node's job was not given that no entry of withheld-artifact-names stands for. An entry stands for the values with its name and its reason, so a listed name can have values counted here for another reason. A name that several other projects published counts once for each of them."`
+	HiddenArtifactCount   int                           `json:"hidden-artifact-count" doc:"How many more values, published as not to be logged, the node's job was given or not given. Their names are not returned."`
 }
 
 // WorkflowNodeJobRelationships are a step's links. Node is always there, with null data once the node was
@@ -589,9 +614,7 @@ type ConstructedInputEntry struct {
 	Name string `json:"name"`
 }
 
-// InventoryAttributes mixes kebab-case members with the four snake_case VCS ones. That split
-// is the shipped wire contract, not an oversight; renaming is a wire change and not this
-// task. The VCS members appear only when set, which omitempty reproduces.
+// InventoryAttributes is the inventories attribute block. The VCS members appear only when set.
 type InventoryAttributes struct {
 	// SyncSchedulable is whether an inventory_sync schedule may target the inventory
 	// (ansible.InventorySyncReady); always present, so false is never mistaken for an older API.
@@ -613,10 +636,10 @@ type InventoryAttributes struct {
 	ConstructedCacheTimeout int                       `json:"constructed-cache-timeout"`
 	CreatedAt               string                    `json:"created-at"`
 	UpdatedAt               string                    `json:"updated-at"`
-	VCSConnectionID         string                    `json:"vcs_connection_id,omitempty"`
-	VCSRepository           string                    `json:"vcs_repository,omitempty"`
-	VCSBranch               string                    `json:"vcs_branch,omitempty"`
-	InventoryPath           string                    `json:"inventory_path,omitempty"`
+	VCSConnectionID         string                    `json:"vcs-connection-id,omitempty"`
+	VCSRepository           string                    `json:"vcs-repository,omitempty"`
+	VCSBranch               string                    `json:"vcs-branch,omitempty"`
+	InventoryPath           string                    `json:"inventory-path,omitempty"`
 	// IdentityBindingID is the identity binding a VCS inventory's file syncs use, null to inherit
 	// from the project and organization (#1113, D1).
 	IdentityBindingID *string `json:"identity-binding-id"`
@@ -636,13 +659,13 @@ type InventoryAttributes struct {
 	InputInventories *[]ConstructedInputEntry `json:"input-inventories,omitempty"`
 }
 
-// InventoryRelationships: the vcs_connection member keeps its snake_case spelling.
+// InventoryRelationships is what an inventory names. VCSConnection appears only when set.
 type InventoryRelationships struct {
 	Organization jsonapi.Relationship `json:"organization"`
 	// Project is always present: the inventory's project, or null for one without a project, so a
 	// client can tell that from an API that does not report it (#1340).
 	Project       jsonapi.Relationship  `json:"project"`
-	VCSConnection *jsonapi.Relationship `json:"vcs_connection,omitempty"`
+	VCSConnection *jsonapi.Relationship `json:"vcs-connection,omitempty"`
 	// Credential is always present: the cloud credential a VCS inventory's file sync uses, or null, so
 	// a client can tell none from an API that does not know it (#1320).
 	Credential jsonapi.Relationship `json:"credential"`
@@ -724,6 +747,8 @@ type InventorySyncAttributes struct {
 	// Output is a pointer so the detail route emits the member even when the run produced
 	// no log, while listings omit it entirely.
 	Output *string `json:"output,omitempty"`
+	// The submodules and Git LFS pointers of a file sync's own clone (#1628, D7).
+	capturemanifest.Members
 }
 
 // InventorySyncRelationships: the inventory always, the source when the run had one.

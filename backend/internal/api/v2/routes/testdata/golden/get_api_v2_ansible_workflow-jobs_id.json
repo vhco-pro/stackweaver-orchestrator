@@ -43,11 +43,15 @@
         "attributes": {
           "denied": false,
           "finished-at": "\u003ctimestamp\u003e",
+          "hidden-artifact-count": 0,
           "identifier": "patch",
           "node-type": "job_template",
+          "omitted-artifact-count": 0,
+          "received-artifact-names": [],
           "started-at": "\u003ctimestamp\u003e",
           "status": "successful",
-          "status-reason": ""
+          "status-reason": "",
+          "withheld-artifact-names": []
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
@@ -70,11 +74,15 @@
         "attributes": {
           "denied": false,
           "finished-at": "\u003ctimestamp\u003e",
+          "hidden-artifact-count": 0,
           "identifier": "refresh-inventory",
           "node-type": "inventory_sync",
+          "omitted-artifact-count": 0,
+          "received-artifact-names": [],
           "started-at": "\u003ctimestamp\u003e",
           "status": "successful",
-          "status-reason": ""
+          "status-reason": "",
+          "withheld-artifact-names": []
         },
         "id": "\u003cuuid\u003e",
         "relationships": {

@@ -81,8 +81,8 @@ func TestRunCreate_UnsupportedOptionKeepsTheEarlierAnswers(t *testing.T) {
 		req.Header.Set("X-Test-User", outsider.ID.String())
 		w := httptest.NewRecorder()
 		f.router.ServeHTTP(w, req)
-		if w.Code != http.StatusForbidden {
-			t.Errorf("status = %d, want 403 (body %s)", w.Code, w.Body.String())
+		if w.Code != http.StatusNotFound {
+			t.Errorf("status = %d, want 404 (body %s)", w.Code, w.Body.String())
 		}
 	})
 	t.Run("locked workspace", func(t *testing.T) {

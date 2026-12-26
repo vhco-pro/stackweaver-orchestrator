@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/settings"
+	"gorm.io/gorm"
 )
 
 // JobHandler handles Ansible job API endpoints
@@ -140,6 +141,9 @@ type LaunchJobRequest struct {
 			BecomeEnabled  bool                `json:"become-enabled"`
 			DiffMode       bool                `json:"diff-mode"`
 			AnsibleVersion string              `json:"ansible-version"`
+			// SourceMode is the playbook source mode of this one job, cached or fresh; absent or null keeps
+			// the playbook's own (#725).
+			SourceMode *string `json:"source-mode"`
 		} `json:"attributes"`
 		Relationships struct {
 			// Project is optional; launchProject.named tells an absent one from an incomplete one.
@@ -179,9 +183,9 @@ type LaunchJobRequest struct {
 // launchJobAttributes and launchJobRelationships are the members an ad hoc playbook launch reads;
 // any other member is refused (#1376).
 var (
-	launchJobAttributes    = []string{"name", "job-type", "extra-vars", "limit", "tags", "skip-tags", "verbosity", "forks", "become-enabled", "diff-mode", "ansible-version"}
+	launchJobAttributes    = []string{"name", "job-type", "extra-vars", "limit", "tags", "skip-tags", "verbosity", "forks", "become-enabled", "diff-mode", "ansible-version", "source-mode"}
 	launchJobRelationships = []string{"project", "playbook", "inventory", "credentials", "agent-pool"}
-	templateLaunchAttrs    = []string{"extra-vars", "limit", "tags", "skip-tags", "job-type", "diff-mode"}
+	templateLaunchAttrs    = []string{"extra-vars", "limit", "tags", "skip-tags", "job-type", "diff-mode", "source-mode"}
 )
 
 // ansibleJobsType is the JSON:API resource type a launch document carries: a launch creates a job.
@@ -211,15 +215,18 @@ type LaunchFromTemplateAttributes struct {
 	// template's needs its ask-on-launch flag (#1376).
 	JobType  *string `json:"job-type"`
 	DiffMode *bool   `json:"diff-mode"`
+	// SourceMode is the playbook source mode of this one job, cached or fresh; one other than the
+	// playbook's needs ask-source-mode-on-launch (#725).
+	SourceMode *string `json:"source-mode"`
 }
 
 // flatLaunchKeys are the override names as top-level members of the body, in the snake_case
 // spelling and the dash-case one. A launch has never read them there, so a body carrying one is
 // refused rather than launched without the values its sender believes it set.
-var flatLaunchKeys = []string{"extra_vars", "extra-vars", "limit", "tags", "skip_tags", "skip-tags", "job_type", "job-type", "diff_mode", "diff-mode"}
+var flatLaunchKeys = []string{"extra_vars", "extra-vars", "limit", "tags", "skip_tags", "skip-tags", "job_type", "job-type", "diff_mode", "diff-mode", "source_mode", "source-mode"}
 
-const flatLaunchKeysDetail = "top-level fields are not accepted: extra_vars, limit, tags, skip_tags, job_type, diff_mode; " +
-	"use data.attributes (extra-vars, limit, tags, skip-tags, job-type, diff-mode)"
+const flatLaunchKeysDetail = "top-level fields are not accepted: extra_vars, limit, tags, skip_tags, job_type, diff_mode, source_mode; " +
+	"use data.attributes (extra-vars, limit, tags, skip-tags, job-type, diff-mode, source-mode)"
 
 // decodeLaunchFromTemplateRequest reads the optional launch body. On a rejection it writes the
 // 400 itself and returns false.
@@ -281,17 +288,36 @@ func decodeLaunchFromTemplateRequest(c *gin.Context) (ansible.TemplateLaunchOver
 
 	attrs := req.Data.Attributes
 	overrides := ansible.TemplateLaunchOverrides{
-		ExtraVars: attrs.ExtraVars,
-		Limit:     attrs.Limit,
-		Tags:      attrs.Tags,
-		SkipTags:  attrs.SkipTags,
-		DiffMode:  attrs.DiffMode,
+		ExtraVars:  attrs.ExtraVars,
+		Limit:      attrs.Limit,
+		Tags:       attrs.Tags,
+		SkipTags:   attrs.SkipTags,
+		DiffMode:   attrs.DiffMode,
+		SourceMode: attrs.SourceMode,
 	}
 	if attrs.JobType != nil {
 		jobType := models.AnsibleJobType(*attrs.JobType)
 		overrides.JobType = &jobType
 	}
 	return overrides, true
+}
+
+// syncGrant is the playbook a launch may sync: playbookID when the caller may write it, which is what a
+// sync needs, and nil otherwise. The service holds the grant against the playbook it locks: it decides
+// whether a capture the launch requests is a sync of the playbook or for the job alone, and whether the
+// launch may run a playbook kept cached fresh (ansible.ErrFreshLaunchNeedsSync). It writes the error and
+// returns false when the permission cannot be read.
+func (h *JobHandler) syncGrant(c *gin.Context, userID, playbookID, projectID uuid.UUID) (*uuid.UUID, bool) {
+	allowed, err := h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), userID,
+		rbac.ResourceTypeAnsiblePlaybook, playbookID.String(), rbac.PermissionAnsiblePlaybookWrite, &projectID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return nil, false
+	}
+	if !allowed {
+		return nil, true
+	}
+	return &playbookID, true
 }
 
 // ListByProject lists all jobs for a project
@@ -319,12 +345,16 @@ func (h *JobHandler) ListByProject(c *gin.Context) {
 		rbac.PermissionAnsibleJobRead,
 		&projectID,
 	)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to list jobs in this project")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, projectID, "You don't have permission to list jobs in this project", "Project not found")
 		return
 	}
 
@@ -576,6 +606,11 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		return
 	}
 
+	syncable, ok := h.syncGrant(c, user.ID, playbookID, projectID)
+	if !ok {
+		return
+	}
+
 	createdBy := &user.ID
 
 	input := ansible.LaunchJobInput{
@@ -596,6 +631,9 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		DiffMode:       req.Data.Attributes.DiffMode,
 		AnsibleVersion: req.Data.Attributes.AnsibleVersion,
 		CreatedBy:      createdBy,
+
+		SourceMode:         req.Data.Attributes.SourceMode,
+		SyncablePlaybookID: syncable,
 	}
 
 	job, err := h.jobService.LaunchJob(context.Background(), input)
@@ -603,6 +641,9 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	// A pool the project may not use therefore answers as one that does not exist, without its name.
 	if errors.Is(err, ansible.ErrPoolNotUsable) {
 		err = ansible.ErrPoolNotFound
+	}
+	if freshLaunchRefused(c, err, attributePointer("source-mode")) || answeredRefusedFields(c, err, attributePointer) {
+		return
 	}
 	// A credential or pool the job may not name answers 400 with the service's sentence, an
 	// identity its pool does not offer 422. AUD-063: any other service error is logged, not echoed.
@@ -649,7 +690,7 @@ func (h *JobHandler) Get(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to view this job")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, job.ProjectID, "You don't have permission to view this job", "Job not found")
 		return
 	}
 
@@ -660,7 +701,16 @@ func (h *JobHandler) Get(c *gin.Context) {
 		return
 	}
 
-	doc := h.reader(c, user).one(job)
+	listed := h.reader(c, user).one(job)
+	doc := jsonapi.Resource[JobDetailAttributes]{
+		ID: listed.ID, Type: listed.Type, Relationships: listed.Relationships,
+		Attributes: JobDetailAttributes{
+			JobAttributes: listed.Attributes, Artifacts: job.Artifacts, ArtifactsHidden: job.Artifacts.Hidden(), ArtifactsDropped: job.ArtifactsDropped,
+		},
+	}
+	if doc.Attributes.ArtifactsHidden || job.Artifacts == nil {
+		doc.Attributes.Artifacts = models.JobArtifacts{}
+	}
 	doc.Attributes.WaitingFor = &waits
 	doc.Attributes.Placement = placement.WithQueue(h.jobService.HostedQueueAt, doc.Attributes.Placement, job.AgentPoolID, job.CreatedAt,
 		job.Status == models.AnsibleJobStatusPending && job.RunnerID == nil)
@@ -703,7 +753,7 @@ func (h *JobHandler) Cancel(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to cancel this job")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, existingJob.ProjectID, "You don't have permission to cancel this job", "Job not found")
 		return
 	}
 
@@ -746,7 +796,7 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 
 	// Relaunching an ad hoc job runs an ad hoc command, so it takes what Run Command takes.
 	if existingJob.JobType == models.AnsibleJobTypeAdHoc {
-		if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, existingJob.ProjectID, &existingJob.Inventory, len(existingJob.Credentials) > 0) {
+		if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, existingJob.ProjectID, &existingJob.Inventory, len(existingJob.Credentials) > 0, "Job not found") {
 			return
 		}
 	} else {
@@ -763,7 +813,7 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 			return
 		}
 		if !hasPermission {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to relaunch this job")
+			apierror.RefuseInProject(c, h.rbacService, user.ID, existingJob.ProjectID, "You don't have permission to relaunch this job", "Job not found")
 			return
 		}
 	}
@@ -782,9 +832,20 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 		}
 	}
 
+	var syncable *uuid.UUID
+	if existingJob.PlaybookID != nil {
+		var ok bool
+		if syncable, ok = h.syncGrant(c, user.ID, *existingJob.PlaybookID, existingJob.ProjectID); !ok {
+			return
+		}
+	}
+
 	createdBy := &user.ID
 
-	job, err := h.jobService.RelaunchJob(context.Background(), id, createdBy)
+	job, err := h.jobService.RelaunchJobWithSyncGrant(context.Background(), id, createdBy, syncable)
+	if freshLaunchRefused(c, err, "") {
+		return
+	}
 	if errors.Is(err, ansible.ErrNotPrompted) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return
@@ -832,11 +893,15 @@ func (h *JobHandler) Delete(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to delete this job")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, existingJob.ProjectID, "You don't have permission to delete this job", "Job not found")
 		return
 	}
 
 	err = h.jobService.DeleteJob(id)
+	if errors.Is(err, repository.ErrJobStepUnsettled) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workflow step of this job has yet to take the job's result. Try again in a moment.")
+		return
+	}
 	if err != nil {
 		// AUD-063: don't echo the raw service error to the client.
 		apierror.Internal(c, "Failed to delete job", err)
@@ -892,7 +957,7 @@ func (h *JobHandler) GetEvents(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to view events for this job")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, job.ProjectID, "You don't have permission to view events for this job", "Job not found")
 		return
 	}
 
@@ -1001,7 +1066,7 @@ func (h *JobHandler) GetOutput(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to view output for this job")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, job.ProjectID, "You don't have permission to view output for this job", "Job not found")
 		return
 	}
 
@@ -1051,7 +1116,7 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to launch jobs from this template")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, template.ProjectID, "You don't have permission to launch jobs from this template", "Template not found")
 		return
 	}
 
@@ -1068,6 +1133,12 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 		return
 	}
 
+	if overrides.SyncablePlaybookID, ok = h.syncGrant(c, user.ID, template.PlaybookID, template.ProjectID); !ok {
+		return
+	}
+	if overrides.SourceMode != nil {
+		overrides.PlaybookID = &template.PlaybookID
+	}
 	mayRead, err := h.rbacService.CheckAnsibleResourcePermission(
 		c.Request.Context(), user.ID, rbac.ResourceTypeAnsibleJobTemplate, template.ID.String(), rbac.PermissionAnsibleJobTemplateRead, &template.ProjectID,
 	)
@@ -1082,6 +1153,9 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 	job, err := h.jobService.LaunchFromTemplateWithOverrides(context.Background(), id, overrides, createdBy)
 	if errors.Is(err, ansible.ErrLaunchCredentialUse) {
 		refuseCredentialVariables(c, ansible.CheckLaunchVariables(overrides.ExtraVars), attributePointer("extra-vars"))
+		return
+	}
+	if freshLaunchRefused(c, err, attributePointer("source-mode")) {
 		return
 	}
 	sentPointer := func(field string) string {
@@ -1108,6 +1182,7 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLe
 		JobType:           job.JobType,
 		PlaybookName:      job.PlaybookName,
 		SourceCommit:      job.SourceCommit,
+		SourceMode:        job.PlaybookSnapshotMode,
 		SourceVCSProvider: job.SourceVCSProvider,
 		SourceRepository:  job.SourceRepository,
 		SourceVCSAccount:  job.SourceVCSAccount,
@@ -1122,6 +1197,7 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLe
 		BecomeEnabled:     job.BecomeEnabled,
 		SliceNumber:       job.SliceNumber,
 		SliceCount:        job.SliceCount,
+		CallbackAddress:   job.CallbackAddress,
 		CheckMode:         job.JobType == models.AnsibleJobTypeCheck || (job.JobType == models.AnsibleJobTypeAdHoc && job.CheckMode),
 		DiffMode:          job.DiffMode,
 		AnsibleVersion:    job.AnsibleVersion,

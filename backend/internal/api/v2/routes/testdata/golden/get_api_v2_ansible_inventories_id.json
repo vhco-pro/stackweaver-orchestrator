@@ -27,7 +27,7 @@
         "update-on-launch": false,
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {},
-        "vcs_branch": "main"
+        "vcs-branch": "main"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
@@ -60,8 +60,8 @@
           "credential-name": "zz-inventory-reader",
           "description": "",
           "identity-binding-id": null,
+          "inventory-path": "aws/fleet.aws_ec2.yml",
           "inventory-type": "vcs",
-          "inventory_path": "aws/fleet.aws_ec2.yml",
           "last-sync-at": null,
           "last-sync-error": "",
           "last-sync-hosts-discovered": 0,
@@ -77,8 +77,8 @@
           "update-on-launch": false,
           "updated-at": "\u003ctimestamp\u003e",
           "variables": {},
-          "vcs_branch": "main",
-          "vcs_repository": "stackweaver-demo/inventories"
+          "vcs-branch": "main",
+          "vcs-repository": "stackweaver-demo/inventories"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {

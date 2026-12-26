@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-// A host its source disabled leaves the inventory a job receives and nothing else: it stays in the
-// inventory's host count and its groups, and its provisioning callback is answered (#1627).
+// A host its source disabled leaves the inventory a job receives: it stays in the inventory's host count
+// and its groups (#1627), and its provisioning callback starts no job (#1647).
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Run with:
 //
@@ -129,7 +129,7 @@ func TestDisabledHost_CountsAndCallback(t *testing.T) {
 		c.Params = gin.Params{{Key: "id", Value: f.templateID}}
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(`{"host_config_key":"callback-key"}`))
 		c.Request.RemoteAddr = "10.0.0.1:4000"
-		NewProvisioningCallbackHandler(templates, f.inventoryRepo, jobs).Handle(c)
+		NewProvisioningCallbackHandler(templates, jobs).Handle(c)
 		var job struct {
 			Data struct {
 				Attributes struct {
@@ -148,7 +148,10 @@ func TestDisabledHost_CountsAndCallback(t *testing.T) {
 	if got := observe("running"); got != want {
 		t.Errorf("an enabled host: %+v, want %+v", got, want)
 	}
-	want.Enabled = false
+	if err := db.Model(&models.AnsibleJob{}).Where("template_id = ?", f.templateID).Update("status", models.AnsibleJobStatusSuccessful).Error; err != nil {
+		t.Fatalf("ending the callback's job: %v", err)
+	}
+	want.Enabled, want.CallbackCode, want.Limit = false, http.StatusBadRequest, ""
 	if got := observe("stopped"); got != want {
 		t.Errorf("a disabled host: %+v, want %+v", got, want)
 	}

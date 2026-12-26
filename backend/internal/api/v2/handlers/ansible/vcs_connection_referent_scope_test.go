@@ -266,9 +266,9 @@ func (f *vcsConnectionScopeFixture) inventoryDocument(t *testing.T, connection s
 	return neighbourDocument(t, "ansible-inventories",
 		map[string]any{
 			"name": "vcsscope-" + uuid.NewString()[:8], "inventory-type": "vcs",
-			"vcs_repository": "acme/inventories", "vcs_branch": "main", "inventory_path": "hosts.yml",
+			"vcs-repository": "acme/inventories", "vcs-branch": "main", "inventory-path": "hosts.yml",
 		},
-		map[string]string{"project": f.project, "vcs_connection": connection}, nil)
+		map[string]string{"project": f.project, "vcs-connection": connection}, nil)
 }
 
 // createInventory creates a VCS inventory naming the first organization's own connection and
@@ -306,7 +306,7 @@ func TestInventoryVCSConnection_AnotherOrganizationReadsAsNotFound(t *testing.T)
 	t.Run("an update", func(t *testing.T) {
 		assertConnectionRefused(t, func(connection string) (int, []byte) {
 			return f.send(t, http.MethodPatch, "/api/v2/ansible/inventories/"+own,
-				neighbourDocument(t, "ansible-inventories", map[string]any{}, map[string]string{"vcs_connection": connection}, nil))
+				neighbourDocument(t, "ansible-inventories", map[string]any{}, map[string]string{"vcs-connection": connection}, nil))
 		}, f.otherConnection)
 	})
 
@@ -337,7 +337,7 @@ func TestInventoryVCSConnection_OwnOrganizationIsAccepted(t *testing.T) {
 	}
 
 	code, body := f.send(t, http.MethodPatch, "/api/v2/ansible/inventories/"+created,
-		neighbourDocument(t, "ansible-inventories", map[string]any{}, map[string]string{"vcs_connection": f.ownConnection2}, nil))
+		neighbourDocument(t, "ansible-inventories", map[string]any{}, map[string]string{"vcs-connection": f.ownConnection2}, nil))
 	if code != http.StatusOK {
 		t.Fatalf("changing to another connection of the organization: %d %s", code, body)
 	}

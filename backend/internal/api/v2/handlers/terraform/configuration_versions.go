@@ -11,6 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
@@ -157,7 +159,7 @@ func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRuns(c *gin.Context, w
 			return false
 		}
 		if !allowed {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to create configuration versions in this workspace")
+			apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to create configuration versions in this workspace", "Workspace not found")
 			return false
 		}
 	}
@@ -166,7 +168,7 @@ func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRuns(c *gin.Context, w
 
 // authorizeWorkspaceRead writes the JSON:API error and returns false unless the caller may read the
 // workspace a configuration version belongs to, as the download of one requires.
-func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspaceID string) bool {
+func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspaceID, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -179,7 +181,7 @@ func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRead(c *gin.Context, w
 	}
 	allowed, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, rbac.PermissionWorkspaceRead, ws.ProjectID)
 	if err != nil || !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to read this workspace", missing)
 		return false
 	}
 	return true
@@ -199,7 +201,7 @@ func (h *ConfigurationVersionHandlerV2) Get(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Configuration version not found")
 		return
 	}
-	if !h.authorizeWorkspaceRead(c, configVersion.WorkspaceID) {
+	if !h.authorizeWorkspaceRead(c, configVersion.WorkspaceID, "Configuration version not found") {
 		return
 	}
 
@@ -219,6 +221,7 @@ func (h *ConfigurationVersionHandlerV2) Get(c *gin.Context) {
 		Speculative:   configVersion.Speculative,
 		CreatedAt:     jsonapi.FormatTime(configVersion.CreatedAt),
 		UpdatedAt:     jsonapi.FormatTime(configVersion.UpdatedAt),
+		Members:       capturemanifest.Of(configVersion.CaptureManifest),
 	}, configVersion.WorkspaceID, uploadURL))
 }
 
@@ -337,7 +340,7 @@ func (h *ConfigurationVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workspace ID")
 		return
 	}
-	if !h.authorizeWorkspaceRead(c, workspaceID) {
+	if !h.authorizeWorkspaceRead(c, workspaceID, "Workspace not found") {
 		return
 	}
 
@@ -358,6 +361,7 @@ func (h *ConfigurationVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 			Speculative:   cv.Speculative,
 			CreatedAt:     jsonapi.FormatTime(cv.CreatedAt),
 			UpdatedAt:     jsonapi.FormatTime(cv.UpdatedAt),
+			Members:       capturemanifest.Of(cv.CaptureManifest),
 		}, cv.WorkspaceID, uploadURL)
 	}
 

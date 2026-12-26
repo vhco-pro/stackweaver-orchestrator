@@ -463,12 +463,12 @@ func (h *ProjectHandlerV2) Get(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponseWithCounts(projectWithResources, org.Name))
 }
 
-// authorizeProjectRead writes a 403 and returns false unless the caller may read the project.
+// authorizeProjectRead writes the refusal and returns false unless the caller may read the project.
 func (h *ProjectHandlerV2) authorizeProjectRead(c *gin.Context, userID uuid.UUID, project *models.Project) bool {
 	allowed, err := h.rbacService.CheckResourcePermission(c.Request.Context(), userID,
 		rbac.ResourceTypeProject, project.ID.String(), rbac.PermissionProjectRead, &project.ID)
 	if err != nil || !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
+		apierror.RefuseInOrganization(c, h.rbacService, userID, project.OrganizationID, "You do not have permission to read this project", "Project not found")
 		return false
 	}
 	return true
@@ -686,7 +686,7 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	}
 
 	if !hasOrgManage {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update projects. Project management requires organization-level manage-projects permission via team membership.")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to update projects. Project management requires organization-level manage-projects permission via team membership.", "Project not found")
 		return
 	}
 
@@ -803,7 +803,7 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 	}
 
 	if !hasOrgManage {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete projects. Project deletion requires organization-level manage-projects permission via team membership (e.g., being in the 'owners' team).")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to delete projects. Project deletion requires organization-level manage-projects permission via team membership (e.g., being in the 'owners' team).", "Project not found")
 		return
 	}
 
@@ -870,7 +870,7 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 	if !hasOrgManage {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update projects in this organization")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to update projects in this organization", "Project not found")
 		return
 	}
 
@@ -981,7 +981,7 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	if !hasOrgManage {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete projects. Project deletion requires organization-level manage-projects permission via team membership (e.g., being in the 'owners' team).")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to delete projects. Project deletion requires organization-level manage-projects permission via team membership (e.g., being in the 'owners' team).", "Project not found")
 		return
 	}
 

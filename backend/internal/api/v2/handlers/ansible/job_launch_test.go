@@ -145,7 +145,7 @@ func TestJobLaunchTypeAndActor_EveryPath(t *testing.T) {
 		c.Params = gin.Params{{Key: "id", Value: f.template.ID.String()}}
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(`{"host_config_key":"callback-key"}`))
 		c.Request.RemoteAddr = host.Hostname + ":4000"
-		NewProvisioningCallbackHandler(templates, inventories, jobs).Handle(c)
+		NewProvisioningCallbackHandler(templates, jobs).Handle(c)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("callback = %d, want 201: %s", rec.Code, rec.Body)
 		}

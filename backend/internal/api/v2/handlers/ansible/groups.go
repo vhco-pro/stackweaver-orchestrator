@@ -54,7 +54,7 @@ func (h *GroupHandler) authorizeGroup(c *gin.Context, groupID uuid.UUID, write b
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return nil, false
 	}
-	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write) {
+	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write, "Group not found") {
 		return nil, false
 	}
 	return group, true
@@ -68,7 +68,7 @@ func (h *GroupHandler) authorizeInventoryByID(c *gin.Context, inventoryID uuid.U
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
 	}
-	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write)
+	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write, "Inventory not found")
 }
 
 // CreateGroupRequest represents the request to create a group

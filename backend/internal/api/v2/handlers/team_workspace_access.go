@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -209,7 +210,7 @@ func (h *TeamWorkspaceAccessHandlerV2) List(c *gin.Context) {
 	// Verify user has access to the organization (team-based)
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization (via team membership)")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You must be a member of this organization (via team membership)", "Workspace not found")
 		return
 	}
 
@@ -325,7 +326,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 	// Check if user has permission to manage teams (team workspace access requires team management permission)
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team workspace access")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only organization admins can manage team workspace access", "Workspace not found")
 		return
 	}
 	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
@@ -335,7 +336,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	if !admin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only administrators of this workspace can change a team's access to it", "Workspace not found")
 		return
 	}
 
@@ -593,7 +594,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Get(c *gin.Context) {
 
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization (via team membership)")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You must be a member of this organization (via team membership)", "Team workspace access not found")
 		return
 	}
 	// The same rule as the listing: a workspace the caller can read, and a team it may see.
@@ -647,7 +648,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 	// Check if user has permission to manage teams (team workspace access requires team management permission)
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can update team workspace access")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only organization admins can update team workspace access", "Team workspace access not found")
 		return
 	}
 	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
@@ -657,7 +658,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	if !admin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only administrators of this workspace can change a team's access to it", "Team workspace access not found")
 		return
 	}
 
@@ -810,7 +811,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Delete(c *gin.Context) {
 	// Check if user has permission to manage teams (team workspace access requires team management permission)
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can delete team workspace access")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only organization admins can delete team workspace access", "Team workspace access not found")
 		return
 	}
 	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
@@ -820,7 +821,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 	if !admin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this workspace can change a team's access to it")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only administrators of this workspace can change a team's access to it", "Team workspace access not found")
 		return
 	}
 

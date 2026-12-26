@@ -57,6 +57,7 @@ func (f *agentPrepFixture) jobTokenRouterWith(cs *crypto.CryptoService) (*gin.En
 		apiKeyService:     svc,
 		jobExecRepo:       repository.NewRunnerJobExecutionRepository(f.db),
 		ansibleJobRepo:    repository.NewAnsibleJobRepository(f.db),
+		runnerRepo:        repository.NewRunnerRepository(f.db),
 		playbookRepo:      playbookRepo,
 		vcsRegistry:       registry,
 		storageClient:     newSnapshotStore(),
@@ -64,10 +65,13 @@ func (f *agentPrepFixture) jobTokenRouterWith(cs *crypto.CryptoService) (*gin.En
 		cryptoService:     cs,
 	}
 	return f.router(func(authed *gin.RouterGroup) {
+		authed.POST("/jobs/:id/start", middleware.RequireRunnerToken(), h.JobStart)
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
 		// The job-data middleware is the one routes.go puts on the route (#1276, D4).
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
 		authed.GET("/jobs/:id/status", h.GetJobStatus)
+		authed.POST("/jobs/:id/output", h.JobOutput)
+		authed.POST("/jobs/:id/events", h.JobEvents)
 		authed.POST("/jobs/:id/complete", h.JobComplete)
 	}), svc
 }

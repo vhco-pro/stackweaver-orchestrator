@@ -203,7 +203,8 @@
                       "type": "string"
                     },
                     "ingress-submodules": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "nullable": true
                     },
                     "oauth-token-id": {
                       "type": "string"

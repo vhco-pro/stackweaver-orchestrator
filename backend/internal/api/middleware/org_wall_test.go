@@ -25,8 +25,12 @@ type fakeResolver struct {
 	// tfe_organization user_tokens_enabled policy knobs.
 	userTokensOff bool
 	orgOwner      bool
-	policyErr     error
-	ownerErr      error
+	// Whether the user sees the team the request names something of.
+	seesTeam  bool
+	seesErr   error
+	readsOK   bool // the reads without a record succeed although seesErr is set
+	policyErr error
+	ownerErr  error
 }
 
 func (f *fakeResolver) resolve() (uuid.UUID, error) { return f.org, f.err }
@@ -99,6 +103,17 @@ func (f *fakeResolver) UserInOrg(uuid.UUID, uuid.UUID) (bool, error) {
 
 func (f *fakeResolver) OrgDisallowsUserTokens(uuid.UUID) (bool, error) {
 	return f.userTokensOff, f.policyErr
+}
+
+func (f *fakeResolver) UserSeesTeamRecord(context.Context, uuid.UUID, teamRecord, string) (bool, error) {
+	return f.seesTeam, f.seesErr
+}
+
+func (f *fakeResolver) CheckTeamRecordReads(context.Context, uuid.UUID, teamRecord) error {
+	if f.readsOK {
+		return nil
+	}
+	return f.seesErr
 }
 
 func (f *fakeResolver) UserIsOrgOwner(uuid.UUID, uuid.UUID) (bool, error) {

@@ -119,8 +119,8 @@ func TestVCSConnectionAuthz_CrossTenantDenied(t *testing.T) {
 
 	for _, p := range []string{base, base + "/repositories"} {
 		t.Run("outsider "+p, func(t *testing.T) {
-			if code := vcsConnReq(t, f, p, f.outsider.ID); code != http.StatusForbidden {
-				t.Fatalf("outsider GET %s = %d, want 403", p, code)
+			if code := vcsConnReq(t, f, p, f.outsider.ID); code != http.StatusNotFound {
+				t.Fatalf("outsider GET %s = %d, want 404", p, code)
 			}
 		})
 		t.Run("anon "+p, func(t *testing.T) {

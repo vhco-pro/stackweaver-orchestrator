@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -437,7 +438,7 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 			return
 		}
 		if !canManage {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this organization membership")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, member.OrganizationID, "You do not have permission to view this organization membership", "Organization membership not found")
 			return
 		}
 	}
@@ -566,7 +567,7 @@ func (h *OrganizationMembershipHandlerV2) Update(c *gin.Context) {
 	// Check if user has permission to manage organization memberships (must be in "owners" team)
 	hasPermission, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only members of the 'owners' team can manage organization memberships")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, "Only members of the 'owners' team can manage organization memberships", "Organization membership not found")
 		return
 	}
 
@@ -652,7 +653,7 @@ func (h *OrganizationMembershipHandlerV2) Delete(c *gin.Context) {
 	// Check if user has permission to manage organization memberships
 	hasPermission, err := h.rbacService.CheckOrgManageMembership(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can delete organization memberships")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, "Only organization admins can delete organization memberships", "Organization membership not found")
 		return
 	}
 

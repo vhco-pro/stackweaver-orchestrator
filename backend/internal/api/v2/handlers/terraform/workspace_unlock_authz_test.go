@@ -75,7 +75,7 @@ func TestUnlockAuthz_OnlyTheHolderUnlocks(t *testing.T) {
 		want   int
 	}{
 		{"project-read", http.StatusForbidden},
-		{"outsider", http.StatusForbidden},
+		{"outsider", http.StatusNotFound},
 		{"anonymous", http.StatusUnauthorized},
 	} {
 		t.Run(tc.caller+" is refused", func(t *testing.T) {

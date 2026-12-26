@@ -57,7 +57,7 @@ func (h *InventorySourceHandler) authorizeInventoryByID(c *gin.Context, inventor
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
 	}
-	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write)
+	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write, "Inventory not found")
 }
 
 // mayUseSourceCredentials is mayUseCredentials for a source of the inventory. It writes the error
@@ -137,7 +137,7 @@ func (h *InventorySourceHandler) authorizeSource(c *gin.Context, sourceID uuid.U
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return nil, false
 	}
-	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write) {
+	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write, "Inventory source not found") {
 		return nil, false
 	}
 	return source, true

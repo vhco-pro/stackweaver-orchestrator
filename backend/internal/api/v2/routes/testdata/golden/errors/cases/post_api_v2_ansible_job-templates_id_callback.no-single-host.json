@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "no-single-host",
+  "summary": "The calling address is not the address of exactly one enabled host, and no refresh can add it.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "The calling address does not match exactly one host of the template's inventory",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

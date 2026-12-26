@@ -55,7 +55,7 @@ func TestWebhookLaunch_CheckTemplateRunsAsCheck(t *testing.T) {
 		t.Fatalf("requesting the push's capture: %v", err)
 	}
 
-	if launched := h.launchWebhookTemplates(pb.ID, pb.Name, "acme/playbooks", "release", capture); launched != 1 {
+	if launched := h.launchWebhookTemplates(pb, "acme/playbooks", coreansible.PushLaunch{Ref: "release", Commit: pushedCommit}, capture); launched != 1 {
 		t.Fatalf("the push launched %d template(s), want 1", launched)
 	}
 	var job models.AnsibleJob

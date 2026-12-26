@@ -29,6 +29,15 @@ var (
 	built   = map[string]string{}
 )
 
+// TestMain removes what binary built, about 90 MB for each program.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	for _, path := range built {
+		_ = os.RemoveAll(filepath.Dir(path))
+	}
+	os.Exit(code)
+}
+
 // binary builds ../../../cmd/<name> once per schema version override ("" for the release value).
 func binary(t *testing.T, name, override string) string {
 	t.Helper()

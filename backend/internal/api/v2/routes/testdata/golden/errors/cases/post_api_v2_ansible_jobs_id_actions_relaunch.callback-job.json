@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/jobs/:id/actions/relaunch",
+  "case": "callback-job",
+  "summary": "A provisioning callback started the job, so it belongs to the host that called.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "A provisioning callback's job cannot be relaunched. The host calls again, or launch the template.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

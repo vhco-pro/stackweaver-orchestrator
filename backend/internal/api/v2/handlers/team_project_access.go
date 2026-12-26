@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -268,7 +269,7 @@ func (h *TeamProjectAccessHandlerV2) List(c *gin.Context) {
 	// this implements. Writes below remain admin-only.
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization (via team membership)")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You must be a member of this organization (via team membership)", "Project not found")
 		return
 	}
 
@@ -279,7 +280,7 @@ func (h *TeamProjectAccessHandlerV2) List(c *gin.Context) {
 		canRead, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID,
 			rbac.ResourceTypeProject, project.ID.String(), rbac.PermissionProjectRead, &project.ID)
 		if err != nil || !canRead {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to read this project", "Project not found")
 			return
 		}
 	}
@@ -397,7 +398,7 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 	// Check if user has permission to manage teams (team project access requires team management permission)
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only organization admins can manage team project access", "Project not found")
 		return
 	}
 	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
@@ -407,7 +408,7 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	if !admin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only administrators of this project can change a team's access to it", "Project not found")
 		return
 	}
 
@@ -725,7 +726,7 @@ func (h *TeamProjectAccessHandlerV2) GetByID(c *gin.Context) {
 		canRead, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID,
 			rbac.ResourceTypeProject, access.ProjectID.String(), rbac.PermissionProjectRead, &access.ProjectID)
 		if err != nil || !canRead {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to read this project", "Team project access not found")
 			return
 		}
 	}
@@ -771,7 +772,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 	// Check if user has permission to manage teams (team project access requires team management permission)
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only organization admins can manage team project access", "Team project access not found")
 		return
 	}
 	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
@@ -781,7 +782,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 	if !admin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only administrators of this project can change a team's access to it", "Team project access not found")
 		return
 	}
 
@@ -1003,7 +1004,7 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 	// Check if user has permission to manage teams (team project access requires team management permission)
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team project access")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only organization admins can manage team project access", "Team project access not found")
 		return
 	}
 	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
@@ -1013,7 +1014,7 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 		return
 	}
 	if !admin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only administrators of this project can change a team's access to it")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only administrators of this project can change a team's access to it", "Team project access not found")
 		return
 	}
 

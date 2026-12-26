@@ -47,6 +47,7 @@ func TestAnsibleArtifacts_StoredCfgParts(t *testing.T) {
 		t.Fatalf("seeding a project: %v", err)
 	}
 	t.Cleanup(func() { f.db.Unscoped().Where("id = ?", other.ID).Delete(&models.Project{}) })
+	allowProjectOn(t, f.db, f.poolA, other.ID)
 
 	stored := func(forks, name, token string) string {
 		return "[defaults]\nforks = " + forks + "\n[galaxy]\nserver_list = " + name + "\n[galaxy_server." + name + "]\nurl = https://" + name + ".example.test/\ntoken = " + token + "\n"

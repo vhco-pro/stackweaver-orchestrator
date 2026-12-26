@@ -219,7 +219,7 @@ func TestForceUnlockAuthz_SessionCallers(t *testing.T) {
 		// to remove a lock someone else holds.
 		{"project-write", http.StatusForbidden},
 		{"workspace-write", http.StatusForbidden},
-		{"outsider", http.StatusForbidden},
+		{"outsider", http.StatusNotFound},
 		{"anonymous", http.StatusUnauthorized},
 	}
 	for _, tc := range refused {
@@ -254,8 +254,8 @@ func TestForceUnlockAuthz_SessionCallers(t *testing.T) {
 		if rec := f.forceUnlock(t, f.workspaceID, f.users["owner"]); rec.Code != http.StatusOK {
 			t.Fatalf("unlock for the setup = %d", rec.Code)
 		}
-		if rec := f.forceUnlock(t, f.workspaceID, f.users["outsider"]); rec.Code != http.StatusForbidden {
-			t.Errorf("outsider on an unlocked workspace = %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
+		if rec := f.forceUnlock(t, f.workspaceID, f.users["outsider"]); rec.Code != http.StatusNotFound {
+			t.Errorf("outsider on an unlocked workspace = %d, want 404.\nbody: %s", rec.Code, rec.Body.String())
 		}
 	})
 }

@@ -105,7 +105,14 @@ func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
 			t.Fatalf("seeding %T: %v", obj, err)
 		}
 	}
+	// The pools let project A use them, so its Ansible jobs are admitted at their first job token (#1377).
+	for _, pool := range []uuid.UUID{poolA.ID, poolA2.ID} {
+		if err := db.Exec("INSERT INTO agent_pool_allowed_projects (agent_pool_id, project_id) VALUES (?, ?)", pool, projA.ID).Error; err != nil {
+			t.Fatalf("granting project A pool %s: %v", pool, err)
+		}
+	}
 	t.Cleanup(func() {
+		db.Exec("DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id IN ?", []uuid.UUID{poolA.ID, poolA2.ID})
 		db.Where("id IN ?", []uuid.UUID{a1.ID, a2.ID, a3.ID, b1.ID}).Delete(&models.Runner{})
 		db.Where("id = ?", conn.ID).Delete(&models.VCSConnection{})
 		db.Where("organization_id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.WorkItem{})
@@ -124,6 +131,18 @@ func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
 			"org": {Scopes: models.StringArray{"org:" + orgA.ID.String() + ":runner:register"}, OrganizationID: &orgA.ID},
 		},
 	}
+}
+
+// allowProjectOn lets a project use pool, as an operator grant does, so an Ansible job of the project
+// seeded on the pool is admitted at its first job token (#1377). The grant is removed when the test ends.
+func allowProjectOn(t *testing.T, db *gorm.DB, pool, project uuid.UUID) {
+	t.Helper()
+	if err := db.Exec("INSERT INTO agent_pool_allowed_projects (agent_pool_id, project_id) VALUES (?, ?) ON CONFLICT DO NOTHING", pool, project).Error; err != nil {
+		t.Fatalf("granting project %s the pool: %v", project, err)
+	}
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id = ? AND project_id = ?", pool, project)
+	})
 }
 
 // allowWorkspace lets workspace ws use pool, as an operator grant does, so a run of ws seeded on the

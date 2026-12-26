@@ -70,12 +70,8 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 			t.Fatal(err)
 		}
 	}
-	// Pool A lets project A use it, and organization A allows its GitLab connection's stored
-	// credential on agent pools, so file syncs bound to pool A queue there (#1113, D2).
-	if err := f.db.Exec("INSERT INTO agent_pool_allowed_projects (agent_pool_id, project_id) VALUES (?, ?) ON CONFLICT DO NOTHING", f.poolA, f.projectA).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { f.db.Exec("DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id = ?", f.poolA) })
+	// Pool A lets project A use it (setupAgentPrepFixtureWith), and organization A allows its GitLab
+	// connection's stored credential on agent pools, so file syncs bound to pool A queue there (#1113, D2).
 	if err := f.db.Model(&models.Organization{}).Where("id = ?", f.orgA).Update("allow_stored_vcs_credentials_on_agent_pools", true).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +85,7 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 		authed.POST("/jobs/:id/output", h.JobOutput)
 		authed.POST("/jobs/:id/snapshot", middleware.JobData(), h.UploadSnapshot)
 		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
+		authed.POST("/work-items/:id/submodule-tokens", middleware.JobData(), h.SubmoduleToken)
 	})
 	return &workItemRunnerFixture{agentPrepFixture: f, h: h, r: r, svc: svc, store: store, items: ansible.NewWorkItemService(f.db, nil)}
 }

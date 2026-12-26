@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -118,7 +119,11 @@ func (h *AnsibleConfigHandler) authorizeConfigRead(c *gin.Context, orgID uuid.UU
 		return false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Ansible read permission required")
+		missing := "Organization not found"
+		if projectID != nil {
+			missing = "Project not found"
+		}
+		apierror.RefuseInOrganization(c, h.rbacService, userID, orgID, "Ansible read permission required", missing)
 		return false
 	}
 	return true
@@ -132,7 +137,7 @@ func (h *AnsibleConfigHandler) GetByOrganization(c *gin.Context) {
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Organization not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -164,7 +169,7 @@ func (h *AnsibleConfigHandler) UpsertByOrganization(c *gin.Context) {
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Organization not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -190,7 +195,7 @@ func (h *AnsibleConfigHandler) UpsertByOrganization(c *gin.Context) {
 	// Require org manage-workspaces permission (ansible configs affect workspace execution)
 	hasAccess, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), userUUID, org.ID)
 	if err != nil || !hasAccess {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Organization manage-workspaces permission required")
+		apierror.RefuseInOrganization(c, h.rbacService, userUUID, org.ID, "Organization manage-workspaces permission required", "Organization not found")
 		return
 	}
 
@@ -230,7 +235,7 @@ func (h *AnsibleConfigHandler) DeleteByOrganization(c *gin.Context) {
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Organization not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -256,7 +261,7 @@ func (h *AnsibleConfigHandler) DeleteByOrganization(c *gin.Context) {
 	// Require org manage-workspaces permission
 	hasAccess, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), userUUID, org.ID)
 	if err != nil || !hasAccess {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Organization manage-workspaces permission required")
+		apierror.RefuseInOrganization(c, h.rbacService, userUUID, org.ID, "Organization manage-workspaces permission required", "Organization not found")
 		return
 	}
 
@@ -291,7 +296,7 @@ func (h *AnsibleConfigHandler) GetByProject(c *gin.Context) {
 	project, err := h.projectRepo.GetByID(projectID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Project not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -329,7 +334,7 @@ func (h *AnsibleConfigHandler) UpsertByProject(c *gin.Context) {
 	project, err := h.projectRepo.GetByID(projectID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Project not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -355,7 +360,7 @@ func (h *AnsibleConfigHandler) UpsertByProject(c *gin.Context) {
 	// Require org manage-workspaces permission (project ansible configs affect workspace execution)
 	hasAccess, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), userUUID, project.OrganizationID)
 	if err != nil || !hasAccess {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Organization manage-workspaces permission required")
+		apierror.RefuseInOrganization(c, h.rbacService, userUUID, project.OrganizationID, "Organization manage-workspaces permission required", "Project not found")
 		return
 	}
 
@@ -401,7 +406,7 @@ func (h *AnsibleConfigHandler) DeleteByProject(c *gin.Context) {
 	project, err := h.projectRepo.GetByID(projectID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Project not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -427,7 +432,7 @@ func (h *AnsibleConfigHandler) DeleteByProject(c *gin.Context) {
 	// Require org manage-workspaces permission
 	hasAccess, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), userUUID, project.OrganizationID)
 	if err != nil || !hasAccess {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Organization manage-workspaces permission required")
+		apierror.RefuseInOrganization(c, h.rbacService, userUUID, project.OrganizationID, "Organization manage-workspaces permission required", "Project not found")
 		return
 	}
 
@@ -457,7 +462,7 @@ func (h *AnsibleConfigHandler) GetEffective(c *gin.Context) {
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Organization not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
@@ -481,7 +486,7 @@ func (h *AnsibleConfigHandler) GetEffective(c *gin.Context) {
 	// found here.
 	if projectID != uuid.Nil {
 		if project, err := h.projectRepo.GetByID(projectID); err != nil || project.OrganizationID != org.ID {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Project not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 			return
 		}
 	}

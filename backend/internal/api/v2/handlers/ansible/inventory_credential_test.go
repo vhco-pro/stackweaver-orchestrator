@@ -266,7 +266,7 @@ func (f *inventoryCredentialFixture) as(t *testing.T, who, method, path string, 
 // inventoryDocument is a write of an inventory. A relationship of uuid.Nil is sent as null, and one
 // that is absent is not sent.
 func inventoryDocument(attrs map[string]any, relationships map[string]uuid.UUID) map[string]any {
-	types := map[string]string{"credential": "ansible-credentials", "vcs_connection": "vcs-connections", "project": "projects"}
+	types := map[string]string{"credential": "ansible-credentials", "vcs-connection": "vcs-connections", "project": "projects"}
 	rel := map[string]any{}
 	for name, id := range relationships {
 		if id == uuid.Nil {
@@ -287,12 +287,12 @@ func (f *inventoryCredentialFixture) create(t *testing.T, who string, attrs map[
 	t.Helper()
 	all := map[string]any{
 		"name": "invcred-" + uuid.NewString()[:8], "inventory-type": "vcs",
-		"vcs_repository": "acme/inventories", "vcs_branch": "main", "inventory_path": "aws_ec2.yml",
+		"vcs-repository": "acme/inventories", "vcs-branch": "main", "inventory-path": "aws_ec2.yml",
 	}
 	for k, v := range attrs {
 		all[k] = v
 	}
-	rel := map[string]uuid.UUID{"vcs_connection": f.conn, "project": f.p.ID}
+	rel := map[string]uuid.UUID{"vcs-connection": f.conn, "project": f.p.ID}
 	for k, v := range relationships {
 		rel[k] = v
 	}
@@ -494,9 +494,9 @@ func TestInventoryCredential_AttachReplaceRemove(t *testing.T) {
 func (f *inventoryCredentialFixture) sourceEdits() map[string]map[string]any {
 	return map[string]map[string]any{
 		"connection": nil,
-		"repository": {"vcs_repository": "acme/elsewhere", "vcs_branch": "main"},
-		"branch":     {"vcs_branch": "elsewhere"},
-		"path":       {"inventory_path": "elsewhere.yml"},
+		"repository": {"vcs-repository": "acme/elsewhere", "vcs-branch": "main"},
+		"branch":     {"vcs-branch": "elsewhere"},
+		"path":       {"inventory-path": "elsewhere.yml"},
 	}
 }
 
@@ -504,7 +504,7 @@ func (f *inventoryCredentialFixture) editSource(t *testing.T, who string, invent
 	t.Helper()
 	var rel map[string]uuid.UUID
 	if part == "connection" {
-		rel = map[string]uuid.UUID{"vcs_connection": f.otherConn}
+		rel = map[string]uuid.UUID{"vcs-connection": f.otherConn}
 	}
 	return f.patch(t, who, inventory, f.sourceEdits()[part], rel)
 }
@@ -550,7 +550,7 @@ func TestInventoryCredential_SourceEditsNeedCredentialUse(t *testing.T) {
 			// Naming the credential it already has approves nothing.
 			rel := map[string]uuid.UUID{"credential": aws}
 			if part == "connection" {
-				rel["vcs_connection"] = f.otherConn
+				rel["vcs-connection"] = f.otherConn
 			}
 			code, body = f.patch(t, editor, inv.ID, f.sourceEdits()[part], rel)
 			refused(t, "another "+part+" with the credential named", code, body, before)
@@ -562,8 +562,8 @@ func TestInventoryCredential_SourceEditsNeedCredentialUse(t *testing.T) {
 	t.Run("other attributes", func(t *testing.T) {
 		inv := f.vcsInventory(t, &f.p.ID, &aws)
 		code, body := f.patch(t, editor, inv.ID, map[string]any{
-			"description": "edited", "vcs_branch": inv.VCSBranch, "inventory_path": inv.InventoryPath,
-		}, map[string]uuid.UUID{"credential": aws, "vcs_connection": f.conn})
+			"description": "edited", "vcs-branch": inv.VCSBranch, "inventory-path": inv.InventoryPath,
+		}, map[string]uuid.UUID{"credential": aws, "vcs-connection": f.conn})
 		assertStatus(t, "a description and the source and credential it has", code, body, http.StatusOK)
 		if got := f.stored(t, inv.ID); got.Description != "edited" || got.CredentialID == nil {
 			t.Errorf("the inventory has description %q and credential %v", got.Description, got.CredentialID)
@@ -571,7 +571,7 @@ func TestInventoryCredential_SourceEditsNeedCredentialUse(t *testing.T) {
 	})
 	t.Run("without the credential", func(t *testing.T) {
 		inv := f.vcsInventory(t, &f.p.ID, &aws)
-		code, body := f.patch(t, editor, inv.ID, map[string]any{"vcs_branch": "elsewhere"}, map[string]uuid.UUID{"credential": uuid.Nil})
+		code, body := f.patch(t, editor, inv.ID, map[string]any{"vcs-branch": "elsewhere"}, map[string]uuid.UUID{"credential": uuid.Nil})
 		assertStatus(t, "another branch without the credential", code, body, http.StatusOK)
 		if got := f.stored(t, inv.ID); got.VCSBranch != "elsewhere" || got.CredentialID != nil {
 			t.Errorf("the inventory has branch %q and credential %v", got.VCSBranch, got.CredentialID)
@@ -828,8 +828,8 @@ func TestInventoryCredential_MalformedRelationship(t *testing.T) {
 			refused("PATCH", code, body)
 			f.assertUnchanged(t, before)
 			created := "invcred-" + uuid.NewString()[:8]
-			code, body = send(map[string]any{"name": created, "inventory-type": "vcs", "vcs_repository": "acme/inventories", "vcs_branch": "main", "inventory_path": "aws_ec2.yml"},
-				map[string]uuid.UUID{"vcs_connection": f.conn, "project": f.p.ID}, http.MethodPost, "/organizations/"+f.org.Name+"/ansible/inventories")
+			code, body = send(map[string]any{"name": created, "inventory-type": "vcs", "vcs-repository": "acme/inventories", "vcs-branch": "main", "inventory-path": "aws_ec2.yml"},
+				map[string]uuid.UUID{"vcs-connection": f.conn, "project": f.p.ID}, http.MethodPost, "/organizations/"+f.org.Name+"/ansible/inventories")
 			refused("POST", code, body)
 			var n int64
 			if err := f.db.Model(&models.AnsibleInventory{}).Where("organization_id = ? AND name = ?", f.org.ID, created).Count(&n).Error; err != nil || n != 0 {
@@ -869,8 +869,8 @@ func TestInventoryCredential_ApprovedRepository(t *testing.T) {
 	}{
 		{"attach", nil, attach, 1, "id of acme/inventories"},
 		{"an edit of something else", map[string]any{"description": "edited"}, nil, 0, "id of acme/inventories"},
-		{"the same credential and source again", map[string]any{"vcs_repository": "acme/inventories"}, attach, 0, "id of acme/inventories"},
-		{"another repository", map[string]any{"vcs_repository": "acme/others", "vcs_branch": "main"}, nil, 1, "id of acme/others"},
+		{"the same credential and source again", map[string]any{"vcs-repository": "acme/inventories"}, attach, 0, "id of acme/inventories"},
+		{"another repository", map[string]any{"vcs-repository": "acme/others", "vcs-branch": "main"}, nil, 1, "id of acme/others"},
 		{"detach", nil, map[string]uuid.UUID{"credential": uuid.Nil}, 0, ""},
 	} {
 		before := f.repositories.asked

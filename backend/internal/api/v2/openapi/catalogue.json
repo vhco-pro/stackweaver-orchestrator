@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "8b90a2f21f23256b49f5aaf652e3fbc07b376f8ad131d133b6d4b1dd3d97f3ee",
+  "fingerprint": "cbcf022dc1f26605bead4c68e002eb1e88386a0e6880b36286acdb6b187cfe37",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -6983,6 +6983,11 @@
       "reason": "not a read"
     },
     {
+      "method": "POST",
+      "path": "/api/v2/runner/work-items/{id}/submodule-tokens",
+      "reason": "not a read"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/runners/{id}",
       "reason": "not a read"
@@ -9562,10 +9567,10 @@
                   "identity-binding-id": {
                     "nullable": true
                   },
-                  "inventory-type": {
+                  "inventory-path": {
                     "type": "string"
                   },
-                  "inventory_path": {
+                  "inventory-type": {
                     "type": "string"
                   },
                   "last-sync-at": {
@@ -9616,10 +9621,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
-                  "vcs_branch": {
+                  "vcs-branch": {
                     "type": "string"
                   },
-                  "vcs_repository": {
+                  "vcs-repository": {
                     "type": "string"
                   }
                 }
@@ -9753,10 +9758,10 @@
                 "identity-binding-id": {
                   "nullable": true
                 },
-                "inventory-type": {
+                "inventory-path": {
                   "type": "string"
                 },
-                "inventory_path": {
+                "inventory-type": {
                   "type": "string"
                 },
                 "last-sync-at": {
@@ -9807,10 +9812,10 @@
                   "type": "object",
                   "additionalProperties": true
                 },
-                "vcs_branch": {
+                "vcs-branch": {
                   "type": "string"
                 },
-                "vcs_repository": {
+                "vcs-repository": {
                   "type": "string"
                 }
               }
@@ -9912,6 +9917,9 @@
                   "ask-skip-tags-on-launch": {
                     "type": "boolean"
                   },
+                  "ask-source-mode-on-launch": {
+                    "type": "boolean"
+                  },
                   "ask-tags-on-launch": {
                     "type": "boolean"
                   },
@@ -9963,6 +9971,9 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "playbook-source-mode": {
+                    "nullable": true
                   },
                   "recent-runs": {
                     "type": "array",
@@ -10161,6 +10172,9 @@
                 "ask-skip-tags-on-launch": {
                   "type": "boolean"
                 },
+                "ask-source-mode-on-launch": {
+                  "type": "boolean"
+                },
                 "ask-tags-on-launch": {
                   "type": "boolean"
                 },
@@ -10222,6 +10236,9 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "playbook-source-mode": {
+                  "nullable": true
                 },
                 "recent-runs": {
                   "type": "array",
@@ -10411,6 +10428,10 @@
                   "become-enabled": {
                     "type": "boolean"
                   },
+                  "callback-address": {
+                    "type": "string",
+                    "description": "The address of the host whose provisioning callback started the job. Empty for a job that no callback started."
+                  },
                   "check-mode": {
                     "type": "boolean",
                     "description": "The mode that was requested: true for a check job and for an ad hoc command launched in check mode, also while the job is pending and when it was refused. It does not say that no host was changed: a module that ignores check mode can change hosts."
@@ -10584,6 +10605,10 @@
                   "source-commit": {
                     "type": "string",
                     "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
+                  },
+                  "source-mode": {
+                    "type": "string",
+                    "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                   },
                   "source-repository": {
                     "type": "string"
@@ -10797,8 +10822,25 @@
                 "ansible-version": {
                   "type": "string"
                 },
+                "artifacts": {
+                  "type": "object",
+                  "description": "What the job's play published with set_stats for the whole run, by name, with every number as the play wrote it. Empty while the job runs, when its play published nothing, when nothing of what it published was kept and when the kept part is hidden (artifacts-hidden). With artifacts-dropped it holds the entries that were kept, if any. The marker _ansible_no_log is never in it. Only the read of one job has it.",
+                  "additionalProperties": true
+                },
+                "artifacts-dropped": {
+                  "type": "boolean",
+                  "description": "Whether the play published data that was not kept, because it is over 64 KiB, nested deeper than 16 levels, not acceptable, holds a secret value of the job in a name, or could not be stored. For a name, only the top-level members that hold it are left out, and the others are kept. The job's output says so."
+                },
+                "artifacts-hidden": {
+                  "type": "boolean",
+                  "description": "Whether what the play published is not to be logged: the play marked it so with the key _ansible_no_log, or it holds a secret value the job was given. It is stored encrypted and not returned. In a workflow it can be passed to later nodes that may receive it."
+                },
                 "become-enabled": {
                   "type": "boolean"
+                },
+                "callback-address": {
+                  "type": "string",
+                  "description": "The address of the host whose provisioning callback started the job. Empty for a job that no callback started."
                 },
                 "check-mode": {
                   "type": "boolean",
@@ -10983,6 +11025,10 @@
                 "source-commit": {
                   "type": "string",
                   "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
+                },
+                "source-mode": {
+                  "type": "string",
+                  "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                 },
                 "source-repository": {
                   "type": "string"
@@ -11913,11 +11959,26 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "hidden-artifact-count": {
+                    "type": "integer",
+                    "description": "How many more values, published as not to be logged, the node's job was given or not given. Their names are not returned."
+                  },
                   "identifier": {
                     "type": "string"
                   },
                   "node-type": {
                     "type": "string"
+                  },
+                  "omitted-artifact-count": {
+                    "type": "integer",
+                    "description": "How many plain values the node's job was not given that no entry of withheld-artifact-names stands for. An entry stands for the values with its name and its reason, so a listed name can have values counted here for another reason. A name that several other projects published counts once for each of them."
+                  },
+                  "received-artifact-names": {
+                    "type": "array",
+                    "description": "The names of the values the launch of the node's job accepted of what the jobs of earlier nodes published with set_stats. A priority variable set can still replace one. Never a value, nor the name of a value published as not to be logged.",
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "started-at": {
                     "type": "string",
@@ -11928,6 +11989,21 @@
                   },
                   "status-reason": {
                     "type": "string"
+                  },
+                  "withheld-artifact-names": {
+                    "type": "array",
+                    "description": "The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut.",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -13686,11 +13762,36 @@
                 "head-commit": {
                   "type": "string"
                 },
+                "lfs-pointer-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "reason": {
+                  "type": "string"
+                },
                 "snapshot-commit": {
                   "type": "string"
                 },
                 "state": {
                   "type": "string"
+                },
+                "submodules": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "commit": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "repository": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -16023,6 +16124,9 @@
                   "hosts-discovered": {
                     "type": "integer"
                   },
+                  "lfs-pointer-count": {
+                    "type": "integer"
+                  },
                   "source-name": {
                     "type": "string"
                   },
@@ -16032,6 +16136,23 @@
                   },
                   "status": {
                     "type": "string"
+                  },
+                  "submodules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "repository": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   },
                   "triggered-by": {
                     "type": "string"
@@ -16147,6 +16268,9 @@
                 "hosts-discovered": {
                   "type": "integer"
                 },
+                "lfs-pointer-count": {
+                  "type": "integer"
+                },
                 "output": {
                   "type": "string"
                 },
@@ -16159,6 +16283,23 @@
                 },
                 "status": {
                   "type": "string"
+                },
+                "submodules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "commit": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "repository": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 },
                 "triggered-by": {
                   "type": "string"
@@ -17443,6 +17584,13 @@
                         "rps": {
                           "type": "integer"
                         }
+                      }
+                    },
+                    "submodule-public-hosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
                       }
                     },
                     "sync-timeout": {

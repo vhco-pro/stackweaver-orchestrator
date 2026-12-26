@@ -19,6 +19,10 @@
     "schema": {
       "type": "object",
       "properties": {
+        "artifacts": {},
+        "artifacts_dropped": {
+          "type": "integer"
+        },
         "attempt": {
           "type": "integer"
         },
@@ -122,6 +126,32 @@
               "type": "string"
             },
             "inventory": {},
+            "manifest": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "lfs_pointer_count": {
+                  "type": "integer"
+                },
+                "submodules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "commit": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "repository": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "stderr": {
               "type": "string"
             }

@@ -19,8 +19,8 @@ import (
 // launchAccepted answers a launch's service error the same way on every launch endpoint (#1376): a
 // pool the launch may not use, a referent of another organization or another refused input is 400
 // with the service's sentence, an identity binding the pool does not offer is 422 with its sentence,
-// a disabled template, one whose playbook belongs to another project and a relaunch of a provisioning
-// callback's job are 409, and anything else
+// a disabled template, one whose playbook belongs to another project, one edited during the
+// launch and a relaunch of a provisioning callback's job are 409, and anything else
 // is logged and answered with failure. It returns true when err is nil.
 func launchAccepted(c *gin.Context, err error, failure string) bool {
 	switch {
@@ -34,6 +34,8 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
 	case errors.Is(err, ansible.ErrTemplatePlaybookProject):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
+	case errors.Is(err, ansible.ErrTemplateChanged):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templateChangedDetail)
 	case errors.Is(err, ansible.ErrCallbackJobRelaunch):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", callbackJobRelaunchDetail)
 	case errors.Is(err, ansible.ErrRunImageUnavailable):
@@ -73,6 +75,19 @@ func answeredRefusedFields(c *gin.Context, err error, pointer func(field string)
 	return true
 }
 
+// freshLaunchRefused answers 403 when the service refused a fresh launch whose capture the caller may
+// not publish (#725). pointer is the member of the request that asked for it, empty for a relaunch.
+func freshLaunchRefused(c *gin.Context, err error, pointer string) bool {
+	if !errors.Is(err, ansible.ErrFreshLaunchNeedsSync) {
+		return false
+	}
+	jsonapi.WritePointedErrors(c, http.StatusForbidden, jsonapi.TitleForbidden, jsonapi.PointedDetail{
+		Pointer: pointer,
+		Detail:  "Running this playbook fresh publishes a new snapshot for its cached jobs, which needs permission to sync the playbook",
+	})
+	return true
+}
+
 // notPromptedDetail is the sentence of an ErrNotPrompted refusal without what its callers wrapped
 // around it. The sentence names fields, variables and flags, never a value.
 func notPromptedDetail(err error) string {
@@ -86,13 +101,16 @@ func notPromptedDetail(err error) string {
 // be able to read.
 const templatePlaybookProjectDetail = "The job template's playbook belongs to another project. Choose a playbook of the template's project."
 
+// templateChangedDetail tells the caller that sending the launch again decides it anew.
+const templateChangedDetail = "The job template was changed while the job was launched. No job was started. Launch it again."
+
 // launchRefusalIsSafeToEcho reports whether err is a launch refusal whose sentence names only the
 // pool, the project, the identity binding or the template's state, so a caller holding only a
 // template's key may read it (#1376).
 func launchRefusalIsSafeToEcho(err error) bool {
 	return errors.Is(err, ansible.ErrIdentityNotOffered) || errors.Is(err, ansible.ErrPoolNotFound) ||
 		errors.Is(err, ansible.ErrPoolNotUsable) || errors.Is(err, ansible.ErrTemplateDisabled) ||
-		errors.Is(err, ansible.ErrTemplatePlaybookProject)
+		errors.Is(err, ansible.ErrTemplatePlaybookProject) || errors.Is(err, ansible.ErrTemplateChanged)
 }
 
 // unreadMember names the first member of data.attributes or data.relationships in raw that the

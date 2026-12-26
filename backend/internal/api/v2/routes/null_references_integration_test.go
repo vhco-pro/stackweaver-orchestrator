@@ -262,16 +262,16 @@ func newNullReferences(t *testing.T) *nullReferences {
 	m := inventory(vcsInventory)
 	m.attr, m.column, m.value = "identity-binding-id", "identity_binding_id", binding.ID
 	add(m)
-	m.attr, m.rel, m.column, m.value, m.null, m.empty = "", "vcs_connection", "vcs_connection_id", connection.ID, nullOf("data.relationships.vcs_connection.data"), nullOf("data.relationships.vcs_connection.data")
+	m.attr, m.rel, m.column, m.value, m.null, m.empty = "", "vcs-connection", "vcs_connection_id", connection.ID, nullOf("data.relationships.vcs-connection.data"), nullOf("data.relationships.vcs-connection.data")
 	add(m)
 	m = inventory(static)
-	m.rel, m.column, m.value = "vcs_connection", "vcs_connection_id", connection.ID
+	m.rel, m.column, m.value = "vcs-connection", "vcs_connection_id", connection.ID
 	add(m)
 	m.rel, m.column, m.value, m.null = "project", "project_id", project.ID, nullOf("data.relationships.project.data")
 	m.empty = refusal{http.StatusUnprocessableEntity, "The project of an inventory cannot be changed"}
 	add(m)
 	m = inventory(dynamic)
-	m.rel, m.column, m.value = "vcs_connection", "vcs_connection_id", connection.ID
+	m.rel, m.column, m.value = "vcs-connection", "vcs_connection_id", connection.ID
 	add(m)
 	m = inventory(constructed)
 	m.attr, m.null, m.empty = "input-inventory-ids", nullOf("data.attributes.input-inventory-ids"), refusal{http.StatusBadRequest, "at least one input inventory"}

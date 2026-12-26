@@ -201,7 +201,7 @@ func (h *RunHandlerV2) GetTaskStage(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Task stage not found")
 		return
 	}
-	run, ok := h.authorizeRun(c, ts.RunID, "read")
+	run, ok := h.authorizeRunAs(c, ts.RunID, "read", "Task stage not found")
 	if !ok {
 		return
 	}
@@ -224,7 +224,7 @@ func (h *RunHandlerV2) OverrideTaskStage(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Task stage not found")
 		return
 	}
-	if _, ok := h.authorizeRun(c, ts.RunID, "apply"); !ok {
+	if _, ok := h.authorizeRunAs(c, ts.RunID, "apply", "Task stage not found"); !ok {
 		return
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -267,7 +267,7 @@ func (h *RunHandlerV2) GetTaskResult(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Task result not found")
 		return
 	}
-	run, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read")
+	run, ok := h.authorizeRunAs(c, tr.TaskStage.RunID, "read", "Task result not found")
 	if !ok {
 		return
 	}
@@ -285,7 +285,7 @@ func (h *RunHandlerV2) ListTaskResultOutcomes(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Task result not found")
 		return
 	}
-	run, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read")
+	run, ok := h.authorizeRunAs(c, tr.TaskStage.RunID, "read", "Task result not found")
 	if !ok {
 		return
 	}
@@ -318,7 +318,7 @@ func (h *RunHandlerV2) GetTaskResultOutcome(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "Outcome not found")
 		return
 	}
-	run, ok := h.authorizeRun(c, tr.TaskStage.RunID, "read")
+	run, ok := h.authorizeRunAs(c, tr.TaskStage.RunID, "read", "Outcome not found")
 	if !ok {
 		return
 	}

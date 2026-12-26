@@ -227,3 +227,50 @@ func TestWorkflowNodeSource_Refusals(t *testing.T) {
 		assertBadRequest(t, code, body, "inventory-source applies only to inventory_sync nodes")
 	})
 }
+
+// A node takes no playbook source mode (#725): its job runs the playbook with the playbook's own. A write
+// that names one is refused at the attribute instead of saved without it.
+func TestWorkflowNode_SourceModeIsRefused(t *testing.T) {
+	f := setupNodeSource(t)
+	nodes := "/api/v2/ansible/workflows/" + f.workflow.String() + "/nodes"
+	document := func(attrs map[string]any) string {
+		return workflowDocument(t, "ansible-workflow-nodes", attrs, nil)
+	}
+	count := func(t *testing.T) int64 {
+		t.Helper()
+		var n int64
+		if err := f.db.Model(&models.AnsibleWorkflowNode{}).Where("workflow_id = ?", f.workflow).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	approval := func(extra map[string]any) map[string]any {
+		attrs := map[string]any{"node-type": "approval", "identifier": "gate-" + uuid.NewString()[:8]}
+		for name, value := range extra {
+			attrs[name] = value
+		}
+		return attrs
+	}
+	code, body := storedAsSentCall(t, f.router, http.MethodPost, nodes, f.admin, document(approval(nil)))
+	node := createdResource(t, code, body)
+
+	for name, mode := range map[string]any{"cached": "cached", "null": nil} {
+		t.Run(name, func(t *testing.T) {
+			before := count(t)
+			code, body := storedAsSentCall(t, f.router, http.MethodPost, nodes, f.admin, document(approval(map[string]any{"source-mode": mode})))
+			assertStatus(t, "the create", code, body, http.StatusBadRequest)
+			assertPointers(t, "the create", body, "/data/attributes/source-mode")
+			if after := count(t); after != before {
+				t.Errorf("a refused create stored %d node(s)", after-before)
+			}
+			code, body = storedAsSentCall(t, f.router, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+node.ID, f.admin,
+				document(map[string]any{"position-x": 77, "source-mode": mode}))
+			assertStatus(t, "the update", code, body, http.StatusBadRequest)
+			assertPointers(t, "the update", body, "/data/attributes/source-mode")
+			var stored models.AnsibleWorkflowNode
+			if err := f.db.First(&stored, "id = ?", node.ID).Error; err != nil || stored.PositionX == 77 {
+				t.Errorf("a refused update moved the node to %v (%v)", stored.PositionX, err)
+			}
+		})
+	}
+}

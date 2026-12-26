@@ -82,7 +82,7 @@ func setupLaunchPolicy(t *testing.T) *launchPolicyFixture {
 
 	jobService := ansiblesvc.NewJobService(repository.NewAnsibleJobRepository(nf.db), repository.NewAnsiblePlaybookRepository(nf.db),
 		repository.NewAnsibleInventoryRepository(nf.db), repository.NewAnsibleJobTemplateRepository(nf.db), repository.NewProjectRepository(nf.db), nil)
-	callbacks := NewProvisioningCallbackHandler(repository.NewAnsibleJobTemplateRepository(nf.db), repository.NewAnsibleInventoryRepository(nf.db), jobService)
+	callbacks := NewProvisioningCallbackHandler(repository.NewAnsibleJobTemplateRepository(nf.db), jobService)
 	nf.router.POST("/api/v2/ansible/job-templates/:id/callback", callbacks.Handle)
 	return f
 }
@@ -301,7 +301,7 @@ func TestLaunchPolicy_IdentityNotOffered(t *testing.T) {
 	}
 	code, body = f.call(t, http.MethodPost, "/api/v2/ansible/job-templates/"+f.template.String()+"/launch", "")
 	want(t, "a template launch", code, body)
-	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: f.inventory, Name: "lpol-host", Hostname: "192.0.2.1"}
+	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: f.inventory, Name: "lpol-host", Hostname: "192.0.2.1", Enabled: true}
 	if err := f.db.Create(host).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -450,7 +450,7 @@ func TestLaunchPolicy_CallbackRunsACheckTemplateOnTheDefaultPool(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: f.inventory, Name: "lpol-host", Hostname: "192.0.2.1"}
+	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: f.inventory, Name: "lpol-host", Hostname: "192.0.2.1", Enabled: true}
 	if err := f.db.Create(host).Error; err != nil {
 		t.Fatal(err)
 	}

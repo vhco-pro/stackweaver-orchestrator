@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -113,7 +114,7 @@ func (h *IdentityBindingHandler) ListOrganization(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return
 	}
-	if !h.access(c, org.ID, false) {
+	if !h.access(c, org.ID, false, "Organization not found") {
 		return
 	}
 	var inventory *models.AnsibleInventory
@@ -234,7 +235,7 @@ func identityBindingResource(b *models.IdentityBinding) jsonapi.Resource[Identit
 }
 
 // access checks the caller's right on the organization: manage for writes, membership for reads.
-func (h *IdentityBindingHandler) access(c *gin.Context, orgID uuid.UUID, write bool) bool {
+func (h *IdentityBindingHandler) access(c *gin.Context, orgID uuid.UUID, write bool, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -251,7 +252,7 @@ func (h *IdentityBindingHandler) access(c *gin.Context, orgID uuid.UUID, write b
 		return false
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this pool's identity bindings")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You do not have permission to manage this pool's identity bindings", missing)
 		return false
 	}
 	return true
@@ -410,7 +411,7 @@ func (h *IdentityBindingHandler) clash(c *gin.Context, b *models.IdentityBinding
 // POST /api/v2/agent-pools/:id/identity-bindings
 func (h *IdentityBindingHandler) Create(c *gin.Context) {
 	pool, ok := h.pool(c)
-	if !ok || !h.access(c, pool.OrganizationID, true) {
+	if !ok || !h.access(c, pool.OrganizationID, true, "Agent pool not found") {
 		return
 	}
 	var req identityBindingRequest
@@ -471,7 +472,7 @@ func applyBindingAttributes(b *models.IdentityBinding, name, mechanism, sa *stri
 // GET /api/v2/agent-pools/:id/identity-bindings
 func (h *IdentityBindingHandler) List(c *gin.Context) {
 	pool, ok := h.pool(c)
-	if !ok || !h.access(c, pool.OrganizationID, false) {
+	if !ok || !h.access(c, pool.OrganizationID, false, "Agent pool not found") {
 		return
 	}
 	list, err := h.bindings.ListByPool(pool.ID)
@@ -491,7 +492,7 @@ func (h *IdentityBindingHandler) List(c *gin.Context) {
 // GET /api/v2/identity-bindings/:id
 func (h *IdentityBindingHandler) Get(c *gin.Context) {
 	b, ok := h.binding(c)
-	if !ok || !h.access(c, b.OrganizationID, false) {
+	if !ok || !h.access(c, b.OrganizationID, false, "Identity binding not found") {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, identityBindingResource(b))
@@ -504,7 +505,7 @@ func (h *IdentityBindingHandler) Get(c *gin.Context) {
 // PATCH /api/v2/identity-bindings/:id
 func (h *IdentityBindingHandler) Update(c *gin.Context) {
 	b, ok := h.binding(c)
-	if !ok || !h.access(c, b.OrganizationID, true) {
+	if !ok || !h.access(c, b.OrganizationID, true, "Identity binding not found") {
 		return
 	}
 	var req identityBindingRequest
@@ -539,7 +540,7 @@ func (h *IdentityBindingHandler) Update(c *gin.Context) {
 // DELETE /api/v2/identity-bindings/:id
 func (h *IdentityBindingHandler) Delete(c *gin.Context) {
 	b, ok := h.binding(c)
-	if !ok || !h.access(c, b.OrganizationID, true) {
+	if !ok || !h.access(c, b.OrganizationID, true, "Identity binding not found") {
 		return
 	}
 	if b.DeclaredExternally && !b.Reference {

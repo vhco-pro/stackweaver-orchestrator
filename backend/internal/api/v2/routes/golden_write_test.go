@@ -39,6 +39,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -849,6 +850,15 @@ type recordConfig struct {
 	seed   int64
 }
 
+// addVariant adds a variant's response, and its request when no recorded one has its media type.
+func (fx *writeFixture) addVariant(variant writeFixture) {
+	fx.ResponseVariants = append(fx.ResponseVariants, writeFixtureResponse{Status: variant.Status, Response: variant.Response})
+	recorded := func(r writeFixtureRequest) bool { return r.ContentType == variant.Request.ContentType }
+	if variant.Request.ContentType != "" && !recorded(fx.Request) && !slices.ContainsFunc(fx.RequestVariants, recorded) {
+		fx.RequestVariants = append(fx.RequestVariants, variant.Request)
+	}
+}
+
 // recordWrites runs the write recorder. It returns an error, before any setup step, request or
 // fixture, for an invalid case declaration (every one is checked, selected or not) or a
 // malformed GOLDEN_WRITE_ONLY; everything after that is reported on t.
@@ -907,7 +917,7 @@ func recordWrites(t *testing.T, world recorderWorld, cfg recordConfig) error {
 				t.Errorf("%s response variant %d was not recorded", wc.route, i+1)
 				continue
 			}
-			fx.ResponseVariants = append(fx.ResponseVariants, writeFixtureResponse{Status: alternate.Status, Response: alternate.Response})
+			fx.addVariant(alternate)
 		}
 		world.saveWrite(t, fx)
 		t.Logf("%-55s %d  %s", wc.route, fx.Status, time.Since(caseStart).Round(time.Millisecond))

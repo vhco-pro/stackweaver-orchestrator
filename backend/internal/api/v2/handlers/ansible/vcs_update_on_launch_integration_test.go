@@ -72,7 +72,7 @@ func TestVCSUpdateOnLaunch_LaunchOnlyCallerAndCallback(t *testing.T) {
 	router := storedAsSentRouter()
 	router.POST("/api/v2/ansible/job-templates/:id/launch",
 		NewJobHandler(jobService, projectRepo, orgRepo, templateRepo, auth.NewService(repository.NewUserRepository(f.db)), rbacService).LaunchFromTemplate)
-	router.POST("/api/v2/ansible/job-templates/:id/callback", NewProvisioningCallbackHandler(templateRepo, inventoryRepo, jobService).Handle)
+	router.POST("/api/v2/ansible/job-templates/:id/callback", NewProvisioningCallbackHandler(templateRepo, jobService).Handle)
 
 	mayWrite, err := rbacService.CheckAnsibleResourcePermission(t.Context(), f.member, rbac.ResourceTypeAnsibleInventory,
 		f.ownInventory.String(), rbac.PermissionAnsibleInventoryWrite, &f.projectID)

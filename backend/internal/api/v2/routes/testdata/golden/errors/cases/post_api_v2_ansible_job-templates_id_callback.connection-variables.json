@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "connection-variables",
+  "summary": "A variable of the template, or of a variable set it uses, sets how its jobs connect.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The job template's variables set how its jobs connect, so it takes no provisioning callbacks",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

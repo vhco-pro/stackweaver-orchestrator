@@ -15,6 +15,9 @@ import (
 type DeploymentSettingsAttributes struct {
 	// ImagesAllowedRegistries is images.allowed_registries; empty means any registry (D6).
 	ImagesAllowedRegistries []string `json:"images-allowed-registries"`
+	// SubmodulePublicHosts are the hosts, besides a repository's own, that a capture may clone public
+	// submodules from; empty means none (#1628, D2).
+	SubmodulePublicHosts []string `json:"submodule-public-hosts"`
 	// HostedDefaultMaxConcurrentJobs is hosted.default_max_concurrent_jobs; zero is unlimited (D9).
 	HostedDefaultMaxConcurrentJobs int `json:"hosted-default-max-concurrent-jobs"`
 	// RunTimeoutDefault, RunTimeoutMax and SyncTimeout are in seconds (D0, D2; #1618, D4). The
@@ -75,6 +78,7 @@ func deploymentSettings(getenv func(string) string, readFile func(string) ([]byt
 	budgets := middleware.RunnerRateBudgetsFrom(getenv)
 	out := DeploymentSettingsAttributes{
 		ImagesAllowedRegistries:        settings.AllowedRegistries(getenv),
+		SubmodulePublicHosts:           settings.SubmodulePublicHosts(getenv),
 		HostedDefaultMaxConcurrentJobs: settings.HostedDefaultMaxConcurrentJobs(getenv),
 		RunTimeoutDefault:              settings.DeploymentRunTimeout(getenv),
 		RunTimeoutMax:                  settings.RunTimeoutLimits(getenv).Max,
@@ -86,6 +90,9 @@ func deploymentSettings(getenv func(string) string, readFile func(string) ([]byt
 	}
 	if out.ImagesAllowedRegistries == nil {
 		out.ImagesAllowedRegistries = []string{}
+	}
+	if out.SubmodulePublicHosts == nil {
+		out.SubmodulePublicHosts = []string{}
 	}
 	if m := settings.MirrorFromEnv(getenv, readFile); m != nil {
 		dm := &DeploymentMirror{

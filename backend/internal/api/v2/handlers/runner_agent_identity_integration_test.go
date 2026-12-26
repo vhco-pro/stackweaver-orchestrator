@@ -308,14 +308,6 @@ func TestRunnerIdentity_DirectJobsHaveTheirOwnSubject(t *testing.T) {
 // returns the new job. The project may use pool A, which a relaunch checks.
 func relauncher(t *testing.T, f *agentPrepFixture) func(t *testing.T, id uuid.UUID) uuid.UUID {
 	t.Helper()
-	if err := f.db.Exec("INSERT INTO agent_pool_allowed_projects (agent_pool_id, project_id) VALUES (?, ?)", f.poolA, f.projectA).Error; err != nil {
-		t.Fatalf("allowing the project on the pool: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := f.db.Exec("DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id = ? AND project_id = ?", f.poolA, f.projectA).Error; err != nil {
-			t.Errorf("removing the pool's project: %v", err)
-		}
-	})
 	svc := ansible.NewJobService(repository.NewAnsibleJobRepository(f.db), repository.NewAnsiblePlaybookRepository(f.db),
 		repository.NewAnsibleInventoryRepository(f.db), repository.NewAnsibleJobTemplateRepository(f.db),
 		repository.NewProjectRepository(f.db), nil)

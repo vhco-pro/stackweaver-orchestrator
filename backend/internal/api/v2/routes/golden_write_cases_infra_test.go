@@ -1021,6 +1021,10 @@ func init() {
 	)
 
 	nameWrites(map[string]namedWrite{
+		"POST /api/v2/runner/work-items/:id/submodule-tokens": {
+			reason: needsOutsideSystem,
+			detail: "The executor of a capture asks for the token of a submodule's repository, which the VCS provider of the capture's own connection issues.",
+		},
 		"POST /api/v2/runner/jobs/:id/reattach": {
 			reason: needsRunnerArtefact,
 			detail: "The original launcher authenticates and presents the supervisor's immutable runtime identity for the admitted attempt.",

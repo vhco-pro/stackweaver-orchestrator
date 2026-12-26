@@ -76,18 +76,23 @@ func (h *ActivityHandlerV2) visibleActivity(c *gin.Context, userID uuid.UUID, or
 }
 
 // requireOrgMembership writes a 403 and returns false when userID is not a member
-// of orgID. JWT/browser identities bypass the org-resolution wall, so this
-// per-handler check is the only defense for them (AUD-139).
+// of orgID, or a 404 with missing when the request names an object of orgID rather than orgID
+// itself. JWT/browser identities bypass the org-resolution wall, so this per-handler check is the
+// only defense for them (AUD-139).
 //
 // This route is agnostic at the org wall because the organization arrives in the query, so an
 // api-key caller is first held here to the organizations the wall would let it reach: a token
 // bound to one organization reads no other, whatever its owner belongs to.
-func (h *ActivityHandlerV2) requireOrgMembership(c *gin.Context, userID, orgID uuid.UUID) bool {
+func (h *ActivityHandlerV2) requireOrgMembership(c *gin.Context, userID, orgID uuid.UUID, missing string) bool {
 	if !middleware.AuthorizeBodyResolvedOrg(c, h.orgResolver, func(middleware.OrgResolver) (uuid.UUID, error) { return orgID, nil }) {
 		return false
 	}
 	inOrg, err := rbac.UserInOrg(c.Request.Context(), h.orgRepo, userID, orgID)
 	if err != nil || !inOrg {
+		if missing != "" {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", missing)
+			return false
+		}
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization")
 		return false
 	}
@@ -160,7 +165,7 @@ func (h *ActivityHandlerV2) scopeToBoundOrg(c *gin.Context, userID uuid.UUID, or
 	if orgID == nil {
 		orgID = &bound
 	}
-	if !h.requireOrgMembership(c, userID, *orgID) {
+	if !h.requireOrgMembership(c, userID, *orgID, "") {
 		return nil, nil, false
 	}
 	org, err := h.orgRepo.GetByID(*orgID)
@@ -232,7 +237,7 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve workspace organization")
 			return
 		}
-		if !h.requireOrgMembership(c, user.ID, project.OrganizationID) {
+		if !h.requireOrgMembership(c, user.ID, project.OrganizationID, "Workspace not found") {
 			return
 		}
 		canRead, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
@@ -247,7 +252,7 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 	// rows about ones the caller can read.
 	var visible *repository.AuditVisibility
 	if orgID != nil {
-		if !h.requireOrgMembership(c, user.ID, *orgID) {
+		if !h.requireOrgMembership(c, user.ID, *orgID, "") {
 			return
 		}
 		org, err := h.orgRepo.GetByID(*orgID)
@@ -400,7 +405,7 @@ func (h *ActivityHandlerV2) GetRecentActivities(c *gin.Context) {
 		}
 		activities, total, err = h.activityService.GetActivities(c.Request.Context(), repository.AuditLogFilters{UserID: &user.ID, OrganizationID: scoped, Visible: visible, Legacy: legacy}, limit, 0)
 	} else if restricted {
-		if orgID != nil && !h.requireOrgMembership(c, user.ID, *orgID) {
+		if orgID != nil && !h.requireOrgMembership(c, user.ID, *orgID, "") {
 			return
 		}
 		activities, total, err = h.activityService.GetActivities(c.Request.Context(), repository.AuditLogFilters{UserID: &user.ID, OrganizationID: orgID, RestrictOrganizations: true, OrganizationIDs: reach}, limit, 0)

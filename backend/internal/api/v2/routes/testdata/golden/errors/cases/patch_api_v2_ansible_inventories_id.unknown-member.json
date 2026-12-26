@@ -1,0 +1,19 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/inventories/:id",
+  "case": "unknown-member",
+  "summary": "The document holds an attribute or a relationship an inventory does not have. Each one is an error whose source points at it.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "vcs_branch is not an attribute of an inventory. Use vcs-branch.",
+        "source": {
+          "pointer": "/data/attributes/vcs_branch"
+        },
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

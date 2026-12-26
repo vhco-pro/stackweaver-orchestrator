@@ -21,6 +21,7 @@
             "burst": 40,
             "rps": 20
           },
+          "submodule-public-hosts": [],
           "sync-timeout": 3600
         },
         "organization-creation": "everyone"

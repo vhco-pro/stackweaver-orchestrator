@@ -304,3 +304,32 @@ func TestWorkspaceName_ConcurrentRename(t *testing.T) {
 		})
 	}
 }
+
+// The three writes of a workspace take a workspaces document and nothing else.
+func TestWorkspaceWritesCheckTheDocumentType(t *testing.T) {
+	f := setupWorkspaceNames(t)
+	id := f.seed(t, f.org, f.p1, "typed")
+	for _, write := range []struct{ name, method, path, attributes string }{
+		{"create", http.MethodPost, "/organizations/" + f.org.Name + "/workspaces", `{"name":"other"}`},
+		{"update by name", http.MethodPatch, "/organizations/" + f.org.Name + "/workspaces/typed", `{"description":"changed"}`},
+		{"update by ID", http.MethodPatch, "/workspaces/" + id, `{"description":"changed"}`},
+	} {
+		for typ, member := range map[string]string{"projects": `"type":"projects",`, "": ""} {
+			req := httptest.NewRequestWithContext(t.Context(), write.method, write.path, strings.NewReader(`{"data":{`+member+`"attributes":`+write.attributes+`}}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Test-User", f.owner.String())
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if want := `data.type must be \"workspaces\" (got \"` + typ + `\")`; rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s with type %q = %d %s, want 400 %s", write.name, typ, rec.Code, rec.Body.String(), want)
+			}
+		}
+	}
+	var workspaces []models.Workspace
+	if err := f.db.Find(&workspaces, "project_id = ?", f.p1).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(workspaces) != 1 || workspaces[0].Description != "" {
+		t.Errorf("a refused write changed the workspaces: %+v", workspaces)
+	}
+}

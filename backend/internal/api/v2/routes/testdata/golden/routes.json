@@ -2359,6 +2359,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).Register-fm"
     },
     {
+      "method": "POST",
+      "path": "/api/v2/runner/work-items/:id/submodule-tokens",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).SubmoduleToken-fm"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/runners/:id",
       "mutating": true,

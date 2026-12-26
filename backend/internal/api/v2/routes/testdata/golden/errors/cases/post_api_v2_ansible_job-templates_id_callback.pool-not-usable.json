@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "pool-not-usable",
+  "summary": "The agent pool of the job template, its project or its organization does not let the project use it.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "agent pool \"build-agents\" does not let project \"platform\" use it; it is the job template's pool, so change the template's pool or the pool's allowed projects",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

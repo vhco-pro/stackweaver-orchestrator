@@ -132,7 +132,7 @@ func defaultBranchKinds() []defaultBranchKind {
 		},
 		{
 			name: "VCS inventory", resourceType: "ansible-inventories", collection: "inventories", item: "/defbr/ansible/inventories/",
-			repository: "vcs_repository", branch: "vcs_branch", connection: "vcs_connection", extra: map[string]any{"inventory-type": "vcs", "inventory_path": "hosts.ini"},
+			repository: "vcs-repository", branch: "vcs-branch", connection: "vcs-connection", extra: map[string]any{"inventory-type": "vcs", "inventory-path": "hosts.ini"},
 			stored: func(t *testing.T, f *defaultBranchFixture, id string) string {
 				t.Helper()
 				var row models.AnsibleInventory

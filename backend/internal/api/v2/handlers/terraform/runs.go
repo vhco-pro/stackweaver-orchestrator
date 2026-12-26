@@ -625,7 +625,7 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	}
 	// Both permissions required - viewers have neither PermissionRuns nor PermissionWorkspaceWrite
 	if !hasRunsPermission || !hasWorkspaceWrite {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to create runs in this workspace. Viewers can only view runs, not create or plan them.")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to create runs in this workspace. Viewers can only view runs, not create or plan them.", "Workspace not found")
 		return
 	}
 
@@ -875,6 +875,12 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 // run ID. Returns the loaded run on success; writes the JSON:API error and returns
 // (nil, false) otherwise.
 func (h *RunHandlerV2) authorizeRun(c *gin.Context, runID, level string) (*models.Run, bool) {
+	return h.authorizeRunAs(c, runID, level, "Run not found")
+}
+
+// authorizeRunAs is authorizeRun for a route that names an object of the run: missing is what that route
+// answers for an ID that names nothing.
+func (h *RunHandlerV2) authorizeRunAs(c *gin.Context, runID, level, missing string) (*models.Run, bool) {
 	if runID == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid run ID")
 		return nil, false
@@ -896,7 +902,7 @@ func (h *RunHandlerV2) authorizeRun(c *gin.Context, runID, level string) (*model
 	}
 	allowed, err := h.rbacService.CheckRunPermission(c.Request.Context(), user.ID, run.WorkspaceID, workspace.ProjectID, level)
 	if err != nil || !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to "+level+" this run")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to "+level+" this run", missing)
 		return nil, false
 	}
 	return run, true
@@ -930,12 +936,6 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 
-	version, err := h.stateVersionRepo.GetByRunID(run)
-	if err != nil || version == nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this run")
-		return
-	}
-
 	workspace, err := h.workspaceRepo.GetByID(run.WorkspaceID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
@@ -950,7 +950,13 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 
 	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view run outputs")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view run outputs", "Run not found")
+		return
+	}
+
+	version, err := h.stateVersionRepo.GetByRunID(run)
+	if err != nil || version == nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this run")
 		return
 	}
 
@@ -1711,7 +1717,7 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		return
 	}
 	if !mayApply {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to apply runs in this workspace. Viewers can only view runs, not apply them.")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to apply runs in this workspace. Viewers can only view runs, not apply them.", "Run not found")
 		return
 	}
 
@@ -1848,7 +1854,7 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	}
 	allowed, err := h.rbacService.CheckRunPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read")
 	if err != nil || !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read runs in this workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to read runs in this workspace", "Workspace not found")
 		return
 	}
 

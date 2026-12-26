@@ -3,6 +3,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -91,7 +92,25 @@ type OrgResolver interface {
 	// UserIsOrgOwner reports whether the user is in the org's owners team - the anti-lockout
 	// exemption from the user_tokens_enabled restriction.
 	UserIsOrgOwner(userID, orgID uuid.UUID) (bool, error)
+
+	// UserSeesTeamRecord reports whether the user may see the record with this id: whether they may know
+	// the team that it is or belongs to, or, for a notification configuration of a workspace or a project,
+	// whether they may read that. An error means that this could not be decided.
+	UserSeesTeamRecord(ctx context.Context, userID uuid.UUID, record teamRecord, id string) (bool, error)
+	// CheckTeamRecordReads makes the reads that decide UserSeesTeamRecord without a record, in an
+	// organization of the user's own, and returns the error of one that failed.
+	CheckTeamRecordReads(ctx context.Context, userID uuid.UUID, record teamRecord) error
 }
+
+// teamRecord is what the id of a concealed route names.
+type teamRecord int
+
+const (
+	recordTeam teamRecord = iota
+	recordTeamWorkspaceAccess
+	recordTeamProjectAccess
+	recordNotificationConfig
+)
 
 // resolverFunc resolves the target org from a single path parameter value.
 type resolverFunc func(r OrgResolver, paramValue string) (uuid.UUID, error)
@@ -128,6 +147,8 @@ type routeEntry struct {
 	// Every refusal for one that exists is then answered as missing, so that an organization's
 	// policy, such as turning user tokens off, does not tell an existing id from one that is not.
 	concealed bool
+	// record is what param names on a concealed route.
+	record teamRecord
 }
 
 // OrgResolutionWall enforces tenant isolation for programmatic (api-key)
@@ -206,45 +227,16 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 		} else {
 			targetOrg, err = entry.resolve(resolver, c.Param(entry.param))
 		}
-		if entry.missing != "" && (err != nil || !tokenBelongsTo(c, resolver, kind, targetOrg)) {
-			// A token whose scope does not allow the method is refused for that first, as it is on a
-			// resource in its own organization.
-			boundVal, _ := c.Get("token_org_id")
-			if boundOrg, ok := boundVal.(uuid.UUID); ok && kind == models.APIKeyKindOrg && !scopeAllowsMethod(c, boundOrg) {
-				denyWall(c, http.StatusForbidden, scopeDenied)
-				return
-			}
-			if err != nil && !namesNoRecord(err) {
-				denyUnresolved(c, err)
-				return
-			}
-			denyWall(c, http.StatusNotFound, entry.missing)
-			return
-		}
-		if err != nil {
-			denyUnresolved(c, err)
-			return
-		}
-
-		if entry.concealed {
-			if detail := resolvedOrgDenial(c, resolver, kind, targetOrg, fullPath); detail != "" {
-				// A scope that does not allow the method is refused as that, as it is for a missing
-				// resource above: it says nothing about the team.
-				if detail == scopeDenied {
-					denyWall(c, http.StatusForbidden, scopeDenied)
-					return
-				}
-				// Past the membership check, a failed read tells a member nothing new.
-				if detail == policyUnverified {
-					denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
-					return
-				}
-				logger.Warnf("org-wall: refusal on %s answered as missing: %s", fullPath, detail)
-				denyWall(c, http.StatusNotFound, entry.missing)
+		if entry.missing != "" {
+			if !passesMissing(c, resolver, entry, kind, targetOrg, err) {
 				return
 			}
 			c.Set("resolved_org_id", targetOrg)
 			c.Next()
+			return
+		}
+		if err != nil {
+			denyUnresolved(c, err)
 			return
 		}
 		if !authorizeResolvedOrg(c, resolver, kind, targetOrg, fullPath) {
@@ -260,35 +252,104 @@ const scopeDenied = "this token's scope does not permit this action"
 const lookupFailedDetail = "the resource could not be looked up; try again"
 
 // membershipUnverified and policyUnverified are resolvedOrgDenial's reasons for a read that failed.
-// policyUnverified refuses a member of the organization. membershipUnverified refuses an identity that
-// may be outside it, so a route that conceals its resources answers it as a missing resource.
+// policyUnverified refuses a member of the organization, membershipUnverified an identity that may be
+// outside it. passesMissing answers either without telling a hidden resource from an absent one.
 const (
 	membershipUnverified = "unable to verify your membership of this organization"
 	policyUnverified     = "unable to verify this organization's token policy"
 )
 
+// passesMissing decides a request to a route that answers a refusal as a missing resource (entry.missing).
+// lookup is the error of resolving targetOrg. It answers a refusal and returns false.
+//
+// A read that decides whether the caller may know the resource and that failed says nothing about the
+// resource, so it is a 503 and never the 404 on which a client drops the resource from its records. That
+// 503 must not tell a hidden resource from an absent one, so before it answers "missing" the wall makes
+// those reads for the caller alone, whatever the id names.
+func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind string, targetOrg uuid.UUID, lookup error) bool {
+	// A token whose scope does not allow the method is refused for that first, on any resource.
+	boundVal, _ := c.Get("token_org_id")
+	if boundOrg, ok := boundVal.(uuid.UUID); ok && kind == models.APIKeyKindOrg && !scopeAllowsMethod(c, boundOrg) {
+		denyWall(c, http.StatusForbidden, scopeDenied)
+		return false
+	}
+	if lookup != nil && !namesNoRecord(lookup) {
+		denyUnresolved(c, lookup)
+		return false
+	}
+	undecided := func(err error) bool {
+		logger.Errorf("org-wall: deciding whether the caller sees what %s %s names: %s", c.Request.Method, c.FullPath(), failure.Class(err))
+		denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
+		return false
+	}
+	userVal, _ := c.Get("user_id")
+	userID, _ := userVal.(uuid.UUID)
+	missing := func() bool {
+		if kind == models.APIKeyKindUser {
+			if _, err := resolver.UserInOrg(userID, uuid.Nil); err != nil {
+				return undecided(err)
+			}
+			if entry.concealed {
+				if err := resolver.CheckTeamRecordReads(c.Request.Context(), userID, entry.record); err != nil {
+					return undecided(err)
+				}
+			}
+		}
+		denyWall(c, http.StatusNotFound, entry.missing)
+		return false
+	}
+	if lookup != nil {
+		return missing()
+	}
+	member, err := tokenBelongsTo(c, resolver, kind, targetOrg)
+	if err != nil {
+		return undecided(err)
+	}
+	if !member {
+		return missing()
+	}
+	detail := resolvedOrgDenial(c, resolver, kind, targetOrg, c.FullPath())
+	if !entry.concealed {
+		if detail != "" {
+			denyWall(c, denialStatus(detail), detail)
+		}
+		return detail == ""
+	}
+	sees := true
+	if kind == models.APIKeyKindUser {
+		if sees, err = resolver.UserSeesTeamRecord(c.Request.Context(), userID, entry.record, c.Param(entry.param)); err != nil && !namesNoRecord(err) {
+			return undecided(err)
+		}
+	}
+	switch {
+	case detail == "":
+		return true // the handler answers what the caller may not see
+	case sees && (detail == policyUnverified || detail == membershipUnverified):
+		// A caller who sees the resource learns nothing new from a failed read.
+		denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
+		return false
+	}
+	logger.Warnf("org-wall: refusal on %s answered as missing: %s", c.FullPath(), detail)
+	return missing()
+}
+
 // tokenBelongsTo reports whether orgID is the organization the token is bound to or, for a user's token,
-// one the user is a member of. A membership that cannot be read does not count: an error here would say
-// that the resource exists. What the token may do there is resolvedOrgDenial's to decide.
-func tokenBelongsTo(c *gin.Context, resolver OrgResolver, kind string, orgID uuid.UUID) bool {
+// one the user is a member of. What the token may do there is resolvedOrgDenial's to decide.
+func tokenBelongsTo(c *gin.Context, resolver OrgResolver, kind string, orgID uuid.UUID) (bool, error) {
 	switch kind {
 	case models.APIKeyKindOrg:
 		boundVal, _ := c.Get("token_org_id")
 		boundOrg, ok := boundVal.(uuid.UUID)
-		return ok && boundOrg == orgID
+		return ok && boundOrg == orgID, nil
 	case models.APIKeyKindUser:
 		userVal, _ := c.Get("user_id")
 		userID, ok := userVal.(uuid.UUID)
 		if !ok {
-			return false
+			return false, nil
 		}
-		member, err := resolver.UserInOrg(userID, orgID)
-		if err != nil {
-			logger.Errorf("org-wall: membership lookup failed for user %s in org %s on %s: %s", userID, orgID, c.FullPath(), failure.Class(err))
-		}
-		return err == nil && member
+		return resolver.UserInOrg(userID, orgID)
 	default:
-		return resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()) == ""
+		return resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()) == "", nil
 	}
 }
 

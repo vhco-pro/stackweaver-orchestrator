@@ -243,7 +243,7 @@ func TestAgentTokenRotate_Authz(t *testing.T) {
 		want int
 	}{
 		{"anonymous", uuid.Nil, old.ID.String(), http.StatusUnauthorized},
-		{"cross-org owner", f.outsider.ID, old.ID.String(), http.StatusForbidden},
+		{"cross-org owner", f.outsider.ID, old.ID.String(), http.StatusNotFound},
 		{"same-org member without manage-agent-pools", f.member.ID, old.ID.String(), http.StatusForbidden},
 		{"unknown token", f.owner.ID, uuid.NewString(), http.StatusNotFound},
 		{"malformed id", f.owner.ID, "not-a-uuid", http.StatusNotFound},

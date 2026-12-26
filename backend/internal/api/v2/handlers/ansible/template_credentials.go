@@ -46,7 +46,7 @@ func (h *PlaybookHandler) resolveTemplateForCredentialOp(c *gin.Context, permiss
 		return nil
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this job template")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, template.ProjectID, "You do not have permission to manage this job template", "Job template not found")
 		return nil
 	}
 	return template

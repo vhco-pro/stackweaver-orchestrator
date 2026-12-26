@@ -283,6 +283,22 @@ func TestWorkflowLaunch_RefusalForACallerWhoMayNotRead(t *testing.T) {
 			t.Errorf("the refusal for a reader is %s, want it to name the node", answer)
 		}
 	})
+	t.Run("a stored variable, whatever the caller sends", func(t *testing.T) {
+		f.must(t, f.db.Model(&models.AnsibleWorkflowNode{}).Where("workflow_id = ?", workflow).Update("inventory_id", nil).Error)
+		f.patchWorkflow(t, workflow, map[string]any{"ask-variables-on-launch": true})
+		stored := f.db.Model(&models.AnsibleWorkflow{}).Where("id = ?", workflow)
+		f.must(t, stored.Update("extra_vars", `{"region":"{{ lookup('env', 'HOME') }}"}`).Error)
+		defer func() {
+			f.must(t, f.db.Model(&models.AnsibleWorkflow{}).Where("id = ?", workflow).Updates(map[string]any{"extra_vars": nil, "ask_variables_on_launch": false}).Error)
+		}()
+		for _, sent := range []map[string]any{{}, {"other": "west"}, {"region": "west"}} {
+			body := workflowDocument(t, "ansible-workflow-jobs", map[string]any{"extra-vars": sent}, nil)
+			answer := f.call(t, executor, http.MethodPost, "/ansible/workflows/"+workflow+"/launch", body, http.StatusForbidden)
+			f.wantRefusal(t, answer, http.StatusForbidden, "Forbidden", replayedVariable+" without permission to edit what you launch")
+		}
+		body := workflowDocument(t, "ansible-workflow-jobs", map[string]any{"extra-vars": map[string]any{"region": "west"}}, nil)
+		f.call(t, reader, http.MethodPost, "/ansible/workflows/"+workflow+"/launch", body, http.StatusCreated)
+	})
 	t.Run("a variable the caller sends", func(t *testing.T) {
 		body := workflowDocument(t, "ansible-workflow-jobs", map[string]any{"extra-vars": map[string]any{"ansible_connection": "local"}}, nil)
 		answer := string(f.call(t, executor, http.MethodPost, "/ansible/workflows/"+workflow+"/launch", body, http.StatusForbidden))

@@ -7,6 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -41,7 +43,7 @@ func NewInventorySyncHandler(
 // authorizeInventoryRead verifies the caller can read Ansible resources in
 // the inventory's organization. Writes the error response and returns false
 // on denial - sync output can contain host variables and connection details.
-func (h *InventorySyncHandler) authorizeInventoryRead(c *gin.Context, inventoryID uuid.UUID) bool {
+func (h *InventorySyncHandler) authorizeInventoryRead(c *gin.Context, inventoryID uuid.UUID, missing string) bool {
 	inventory, err := h.inventoryRepo.GetByID(inventoryID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
@@ -58,7 +60,7 @@ func (h *InventorySyncHandler) authorizeInventoryRead(c *gin.Context, inventoryI
 		return false
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to view this inventory's sync history")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You don't have permission to view this inventory's sync history", missing)
 		return false
 	}
 	return true
@@ -73,7 +75,7 @@ func (h *InventorySyncHandler) List(c *gin.Context) {
 		return
 	}
 
-	if !h.authorizeInventoryRead(c, inventoryID) {
+	if !h.authorizeInventoryRead(c, inventoryID, "Inventory not found") {
 		return
 	}
 
@@ -113,7 +115,7 @@ func (h *InventorySyncHandler) Get(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory sync not found")
 		return
 	}
-	if !h.authorizeInventoryRead(c, sync.InventoryID) {
+	if !h.authorizeInventoryRead(c, sync.InventoryID, "Inventory sync not found") {
 		return
 	}
 
@@ -132,6 +134,7 @@ func formatInventorySyncResponse(sync *models.AnsibleInventorySync, includeOutpu
 		StartedAt:        jsonapi.FormatTimePtr(sync.StartedAt),
 		FinishedAt:       jsonapi.FormatTimePtr(sync.FinishedAt),
 		CreatedAt:        jsonapi.FormatTime(sync.CreatedAt),
+		Members:          capturemanifest.Of(sync.CaptureManifest),
 	}
 	// The row names its source by the name recorded when it opened, so it keeps naming a source that
 	// was deleted since (#1166, D4); a row stored before that column falls back to the live source.

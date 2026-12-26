@@ -12,10 +12,13 @@
         "host_config_key": {
           "type": "string"
         }
-      }
+      },
+      "required": [
+        "host_config_key"
+      ]
     },
     "schema_source": "type",
-    "bound_type": "struct { HostConfigKey string \"json:\\\"host_config_key\\\"\" }"
+    "bound_type": "struct { HostConfigKey string \"json:\\\"host_config_key\\\" binding:\\\"required\\\"\" }"
   },
   "status": 201,
   "response": {
@@ -27,5 +30,60 @@
       "id": "\u003cuuid\u003e",
       "type": "ansible-jobs"
     }
-  }
+  },
+  "response_variants": [
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "limit": "web-01.demo.internal",
+            "status": "pending"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "ansible-jobs"
+        }
+      }
+    },
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "limit": "web-01.demo.internal",
+            "status": "pending"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "ansible-jobs"
+        }
+      }
+    }
+  ],
+  "request_variants": [
+    {
+      "content_type": "application/x-www-form-urlencoded",
+      "form": {
+        "host_config_key": "\u003csecret\u003e"
+      }
+    },
+    {
+      "content_type": "application/json",
+      "body": {
+        "host_config_key": "\u003csecret\u003e"
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "host_config_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_config_key"
+        ]
+      },
+      "schema_source": "type",
+      "bound_type": "struct { HostConfigKey string \"json:\\\"host_config_key\\\" binding:\\\"required\\\"\" }"
+    }
+  ]
 }

@@ -55,27 +55,87 @@ func (h *VCSAppInstallationHandlerV2) headOf(ctx context.Context, ws *models.Wor
 	if h.branchHead != nil {
 		return h.branchHead(ctx, ws)
 	}
-	if ws.VCSConnectionID == nil || h.vcsRegistry == nil {
-		return "", errors.New("the workspace has no VCS connection")
-	}
-	conn, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(*ws.VCSConnectionID, ws.ProjectID)
-	if err != nil {
-		return "", fmt.Errorf("reading the VCS connection: %w", err)
-	}
-	provider, err := h.vcsRegistry.GetProvider(conn)
+	conn, err := h.connectionOf(ctx, ws)
 	if err != nil {
 		return "", err
 	}
+	return h.headOfBranch(ctx, conn, ws.VCSRepository, ws.VCSBranch)
+}
+
+// connectionOf loads the VCS connection a workspace names, as workspaceConnection does, bound to ctx.
+func (h *VCSAppInstallationHandlerV2) connectionOf(ctx context.Context, ws *models.Workspace) (*models.VCSConnection, error) {
+	if ws.VCSConnectionID == nil {
+		return nil, errors.New("the workspace has no VCS connection")
+	}
+	conn, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(*ws.VCSConnectionID, ws.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the VCS connection: %w", err)
+	}
+	return conn, nil
+}
+
+// headOfBranch returns the commit a branch points at, through conn.
+func (h *VCSAppInstallationHandlerV2) headOfBranch(ctx context.Context, conn *models.VCSConnection, repository, branch string) (string, error) {
 	// By name: a workspace stores no identifier of its repository, and the delivery was matched by name.
-	comparer, ok := provider.(vcs.BranchComparer)
+	comparer, owner, repo, err := providerOf[vcs.BranchComparer](h.vcsRegistry, conn, repository)
+	if err != nil {
+		return "", err
+	}
+	return comparer.BranchHead(ctx, conn, owner, repo, branch)
+}
+
+// providerOf returns the capability T of the connection's provider, and the owner and the name of the
+// repository it is asked about.
+func providerOf[T any](registry *vcs.ProviderRegistry, conn *models.VCSConnection, repository string) (capability T, owner, repo string, err error) {
+	if registry == nil {
+		return capability, "", "", errors.New("no VCS provider registry")
+	}
+	provider, err := registry.GetProvider(conn)
+	if err != nil {
+		return capability, "", "", err
+	}
+	capability, ok := provider.(T)
 	if !ok {
-		return "", fmt.Errorf("%s cannot say where a branch is", conn.Provider)
+		return capability, "", "", fmt.Errorf("%s cannot answer this about a repository", conn.Provider)
 	}
-	owner, repo, found := strings.Cut(ws.VCSRepository, "/")
+	owner, repo, found := strings.Cut(repository, "/")
 	if !found || owner == "" || repo == "" {
-		return "", fmt.Errorf("the repository %q is not named as owner/name", ws.VCSRepository)
+		return capability, "", "", fmt.Errorf("the repository %q is not named as owner/name", repository)
 	}
-	return comparer.BranchHead(ctx, conn, owner, repo, ws.VCSBranch)
+	return capability, owner, repo, nil
+}
+
+// pushedPaths returns the paths a push changed on one branch, read through the workspace's connection: a
+// delivery that lists files does not say that it lists them all. known is false when they cannot be told, for a new branch or when the
+// provider does not answer: the caller counts every path as changed.
+func (h *VCSAppInstallationHandlerV2) pushedPaths(ctx context.Context, ws *models.Workspace, update vcs.BranchUpdate) (paths []string, known bool) {
+	if update.OldCommit == "" || branchDeleted(update.OldCommit) {
+		return nil, false
+	}
+	list := h.changedPaths
+	if list == nil {
+		list = h.changedPathsOf
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(h.captureTimeout, defaultCaptureTimeout))
+	defer cancel()
+	paths, err := list(ctx, ws, update)
+	if err != nil {
+		logger.Warnf("Push to %s@%s: every path counts as changed for workspace %s: %v", ws.VCSRepository, update.Branch, ws.ID, err)
+		return nil, false
+	}
+	return paths, true
+}
+
+func (h *VCSAppInstallationHandlerV2) changedPathsOf(ctx context.Context, ws *models.Workspace, update vcs.BranchUpdate) ([]string, error) {
+	conn, err := h.connectionOf(ctx, ws)
+	if err != nil {
+		return nil, err
+	}
+	lister, owner, repo, err := providerOf[vcs.ChangedPathLister](h.vcsRegistry, conn, ws.VCSRepository)
+	if err != nil {
+		return nil, err
+	}
+	return lister.ChangedPaths(ctx, conn, owner, repo, update.OldCommit, update.Commit)
 }
 
 // inBackground runs work the delivery's answer does not wait for.

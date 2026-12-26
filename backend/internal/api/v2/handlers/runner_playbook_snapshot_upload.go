@@ -16,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,7 +29,7 @@ type snapshotUploadRefusal struct {
 func (e *snapshotUploadRefusal) Error() string { return e.detail }
 
 // storePlaybookSnapshot stages an archive under a unique key. Only completion publishes it.
-func (h *RunnerAgentHandler) storePlaybookSnapshot(ctx context.Context, item *models.WorkItem, commit string, data []byte) error {
+func (h *RunnerAgentHandler) storePlaybookSnapshot(ctx context.Context, item *models.WorkItem, commit string, manifest datatypes.JSON, data []byte) error {
 	if commit == "" || len(commit) > 100 {
 		return &snapshotUploadRefusal{http.StatusBadRequest, "the snapshot must name its committed revision"}
 	}
@@ -36,7 +37,7 @@ func (h *RunnerAgentHandler) storePlaybookSnapshot(ctx context.Context, item *mo
 	upload := models.PlaybookSnapshotUpload{
 		ID: uuid.New(), PlaybookID: *item.PlaybookID, WorkItemID: item.ID,
 		RunnerID: item.RunnerID, Attempt: max(item.Attempt, 1), Sequence: item.PlaybookSnapshotSequence,
-		Commit: commit, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]),
+		Commit: commit, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]), CaptureManifest: manifest,
 	}
 	db := h.db.WithContext(ctx)
 	selected := false

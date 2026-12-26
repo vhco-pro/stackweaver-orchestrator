@@ -80,3 +80,26 @@ func TestDeploymentSettings_RunTimeoutMax(t *testing.T) {
 		}
 	}
 }
+
+// The hosts that captures may clone public submodules from are read back as they take effect (#1628,
+// AC-13).
+func TestDeploymentSettings_SubmodulePublicHosts(t *testing.T) {
+	for value, want := range map[string]string{
+		"": `"submodule-public-hosts":[]`,
+		"git.example.test, https://not-a-host.test": `"submodule-public-hosts":["git.example.test"]`,
+	} {
+		getenv := func(name string) string {
+			if name == settings.EnvSubmodulePublicHosts {
+				return value
+			}
+			return ""
+		}
+		raw, err := json.Marshal(deploymentSettings(getenv, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("with %s=%q the settings hold no %s: %s", settings.EnvSubmodulePublicHosts, value, want, raw)
+		}
+	}
+}

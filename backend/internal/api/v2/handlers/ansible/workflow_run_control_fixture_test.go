@@ -7,24 +7,49 @@ package ansible
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 // runControlFixture is the referent fixture with the routes a workflow's runs are read and controlled
 // by, and calls that build and drive a workflow through the API as its owner.
 type runControlFixture struct{ *referentScopeFixture }
 
+// runControlDB is the database of the tests that run the workflow engine's pass. The pass advances every
+// running workflow it finds, so it never runs on the database $TEST_DATABASE_URL names.
+var runControlDB = dbtest.NewSharedThrowaway("runcontrol_")
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if err := runControlDB.Drop(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		code = max(code, 1)
+	}
+	os.Exit(code)
+}
+
 func setupRunControl(t *testing.T) *runControlFixture {
 	t.Helper()
-	f := &runControlFixture{setupReferentScope(t)}
+	db, err := dbtest.Open(t, runControlDB.DSN(t), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	f := &runControlFixture{seedReferentScope(t, db)}
 	// A step may set its own limit.
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Update("ask_limit_on_launch", true).Error; err != nil {
 		t.Fatal(err)

@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/work-items/:id/submodule-tokens",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "this API key is not a launcher token",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

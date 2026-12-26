@@ -11,6 +11,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -283,7 +284,7 @@ func (h *ConfigurationVersionHandlerV2) DownloadConfigurationVersion(c *gin.Cont
 		allowed, perr := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, rbac.PermissionWorkspaceRead, ws.ProjectID)
 		if perr != nil || !allowed {
 			if owner, oerr := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, ws.Project.OrganizationID); oerr != nil || !owner {
-				taskError(c, http.StatusForbidden, "Forbidden", "You do not have permission to download this configuration version")
+				apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to download this configuration version", "Configuration version not found")
 				return
 			}
 		}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -85,7 +86,7 @@ func runImageResource(r *models.RunImage) jsonapi.Resource[RunImageAttributes] {
 
 // access checks the caller's right on the organization: managing agent pools for writes, which is
 // who configures where jobs run, and membership for reads.
-func (h *RunImageHandler) access(c *gin.Context, orgID uuid.UUID, write bool) bool {
+func (h *RunImageHandler) access(c *gin.Context, orgID uuid.UUID, write bool, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -102,7 +103,7 @@ func (h *RunImageHandler) access(c *gin.Context, orgID uuid.UUID, write bool) bo
 		return false
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this organization's run images")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You do not have permission to manage this organization's run images", missing)
 		return false
 	}
 	return true
@@ -195,7 +196,7 @@ func (h *RunImageHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return
 	}
-	if !h.access(c, org.ID, true) {
+	if !h.access(c, org.ID, true, "Organization not found") {
 		return
 	}
 	var req runImageRequest
@@ -231,7 +232,7 @@ func (h *RunImageHandler) List(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return
 	}
-	if !h.access(c, org.ID, false) {
+	if !h.access(c, org.ID, false, "Organization not found") {
 		return
 	}
 	var list []models.RunImage
@@ -255,7 +256,7 @@ func (h *RunImageHandler) List(c *gin.Context) {
 // GET /api/v2/run-images/:id
 func (h *RunImageHandler) Get(c *gin.Context) {
 	r, ok := h.image(c)
-	if !ok || !h.access(c, r.OrganizationID, false) {
+	if !ok || !h.access(c, r.OrganizationID, false, "Run image not found") {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, runImageResource(r))
@@ -266,7 +267,7 @@ func (h *RunImageHandler) Get(c *gin.Context) {
 // PATCH /api/v2/run-images/:id
 func (h *RunImageHandler) Update(c *gin.Context) {
 	r, ok := h.image(c)
-	if !ok || !h.access(c, r.OrganizationID, true) {
+	if !ok || !h.access(c, r.OrganizationID, true, "Run image not found") {
 		return
 	}
 	var req runImageRequest
@@ -314,7 +315,7 @@ func (h *RunImageHandler) Update(c *gin.Context) {
 // DELETE /api/v2/run-images/:id
 func (h *RunImageHandler) Delete(c *gin.Context) {
 	r, ok := h.image(c)
-	if !ok || !h.access(c, r.OrganizationID, true) {
+	if !ok || !h.access(c, r.OrganizationID, true, "Run image not found") {
 		return
 	}
 	err := h.db.Transaction(func(tx *gorm.DB) error {

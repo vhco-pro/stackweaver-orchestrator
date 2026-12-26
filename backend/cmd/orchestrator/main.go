@@ -255,6 +255,9 @@ func main() {
 	if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
 		logger.Errorf("Error sweeping pool-less Ansible jobs at start: %v", err)
 	}
+	if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
+		logger.Errorf("Error sweeping the syncs of deleted agent pools at start: %v", err)
+	}
 
 	// Process pending runs every 5 seconds
 	wg.Add(1)
@@ -300,6 +303,9 @@ func main() {
 				}
 				if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
 					logger.Errorf("Error sweeping pool-less Ansible jobs: %v", err)
+				}
+				if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
+					logger.Errorf("Error sweeping the syncs of deleted agent pools: %v", err)
 				}
 			}
 		}
@@ -822,21 +828,30 @@ func sweepQueueDispatches(runRepo *repository.RunRepository, olderThan time.Dura
 	return nil
 }
 
-// poollessJobsPerSweep bounds the jobs one sweep stamps.
+// poollessJobsPerSweep bounds the jobs, or the syncs of deleted pools, one sweep handles.
 const poollessJobsPerSweep = 200
 
 // sweepPoollessJobs gives a pending Ansible job that carries no pool its organization's hosted pool
 // and wakes that pool's launchers (#933, D9, AC58). Only a launch stamps a pool, so a job a release
-// before the launchers queued would otherwise never be offered after an upgrade. rdb may be nil.
+// before the launchers queued would otherwise never be offered after an upgrade. A job that waited on a
+// customer pool that was deleted is failed first, not moved to another pool. rdb may be nil.
 func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) error {
+	failed, err := repository.NewAnsibleJobRepository(db.WithContext(ctx)).FailJobsOfDeletedPools()
+	if err != nil {
+		return err
+	}
+	if failed > 0 {
+		logger.Infof("Failed %d pending Ansible job(s) whose agent pool was deleted", failed)
+	}
 	var stray []struct {
 		ID             uuid.UUID
 		OrganizationID uuid.UUID
 	}
-	err := db.WithContext(ctx).Table("ansible_jobs").
+	err = db.WithContext(ctx).Table("ansible_jobs").
 		Select("ansible_jobs.id, projects.organization_id").
 		Joins("JOIN projects ON projects.id = ansible_jobs.project_id").
-		Where("ansible_jobs.status = ? AND ansible_jobs.agent_pool_id IS NULL", models.AnsibleJobStatusPending).
+		Where("ansible_jobs.status = ? AND ansible_jobs.agent_pool_id IS NULL AND ansible_jobs.agent_pool_source NOT IN ?",
+			models.AnsibleJobStatusPending, repository.CustomerPoolSources).
 		Limit(poollessJobsPerSweep).Scan(&stray).Error
 	if err != nil {
 		return fmt.Errorf("listing pending jobs without a pool: %w", err)
@@ -848,7 +863,7 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 			return err
 		}
 		if err := db.WithContext(ctx).Model(&models.AnsibleJob{}).
-			Where("id = ? AND agent_pool_id IS NULL", j.ID).Update("agent_pool_id", pool).Error; err != nil {
+			Where("id = ? AND status = ? AND agent_pool_id IS NULL", j.ID, models.AnsibleJobStatusPending).Update("agent_pool_id", pool).Error; err != nil {
 			return fmt.Errorf("stamping job %s with its hosted pool: %w", j.ID, err)
 		}
 		if rdb != nil && !woken[pool] {
@@ -860,6 +875,34 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 		logger.Infof("Gave %d pending Ansible job(s) without a pool their hosted pool", len(stray))
 	}
 	return nil
+}
+
+// syncPoolDeleted is the error of a sync whose pool was deleted while the sync waited for it.
+const syncPoolDeleted = "The agent pool this sync waited for was deleted before the sync started. " +
+	"Sync again to run it on the pool the settings now select."
+
+// sweepSyncsOfDeletedPools fails the syncs that wait on an agent pool that was deleted, as sweepPoollessJobs
+// fails the jobs. A work item keeps the id of its deleted pool, and no launcher is ever offered it.
+func sweepSyncsOfDeletedPools(ctx context.Context, db *gorm.DB) error {
+	var waiting []models.WorkItem
+	err := db.WithContext(ctx).
+		Where("status = ? AND runner_id IS NULL AND agent_pool_id IS NOT NULL", models.WorkItemStatusPending).
+		Where("NOT EXISTS (SELECT 1 FROM agent_pools WHERE agent_pools.id = work_items.agent_pool_id)").
+		Order("created_at").Limit(poollessJobsPerSweep).Find(&waiting).Error
+	if err != nil {
+		return fmt.Errorf("listing the syncs of deleted agent pools: %w", err)
+	}
+	runtime := ansible.NewWorkItemRuntime(db, nil, nil)
+	var errs []error // one sync that cannot be ended does not keep the others waiting
+	for i := range waiting {
+		finished, err := runtime.FinishedContext(ctx, &waiting[i], models.WorkItemStatusFailed, syncPoolDeleted, nil)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("ending sync %s: %w", waiting[i].ID, err))
+		} else if finished {
+			logger.Infof("Failed sync %s, whose agent pool was deleted", waiting[i].ID)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // cleanupStuckAnsibleJobs recovers Ansible jobs whose executor died mid-run, leaving them stuck

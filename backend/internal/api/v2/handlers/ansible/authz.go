@@ -39,6 +39,7 @@ func authorizeInventoryResource(
 	rbacService *rbac.Service,
 	inventory *models.AnsibleInventory,
 	write bool,
+	missing string,
 ) bool {
 	user, err := authService.GetUserFromContext(c)
 	if err != nil {
@@ -52,7 +53,7 @@ func authorizeInventoryResource(
 		return false
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this inventory")
+		apierror.RefuseInOrganization(c, rbacService, user.ID, inventory.OrganizationID, "You do not have permission to access this inventory", missing)
 		return false
 	}
 	return true
@@ -114,7 +115,8 @@ func refuseCredentialUse(c *gin.Context) {
 // project the job runs under and in the inventory's own project, inventory read, and credential use
 // when the command names a credential.
 //
-// It writes the JSON:API error response and returns false when the caller may not.
+// It writes the JSON:API error response and returns false when the caller may not. To a caller outside the
+// organization the object the route names does not exist, which is answered with missing.
 func authorizeAdHoc(
 	c *gin.Context,
 	authService *auth.Service,
@@ -122,6 +124,7 @@ func authorizeAdHoc(
 	userID, projectID uuid.UUID,
 	inventory *models.AnsibleInventory,
 	withCredential bool,
+	missing string,
 ) bool {
 	projects := []uuid.UUID{projectID}
 	if inventory.ProjectID != nil && *inventory.ProjectID != projectID {
@@ -137,11 +140,11 @@ func authorizeAdHoc(
 			return false
 		}
 		if !allowed {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to run ad hoc commands in this project")
+			apierror.RefuseInOrganization(c, rbacService, userID, inventory.OrganizationID, "You don't have permission to run ad hoc commands in this project", missing)
 			return false
 		}
 	}
-	if !authorizeInventoryResource(c, authService, rbacService, inventory, false) {
+	if !authorizeInventoryResource(c, authService, rbacService, inventory, false, missing) {
 		return false
 	}
 	return !withCredential || authorizeCredentialUse(c, rbacService, userID, &projectID)
@@ -398,4 +401,27 @@ func (h *WorkflowHandler) authorizeNodeTemplates(
 		}
 	}
 	return true
+}
+
+// unreadTemplates returns the job templates of nodes that the caller may not read. What a save of a
+// node or its workflow answers does not depend on the values such a template stores.
+//
+// It writes the JSON:API error response and ok is false when it cannot tell.
+func (h *WorkflowHandler) unreadTemplates(c *gin.Context, userID uuid.UUID, nodes ...models.AnsibleWorkflowNode) (unread map[uuid.UUID]bool, ok bool) {
+	unread = map[uuid.UUID]bool{}
+	for i := range nodes {
+		template := nodes[i].JobTemplate
+		if template == nil {
+			continue
+		}
+		mayRead, err := h.rbacService.CheckAnsibleResourcePermission(
+			c.Request.Context(), userID, rbac.ResourceTypeAnsibleJobTemplate, template.ID.String(), rbac.PermissionAnsibleJobTemplateRead, &template.ProjectID,
+		)
+		if err != nil {
+			apierror.Internal(c, "Failed to check permissions", err)
+			return nil, false
+		}
+		unread[template.ID] = !mayRead
+	}
+	return unread, true
 }

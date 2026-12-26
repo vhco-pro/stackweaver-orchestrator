@@ -38,8 +38,8 @@ import (
 // promptSentValue is a sent value no answer may repeat.
 const promptSentValue = "zz-sent-value-zz"
 
-// promptFlags are the four flags of a job template as the API names them.
-var promptFlags = []string{"ask-variables-on-launch", "ask-limit-on-launch", "ask-tags-on-launch", "ask-skip-tags-on-launch"}
+// promptFlags are the flags of a job template as the API names them.
+var promptFlags = []string{"ask-variables-on-launch", "ask-limit-on-launch", "ask-tags-on-launch", "ask-skip-tags-on-launch", "ask-source-mode-on-launch"}
 
 // promptsFixture is credentialUseFixture with a template that has a value in every field and every
 // flag off, jobs that read variable sets, and the schedule and workflow endpoints.
@@ -89,7 +89,7 @@ func setupPrompts(t *testing.T) *promptsFixture {
 	router.PATCH("/api/v2/ansible/schedules/:schedule_id", schedules.Update)
 	router.POST("/api/v2/ansible/schedules/:schedule_id/actions/disable", schedules.Disable)
 	router.POST("/api/v2/ansible/schedules/:schedule_id/actions/run-now", schedules.RunNow)
-	callback := NewProvisioningCallbackHandler(templateRepo, repository.NewAnsibleInventoryRepository(db), jobService)
+	callback := NewProvisioningCallbackHandler(templateRepo, jobService)
 	router.POST("/callback/:id", callback.Handle)
 	f.router = router
 
@@ -573,6 +573,93 @@ func TestPrompts_AWorkflowNode(t *testing.T) {
 	assertStatus(t, "moving a node whose template stopped prompting", code, body, http.StatusOK)
 }
 
+// A node of a template the caller may launch and not read is held to the template's prompt flags alone:
+// the answer is the same for the template's own value and for another, and so for its inventory and its
+// credential.
+func TestPrompts_AWorkflowNodeOfATemplateTheCallerMayNotRead(t *testing.T) {
+	f := setupPrompts(t)
+	workflow := f.workflow(t, false)
+	if err := f.db.Model(workflow).Update("project_id", f.sibling).Error; err != nil {
+		t.Fatal(err)
+	}
+	var template models.AnsibleJobTemplate
+	if err := f.db.First(&template, "id = ?", f.template).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, "INSERT INTO ansible_job_template_credentials (ansible_job_template_id, ansible_credential_id) VALUES (?, ?)", f.template, f.ownCred)
+	create := func(attrs map[string]any, relationships map[string]string) (int, []byte) {
+		document := map[string]any{"node-type": "job_template", "identifier": "same"}
+		maps.Copy(document, attrs)
+		named := map[string]string{"job-template": f.template.String()}
+		maps.Copy(named, relationships)
+		return f.call(t, http.MethodPost, "/api/v2/ansible/workflows/"+workflow.ID.String()+"/nodes",
+			neighbourDocument(t, "ansible-workflow-nodes", document, named, nil))
+	}
+	code, body := create(nil, nil)
+	node := createdResource(t, code, body).ID
+	patch := func(attrs map[string]any) (int, []byte) {
+		return f.call(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+node, neighbourDocument(t, "ansible-workflow-nodes", attrs, nil, nil))
+	}
+	limit := func(value any) (int, []byte) {
+		return f.call(t, http.MethodPatch, "/api/v2/ansible/workflows/"+workflow.ID.String(),
+			neighbourDocument(t, "ansible-workflows", map[string]any{"limit": value}, nil, nil))
+	}
+	same := func(what string, want int, own, other func() (int, []byte)) {
+		t.Helper()
+		code, ownBody := own()
+		assertStatus(t, what+" of the template", code, ownBody, want)
+		code, otherBody := other()
+		assertStatus(t, "another "+what, code, otherBody, want)
+		if !bytes.Equal(ownBody, otherBody) {
+			t.Errorf("the template's own %s answers %s and another %s, want one answer", what, ownBody, otherBody)
+		}
+	}
+	executor := &models.TeamOrganizationAccess{ManageAnsibleJobs: true}
+	f.grant(t, executor, map[uuid.UUID]string{f.sibling: "admin"})
+
+	for _, tc := range promptAttrs() {
+		own, sent := tc.own, tc.sent
+		if tc.field == "extra-vars" {
+			own, sent = `{"release":"1.0"}`, `{"release":"`+promptSentValue+`"}`
+		}
+		f.prompts(t)
+		for what, write := range map[string]func(map[string]any) (int, []byte){
+			"new node's":  func(attrs map[string]any) (int, []byte) { return create(attrs, nil) },
+			"node edit's": patch,
+		} {
+			same(what+" "+tc.field, http.StatusBadRequest,
+				func() (int, []byte) { return write(map[string]any{tc.field: own}) },
+				func() (int, []byte) { return write(map[string]any{tc.field: sent}) })
+		}
+		f.prompts(t, tc.flag)
+		code, body = patch(map[string]any{tc.field: sent})
+		assertStatus(t, "a "+tc.field+" the template prompts for", code, body, http.StatusOK)
+		code, body = patch(map[string]any{tc.field: ""})
+		assertStatus(t, "an empty "+tc.field, code, body, http.StatusOK)
+	}
+	f.prompts(t)
+	same("workflow limit", http.StatusBadRequest,
+		func() (int, []byte) { return limit("web") }, func() (int, []byte) { return limit(promptSentValue) })
+	code, body = patch(map[string]any{"extra-vars": `{"stackweaver_job_id":"mine"}`})
+	assertStatus(t, "a reserved name, which no play receives", code, body, http.StatusOK)
+
+	// The node names nothing the caller may read: it may be named by its ID alone.
+	naming := func(relationship string, id uuid.UUID) func() (int, []byte) {
+		return func() (int, []byte) { return create(nil, map[string]string{relationship: id.String()}) }
+	}
+	same("inventory", http.StatusBadRequest, naming("inventory", template.InventoryID), naming("inventory", f.sibInventory))
+	same("credential", http.StatusBadRequest, naming("credential", f.ownCred), naming("credential", uuid.MustParse(f.sshCred)))
+
+	// What the caller may not launch is refused for that, whatever the node names.
+	f.grant(t, nil, map[uuid.UUID]string{f.sibling: "admin"})
+	same("inventory", http.StatusForbidden, naming("inventory", template.InventoryID), naming("inventory", f.sibInventory))
+
+	// One who may read the template is told whether the values are its own.
+	f.grant(t, &models.TeamOrganizationAccess{ManageAnsibleJobs: true, ReadAnsibleJobTemplates: true}, map[uuid.UUID]string{f.sibling: "admin"})
+	code, body = create(map[string]any{"limit": "web", "extra-vars": `{"release":"1.0"}`}, map[string]string{"inventory": template.InventoryID.String()})
+	assertStatus(t, "the template's own values from a caller who may read it", code, body, http.StatusCreated)
+}
+
 // The job type and diff mode of a launch, and a limit Ansible would read from a file, are refused at
 // their fields too.
 func TestPrompts_OtherRefusedLaunchValuesPointAtTheirField(t *testing.T) {
@@ -817,8 +904,8 @@ func TestPrompts_AnEmptyTemplateListNamesTheSupport(t *testing.T) {
 		if err := json.Unmarshal(body, &doc); err != nil {
 			t.Fatal(err)
 		}
-		if len(doc.Data) != 0 || doc.Meta.Pagination == nil || !slices.Equal(doc.Meta.Supports, []string{"launch-prompts"}) {
-			t.Errorf("%s answered %s, want an empty page with its pagination and supports launch-prompts", path, body)
+		if len(doc.Data) != 0 || doc.Meta.Pagination == nil || !slices.Equal(doc.Meta.Supports, []string{"launch-prompts", "launch-source-mode"}) {
+			t.Errorf("%s answered %s, want an empty page with its pagination and supports launch-prompts and launch-source-mode", path, body)
 		}
 	}
 }
