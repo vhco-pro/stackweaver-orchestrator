@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "e6064c069901dd208ea42adf7bd08477b516b89dd61fd49510c7d1c5695013f5",
+  "fingerprint": "824973d00c4da138f9f357520b2254661c68fa3d5c3dbbf2780a2df6b6c03930",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -8830,6 +8830,9 @@
                   },
                   "username": {
                     "type": "string"
+                  },
+                  "vault-id": {
+                    "type": "string"
                   }
                 }
               },
@@ -10358,9 +10361,9 @@
                         },
                         "last-successful-sync-at": {
                           "type": "string",
+                          "description": "Null when it never synced successfully.",
                           "format": "date-time",
-                          "nullable": true,
-                          "description": "Null when it never synced successfully."
+                          "nullable": true
                         },
                         "source-id": {
                           "type": "string",
@@ -10728,9 +10731,9 @@
                       },
                       "last-successful-sync-at": {
                         "type": "string",
+                        "description": "Null when it never synced successfully.",
                         "format": "date-time",
-                        "nullable": true,
-                        "description": "Null when it never synced successfully."
+                        "nullable": true
                       },
                       "source-id": {
                         "type": "string",
@@ -12828,6 +12831,12 @@
         "meta": {
           "type": "object",
           "properties": {
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "pagination": {
               "type": "object",
               "properties": {
@@ -15031,6 +15040,9 @@
                       }
                     }
                   },
+                  "azure-subscription-id": {
+                    "type": "string"
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
@@ -15105,6 +15117,12 @@
         "meta": {
           "type": "object",
           "properties": {
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "pagination": {
               "type": "object",
               "properties": {
@@ -15156,6 +15174,9 @@
                       "type": "string"
                     }
                   }
+                },
+                "azure-subscription-id": {
+                  "type": "string"
                 },
                 "created-at": {
                   "type": "string",
@@ -17021,6 +17042,12 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "ansible-image-collections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "ansible-run-image-id": {
                     "type": "string",
                     "format": "uuid",
@@ -17165,6 +17192,12 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "ansible-image-collections": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "ansible-run-image-id": {
                   "type": "string",
                   "format": "uuid",

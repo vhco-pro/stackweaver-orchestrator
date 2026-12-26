@@ -1016,6 +1016,9 @@
                     },
                     "username": {
                       "type": "string"
+                    },
+                    "vault-id": {
+                      "type": "string"
                     }
                   }
                 },
@@ -2544,9 +2547,9 @@
                           },
                           "last-successful-sync-at": {
                             "type": "string",
+                            "description": "Null when it never synced successfully.",
                             "format": "date-time",
-                            "nullable": true,
-                            "description": "Null when it never synced successfully."
+                            "nullable": true
                           },
                           "source-id": {
                             "type": "string",
@@ -2914,9 +2917,9 @@
                         },
                         "last-successful-sync-at": {
                           "type": "string",
+                          "description": "Null when it never synced successfully.",
                           "format": "date-time",
-                          "nullable": true,
-                          "description": "Null when it never synced successfully."
+                          "nullable": true
                         },
                         "source-id": {
                           "type": "string",
@@ -7832,6 +7835,12 @@
           "meta": {
             "type": "object",
             "properties": {
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "pagination": {
                 "type": "object",
                 "properties": {
@@ -12419,6 +12428,9 @@
                         }
                       }
                     },
+                    "azure-subscription-id": {
+                      "type": "string"
+                    },
                     "created-at": {
                       "type": "string",
                       "format": "date-time"
@@ -12493,6 +12505,12 @@
           "meta": {
             "type": "object",
             "properties": {
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "pagination": {
                 "type": "object",
                 "properties": {
@@ -12544,6 +12562,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "azure-subscription-id": {
+                    "type": "string"
                   },
                   "created-at": {
                     "type": "string",
@@ -14725,6 +14746,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "vault-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "vault-password": {
                     "type": "string",
                     "nullable": true
@@ -15087,13 +15112,13 @@
                   },
                   "update-cache-timeout": {
                     "type": "integer",
-                    "nullable": true,
-                    "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422."
+                    "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422.",
+                    "nullable": true
                   },
                   "update-on-launch": {
                     "type": "boolean",
-                    "nullable": true,
-                    "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422."
+                    "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422.",
+                    "nullable": true
                   },
                   "variables": {
                     "type": "object",
@@ -16157,6 +16182,36 @@
           }
         }
       },
+      "patch-api-v2-identity-bindings-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-identity-bindings-id-request": {
         "type": "object",
         "properties": {
@@ -16170,6 +16225,11 @@
                     "type": "object",
                     "nullable": true,
                     "additionalProperties": true
+                  },
+                  "azure-subscription-id": {
+                    "type": "string",
+                    "description": "The Azure subscription, a UUID, that jobs running as the binding get unless they bring an Azure identity or a subscription of their own. Only for the mechanism azure-workload-identity. An empty string clears it. Omitted or null leaves it unset on a create and keeps it on an update.",
+                    "nullable": true
                   },
                   "mechanism": {
                     "type": "string",
@@ -16427,6 +16487,36 @@
           }
         }
       },
+      "patch-api-v2-organizations-name-projects-project_name-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-organizations-name-projects-project_name-request": {
         "type": "object",
         "properties": {
@@ -16436,6 +16526,14 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "ansible-image-collections": {
+                    "type": "array",
+                    "description": "Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it.",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "ansible-run-image-id": {
                     "type": "string",
                     "nullable": true
@@ -17424,6 +17522,36 @@
           }
         }
       },
+      "patch-api-v2-projects-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-projects-id-relationships-team-access-access_id-error-404": {
         "type": "object",
         "properties": {
@@ -17541,6 +17669,14 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "ansible-image-collections": {
+                    "type": "array",
+                    "description": "Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it.",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "ansible-run-image-id": {
                     "type": "string",
                     "nullable": true
@@ -20340,6 +20476,36 @@
           }
         }
       },
+      "post-api-v2-agent-pools-id-identity-bindings-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-agent-pools-id-identity-bindings-request": {
         "type": "object",
         "properties": {
@@ -20353,6 +20519,11 @@
                     "type": "object",
                     "nullable": true,
                     "additionalProperties": true
+                  },
+                  "azure-subscription-id": {
+                    "type": "string",
+                    "description": "The Azure subscription, a UUID, that jobs running as the binding get unless they bring an Azure identity or a subscription of their own. Only for the mechanism azure-workload-identity. An empty string clears it. Omitted or null leaves it unset on a create and keeps it on an update.",
+                    "nullable": true
                   },
                   "mechanism": {
                     "type": "string",
@@ -22435,6 +22606,10 @@
                   "username": {
                     "type": "string"
                   },
+                  "vault-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "vault-password": {
                     "type": "string"
                   }
@@ -22562,13 +22737,13 @@
                   },
                   "update-cache-timeout": {
                     "type": "integer",
-                    "nullable": true,
-                    "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null means 0. Only a VCS inventory accepts a value above 0; another type answers 422."
+                    "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null means 0. Only a VCS inventory accepts a value above 0; another type answers 422.",
+                    "nullable": true
                   },
                   "update-on-launch": {
                     "type": "boolean",
-                    "nullable": true,
-                    "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null means false. Only a VCS inventory accepts true; another type answers 422."
+                    "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null means false. Only a VCS inventory accepts true; another type answers 422.",
+                    "nullable": true
                   },
                   "variables": {
                     "type": "object",
@@ -24273,6 +24448,36 @@
           }
         }
       },
+      "post-api-v2-organizations-name-projects-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-projects-request": {
         "type": "object",
         "properties": {
@@ -24282,6 +24487,13 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "ansible-image-collections": {
+                    "type": "array",
+                    "description": "Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. Omitted, null or an empty array names none.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "description": {
                     "type": "string"
                   },
@@ -30972,6 +31184,12 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "ansible-image-collections": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "ansible-run-image-id": {
                       "type": "string",
                       "format": "uuid",
@@ -31116,6 +31334,12 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "ansible-image-collections": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "ansible-run-image-id": {
                     "type": "string",
                     "format": "uuid",
@@ -39296,6 +39520,7 @@
                     "annotations": {
                       "azure.workload.identity/client-id": "\u003cuuid\u003e"
                     },
+                    "azure-subscription-id": "\u003cuuid\u003e",
                     "mechanism": "azure-workload-identity",
                     "name": "golden-write-binding",
                     "service-account": "sw-golden-write"
@@ -39308,7 +39533,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {
@@ -39330,6 +39555,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-subscription": {
+                    "summary": "azure-subscription-id is not a UUID.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "azure-subscription-id must be a subscription ID (a UUID)",
+                          "source": {
+                            "pointer": "/data/attributes/azure-subscription-id"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-agent-pools-id-identity-bindings-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/agent-pools/:id/identity-bindings",
@@ -39670,6 +39922,7 @@
         }
       },
       "patch": {
+        "description": "`vault-id` applies only to a credential of type `vault`, and cannot be changed after the credential is created. The stored value and null change nothing; for an unlabelled vault and for every other type an empty value changes nothing either. Any other value answers 422, and the request changes nothing.",
         "operationId": "patch-api-v2-ansible-credentials-id",
         "parameters": [
           {
@@ -45304,7 +45557,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -45326,6 +45579,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-subscription": {
+                    "summary": "azure-subscription-id is not a UUID.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "azure-subscription-id must be a subscription ID (a UUID)",
+                          "source": {
+                            "pointer": "/data/attributes/azure-subscription-id"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-identity-bindings-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/identity-bindings/:id",
@@ -46666,6 +46946,7 @@
         }
       },
       "post": {
+        "description": "`vault-id` applies only to a credential of type `vault`: it is the label of the vault, as in `--vault-id`, and is optional. It is at most 100 ASCII characters, without `@`, a semicolon, control characters, or white space at either end. Leave it out, or send null or an empty value, for an unlabelled vault and for every other type. It cannot be changed after the credential is created. An invalid value, or a value on another type of credential, answers 422.",
         "operationId": "post-api-v2-organizations-name-ansible-credentials",
         "parameters": [
           {
@@ -49343,6 +49624,9 @@
               "example": {
                 "data": {
                   "attributes": {
+                    "ansible-image-collections": [
+                      "azure.azcollection"
+                    ],
                     "description": "Recorded by the golden write harness",
                     "name": "golden-write-project"
                   },
@@ -49374,7 +49658,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -49397,6 +49681,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-image-collection": {
+                    "summary": "An entry of ansible-image-collections is not a collection name. The pointer names the entry.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "ansible-image-collections: \"azcollection\" is not a collection name; write namespace.name, for example azure.azcollection",
+                          "source": {
+                            "pointer": "/data/attributes/ansible-image-collections/1"
+                          },
+                          "status": "422",
+                          "title": "Invalid Project Settings"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-projects-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/projects",
@@ -49519,6 +49830,9 @@
               "example": {
                 "data": {
                   "attributes": {
+                    "ansible-image-collections": [
+                      "azure.azcollection"
+                    ],
                     "default-agent-pool-id": "\u003cuuid\u003e",
                     "default-execution-mode": "agent",
                     "description": "Updated by the golden write harness"
@@ -49531,7 +49845,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -49554,6 +49868,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-image-collection": {
+                    "summary": "An entry of ansible-image-collections is not a collection name. The pointer names the entry.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "ansible-image-collections: \"azcollection\" is not a collection name; write namespace.name, for example azure.azcollection",
+                          "source": {
+                            "pointer": "/data/attributes/ansible-image-collections/1"
+                          },
+                          "status": "422",
+                          "title": "Invalid Project Settings"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-projects-project_name-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/organizations/:name/projects/:project_name",
@@ -53230,6 +53571,10 @@
               "example": {
                 "data": {
                   "attributes": {
+                    "ansible-image-collections": [
+                      "azure.azcollection",
+                      "community.general"
+                    ],
                     "ansible-run-image-id": "\u003cuuid\u003e",
                     "description": "Updated by the golden write harness",
                     "identity-binding-id": "\u003cuuid\u003e",
@@ -53257,7 +53602,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -53280,6 +53625,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-image-collection": {
+                    "summary": "An entry of ansible-image-collections is not a collection name. The pointer names the entry.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "ansible-image-collections: \"azcollection\" is not a collection name; write namespace.name, for example azure.azcollection",
+                          "source": {
+                            "pointer": "/data/attributes/ansible-image-collections/1"
+                          },
+                          "status": "422",
+                          "title": "Invalid Project Settings"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-projects-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/projects/:id",

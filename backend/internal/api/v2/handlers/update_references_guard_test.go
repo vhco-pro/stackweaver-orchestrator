@@ -39,6 +39,8 @@ var decidedReferences = map[string]string{ //nolint:gosec // G101: names of requ
 	"UpdateCredentialRequest attributes.azure-tenant-id":           "a value of the credential, not an object",
 	"UpdateCredentialRequest attributes.azure-client-id":           "a value of the credential, not an object",
 	"UpdateCredentialRequest attributes.azure-subscription-id":     "a value of the credential, not an object",
+	"UpdateCredentialRequest attributes.vault-id":                  "the label of a vault, not an object",
+	"identityBindingRequest attributes.azure-subscription-id":      "a value of the binding, not an object",
 	"UpdateAzureOIDCConfigRequest attributes.client-id":            "a value of the configuration, not an object",
 	"UpdateAzureOIDCConfigRequest attributes.subscription-id":      "a value of the configuration, not an object",
 	"UpdateAzureOIDCConfigRequest attributes.tenant-id":            "a value of the configuration, not an object",

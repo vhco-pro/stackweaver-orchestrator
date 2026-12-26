@@ -1,7 +1,9 @@
-version: 31
-inputs: 52c38e9d7fb54182c3c8347e6e7f2726e25220361b7d2e9b955c4738b03d66ff
-inputs: 52c38e9d7fb54182c3c8347e6e7f2726e25220361b7d2e9b955c4738b03d66ff
-inputs: 52c38e9d7fb54182c3c8347e6e7f2726e25220361b7d2e9b955c4738b03d66ff
+version: 32
+inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
+inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
+inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
+inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
+inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -616,6 +618,7 @@ column gpg_keys.organization_id uuid nullable=NO
 column gpg_keys.updated_at timestamp with time zone nullable=YES
 column identity_bindings.agent_pool_id uuid nullable=NO
 column identity_bindings.annotations jsonb nullable=YES
+column identity_bindings.azure_subscription_id character varying(36) nullable=NO default ''::character varying
 column identity_bindings.created_at timestamp with time zone nullable=YES
 column identity_bindings.declared_externally boolean nullable=NO default false
 column identity_bindings.external_manager character varying(255) nullable=YES
@@ -737,6 +740,7 @@ column pool_object_reports.managed_by character varying(20) nullable=YES
 column pool_object_reports.name character varying(253) nullable=NO
 column pool_object_reports.namespace character varying(253) nullable=YES
 column pool_object_reports.reported_at timestamp with time zone nullable=YES
+column projects.ansible_image_collections jsonb nullable=YES
 column projects.ansible_run_image_id uuid nullable=YES
 column projects.created_at timestamp with time zone nullable=YES
 column projects.default_agent_pool_id uuid nullable=YES
@@ -2730,6 +2734,7 @@ column gpg_keys.organization_id uuid nullable=NO
 column gpg_keys.updated_at timestamp with time zone nullable=YES
 column identity_bindings.agent_pool_id uuid nullable=NO
 column identity_bindings.annotations jsonb nullable=YES
+column identity_bindings.azure_subscription_id character varying(36) nullable=NO default ''::character varying
 column identity_bindings.created_at timestamp with time zone nullable=YES
 column identity_bindings.declared_externally boolean nullable=NO default false
 column identity_bindings.external_manager character varying(255) nullable=YES
@@ -2851,6 +2856,7 @@ column pool_object_reports.managed_by character varying(20) nullable=YES
 column pool_object_reports.name character varying(253) nullable=NO
 column pool_object_reports.namespace character varying(253) nullable=YES
 column pool_object_reports.reported_at timestamp with time zone nullable=YES
+column projects.ansible_image_collections jsonb nullable=YES
 column projects.ansible_run_image_id uuid nullable=YES
 column projects.created_at timestamp with time zone nullable=YES
 column projects.default_agent_pool_id uuid nullable=YES

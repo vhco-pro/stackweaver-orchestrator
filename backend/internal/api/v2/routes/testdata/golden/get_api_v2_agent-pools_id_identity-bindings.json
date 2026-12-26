@@ -5,6 +5,9 @@
   "body": {
     "data": [],
     "meta": {
+      "capabilities": [
+        "azure-subscription-id"
+      ],
       "pagination": {
         "current-page": 1,
         "next-page": null,

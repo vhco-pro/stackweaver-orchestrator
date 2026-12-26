@@ -6,6 +6,10 @@
     "body": {
       "data": {
         "attributes": {
+          "ansible-image-collections": [
+            "azure.azcollection",
+            "community.general"
+          ],
           "ansible-run-image-id": "\u003cuuid\u003e",
           "description": "Updated by the golden write harness",
           "identity-binding-id": "\u003cuuid\u003e",
@@ -37,6 +41,14 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "ansible-image-collections": {
+                  "type": "array",
+                  "description": "Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it.",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "ansible-run-image-id": {
                   "type": "string",
                   "nullable": true
@@ -140,6 +152,10 @@
   "response": {
     "data": {
       "attributes": {
+        "ansible-image-collections": [
+          "azure.azcollection",
+          "community.general"
+        ],
         "ansible-run-image-id": "\u003cuuid\u003e",
         "created-at": "\u003ctimestamp\u003e",
         "default-execution-mode": "remote",

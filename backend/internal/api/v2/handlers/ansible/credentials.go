@@ -72,6 +72,26 @@ func (h *CredentialHandler) credentialProjectID(c *gin.Context, orgID uuid.UUID,
 	return &id, true
 }
 
+// vaultIDMember is the vault-id attribute of a write. A value that is neither a string nor null does not
+// end the decode, so that the refusal can name the attribute.
+type vaultIDMember struct {
+	jsonapi.Nullable[string]
+	notString bool
+}
+
+func (m *vaultIDMember) UnmarshalJSON(data []byte) error {
+	m.notString = m.Nullable.UnmarshalJSON(data) != nil
+	return nil
+}
+
+// accepted writes a 422 and returns false when the value is neither a string nor null.
+func (m *vaultIDMember) accepted(c *gin.Context) bool {
+	if m.notString {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "vault-id", "vault-id must be a string or null")
+	}
+	return !m.notString
+}
+
 // CreateCredentialRequest represents the request to create a credential
 type CreateCredentialRequest struct {
 	Data struct {
@@ -97,6 +117,8 @@ type CreateCredentialRequest struct {
 			SSHPort       int    `json:"ssh-port"`
 			SSHBecomeUser string `json:"ssh-become-user"`
 			BecomeMethod  string `json:"become-method"`
+			// Empty and null mean no label. Only a vault credential may have one.
+			VaultID vaultIDMember `json:"vault-id"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project credentialProject `json:"project"`
@@ -128,6 +150,8 @@ type UpdateCredentialRequest struct {
 			SSHPort       jsonapi.Nullable[int] `json:"ssh-port"`
 			SSHBecomeUser *string               `json:"ssh-become-user"`
 			BecomeMethod  *string               `json:"become-method"`
+			// Fixed at creation: only null and the stored value are accepted.
+			VaultID vaultIDMember `json:"vault-id"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project credentialProject `json:"project"`
@@ -198,7 +222,7 @@ const capabilityConnectionSettings = "connection-settings"
 func writeCredentialError(c *gin.Context, err error) {
 	var refusal *ansible.CredentialAttributeError
 	if errors.As(err, &refusal) {
-		jsonapi.WriteAttributeError(c, refusal.Attribute, refusal.Detail)
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
 		return
 	}
 	logger.Errorf("Saving an Ansible credential: %v", err)
@@ -256,6 +280,10 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		return
 	}
 
+	if !req.Data.Attributes.VaultID.accepted(c) {
+		return
+	}
+
 	// Validate credential type
 	credType := models.CredentialType(req.Data.Attributes.Type)
 	switch credType {
@@ -300,6 +328,7 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		SSHPort:             req.Data.Attributes.SSHPort,
 		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
 		BecomeMethod:        req.Data.Attributes.BecomeMethod,
+		VaultID:             req.Data.Attributes.VaultID.Value,
 	}
 	// Before the default project is created below, so that a refusal leaves nothing behind.
 	if err := ansible.CheckCreate(input); err != nil {
@@ -528,6 +557,9 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 
+	if !req.Data.Attributes.VaultID.accepted(c) {
+		return
+	}
 	if sub := req.Data.Attributes.AzureSubscriptionID; sub != nil && !validSubscriptionID(c, existingCredential.Type, *sub) {
 		return
 	}
@@ -564,6 +596,9 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 	}
 	if port := req.Data.Attributes.SSHPort; port.Present {
 		input.SSHPort = &port.Value // 0 for null
+	}
+	if vaultID := req.Data.Attributes.VaultID; !vaultID.Null {
+		input.VaultID = vaultID.Pointer()
 	}
 
 	var credential *models.AnsibleCredential
@@ -659,6 +694,7 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 			Description:               cred.Description,
 			CredentialType:            cred.Type,
 			Username:                  cred.Username,
+			VaultID:                   cred.VaultID,
 			AzureTenantID:             cred.AzureTenantID,
 			AzureClientID:             cred.AzureClientID,
 			AzureSubscriptionID:       cred.AzureSubscriptionID,

@@ -1,0 +1,19 @@
+{
+  "method": "POST",
+  "path": "/api/v2/agent-pools/:id/identity-bindings",
+  "case": "invalid-subscription",
+  "summary": "azure-subscription-id is not a UUID.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "azure-subscription-id must be a subscription ID (a UUID)",
+        "source": {
+          "pointer": "/data/attributes/azure-subscription-id"
+        },
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

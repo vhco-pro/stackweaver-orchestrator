@@ -307,3 +307,18 @@ func TestSchemaForType_NullAware(t *testing.T) {
 		t.Errorf("a string whose null is refused is %+v, want one that is not nullable", s)
 	}
 }
+
+// A member's doc tag is its description, for what its type cannot say.
+func TestSchemaForTypeDescribesAMember(t *testing.T) {
+	type request struct {
+		Names *[]string `json:"names" doc:"An empty array clears it. Null keeps it."`
+		Plain string    `json:"plain"`
+	}
+	s := SchemaForType(reflect.TypeFor[request]())
+	if got := s.Properties["names"]; got.Description != "An empty array clears it. Null keeps it." || !got.Nullable || got.Type != "array" {
+		t.Errorf("names = %+v", got)
+	}
+	if got := s.Properties["plain"].Description; got != "" {
+		t.Errorf("plain is described as %q", got)
+	}
+}

@@ -1073,6 +1073,8 @@ var runnerJobEvents = []string{
 	"galaxy_install",
 	"galaxy_install_failed",
 	"galaxy_install_complete",
+	"image_collection",
+	"image_collection_failed",
 	"playbook_source",
 	"workload_identity",
 }
@@ -2210,7 +2212,11 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			refuseWithoutIdentity(c, jobIDStr, err)
 			return
 		}
-		response.EnvironmentVars = environment
+		response.EnvironmentVars = withSubscription(environment, "AZURE_SUBSCRIPTION_ID", job.Placement.AzureSubscription(job.Attempt),
+			"AZURE_SUBSCRIPTION_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID")
+		if response.ImageCollections = attemptImageCollections(job.Placement, job.Attempt); len(response.ImageCollections) > 0 {
+			response.JobImage = h.attemptImageName(job.Placement)
+		}
 		// A runner that cannot start from a snapshot predates the cache too, and gets neither.
 		if snapshotCapable {
 			response.Cache = h.ansibleCacheDescriptor(c.Request.Context(), job)
@@ -2429,6 +2435,10 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		if err != nil {
 			refuseWithoutIdentity(c, runID, err)
 			return
+		}
+		if !ownAzureIdentity(environment) {
+			environment = withSubscription(environment, "ARM_SUBSCRIPTION_ID", run.Placement.AzureSubscription(run.Attempt),
+				"ARM_SUBSCRIPTION_ID", "ARM_CLIENT_ID", "ARM_CLIENT_ID_FILE_PATH")
 		}
 		response.EnvironmentVars = environment
 	}

@@ -462,7 +462,8 @@ func init() {
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/agent-pools/:id/identity-bindings"),
 					document("identity-bindings", map[string]any{
 						"name": "golden-write-binding", "mechanism": "azure-workload-identity", "service-account": "sw-golden-write",
-						"annotations": map[string]string{"azure.workload.identity/client-id": "00000000-0000-0000-0000-000000000000"},
+						"annotations":           map[string]string{"azure.workload.identity/client-id": "00000000-0000-0000-0000-000000000000"},
+						"azure-subscription-id": "00000000-0000-0000-0000-000000000001",
 					}))
 			},
 		},

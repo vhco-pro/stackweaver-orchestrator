@@ -41,7 +41,7 @@ func TestValidateBinding(t *testing.T) {
 		"an extra annotation without a prefix":     base(models.IdentityMechanismAWSPodIdentity, map[string]any{"owner": "platform"}),
 		"a name with dots, dashes and underscores": named("prod.deploy_role-1"),
 	} {
-		if detail := validateBinding(b); detail != "" {
+		if _, detail := validateBinding(b); detail != "" {
 			t.Errorf("%s refused: %s", name, detail)
 		}
 	}
@@ -63,7 +63,7 @@ func TestValidateBinding(t *testing.T) {
 		"an annotation key whose prefix is not a domain": {base(models.IdentityMechanismAWSPodIdentity, map[string]any{"Bad_Prefix/x": "v"}), "annotation"},
 		"an annotation key whose name is too long":       {base(models.IdentityMechanismAWSPodIdentity, map[string]any{strings.Repeat("a", 64): "v"}), "annotation"},
 	} {
-		if detail := validateBinding(tc.b); !strings.Contains(detail, tc.word) {
+		if _, detail := validateBinding(tc.b); !strings.Contains(detail, tc.word) {
 			t.Errorf("%s: detail %q, want a refusal naming %q", name, detail, tc.word)
 		}
 	}

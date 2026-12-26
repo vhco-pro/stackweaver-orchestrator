@@ -5,6 +5,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -91,6 +92,20 @@ func boundCloud(p models.JobPlacement, attempt int) string {
 	return ""
 }
 
+// withSubscription is env with name set to subscription, unless subscription is empty or env already
+// holds one of own, the variables an Azure identity of the job's own sets: an identity and its
+// subscription always come from the same place.
+func withSubscription(env map[string]string, name, subscription string, own ...string) map[string]string {
+	if subscription == "" || slices.ContainsFunc(own, func(n string) bool { return env[n] != "" }) {
+		return env
+	}
+	if env == nil {
+		env = map[string]string{}
+	}
+	env[name] = subscription
+	return env
+}
+
 // ownCredentials reports whether env, the job's own variables, already says how the job
 // authenticates to cloud. Adding the organization's identity beside such a credential would replace
 // it or make the provider choose between the two.
@@ -116,6 +131,21 @@ func ownCredentials(cloud string, env map[string]string) bool {
 		return set("VAULT_TOKEN")
 	}
 	return false
+}
+
+// ownAzureIdentity reports whether env, the variables of an OpenTofu run on an Azure binding, makes the
+// azurerm provider use another identity than the binding's. ARM_USE_AKS_WORKLOAD_IDENTITY selects the
+// pod's identity, which is the binding's, and the provider then prefers it to a managed identity;
+// a client secret, a certificate or a token of the run's own still comes first.
+func ownAzureIdentity(env map[string]string) bool {
+	const asPod = "ARM_USE_AKS_WORKLOAD_IDENTITY"
+	if v, err := strconv.ParseBool(env[asPod]); err == nil && v {
+		env = maps.Clone(env)
+		for _, name := range []string{asPod, "ARM_USE_MSI", "ARM_USE_OIDC"} {
+			delete(env, name)
+		}
+	}
+	return ownCredentials(cloudAzure, env)
 }
 
 // setDefaults adds the variables of defaults that env does not set, so a variable the job's owner

@@ -228,6 +228,11 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			// Token issuance can normalize a legacy attempt from zero to one.
 			claim := *job
 			claim.Attempt = attempt
+			// The first token recorded the attempt's decision after the job was read.
+			if err := committed.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).
+				Select("placement_identity_attempt", "placement_identity").Take(&claim).Error; err != nil {
+				return nil
+			}
 			return committed.ansibleCacheDescriptor(c.Request.Context(), &claim)
 		}
 		if timeout <= 0 {

@@ -449,6 +449,15 @@ func seedUpcomingRecording(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// seedImageCollections gives every seeded project a collection it takes from the job image (#1600),
+// so the project recordings show what the list holds: an empty array would document no item type.
+func seedImageCollections(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.Exec(`UPDATE projects SET ansible_image_collections = '["azure.azcollection"]'`).Error; err != nil {
+		t.Fatalf("seed the projects' image collections: %v", err)
+	}
+}
+
 // seedPlanAndAssessment gives the two value-free run reads of #1387 something to answer: a plan-only
 // run with a stored plan and a scheduled drift check (an assessment) that found drift. Both runs sit
 // on the last workspace by name and are created after the seeded runs, so the runs family, the
@@ -924,6 +933,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 
 	seedUpcomingRecording(t, db)
 	seedScheduleStates(t, db)
+	seedImageCollections(t, db)
 	seedPlanAndAssessment(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database

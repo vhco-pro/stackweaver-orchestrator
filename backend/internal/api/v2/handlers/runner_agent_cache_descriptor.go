@@ -161,9 +161,12 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, job *mo
 	if err != nil {
 		return nil
 	}
+	// What the job takes from its image it never installs, so the descriptor leaves it out as the
+	// executor does (#1600, D2).
+	fromImage := attemptImageCollections(job.Placement, job.Attempt)
 	var reqs cachedesc.Requirements
 	for _, name := range cachedesc.InstalledRequirements(job.PlaybookSnapshotPath, func(name string) bool { _, ok := files[name]; return ok }) {
-		file, err := cachedesc.ParseRequirements(files[name])
+		file, _, err := cachedesc.ParseRequirementsWithout(files[name], fromImage)
 		if err != nil {
 			logger.Warnf("Job %s: %s: %v", job.ID, name, err)
 			continue
