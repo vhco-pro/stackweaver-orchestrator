@@ -41,6 +41,35 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 	return false
 }
 
+// attributePointer points at an attribute of the request's document.
+func attributePointer(field string) string { return "/data/attributes/" + field }
+
+// answeredRefusedFields answers 400 when err refuses values of fields: one error for each, whose source
+// points at the member of the request that holds it, so a form shows it there. pointer is empty for a
+// value the request did not send. It reports false, and writes
+// nothing, for nil and for an error that is about no field.
+func answeredRefusedFields(c *gin.Context, err error, pointer func(field string) string) bool {
+	refused := ansible.RefusedFields(err)
+	if len(refused) == 0 {
+		return false
+	}
+	details := make([]jsonapi.PointedDetail, len(refused))
+	for i, field := range refused {
+		details[i] = jsonapi.PointedDetail{Pointer: pointer(field.Field), Detail: field.Detail}
+	}
+	jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest, details...)
+	return true
+}
+
+// notPromptedDetail is the sentence of an ErrNotPrompted refusal without what its callers wrapped
+// around it. The sentence names fields, variables and flags, never a value.
+func notPromptedDetail(err error) string {
+	for inner := errors.Unwrap(err); inner != nil; inner = errors.Unwrap(err) {
+		err = inner
+	}
+	return err.Error()
+}
+
 // templatePlaybookProjectDetail names neither the playbook nor its project, which the caller may not
 // be able to read.
 const templatePlaybookProjectDetail = "The job template's playbook belongs to another project. Choose a playbook of the template's project."

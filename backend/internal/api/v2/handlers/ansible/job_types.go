@@ -296,20 +296,25 @@ type JobTemplateAttributes struct {
 	JobType             models.AnsibleJobType `json:"job-type"`
 	AskJobTypeOnLaunch  bool                  `json:"ask-job-type-on-launch"`
 	AskDiffModeOnLaunch bool                  `json:"ask-diff-mode-on-launch"`
-	ScheduleEnabled     bool                  `json:"schedule-enabled"`
-	ScheduleCron        string                `json:"schedule-cron"`
-	Enabled             bool                  `json:"enabled"`
-	TimeoutSeconds      int                   `json:"timeout-seconds"`
-	RunImageID          *string               `json:"run-image-id"`
-	IdentityBindingID   *string               `json:"identity-binding-id"`
-	AllowSimultaneous   bool                  `json:"allow-simultaneous"`
-	RetentionDays       *int                  `json:"retention-days"`
-	JobSliceCount       int                   `json:"job-slice-count"`
-	AllowCallbacks      bool                  `json:"allow-callbacks"`
-	LaunchOnWebhook     bool                  `json:"launch-on-webhook"`
-	HostConfigKey       string                `json:"host-config-key"`
-	CreatedAt           string                `json:"created-at"`
-	UpdatedAt           string                `json:"updated-at"`
+	// The four flags that let a launch set its own variables, limit, tags and skip tags (#1118).
+	AskVariablesOnLaunch bool    `json:"ask-variables-on-launch"`
+	AskLimitOnLaunch     bool    `json:"ask-limit-on-launch"`
+	AskTagsOnLaunch      bool    `json:"ask-tags-on-launch"`
+	AskSkipTagsOnLaunch  bool    `json:"ask-skip-tags-on-launch"`
+	ScheduleEnabled      bool    `json:"schedule-enabled"`
+	ScheduleCron         string  `json:"schedule-cron"`
+	Enabled              bool    `json:"enabled"`
+	TimeoutSeconds       int     `json:"timeout-seconds"`
+	RunImageID           *string `json:"run-image-id"`
+	IdentityBindingID    *string `json:"identity-binding-id"`
+	AllowSimultaneous    bool    `json:"allow-simultaneous"`
+	RetentionDays        *int    `json:"retention-days"`
+	JobSliceCount        int     `json:"job-slice-count"`
+	AllowCallbacks       bool    `json:"allow-callbacks"`
+	LaunchOnWebhook      bool    `json:"launch-on-webhook"`
+	HostConfigKey        string  `json:"host-config-key"`
+	CreatedAt            string  `json:"created-at"`
+	UpdatedAt            string  `json:"updated-at"`
 	// RecentRuns is the template's eight newest runs, newest first, a sliced launch counted once.
 	// Null for a caller who may read the template but not the jobs of its project.
 	RecentRuns *[]TemplateRunAttributes `json:"recent-runs"`
@@ -562,10 +567,13 @@ type HostAttributes struct {
 	UpdatedAt   string                    `json:"updated-at"`
 }
 
-// HostRelationships: groups is always emitted, [] when the host is ungrouped.
+// HostRelationships: groups is always emitted, [] when the host is ungrouped. EnabledBySource is the
+// inventory source whose enabled variable last set the host's enabled state, with null data when
+// none did.
 type HostRelationships struct {
-	Inventory jsonapi.Relationship     `json:"inventory"`
-	Groups    jsonapi.ManyRelationship `json:"groups"`
+	Inventory       jsonapi.Relationship     `json:"inventory"`
+	Groups          jsonapi.ManyRelationship `json:"groups"`
+	EnabledBySource jsonapi.Relationship     `json:"enabled-by-source"`
 }
 
 // InventorySourceAttributes is the inventory-sources attribute block.
@@ -590,6 +598,8 @@ type InventorySourceAttributes struct {
 	GroupByTag              string  `json:"group-by-tag"`
 	HostnameVar             string  `json:"hostname-var"`
 	InstanceFilters         string  `json:"instance-filters"`
+	EnabledVar              string  `json:"enabled-var"`
+	EnabledValue            string  `json:"enabled-value"`
 	Status                  string  `json:"status"`
 	LastSyncAt              *string `json:"last-sync-at"`
 	LastSyncError           string  `json:"last-sync-error"`

@@ -388,6 +388,11 @@ func formatHostResponse(host *models.AnsibleInventoryHost) jsonapi.Resource[Host
 		groups[i] = jsonapi.ResourceID{ID: group.ID.String(), Type: "ansible-groups"}
 	}
 
+	var enabledBySource jsonapi.Relationship
+	if host.EnabledBySourceID != nil {
+		enabledBySource = jsonapi.ToOne(host.EnabledBySourceID.String(), "inventory-sources")
+	}
+
 	return jsonapi.Resource[HostAttributes]{
 		ID:   host.ID.String(),
 		Type: "ansible-hosts",
@@ -402,8 +407,9 @@ func formatHostResponse(host *models.AnsibleInventoryHost) jsonapi.Resource[Host
 			UpdatedAt:   jsonapi.FormatTime(host.UpdatedAt),
 		},
 		Relationships: HostRelationships{
-			Inventory: jsonapi.ToOne(host.InventoryID.String(), "ansible-inventories"),
-			Groups:    jsonapi.ManyRelationship{Data: groups},
+			Inventory:       jsonapi.ToOne(host.InventoryID.String(), "ansible-inventories"),
+			Groups:          jsonapi.ManyRelationship{Data: groups},
+			EnabledBySource: enabledBySource,
 		},
 	}
 }

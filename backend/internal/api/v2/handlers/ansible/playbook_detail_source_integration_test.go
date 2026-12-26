@@ -12,12 +12,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -261,12 +266,19 @@ func TestPlaybookDetailSnapshotFile(t *testing.T) {
 		{"an unreachable provider", f.conn, unreachableProviders{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := f.db.Exec("UPDATE ansible_playbooks SET vcs_connection_id = ? WHERE id = ?", tc.conn.ID, f.playbook.ID).Error; err != nil {
-				t.Fatal(err)
+			// A capture through the connection published the snapshot.
+			captured := *f.playbook
+			captured.VCSConnectionID = &tc.conn.ID
+			set := func(conn uuid.UUID, source string) {
+				t.Helper()
+				if err := f.db.Exec("UPDATE ansible_playbooks SET vcs_connection_id = ?, published_snapshot_source = ? WHERE id = ?", conn, source, f.playbook.ID).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
+			set(tc.conn.ID, captured.SnapshotSource())
 			f.handler.providers = tc.providers
 			defer func() {
-				f.db.Exec("UPDATE ansible_playbooks SET vcs_connection_id = ? WHERE id = ?", f.conn.ID, f.playbook.ID)
+				set(f.conn.ID, f.playbook.SnapshotSource())
 				f.handler.providers = fixedProviders{fake}
 			}()
 			code, body := f.get(t, path)
@@ -293,5 +305,116 @@ func TestPlaybookDetailSnapshotFile(t *testing.T) {
 	}
 	if code, _ := f.get(t, path, f.stranger(t)); code != http.StatusForbidden {
 		t.Errorf("a caller without read access got %d, want 403", code)
+	}
+}
+
+// A published snapshot holds the whole repository it was captured from, so an edit of the playbook's
+// path or source must not open another file of it: the route answers 404 until the next capture.
+func TestGetPlaybookSnapshotFile_RefusesASnapshotOfAnotherSource(t *testing.T) {
+	f := setupPlaybookDetail(t)
+	store := storagetest.NewMemory()
+	f.handler.SetSnapshotStorage(store)
+	f.sourceRoutes(&fakeComparer{})
+	path := "/ansible/playbooks/" + f.playbook.ID.String() + "/snapshot-file"
+	const secret = "another-teams-secret"
+	sync := func() {
+		t.Helper()
+		data := snapshotArchive(t, map[string]string{"a.yml": "- hosts: all\n", "secret.yml": secret})
+		upload := f.publish(t, "c0ffee", "", "")
+		sum := sha256.Sum256(data)
+		if err := f.db.Model(upload).Updates(map[string]any{"sha256": hex.EncodeToString(sum[:]), "size_bytes": len(data)}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Put(t.Context(), ansible.PlaybookCaptureKey(f.playbook.ID, upload.ID), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit := func(playbookPath string) {
+		t.Helper()
+		if err := f.db.Model(f.playbook).Update("playbook_path", playbookPath).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	edit("a.yml")
+	sync()
+	if code, body := f.get(t, path); code != http.StatusOK {
+		t.Fatalf("the snapshot of the playbook's own source gave %d: %v", code, body)
+	}
+	edit("secret.yml")
+	if code, body := f.get(t, path); code != http.StatusNotFound || strings.Contains(fmt.Sprint(body), secret) {
+		t.Errorf("a snapshot captured for another path gave %d: %v, want 404 without its content", code, body)
+	}
+	sync()
+	code, body := f.get(t, path)
+	meta, _ := body["meta"].(map[string]any)
+	file, _ := meta["snapshot-file"].(map[string]any)
+	if code != http.StatusOK || file["content"] != secret {
+		t.Errorf("after the next sync the route gave %d: %v, want the new path's file", code, body)
+	}
+}
+
+// heldStore is a store whose first read waits until resume is closed. It counts the reads.
+type heldStore struct {
+	*storagetest.Memory
+	opened, resume chan struct{}
+	reads          atomic.Int32
+}
+
+func (s *heldStore) GetStream(ctx context.Context, key string) (io.ReadCloser, error) {
+	if s.reads.Add(1) == 1 {
+		close(s.opened)
+		<-s.resume
+	}
+	return s.Memory.GetStream(ctx, key)
+}
+
+// A preview holds a whole archive in memory, so it takes the slot that the API's other snapshot reads
+// share before it opens storage, and answers as they do while the slot is taken.
+func TestGetPlaybookSnapshotFile_SharesTheSnapshotBudget(t *testing.T) {
+	f := setupPlaybookDetail(t)
+	store := &heldStore{Memory: storagetest.NewMemory(), opened: make(chan struct{}), resume: make(chan struct{})}
+	f.handler.SetSnapshotStorage(store)
+	f.sourceRoutes(&fakeComparer{})
+	data := snapshotArchive(t, map[string]string{"site.yml": "- hosts: all\n"})
+	upload := f.publish(t, "c0ffee", "", "")
+	sum := sha256.Sum256(data)
+	if err := f.db.Model(upload).Updates(map[string]any{"sha256": hex.EncodeToString(sum[:]), "size_bytes": len(data)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Put(t.Context(), ansible.PlaybookCaptureKey(f.playbook.ID, upload.ID), data); err != nil {
+		t.Fatal(err)
+	}
+	get := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		f.router.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ansible/playbooks/"+f.playbook.ID.String()+"/snapshot-file", nil))
+		return w
+	}
+
+	first := make(chan int, 1)
+	go func() { first <- get().Code }()
+	select {
+	case <-store.opened:
+	case code := <-first:
+		t.Fatalf("the first preview answered %d without reading storage", code)
+	case <-time.After(15 * time.Second):
+		t.Fatal("the first preview did not reach storage")
+	}
+	if snapshotbudget.TryAcquire() {
+		snapshotbudget.Release()
+		t.Error("the preview left the slot of the API's other snapshot reads free")
+	}
+	if w := get(); w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "1" {
+		t.Errorf("a preview beside another gave %d with Retry-After %q, want 503 with 1", w.Code, w.Header().Get("Retry-After"))
+	}
+	if n := store.reads.Load(); n != 1 {
+		t.Errorf("%d reads of storage, want the refused preview to open nothing", n)
+	}
+	close(store.resume)
+	if code := <-first; code != http.StatusOK {
+		t.Errorf("the first preview gave %d, want 200", code)
+	}
+	if w := get(); w.Code != http.StatusOK {
+		t.Errorf("a preview after the first gave %d, want 200", w.Code)
 	}
 }

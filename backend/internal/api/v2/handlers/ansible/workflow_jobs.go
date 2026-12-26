@@ -152,7 +152,7 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if !authorizeLaunchVariables(c, extraVars, func() (bool, error) {
+	if !authorizeLaunchVariables(c, ansible.CheckLaunchVariables(extraVars), attributePointer("extra-vars"), func() (bool, error) {
 		return h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	}) {
 		return
@@ -182,7 +182,7 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 			}
 			// vars is what the run will hold: the workflow's stored variables under the ones this
 			// launch sends. Only the sent ones are new to the templates' credentials.
-			if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], []map[string]any{extraVars}, []map[string]any{vars, nodeVars}) {
+			if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], []map[string]any{extraVars}, attributePointer("extra-vars"), []map[string]any{vars, nodeVars}) {
 				return errLaunchAnswered
 			}
 		}
@@ -191,6 +191,11 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 
 	wfJob, err := h.engine.LaunchWorkflow(c.Request.Context(), workflow.ID, &user.ID, extraVars, authorize)
 	if errors.Is(err, errLaunchAnswered) {
+		return
+	}
+	// A variable the workflow does not prompt for is the caller's input; every other refusal is about
+	// the state the workflow is in.
+	if errors.Is(err, ansible.ErrNotPrompted) && answeredRefusedFields(c, err, attributePointer) {
 		return
 	}
 	if err != nil {

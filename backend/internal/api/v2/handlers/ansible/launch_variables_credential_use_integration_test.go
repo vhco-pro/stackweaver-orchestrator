@@ -36,8 +36,9 @@ func assertVariablesRefused(t *testing.T, what string, code int, body []byte) {
 
 func TestLaunchVariables_ForATemplateThatHoldsCredentials(t *testing.T) {
 	f := setupCredentialUse(t)
+	f.promptForEverything(t)
 	workflow := &models.AnsibleWorkflow{
-		ID: uuid.New(), OrganizationID: f.org, ProjectID: f.projectID, Name: "credvars-" + uuid.NewString()[:8], AllowSimultaneous: true,
+		ID: uuid.New(), OrganizationID: f.org, ProjectID: f.projectID, Name: "credvars-" + uuid.NewString()[:8], AllowSimultaneous: true, AskVariablesOnLaunch: true,
 	}
 	template := f.template
 	node := &models.AnsibleWorkflowNode{
@@ -117,6 +118,7 @@ func TestLaunchVariables_ForATemplateThatHoldsCredentials(t *testing.T) {
 			jobs := f.rows(t, "SELECT count(*) FROM ansible_jobs WHERE template_id = ?", f.template)
 			code, body := s.send(engine)
 			assertVariablesRefused(t, "a connection variable without credential read", code, body)
+			assertPointers(t, "a connection variable without credential read", body, "/data/attributes/extra-vars")
 			code, body = s.send(`{"release":"{{ inventory_hostname }}"}`)
 			assertVariablesRefused(t, "a template expression without credential read", code, body)
 			if now := f.rows(t, "SELECT count(*) FROM ansible_jobs WHERE template_id = ?", f.template); now != jobs {
@@ -155,6 +157,10 @@ func TestLaunchVariables_ForATemplateThatHoldsCredentials(t *testing.T) {
 		code, body = f.call(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+node.ID.String(),
 			neighbourDocument(t, "ansible-workflow-nodes", map[string]any{"limit": "web"}, nil, nil))
 		assertStatus(t, "a node edit that sends no variables", code, body, http.StatusOK)
+		code, body = f.call(t, http.MethodPost, workflowPath+"/nodes", neighbourDocument(t, "ansible-workflow-nodes",
+			map[string]any{"node-type": "job_template", "identifier": "n-" + uuid.NewString()[:8]}, map[string]string{"job-template": f.template.String()}, nil))
+		assertVariablesRefused(t, "a new node that the workflow's stored variables reach", code, body)
+		assertPointers(t, "a new node that the workflow's stored variables reach", body, "") // it sent none
 		// Sending the stored variables again is sending them.
 		code, body = f.call(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+node.ID.String(),
 			neighbourDocument(t, "ansible-workflow-nodes", map[string]any{"extra-vars": `{"ansible_port":2222}`}, nil, nil))
@@ -167,6 +173,7 @@ func TestLaunchVariables_ForATemplateThatHoldsCredentials(t *testing.T) {
 // so a credential attached while the request runs is either refused with it or not on the job.
 func TestLaunchVariables_DecidedOnTheCredentialsTheJobStores(t *testing.T) {
 	f := setupCredentialUse(t)
+	f.promptForEverything(t)
 	jobRepo := repository.NewAnsibleJobRepository(f.db)
 	jobs := ansiblesvc.NewJobService(jobRepo, repository.NewAnsiblePlaybookRepository(f.db), repository.NewAnsibleInventoryRepository(f.db),
 		repository.NewAnsibleJobTemplateRepository(f.db), repository.NewProjectRepository(f.db), nil)

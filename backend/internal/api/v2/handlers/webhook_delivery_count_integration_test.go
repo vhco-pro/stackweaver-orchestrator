@@ -34,8 +34,7 @@ type deliveryProvider struct {
 }
 
 // deliveryProviders returns a GitHub App connection and a trusted Azure DevOps connection of
-// organization A, with the entry point of each; the Azure DevOps one is delivered with and without
-// a changed-file list.
+// organization A, with the entry point of each.
 func (f *workItemRunnerFixture) deliveryProviders(t *testing.T, h *VCSAppInstallationHandlerV2) []deliveryProvider {
 	t.Helper()
 	verified := time.Now()
@@ -50,16 +49,10 @@ func (f *workItemRunnerFixture) deliveryProviders(t *testing.T, h *VCSAppInstall
 	}
 	return []deliveryProvider{
 		{"GitHub", github, func(repo string) int {
-			n, _ := h.syncAnsibleOnGitHubPush(repo, "main", github.InstallationID, []pushCommitFiles{{Modified: []string{"hosts.yml"}}}, deliveryAttribution{}, tallies{})
-			return n
+			return h.syncAnsibleOnGitHubPush(repo, "main", github.InstallationID, deliveryAttribution{}, tallies{}).inventories
 		}},
-		{"Azure DevOps with changed files", ado, func(repo string) int {
-			n, _ := h.syncAnsibleOnADOPush(repo, "main", ado.AccountName, []string{"/hosts.yml"}, deliveryAttribution{}, tallies{})
-			return n
-		}},
-		{"Azure DevOps without changed files", ado, func(repo string) int {
-			n, _ := h.syncAnsibleOnADOPush(repo, "main", ado.AccountName, nil, deliveryAttribution{}, tallies{})
-			return n
+		{"Azure DevOps", ado, func(repo string) int {
+			return h.syncAnsibleOnADOPush(repo, "main", ado.AccountName, deliveryAttribution{}, tallies{}).inventories
 		}},
 	}
 }

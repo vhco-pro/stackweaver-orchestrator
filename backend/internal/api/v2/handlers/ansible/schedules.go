@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -96,6 +97,11 @@ func NewScheduleHandler(schedulerService *ansible.SchedulerService, orgRepo *rep
 		authService:      authService,
 		rbacService:      rbacService,
 	}
+}
+
+// configPointer points at a launch value of a schedule's config, whose keys are in snake_case.
+func configPointer(field string) string {
+	return attributePointer("config/" + strings.ReplaceAll(field, "-", "_"))
 }
 
 // CreateScheduleRequest represents the request to create a schedule (JSON:API format)
@@ -343,6 +349,9 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 	// The service validates the caller's input (cron expression, timezone, the referent) in the
 	// same call that writes the row. Input errors keep their sentence and answer 400; anything
 	// else is logged and answered with an operator-authored message (AUD-063).
+	if answeredRefusedFields(c, err, configPointer) {
+		return
+	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
@@ -540,6 +549,9 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		Name: attrs.Name, Description: attrs.Description, CronExpression: attrs.CronExpression, Timezone: attrs.Timezone,
 		Config: attrs.Config, StartDateTime: start, EndDateTime: end,
 	})
+	if answeredRefusedFields(c, err, configPointer) {
+		return
+	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
@@ -787,6 +799,12 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	}
 	if errors.Is(err, ansible.ErrTemplatePlaybookProject) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
+		return
+	}
+	// The template stopped prompting for a value the schedule stores (#1118). The caller sent nothing,
+	// so it is the state of the schedule and its template that refuses the run.
+	if errors.Is(err, ansible.ErrNotPrompted) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", notPromptedDetail(err))
 		return
 	}
 	// A disabled inventory source is the same kind of failure for a sync schedule (#885).

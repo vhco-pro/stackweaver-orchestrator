@@ -76,22 +76,42 @@ func (h *VCSAppInstallationHandlerV2) adoAttribution(adoOrg string) deliveryAttr
 
 // orgTally is what a delivery reached in one organization.
 type orgTally struct {
-	workspaces             []models.Workspace // each has a run at the delivered commit
-	failed                 []models.Workspace // matched, but their run could not be queued
-	playbooks, inventories int
+	workspaces []models.Workspace // each has a run at the delivered commit
+	failed     []models.Workspace // matched, but their run could not be queued
+	ansibleTally
 }
 
-// withFailures adds the workspaces whose run could not be queued to an event's status and message.
+// ansibleTally is what a push synced.
+type ansibleTally struct {
+	playbooks, inventories int
+	failedPlaybooks        []string // the names of those matched whose sync could not be requested
+}
+
+func (t *ansibleTally) add(other ansibleTally) {
+	t.playbooks += other.playbooks
+	t.inventories += other.inventories
+	t.failedPlaybooks = append(t.failedPlaybooks, other.failedPlaybooks...)
+}
+
+// withFailures adds the workspaces whose run could not be queued, and the playbooks whose sync could
+// not be requested, to an event's status and message.
 // They come first, because the Webhooks page reads the triggered workspaces from the message's end.
 func (e *orgTally) withFailures(status, message string) (string, string) {
-	if len(e.failed) == 0 {
+	var failures []string
+	if len(e.failed) > 0 {
+		names := make([]string, 0, len(e.failed))
+		for _, ws := range e.failed {
+			names = append(names, ws.Name)
+		}
+		failures = append(failures, fmt.Sprintf("%d workspace(s) failed to queue: %s", len(e.failed), strings.Join(names, ", ")))
+	}
+	if n := len(e.failedPlaybooks); n > 0 {
+		failures = append(failures, fmt.Sprintf("%d playbook(s) failed to sync: %s", n, strings.Join(e.failedPlaybooks, ", ")))
+	}
+	if len(failures) == 0 {
 		return status, message
 	}
-	names := make([]string, 0, len(e.failed))
-	for _, ws := range e.failed {
-		names = append(names, ws.Name)
-	}
-	failure := fmt.Sprintf("%d workspace(s) failed to queue: %s", len(e.failed), strings.Join(names, ", "))
+	failure := strings.Join(failures, "; ")
 	if status == "ignored" {
 		return "failed", failure
 	}
@@ -138,8 +158,7 @@ func (h *VCSAppInstallationHandlerV2) recordAttributed(a deliveryAttribution, t 
 		for _, e := range t {
 			all.workspaces = append(all.workspaces, e.workspaces...)
 			all.failed = append(all.failed, e.failed...)
-			all.playbooks += e.playbooks
-			all.inventories += e.inventories
+			all.add(e.ansibleTally)
 		}
 		status, message := summarize(all)
 		h.recordWebhookEvent(nil, eventType, provider, repo, branch, commit, status, message, responseCode, payload)

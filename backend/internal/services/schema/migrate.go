@@ -223,6 +223,7 @@ const (
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
 	stepNameAuditIntegrity      = "audit_integrity"
 	stepWorkspaceNames          = "workspace_names_in_organization"
+	stepLaunchPrompts           = "launch_prompts"
 	stepCredentialDefaults      = "ansible_credential_defaults_to_none" //nolint:gosec // G101: a step name, not a credential
 )
 
@@ -236,6 +237,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 		}},
 		{name: "legacy_composite_indexes", kind: bestEffort, run: rebuildLegacyIndexes},
 		{name: stepNameAutoMigrate, kind: mandatory, run: models.AutoMigrate},
+		{name: stepLaunchPrompts, kind: recorded, run: enableExistingLaunchPrompts},
 		// A workspace name is unique in its organization (#1461). The index cannot be declared on the
 		// model, because AutoMigrate would create it before the duplicates have their new names.
 		{name: stepWorkspaceNames, kind: recorded, run: renameDuplicateWorkspaces},

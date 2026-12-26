@@ -110,6 +110,58 @@ func TestPlaybookAssignment_ReplacementNeedsNewAnsibleRun(t *testing.T) {
 	}
 }
 
+// A capture that fails, for a repository over a size limit or without its playbook file, leaves the
+// published snapshot as it was: the playbook shows the failed sync and a cached job runs that snapshot.
+func TestPlaybookSnapshot_AFailedCaptureKeepsThePublication(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	cachedAt := time.Now().UTC().Add(-time.Hour)
+	pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeCached, cachedAt: &cachedAt, commit: "good", size: 8})
+	key := f.publishFixtureSnapshot(t, pb, f.store, []byte("snapshot"))
+	if err := f.db.Model(pb).Updates(map[string]any{"last_snapshot_sequence": pb.PublishedSnapshotSequence, "last_sync_status": "successful"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	published := *pb.PublishedSnapshotID
+
+	item, err := f.items.RequestPlaybookSnapshot(t.Context(), pb, "webhook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.onPool(t, item)
+	f.offered(t, "a1")
+	f.claim(t, "a1", item.ID, "wi")
+	const reason = "building the playbook snapshot: the repository's content is larger than 32 MiB once compressed"
+	failed := JobCompleteRequest{RunnerID: f.keyRunner("a1"), Status: "failed", ErrorMessage: reason, WorkResult: &runnercontract.WorkResult{Commit: "bad"}}
+	if rec := runnerDo(t, f.r, "wi", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/complete", failed); rec.Code != http.StatusOK {
+		t.Fatalf("reporting the failure: %d %s", rec.Code, rec.Body.String())
+	}
+
+	after := f.reloadPlaybook(t, pb.ID)
+	if after.PublishedSnapshotID == nil || *after.PublishedSnapshotID != published || after.CachedCommit != "good" || after.CachedSizeBytes != 8 {
+		t.Errorf("the playbook publishes %v at %q (%d bytes), want %s at good (8 bytes)", after.PublishedSnapshotID, after.CachedCommit, after.CachedSizeBytes, published)
+	}
+	if after.LastSyncStatus != "failed" || !strings.Contains(after.LastSyncError, reason) {
+		t.Errorf("the playbook's last sync is %q (%q), want it failed with the capture's reason", after.LastSyncStatus, after.LastSyncError)
+	}
+	if data, err := f.store.Get(t.Context(), key); err != nil || sha256Hex(data) != sha256Hex([]byte("snapshot")) {
+		t.Errorf("the stored snapshot is now %q (%v)", data, err)
+	}
+
+	jobs := ansible.NewJobService(repository.NewAnsibleJobRepository(f.db), repository.NewAnsiblePlaybookRepository(f.db),
+		repository.NewAnsibleInventoryRepository(f.db), repository.NewAnsibleJobTemplateRepository(f.db),
+		repository.NewProjectRepository(f.db), nil)
+	jobs.SetWorkItems(f.items)
+	job, err := jobs.LaunchJob(t.Context(), ansible.LaunchJobInput{
+		ProjectID: f.projectA, PlaybookID: pb.ID, InventoryID: f.inventory, AgentPoolID: &f.poolA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&models.AnsibleJob{}, "id = ?", job.ID) })
+	if job.PlaybookSnapshotUploadID == nil || *job.PlaybookSnapshotUploadID != published || job.QueuedAt == nil {
+		t.Errorf("a cached job runs snapshot %v, queued at %v, want the kept snapshot %s at once", job.PlaybookSnapshotUploadID, job.QueuedAt, published)
+	}
+}
+
 type snapshotDeliveryWriter struct {
 	gin.ResponseWriter
 	beforeBody func()

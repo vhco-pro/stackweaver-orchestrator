@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/executor/cachedesc"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -206,7 +207,9 @@ func (h *PlaybookHandler) GetPlaybookSnapshotFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if playbook.PublishedSnapshotID == nil || h.snapshots == nil {
+	// A snapshot holds the whole repository it was captured from. One of another source would open a
+	// file of that repository to the playbook's current path.
+	if !playbook.SnapshotCurrent() || h.snapshots == nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The playbook has no published snapshot")
 		return
 	}
@@ -215,20 +218,17 @@ func (h *PlaybookHandler) GetPlaybookSnapshotFile(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The playbook has no published snapshot")
 		return
 	}
-	data, err := storage.GetBounded(c.Request.Context(), h.snapshots, ansible.PlaybookCaptureKey(playbook.ID, upload.ID), maxSnapshotArchiveBytes)
-	if err == nil {
-		sum := sha256.Sum256(data)
-		if int64(len(data)) != upload.SizeBytes || hex.EncodeToString(sum[:]) != upload.SHA256 {
-			err = errors.New("the stored archive differs from its accepted upload")
-		}
+	if !snapshotbudget.TryAcquire() {
+		snapshotbudget.WriteBusy(c)
+		return
 	}
-	var content []byte
-	if err == nil {
-		content, err = archiveFile(data, playbook.PlaybookPath)
-	}
+	content, err := h.publishedFile(c.Request.Context(), playbook, upload)
 	switch {
 	case errors.Is(err, errSnapshotFileTooLarge):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+		return
+	case errors.Is(err, cachedesc.ErrSnapshotTooLarge):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The snapshot is too large to show the playbook file")
 		return
 	case err != nil:
 		logger.Errorf("reading the snapshot file of playbook %s: %v", playbook.ID, err)
@@ -240,17 +240,31 @@ func (h *PlaybookHandler) GetPlaybookSnapshotFile(c *gin.Context) {
 	}})
 }
 
-// archiveFile extracts one file from a snapshot's tar.gz, refusing one over maxSnapshotFileBytes.
+// publishedFile reads the playbook's file from its published upload. The caller has taken the snapshot
+// budget's slot, which publishedFile releases once the archive is no longer needed.
+func (h *PlaybookHandler) publishedFile(ctx context.Context, playbook *models.AnsiblePlaybook, upload *models.PlaybookSnapshotUpload) ([]byte, error) {
+	defer snapshotbudget.Release()
+	data, err := storage.GetBounded(ctx, h.snapshots, ansible.PlaybookCaptureKey(playbook.ID, upload.ID), maxSnapshotArchiveBytes)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	if int64(len(data)) != upload.SizeBytes || hex.EncodeToString(sum[:]) != upload.SHA256 {
+		return nil, errors.New("the stored archive differs from its accepted upload")
+	}
+	return archiveFile(data, playbook.PlaybookPath)
+}
+
+// archiveFile extracts one file from a snapshot's tar.gz, refusing a file over maxSnapshotFileBytes and
+// a snapshot that holds more than cachedesc.MaxSnapshotBytes before it.
 func archiveFile(data []byte, file string) ([]byte, error) {
-	files, err := cachedesc.ReadSnapshotFiles(bytes.NewReader(data), []string{file}, maxSnapshotFileBytes)
+	content, ok, err := cachedesc.ReadSnapshotFile(bytes.NewReader(data), file, maxSnapshotFileBytes)
 	switch {
 	case errors.Is(err, cachedesc.ErrFileTooLarge):
 		return nil, errSnapshotFileTooLarge
 	case err != nil:
 		return nil, fmt.Errorf("reading the snapshot: %w", err)
-	}
-	content, ok := files[file]
-	if !ok {
+	case !ok:
 		return nil, fmt.Errorf("the snapshot holds no %s", file)
 	}
 	return content, nil

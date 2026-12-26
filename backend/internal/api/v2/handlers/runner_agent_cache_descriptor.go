@@ -5,13 +5,13 @@ package handlers
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"path"
 	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/executor/cachedesc"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -26,9 +26,6 @@ import (
 
 // maxDescriptorFileBytes bounds the lock or requirements file a descriptor is read from.
 const maxDescriptorFileBytes = 1 << 20
-
-// maxDescriptorSnapshotBytes bounds the playbook snapshot scanned for its requirements.
-const maxDescriptorSnapshotBytes = 256 << 20
 
 var gitCommitPin = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -145,10 +142,10 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, job *mo
 	if err != nil {
 		return nil
 	}
-	if !tryPlaybookSnapshotSlot() {
+	if !snapshotbudget.TryAcquire() {
 		return nil
 	}
-	defer releasePlaybookSnapshotSlot()
+	defer snapshotbudget.Release()
 	upload, err := h.assignedPlaybookSnapshot(ctx, job, playbook)
 	if err != nil {
 		return nil
@@ -157,7 +154,7 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, job *mo
 	if err != nil {
 		return nil
 	}
-	files, err := cachedesc.ReadSnapshotFiles(limitReader(bytes.NewReader(snapshot), maxDescriptorSnapshotBytes), cachedesc.RequirementsFiles(job.PlaybookSnapshotPath), maxDescriptorFileBytes)
+	files, err := cachedesc.ReadSnapshotFiles(bytes.NewReader(snapshot), cachedesc.RequirementsFiles(job.PlaybookSnapshotPath), maxDescriptorFileBytes)
 	if err != nil {
 		return nil
 	}
@@ -219,26 +216,4 @@ func (h *RunnerAgentHandler) ansibleCacheDescriptor(ctx context.Context, job *mo
 
 func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
-}
-
-// limitReader cuts r after n bytes with an error, so a descriptor never reads an unbounded body.
-func limitReader(r interface{ Read([]byte) (int, error) }, n int64) *boundedReader {
-	return &boundedReader{r: r, left: n}
-}
-
-type boundedReader struct {
-	r    interface{ Read([]byte) (int, error) }
-	left int64
-}
-
-func (b *boundedReader) Read(p []byte) (int, error) {
-	if b.left <= 0 {
-		return 0, fmt.Errorf("the snapshot is larger than %d bytes", maxDescriptorSnapshotBytes)
-	}
-	if int64(len(p)) > b.left {
-		p = p[:b.left]
-	}
-	n, err := b.r.Read(p)
-	b.left -= int64(n)
-	return n, err
 }

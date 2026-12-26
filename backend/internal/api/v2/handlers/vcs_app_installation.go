@@ -77,6 +77,10 @@ type VCSAppInstallationHandlerV2 struct {
 	// delivery filters and captures them. Only tests set it (#1212).
 	prWorkspacesLoaded func(workspaces []models.Workspace)
 
+	// playbooksLoaded, when set, sees the playbooks a push delivery matched, before the delivery
+	// requests their captures. Only tests set it.
+	playbooksLoaded func(playbooks []models.AnsiblePlaybook)
+
 	// captureTimeout bounds the creation of one delivered run; zero means defaultCaptureTimeout.
 	// Only tests set it.
 	captureTimeout time.Duration
@@ -223,18 +227,60 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	return true
 }
 
-// requestPlaybookSync requests the webhook-triggered snapshot of a playbook and returns its work
-// item, or nil when none was requested, which it logs.
-func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlaybook) *models.WorkItem {
+// requestPlaybookSync requests the webhook-triggered snapshot of a playbook, for the source the
+// delivery matched it by. A request that fails is recorded as the playbook's last sync and returned.
+// The error is ErrSyncSourceChanged when the playbook has another source by now: the delivery is not
+// for it, so the caller neither launches its templates nor counts it.
+func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlaybook) (*models.WorkItem, error) {
 	if h.workItems == nil {
-		return nil
+		return nil, nil //nolint:nilnil // without the service nothing is requested, and nothing failed
 	}
-	item, err := h.workItems.RequestPlaybookSnapshot(context.Background(), pb, "webhook")
-	if err != nil {
+	item, err := h.workItems.RequestPlaybookSnapshotOf(context.Background(), pb, "webhook", pb.SnapshotSource())
+	if err == nil {
+		return item, nil
+	}
+	if !errors.Is(err, coreansible.ErrSyncSourceChanged) {
 		logger.Errorf("Error requesting a sync of playbook %s, whose webhook templates do not launch: %v", pb.ID, err)
-		return nil
+		ctx, cancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
+		defer cancel()
+		recErr := h.workItems.RecordPlaybookSyncFailure(ctx, pb, coreansible.PushSyncRetryReason)
+		if recErr == nil {
+			return nil, err
+		}
+		if !errors.Is(recErr, coreansible.ErrSyncSourceChanged) {
+			logger.Errorf("%v", recErr)
+			return nil, err
+		}
+		err = recErr
 	}
-	return item
+	logger.Infof("Skipping playbook %s: its source changed after the push was matched to it", pb.ID)
+	return nil, err
+}
+
+// syncPushedPlaybooks requests the snapshots of the playbooks a push of repository and branch matched,
+// launches the webhook-enabled templates of each one requested, and adds both outcomes to synced and to
+// the delivery's tallies.
+func (h *VCSAppInstallationHandlerV2) syncPushedPlaybooks(matched []models.AnsiblePlaybook, repository, branch string, attribution deliveryAttribution, reached tallies, synced *ansibleTally) {
+	if h.playbooksLoaded != nil {
+		h.playbooksLoaded(matched)
+	}
+	for i := range matched {
+		playbook := &matched[i]
+		logger.Infof("Triggering sync for playbook: %s (ID: %s)", playbook.Name, playbook.ID)
+		item, err := h.requestPlaybookSync(playbook)
+		if errors.Is(err, coreansible.ErrSyncSourceChanged) {
+			continue
+		}
+		org := attribution.tally(reached, playbook.VCSConnectionID)
+		if err != nil {
+			synced.failedPlaybooks = append(synced.failedPlaybooks, playbook.Name)
+			org.failedPlaybooks = append(org.failedPlaybooks, playbook.Name)
+			continue
+		}
+		synced.playbooks++
+		org.playbooks++
+		h.launchWebhookTemplates(playbook.ID, playbook.Name, repository, branch, item)
+	}
 }
 
 // inventoryConnection loads the VCS connection an inventory names, within the inventory's
@@ -543,9 +589,14 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 	attribution := h.adoAttribution(wp.Organization)
 	reached := tallies{}
 	attribution.addWorkspaces(reached, queued, failed)
-	syncedInventories, syncedPlaybooks := h.syncAnsibleOnADOPush(wp.Repository, branchName, wp.Organization, wp.ChangedFiles, attribution, reached)
+	var synced ansibleTally
+	for _, update := range wp.BranchUpdates {
+		if !branchDeleted(update.Commit) {
+			synced.add(h.syncAnsibleOnADOPush(wp.Repository, update.Branch, wp.Organization, attribution, reached))
+		}
+	}
 
-	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, playbooks: syncedPlaybooks, inventories: syncedInventories})
+	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, ansibleTally: synced})
 	h.recordAttributed(attribution, reached, pushTallySummary,
 		"push", "azure_devops", wp.Repository, branchName, commitHash, http.StatusOK, string(payload))
 
@@ -553,44 +604,26 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 }
 
 // syncAnsibleOnADOPush syncs the inventories and playbooks of an Azure DevOps push to repository
-// and branch, connected through the delivery's Azure DevOps organization adoOrg. When the delivery
-// lists the changed files, the same path checks as a GitHub push apply (Azure DevOps paths start
-// with "/"); a delivery that lists none syncs every one, as it triggers every workspace. Only
-// inventories of type vcs match (FindByVCSRepositoryAndBranch). Returns how many inventories and
-// playbooks were synced.
-func (h *VCSAppInstallationHandlerV2) syncAnsibleOnADOPush(repositoryName, branchName, adoOrg string, changedFiles []string, attribution deliveryAttribution, reached tallies) (syncedInventories, syncedPlaybooks int) {
-	changed := make([]string, 0, len(changedFiles))
-	for _, f := range changedFiles {
-		changed = append(changed, strings.TrimPrefix(f, "/"))
-	}
-	changedCommits := []pushCommitFiles{{Modified: changed}}
+// and branch, connected through the delivery's Azure DevOps organization adoOrg, whatever files it
+// changed, as syncAnsibleOnGitHubPush does. Only inventories of type vcs match
+// (FindByVCSRepositoryAndBranch).
+func (h *VCSAppInstallationHandlerV2) syncAnsibleOnADOPush(repositoryName, branchName, adoOrg string, attribution deliveryAttribution, reached tallies) (synced ansibleTally) {
 	inventories, _ := h.inventoryRepo.FindByVCSRepositoryAndBranch(repositoryName, branchName)
 	// AUD-102 (ADO residual): only sync inventories connected through THIS delivery's ADO org.
 	for _, inventory := range h.filterInventoriesByADOOrg(inventories, adoOrg) {
-		if len(changed) > 0 && !h.isInventoryAffected(inventory, changedCommits) {
-			continue
-		}
 		inv := inventory
 		if !h.requestInventorySync(&inv) {
 			continue
 		}
-		syncedInventories++
+		synced.inventories++
 		attribution.tally(reached, inv.VCSConnectionID).inventories++
 	}
 	if h.playbookRepo != nil {
 		playbooks, _ := h.playbookRepo.ListByVCSRepositoryAndBranch(repositoryName, branchName)
 		// Only sync playbooks connected through THIS delivery's Azure DevOps organization.
-		for _, playbook := range h.filterPlaybooksByADOOrg(playbooks, adoOrg) {
-			if len(changed) > 0 && !h.isPlaybookAffected(playbook, changedCommits) {
-				continue
-			}
-			pb := playbook
-			syncedPlaybooks++
-			attribution.tally(reached, pb.VCSConnectionID).playbooks++
-			h.launchWebhookTemplates(pb.ID, pb.Name, repositoryName, branchName, h.requestPlaybookSync(&pb))
-		}
+		h.syncPushedPlaybooks(h.filterPlaybooksByADOOrg(playbooks, adoOrg), repositoryName, branchName, attribution, reached, &synced)
 	}
-	return syncedInventories, syncedPlaybooks
+	return synced
 }
 
 // forkPullRequestIgnored is the recorded reason a pull request from a fork starts no run.
@@ -1415,9 +1448,12 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	attribution := h.installationAttribution(installationID)
 	reached := tallies{}
 	attribution.addWorkspaces(reached, queued, failed)
-	syncedInventories, syncedPlaybooks := h.syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID, commitsForCheck, attribution, reached)
+	var synced ansibleTally
+	if !branchDeleted(commitHash) {
+		synced = h.syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID, attribution, reached)
+	}
 
-	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, playbooks: syncedPlaybooks, inventories: syncedInventories})
+	_, eventMessage := pushTallySummary(&orgTally{workspaces: queued, failed: failed, ansibleTally: synced})
 	h.recordAttributed(attribution, reached, pushTallySummary,
 		"push", "github", repositoryFullName, branchName, commitHash, http.StatusOK, string(payload))
 
@@ -1425,54 +1461,50 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 }
 
 // pushCommitFiles is the files one pushed commit added, removed and modified, the shape the
-// path checks (isWorkspaceAffected, isInventoryAffected, isPlaybookAffected) take.
+// path check of workspaces (isWorkspaceAffected) takes.
 type pushCommitFiles = struct {
 	Added    []string `json:"added"`
 	Removed  []string `json:"removed"`
 	Modified []string `json:"modified"`
 }
 
+// branchDeleted reports whether a push left its branch at no commit: GitHub and Azure DevOps report a
+// deleted branch as a push to the all-zero commit. Nothing can be captured from it.
+func branchDeleted(commit string) bool {
+	return commit != "" && strings.Trim(commit, "0") == ""
+}
+
 // syncAnsibleOnGitHubPush syncs the VCS inventories and playbooks a GitHub push reaches, and
 // launches their webhook-enabled job templates. It runs whether or not the push also triggered a
 // workspace: a playbook or inventory is linked to its repository and branch, not to a Terraform
-// workspace. Only resources connected through the delivery's installation, and whose path the
-// push changed, are synced. Returns how many inventories and playbooks were synced.
-func (h *VCSAppInstallationHandlerV2) syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID string, commits []pushCommitFiles, attribution deliveryAttribution, reached tallies) (syncedInventories, syncedPlaybooks int) {
+// workspace. Every resource connected through the delivery's installation is synced, whatever files the
+// push changed: a play reads any file of its repository, and an inventory the group_vars and host_vars
+// beside its file.
+func (h *VCSAppInstallationHandlerV2) syncAnsibleOnGitHubPush(repositoryFullName, branchName, installationID string, attribution deliveryAttribution, reached tallies) (synced ansibleTally) {
 	inventories, err := h.inventoryRepo.FindByGitHubRepositoryAndBranch(repositoryFullName, branchName)
 	if err != nil {
 		logger.Errorf("Error finding inventories for repository %s, branch %s: %v", repositoryFullName, branchName, err)
 	}
 	// AUD-102: only sync inventories connected through THIS delivery's installation.
 	for _, inventory := range h.filterInventoriesByInstallation(inventories, installationID) {
-		if !h.isInventoryAffected(inventory, commits) {
-			continue
-		}
 		logger.Infof("Triggering sync for inventory: %s (ID: %s)", inventory.Name, inventory.ID)
 		if !h.requestInventorySync(&inventory) {
 			continue
 		}
-		syncedInventories++
+		synced.inventories++
 		attribution.tally(reached, inventory.VCSConnectionID).inventories++
 	}
 
 	if h.playbookRepo == nil {
-		return syncedInventories, syncedPlaybooks
+		return synced
 	}
 	playbooks, err := h.playbookRepo.ListByGitHubRepositoryAndBranch(repositoryFullName, branchName)
 	if err != nil {
 		logger.Errorf("Error finding playbooks for repository %s, branch %s: %v", repositoryFullName, branchName, err)
 	}
 	// Only sync playbooks connected through THIS delivery's installation.
-	for _, playbook := range h.filterPlaybooksByInstallation(playbooks, installationID) {
-		if !h.isPlaybookAffected(playbook, commits) {
-			continue
-		}
-		logger.Infof("Triggering sync for playbook: %s (ID: %s)", playbook.Name, playbook.ID)
-		syncedPlaybooks++
-		attribution.tally(reached, playbook.VCSConnectionID).playbooks++
-		h.launchWebhookTemplates(playbook.ID, playbook.Name, repositoryFullName, branchName, h.requestPlaybookSync(&playbook))
-	}
-	return syncedInventories, syncedPlaybooks
+	h.syncPushedPlaybooks(h.filterPlaybooksByInstallation(playbooks, installationID), repositoryFullName, branchName, attribution, reached, &synced)
+	return synced
 }
 
 // pushEventSummary is the webhook-event status and message for a push: "ignored" when it
@@ -1830,86 +1862,4 @@ func getKeys(m map[string]bool) []string {
 		keys = append(keys, k)
 	}
 	return keys
-}
-
-// isInventoryAffected checks if an inventory file was affected by a push event
-// Helper function to check if inventory path is in the changed files
-func (h *VCSAppInstallationHandlerV2) isInventoryAffected(inventory models.AnsibleInventory, commits []struct {
-	Added    []string `json:"added"`
-	Removed  []string `json:"removed"`
-	Modified []string `json:"modified"`
-},
-) bool {
-	// If inventory path is empty, assume it's affected
-	if inventory.InventoryPath == "" {
-		return true
-	}
-
-	// Check if the inventory file was in any of the commits
-	for _, commit := range commits {
-		for _, file := range commit.Added {
-			if file == inventory.InventoryPath || strings.HasSuffix(file, inventory.InventoryPath) {
-				return true
-			}
-		}
-		for _, file := range commit.Modified {
-			if file == inventory.InventoryPath || strings.HasSuffix(file, inventory.InventoryPath) {
-				return true
-			}
-		}
-		for _, file := range commit.Removed {
-			if file == inventory.InventoryPath || strings.HasSuffix(file, inventory.InventoryPath) {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// isPlaybookAffected checks if a playbook's files were affected by a push event
-// Helper function to check if playbook path or files in the playbook's directory were changed
-func (h *VCSAppInstallationHandlerV2) isPlaybookAffected(playbook models.AnsiblePlaybook, commits []struct {
-	Added    []string `json:"added"`
-	Removed  []string `json:"removed"`
-	Modified []string `json:"modified"`
-},
-) bool {
-	// If no specific path is set, any change to the repo affects the playbook
-	if playbook.PlaybookPath == "" {
-		return true
-	}
-
-	// Get the directory containing the playbook
-	playbookDir := getDirectory(playbook.PlaybookPath)
-
-	// Check if any changed files are in the playbook's directory
-	for _, commit := range commits {
-		for _, file := range commit.Added {
-			if strings.HasPrefix(file, playbookDir) || file == playbook.PlaybookPath {
-				return true
-			}
-		}
-		for _, file := range commit.Modified {
-			if strings.HasPrefix(file, playbookDir) || file == playbook.PlaybookPath {
-				return true
-			}
-		}
-		for _, file := range commit.Removed {
-			if strings.HasPrefix(file, playbookDir) || file == playbook.PlaybookPath {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// getDirectory returns the directory portion of a path
-func getDirectory(path string) string {
-	lastSlash := strings.LastIndex(path, "/")
-	if lastSlash == -1 {
-		return ""
-	}
-	return path[:lastSlash+1]
 }

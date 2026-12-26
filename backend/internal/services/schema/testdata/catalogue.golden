@@ -1,9 +1,5 @@
-version: 32
-inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
-inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
-inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
-inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
-inputs: 38f463a8ef8311106a65f7b47c79b601c216b6d5130457da050ce6236fa0cbc5
+version: 33
+inputs: 123770fef5ff8d65e75a70eafa17f1c54e85c8d024bf4a7fa75ced6667e2180c
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -104,6 +100,7 @@ column ansible_inventory_host_groups.ansible_inventory_host_id uuid nullable=NO 
 column ansible_inventory_hosts.created_at timestamp with time zone nullable=YES
 column ansible_inventory_hosts.description text nullable=YES
 column ansible_inventory_hosts.enabled boolean nullable=NO
+column ansible_inventory_hosts.enabled_by_source_id uuid nullable=YES
 column ansible_inventory_hosts.hostname character varying(255) nullable=YES
 column ansible_inventory_hosts.id uuid nullable=NO default uuid_generate_v4()
 column ansible_inventory_hosts.inventory_id uuid nullable=NO
@@ -118,6 +115,8 @@ column ansible_inventory_sources.created_at timestamp with time zone nullable=YE
 column ansible_inventory_sources.credential_id uuid nullable=YES
 column ansible_inventory_sources.description text nullable=YES
 column ansible_inventory_sources.enabled boolean nullable=NO
+column ansible_inventory_sources.enabled_value character varying(255) nullable=NO default ''::character varying
+column ansible_inventory_sources.enabled_var character varying(255) nullable=NO default ''::character varying
 column ansible_inventory_sources.group_by_availability_zone boolean nullable=YES default false
 column ansible_inventory_sources.group_by_instance_id boolean nullable=YES default false
 column ansible_inventory_sources.group_by_region boolean nullable=NO
@@ -202,6 +201,10 @@ column ansible_job_templates.allow_callbacks boolean nullable=YES default false
 column ansible_job_templates.allow_simultaneous boolean nullable=YES default false
 column ansible_job_templates.ask_diff_mode_on_launch boolean nullable=NO default false
 column ansible_job_templates.ask_job_type_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_limit_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_skip_tags_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_tags_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_variables_on_launch boolean nullable=NO default false
 column ansible_job_templates.become_enabled boolean nullable=YES default false
 column ansible_job_templates.created_at timestamp with time zone nullable=YES
 column ansible_job_templates.description text nullable=YES
@@ -256,6 +259,7 @@ column ansible_jobs.id uuid nullable=NO default uuid_generate_v4()
 column ansible_jobs.inventory_id uuid nullable=NO
 column ansible_jobs.inventory_sync_warnings jsonb nullable=YES
 column ansible_jobs.job_type character varying(50) nullable=NO default 'run'::character varying
+column ansible_jobs.launch_overrides jsonb nullable=YES
 column ansible_jobs.limit character varying(500) nullable=YES
 column ansible_jobs.module character varying(255) nullable=YES
 column ansible_jobs.module_args text nullable=YES
@@ -1463,6 +1467,7 @@ index CREATE INDEX idx_ansible_inventory_groups_source_id ON public.ansible_inve
 index CREATE UNIQUE INDEX idx_inventory_group ON public.ansible_inventory_groups USING btree (inventory_id, name)
 index CREATE UNIQUE INDEX ansible_inventory_host_groups_pkey ON public.ansible_inventory_host_groups USING btree (ansible_inventory_group_id, ansible_inventory_host_id)
 index CREATE UNIQUE INDEX ansible_inventory_hosts_pkey ON public.ansible_inventory_hosts USING btree (id)
+index CREATE INDEX idx_ansible_inventory_hosts_enabled_by_source_id ON public.ansible_inventory_hosts USING btree (enabled_by_source_id)
 index CREATE INDEX idx_ansible_inventory_hosts_inventory_id ON public.ansible_inventory_hosts USING btree (inventory_id)
 index CREATE INDEX idx_ansible_inventory_hosts_source_id ON public.ansible_inventory_hosts USING btree (source_id)
 index CREATE UNIQUE INDEX idx_inventory_host ON public.ansible_inventory_hosts USING btree (inventory_id, name)
@@ -2097,6 +2102,7 @@ trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DE
 trigger CREATE TRIGGER workspaces_organization BEFORE INSERT OR UPDATE OF project_id, organization_id ON public.workspaces FOR EACH ROW EXECUTE FUNCTION workspaces_set_organization()
 extension plpgsql
 extension uuid-ossp
+step launch_prompts
 step workspace_names_in_organization
 step variable_sets_global
 step project_owned_variable_set_attachments
@@ -2207,6 +2213,7 @@ column ansible_inventory_host_groups.ansible_inventory_host_id uuid nullable=NO 
 column ansible_inventory_hosts.created_at timestamp with time zone nullable=YES
 column ansible_inventory_hosts.description text nullable=YES
 column ansible_inventory_hosts.enabled boolean nullable=NO
+column ansible_inventory_hosts.enabled_by_source_id uuid nullable=YES
 column ansible_inventory_hosts.hostname character varying(255) nullable=YES
 column ansible_inventory_hosts.id uuid nullable=NO default uuid_generate_v4()
 column ansible_inventory_hosts.inventory_id uuid nullable=NO
@@ -2221,6 +2228,8 @@ column ansible_inventory_sources.created_at timestamp with time zone nullable=YE
 column ansible_inventory_sources.credential_id uuid nullable=YES
 column ansible_inventory_sources.description text nullable=YES
 column ansible_inventory_sources.enabled boolean nullable=NO
+column ansible_inventory_sources.enabled_value character varying(255) nullable=NO default ''::character varying
+column ansible_inventory_sources.enabled_var character varying(255) nullable=NO default ''::character varying
 column ansible_inventory_sources.group_by_availability_zone boolean nullable=YES default false
 column ansible_inventory_sources.group_by_instance_id boolean nullable=YES default false
 column ansible_inventory_sources.group_by_region boolean nullable=NO
@@ -2306,6 +2315,10 @@ column ansible_job_templates.allow_callbacks boolean nullable=YES default false
 column ansible_job_templates.allow_simultaneous boolean nullable=YES default false
 column ansible_job_templates.ask_diff_mode_on_launch boolean nullable=NO default false
 column ansible_job_templates.ask_job_type_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_limit_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_skip_tags_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_tags_on_launch boolean nullable=NO default false
+column ansible_job_templates.ask_variables_on_launch boolean nullable=NO default false
 column ansible_job_templates.become_enabled boolean nullable=YES default false
 column ansible_job_templates.created_at timestamp with time zone nullable=YES
 column ansible_job_templates.description text nullable=YES
@@ -2360,6 +2373,7 @@ column ansible_jobs.id uuid nullable=NO default uuid_generate_v4()
 column ansible_jobs.inventory_id uuid nullable=NO
 column ansible_jobs.inventory_sync_warnings jsonb nullable=YES
 column ansible_jobs.job_type character varying(50) nullable=NO default 'run'::character varying
+column ansible_jobs.launch_overrides jsonb nullable=YES
 column ansible_jobs.limit character varying(500) nullable=YES
 column ansible_jobs.module character varying(255) nullable=YES
 column ansible_jobs.module_args text nullable=YES
@@ -3579,6 +3593,7 @@ index CREATE INDEX idx_ansible_inventory_groups_source_id ON public.ansible_inve
 index CREATE UNIQUE INDEX idx_inventory_group ON public.ansible_inventory_groups USING btree (inventory_id, name)
 index CREATE UNIQUE INDEX ansible_inventory_host_groups_pkey ON public.ansible_inventory_host_groups USING btree (ansible_inventory_group_id, ansible_inventory_host_id)
 index CREATE UNIQUE INDEX ansible_inventory_hosts_pkey ON public.ansible_inventory_hosts USING btree (id)
+index CREATE INDEX idx_ansible_inventory_hosts_enabled_by_source_id ON public.ansible_inventory_hosts USING btree (enabled_by_source_id)
 index CREATE INDEX idx_ansible_inventory_hosts_inventory_id ON public.ansible_inventory_hosts USING btree (inventory_id)
 index CREATE INDEX idx_ansible_inventory_hosts_source_id ON public.ansible_inventory_hosts USING btree (source_id)
 index CREATE UNIQUE INDEX idx_inventory_host ON public.ansible_inventory_hosts USING btree (inventory_id, name)
@@ -4220,6 +4235,7 @@ trigger CREATE TRIGGER stackweaver_workspace_state_generation AFTER INSERT OR DE
 trigger CREATE TRIGGER workspaces_organization BEFORE INSERT OR UPDATE OF project_id, organization_id ON public.workspaces FOR EACH ROW EXECUTE FUNCTION workspaces_set_organization()
 extension plpgsql
 extension uuid-ossp
+step launch_prompts
 step workspace_names_in_organization
 step variable_sets_global
 step project_owned_variable_set_attachments

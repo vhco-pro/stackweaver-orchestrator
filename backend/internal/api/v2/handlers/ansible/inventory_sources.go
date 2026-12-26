@@ -166,6 +166,8 @@ type CreateInventorySourceRequest struct {
 			GroupByTag         string                       `json:"group-by-tag"`
 			HostnameVar        string                       `json:"hostname-var"`
 			InstanceFilters    string                       `json:"instance-filters"`
+			EnabledVar         *string                      `json:"enabled-var"`
+			EnabledValue       *string                      `json:"enabled-value"`
 			Enabled            *bool                        `json:"enabled"`
 		} `json:"attributes"`
 	} `json:"data"`
@@ -196,9 +198,21 @@ type UpdateInventorySourceRequest struct {
 			GroupByTag         *string                       `json:"group-by-tag"`
 			HostnameVar        *string                       `json:"hostname-var"`
 			InstanceFilters    *string                       `json:"instance-filters"`
+			EnabledVar         jsonapi.Nullable[string]      `json:"enabled-var"`
+			EnabledValue       jsonapi.Nullable[string]      `json:"enabled-value"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
+
+// InventorySourceListMeta is the meta of an inventory's list of sources. Supports names what the sources
+// of this API can do that a client has to detect, also when the list is empty.
+type InventorySourceListMeta struct {
+	jsonapi.PaginationMeta
+	Supports []string `json:"supports"`
+}
+
+// supportsEnabledVariable tells a client that sources have enabled-var and enabled-value (#1627).
+const supportsEnabledVariable = "enabled-variable"
 
 // Create creates a new inventory source
 func (h *InventorySourceHandler) Create(c *gin.Context) {
@@ -219,7 +233,7 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if refuseSyncSchedule(c) {
+	if refuseSyncSchedule(c) || refuseEnabledRuleType(c) {
 		return
 	}
 	var req CreateInventorySourceRequest
@@ -256,6 +270,8 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		GroupByInstanceID:  attrs.GroupByInstanceID,
 		GroupByRegion:      attrs.GroupByRegion,
 		GroupByAZ:          attrs.GroupByAZ,
+		EnabledVar:         attrs.EnabledVar,
+		EnabledValue:       attrs.EnabledValue,
 	}
 	if attrs.GroupByTag != "" {
 		syncOpts.GroupByTag = &attrs.GroupByTag
@@ -291,6 +307,10 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 	// answer 400; anything else is logged and answered with an operator-authored message. A
 	// constructed inventory takes no source, because its build would remove what a sync adds.
 	if writeInventoryRefusal(c, err) {
+		return
+	}
+	if refusal, ok := errors.AsType[*ansible.EnabledRuleError](err); ok {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
@@ -354,7 +374,10 @@ func (h *InventorySourceHandler) List(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatInventorySourcesResponse(sources), jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, formatInventorySourcesResponse(sources), InventorySourceListMeta{
+		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total),
+		Supports:       []string{supportsEnabledVariable},
+	})
 }
 
 // Update updates an inventory source
@@ -370,7 +393,7 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if refuseSyncSchedule(c) {
+	if refuseSyncSchedule(c) || refuseEnabledRuleType(c) {
 		return
 	}
 	var req UpdateInventorySourceRequest
@@ -398,6 +421,8 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 		OverwriteVars:      attrs.OverwriteVars,
 		Verbosity:          attrs.Verbosity,
 		TimeoutSeconds:     attrs.SyncTimeout,
+		EnabledVar:         attrs.EnabledVar.Pointer(),
+		EnabledValue:       attrs.EnabledValue.Pointer(),
 	}
 
 	if attrs.SyncTimeout != nil {
@@ -437,6 +462,10 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 	source, err = h.sourceService.UpdateInventorySource(id, opts)
 	if errors.Is(err, ansible.ErrCredentialNotHeld) {
 		refuseCredentialUse(c)
+		return
+	}
+	if refusal, ok := errors.AsType[*ansible.EnabledRuleError](err); ok {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
@@ -550,6 +579,8 @@ func formatInventorySourceResponse(source *models.AnsibleInventorySource) jsonap
 			GroupByTag:              source.GroupByTag,
 			HostnameVar:             source.HostnameVar,
 			InstanceFilters:         instanceFilters,
+			EnabledVar:              source.EnabledVar,
+			EnabledValue:            source.EnabledValue,
 			Status:                  string(source.Status),
 			LastSyncAt:              jsonapi.FormatTimePtr(source.LastSyncAt),
 			LastSyncError:           source.LastSyncError,
@@ -575,22 +606,9 @@ func formatInventorySourcesResponse(sources []models.AnsibleInventorySource) []j
 // refuseSyncSchedule answers 400 for a non-empty sync-schedule: the attribute never started a sync
 // and is no longer part of the resource; scheduled syncs are schedules of type inventory_source
 // (the Schedules spec). An empty string or null is accepted and ignored, so a configuration that
-// cleared it still applies. The body is read raw and put back for the binding that follows.
+// cleared it still applies.
 func refuseSyncSchedule(c *gin.Context) bool {
-	body, err := c.GetRawData()
-	if err != nil {
-		return false
-	}
-	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	var doc struct {
-		Data struct {
-			Attributes map[string]json.RawMessage `json:"attributes"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &doc) != nil {
-		return false
-	}
-	raw, ok := doc.Data.Attributes["sync-schedule"]
+	raw, ok := rawAttributes(c)["sync-schedule"]
 	if !ok {
 		return false
 	}
@@ -600,4 +618,41 @@ func refuseSyncSchedule(c *gin.Context) bool {
 	}
 	jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "sync-schedule is not accepted: create a schedule of type inventory_source for this source")
 	return true
+}
+
+// refuseEnabledRuleType answers 422 at an enabled variable or value that is neither text nor null, which
+// the binding would refuse without naming the attribute.
+func refuseEnabledRuleType(c *gin.Context) bool {
+	attributes := rawAttributes(c)
+	for _, name := range []string{"enabled-var", "enabled-value"} {
+		raw, ok := attributes[name]
+		if !ok {
+			continue
+		}
+		var value *string
+		if json.Unmarshal(raw, &value) != nil {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", name, name+" must be text")
+			return true
+		}
+	}
+	return false
+}
+
+// rawAttributes reads the attributes of the request's document as they were sent, and puts the body
+// back for the binding that follows. A body that is no such document has none.
+func rawAttributes(c *gin.Context) map[string]json.RawMessage {
+	body, err := c.GetRawData()
+	if err != nil {
+		return nil
+	}
+	c.Request.Body = io.NopCloser(bytes.NewReader(body))
+	var doc struct {
+		Data struct {
+			Attributes map[string]json.RawMessage `json:"attributes"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &doc) != nil {
+		return nil
+	}
+	return doc.Data.Attributes
 }

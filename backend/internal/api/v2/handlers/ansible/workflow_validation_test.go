@@ -393,6 +393,9 @@ func TestWorkflowNodeCreate_RefusesWhatItCannotStore(t *testing.T) {
 	}
 
 	t.Run("an object and three real relationships are stored", func(t *testing.T) {
+		if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.templateID).Update("ask_variables_on_launch", true).Error; err != nil {
+			t.Fatal(err)
+		}
 		code, body := post(t, jobNode(map[string]any{"extra-vars": `{"batch":"one"}`}), map[string]string{
 			"job-template": f.templateID, "inventory": f.inventoryID, "credential": credential.ID.String(),
 		})

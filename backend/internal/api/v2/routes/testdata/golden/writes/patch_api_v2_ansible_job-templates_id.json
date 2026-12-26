@@ -62,6 +62,22 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "ask-limit-on-launch": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "ask-skip-tags-on-launch": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "ask-tags-on-launch": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "ask-variables-on-launch": {
+                  "type": "boolean",
+                  "nullable": true
+                },
                 "become-enabled": {
                   "type": "boolean",
                   "nullable": true
@@ -239,6 +255,10 @@
         "allow-simultaneous": true,
         "ask-diff-mode-on-launch": false,
         "ask-job-type-on-launch": false,
+        "ask-limit-on-launch": false,
+        "ask-skip-tags-on-launch": false,
+        "ask-tags-on-launch": false,
+        "ask-variables-on-launch": false,
         "become-enabled": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",

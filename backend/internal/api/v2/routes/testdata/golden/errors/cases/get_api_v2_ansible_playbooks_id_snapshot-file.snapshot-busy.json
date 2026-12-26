@@ -1,0 +1,16 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ansible/playbooks/:id/snapshot-file",
+  "case": "snapshot-busy",
+  "summary": "The API is processing another playbook snapshot. Retry after the seconds in Retry-After.",
+  "status": 503,
+  "body": {
+    "errors": [
+      {
+        "detail": "Another playbook snapshot is being processed. Retry shortly.",
+        "status": "503",
+        "title": "Service Unavailable"
+      }
+    ]
+  }
+}
