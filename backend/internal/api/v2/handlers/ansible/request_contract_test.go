@@ -176,7 +176,7 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	sourceService := ansiblesvc.NewInventorySourceService(sourceRepo, inventoryRepo, credentialRepo, nil)
 	jobService := ansiblesvc.NewJobService(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, q)
 	jobService.SetOrganizationRepo(orgRepo)
-	schedulerService := ansiblesvc.NewSchedulerService(scheduleRepo, jobRepo, templateRepo, playbookRepo, sourceService, jobService, orgRepo)
+	schedulerService := ansiblesvc.NewSchedulerService(scheduleRepo, jobRepo, templateRepo, playbookRepo, sourceService, jobService)
 	schedulerService.SetWorkItems(ansiblesvc.NewWorkItemService(db, nil))
 	engine := ansiblesvc.NewWorkflowEngineService(workflowRepo, jobRepo, jobService, sourceService, ansiblesvc.NewWorkItemService(db, nil))
 	schedulerService.SetWorkflowEngine(engine)

@@ -4,7 +4,6 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"gorm.io/gorm"
 )
 
 // fakeResolver implements OrgResolver for the wall tests without a database.
@@ -25,6 +25,8 @@ type fakeResolver struct {
 	// tfe_organization user_tokens_enabled policy knobs.
 	userTokensOff bool
 	orgOwner      bool
+	policyErr     error
+	ownerErr      error
 }
 
 func (f *fakeResolver) resolve() (uuid.UUID, error) { return f.org, f.err }
@@ -96,11 +98,11 @@ func (f *fakeResolver) UserInOrg(uuid.UUID, uuid.UUID) (bool, error) {
 }
 
 func (f *fakeResolver) OrgDisallowsUserTokens(uuid.UUID) (bool, error) {
-	return f.userTokensOff, nil
+	return f.userTokensOff, f.policyErr
 }
 
 func (f *fakeResolver) UserIsOrgOwner(uuid.UUID, uuid.UUID) (bool, error) {
-	return f.orgOwner, nil
+	return f.orgOwner, f.ownerErr
 }
 
 // wallTestCase configures one request through the wall.
@@ -274,7 +276,7 @@ func TestOrgWall_ResolveNotFoundReturns404(t *testing.T) {
 		reqPath:    "/api/v2/workspaces/missing",
 		tokenKind:  models.APIKeyKindOrg,
 		tokenOrgID: &boundOrg,
-		resolver:   &fakeResolver{err: errors.New("record not found")},
+		resolver:   &fakeResolver{err: gorm.ErrRecordNotFound},
 		wantStatus: http.StatusNotFound,
 	})
 	if code != http.StatusNotFound {
@@ -288,7 +290,7 @@ func TestOrgWall_VarsetAnswersAsMissing(t *testing.T) {
 	for _, kind := range []string{models.APIKeyKindJob, models.APIKeyKindHosted, models.APIKeyKindStateRecovery, models.APIKeyKindUser} {
 		for name, resolver := range map[string]*fakeResolver{
 			"existing": {org: org},
-			"missing":  {err: errors.New("record not found")},
+			"missing":  {err: gorm.ErrRecordNotFound},
 		} {
 			for _, method := range []string{http.MethodGet, http.MethodPost} {
 				if code := runWall(t, wallTestCase{

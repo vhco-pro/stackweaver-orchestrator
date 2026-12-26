@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -2227,9 +2226,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 
 		// The job's extra vars, with its sensitive variables decrypted: the executor is the only
 		// reader of those values.
-		if job.ExtraVars != nil {
-			response.ExtraVars = job.ExtraVars
-		}
+		var secret map[string]any
 		if len(job.SecretExtraVars) > 0 {
 			// Only the job token of the job's current attempt, which authorizeRunnerForAnsibleJob has
 			// bound above, reaches this route (JobData), so only it receives them.
@@ -2238,22 +2235,14 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return
 			}
-			secret, err := ansible.OpenSecretVars(job.SecretExtraVars, h.cryptoService.Decrypt)
-			if err != nil {
+			var err error
+			if secret, err = ansible.OpenSecretVars(job.SecretExtraVars, h.cryptoService.Decrypt); err != nil {
 				logger.Errorf("Job %s: %v", job.ID, err)
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return
 			}
-			merged := make(models.JobExtraVars, len(job.ExtraVars)+len(secret))
-			for k, v := range job.ExtraVars {
-				merged[k] = v
-			}
-			for k, v := range secret {
-				merged[k] = v
-			}
-			response.ExtraVars = merged
-			response.SecretExtraVars = slices.Sorted(maps.Keys(secret))
 		}
+		response.ExtraVars, response.SecretExtraVars = ansible.PlayVariables(job, secret)
 
 		// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same
 		// four an OpenTofu run's artifacts carry (#933, D2, D8, AC37).

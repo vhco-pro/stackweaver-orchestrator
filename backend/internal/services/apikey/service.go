@@ -425,11 +425,6 @@ func (s *Service) CreateOrganizationToken(userID, orgID uuid.UUID, expiresAt *ti
 		return nil, "", fmt.Errorf("failed to hash organization token: %w", err)
 	}
 
-	// Revoke any existing org token so there is only ever one (regenerate semantics).
-	if err := s.apiKeyRepo.DeleteOrgToken(orgID); err != nil {
-		return nil, "", fmt.Errorf("failed to revoke existing organization token: %w", err)
-	}
-
 	apiKey := &models.APIKey{
 		UserID:         &userID,
 		Name:           orgTokenName,
@@ -442,8 +437,9 @@ func (s *Service) CreateOrganizationToken(userID, orgID uuid.UUID, expiresAt *ti
 		ExpiresAt:      expiresAt,
 	}
 
-	if err := s.apiKeyRepo.Create(apiKey); err != nil {
-		return nil, "", fmt.Errorf("failed to create organization token: %w", err)
+	// Revokes any existing one, so there is only ever one (regenerate semantics).
+	if err := s.apiKeyRepo.ReplaceSingletonToken(apiKey); err != nil {
+		return nil, "", fmt.Errorf("creating organization token: %w", err)
 	}
 
 	return apiKey, key, nil
@@ -483,11 +479,6 @@ func (s *Service) CreateAuditTrailToken(userID, orgID uuid.UUID, expiresAt *time
 		return nil, "", fmt.Errorf("failed to hash audit trail token: %w", err)
 	}
 
-	// Revoke any existing audit token so there is only ever one (regenerate semantics).
-	if err := s.apiKeyRepo.DeleteAuditToken(orgID); err != nil {
-		return nil, "", fmt.Errorf("failed to revoke existing audit trail token: %w", err)
-	}
-
 	apiKey := &models.APIKey{
 		UserID:         &userID,
 		Name:           auditTokenName,
@@ -500,8 +491,9 @@ func (s *Service) CreateAuditTrailToken(userID, orgID uuid.UUID, expiresAt *time
 		ExpiresAt:      expiresAt,
 	}
 
-	if err := s.apiKeyRepo.Create(apiKey); err != nil {
-		return nil, "", fmt.Errorf("failed to create audit trail token: %w", err)
+	// Revokes any existing one, so there is only ever one (regenerate semantics).
+	if err := s.apiKeyRepo.ReplaceSingletonToken(apiKey); err != nil {
+		return nil, "", fmt.Errorf("creating audit trail token: %w", err)
 	}
 
 	return apiKey, key, nil
@@ -543,11 +535,6 @@ func (s *Service) CreateTeamToken(userID, teamID, orgID uuid.UUID, expiresAt *ti
 		return nil, "", fmt.Errorf("failed to hash team token: %w", err)
 	}
 
-	// Revoke any existing team token so there is only ever one (regenerate semantics).
-	if err := s.apiKeyRepo.DeleteTeamToken(teamID); err != nil {
-		return nil, "", fmt.Errorf("failed to revoke existing team token: %w", err)
-	}
-
 	apiKey := &models.APIKey{
 		UserID:         &userID,
 		Name:           teamTokenName,
@@ -561,8 +548,9 @@ func (s *Service) CreateTeamToken(userID, teamID, orgID uuid.UUID, expiresAt *ti
 		ExpiresAt:      expiresAt,
 	}
 
-	if err := s.apiKeyRepo.Create(apiKey); err != nil {
-		return nil, "", fmt.Errorf("failed to create team token: %w", err)
+	// Revokes any existing one, so there is only ever one (regenerate semantics).
+	if err := s.apiKeyRepo.ReplaceSingletonToken(apiKey); err != nil {
+		return nil, "", fmt.Errorf("creating team token: %w", err)
 	}
 
 	return apiKey, key, nil

@@ -64,7 +64,7 @@ func setupPrompts(t *testing.T) *promptsFixture {
 		templateRepo, projectRepo, f.variables, nil)
 	jobService.SetOrganizationRepo(orgRepo)
 	engine := ansiblesvc.NewWorkflowEngineService(workflowRepo, jobRepo, jobService, nil, nil)
-	scheduler := ansiblesvc.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobService, orgRepo)
+	scheduler := ansiblesvc.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobService)
 	scheduler.SetWorkflowEngine(engine)
 
 	jobs := NewJobHandler(jobService, projectRepo, orgRepo, templateRepo, authService, rbacService)

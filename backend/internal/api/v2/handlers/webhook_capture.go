@@ -3,7 +3,9 @@ package handlers
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -11,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/security/gitargs"
+	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
 )
 
@@ -22,7 +25,16 @@ type captureSpec struct {
 	sourceBranch string
 	prNumber     int
 	speculative  bool
+	// checkHead is whether a push must be at the head of its branch to run although the workspace never
+	// captured its commit: it reached the workspace without a list of the files it changed.
+	checkHead bool
 }
+
+// errStalePush is queueCapturedRun's error for a push whose branch has moved on since.
+var errStalePush = errors.New("the branch is not at the pushed commit")
+
+// maxPushAttempts bounds how often one push is decided again because another was captured meanwhile.
+const maxPushAttempts = 5
 
 // defaultCaptureTimeout bounds the creation of one delivered run, its wait for the workspace's
 // capture lock and for a database connection included.
@@ -38,6 +50,34 @@ func (h *VCSAppInstallationHandlerV2) queueDeliveredRun(c *gin.Context, ws *mode
 	return h.queueCapturedRun(ctx, ws, s, supersede)
 }
 
+// headOf returns the commit the workspace's branch points at, from its VCS provider.
+func (h *VCSAppInstallationHandlerV2) headOf(ctx context.Context, ws *models.Workspace) (string, error) {
+	if h.branchHead != nil {
+		return h.branchHead(ctx, ws)
+	}
+	if ws.VCSConnectionID == nil || h.vcsRegistry == nil {
+		return "", errors.New("the workspace has no VCS connection")
+	}
+	conn, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(*ws.VCSConnectionID, ws.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("reading the VCS connection: %w", err)
+	}
+	provider, err := h.vcsRegistry.GetProvider(conn)
+	if err != nil {
+		return "", err
+	}
+	// By name: a workspace stores no identifier of its repository, and the delivery was matched by name.
+	comparer, ok := provider.(vcs.BranchComparer)
+	if !ok {
+		return "", fmt.Errorf("%s cannot say where a branch is", conn.Provider)
+	}
+	owner, repo, found := strings.Cut(ws.VCSRepository, "/")
+	if !found || owner == "" || repo == "" {
+		return "", fmt.Errorf("the repository %q is not named as owner/name", ws.VCSRepository)
+	}
+	return comparer.BranchHead(ctx, conn, owner, repo, ws.VCSBranch)
+}
+
 // inBackground runs work the delivery's answer does not wait for.
 func (h *VCSAppInstallationHandlerV2) inBackground(what string, work func()) {
 	go func() {
@@ -50,11 +90,44 @@ func (h *VCSAppInstallationHandlerV2) inBackground(what string, work func()) {
 	}()
 }
 
+// createPushedRun creates the run of a push, unless its commit already has one. A commit that a later
+// push has passed, or a push that asks for the check, runs only when the branch is at the commit:
+// otherwise it is an old delivery, and the workspace would end on an older commit than its branch.
+//
+// The head is read before the workspace's lock is taken, so no connection waits for the provider. A
+// push captured in between can have moved the branch again; the decision is then made anew.
+func (h *VCSAppInstallationHandlerV2) createPushedRun(ctx context.Context, ws *models.Workspace, s captureSpec, cv *models.ConfigurationVersion, run *models.Run, supersede func(*gorm.DB, *repository.RunRepository, *repository.ConfigurationVersionRepository)) (bool, error) {
+	for range maxPushAttempts {
+		state, err := h.runRepo.PushState(ctx, ws.ID, s.commit)
+		if err != nil {
+			return false, err
+		}
+		if state.Past || s.checkHead {
+			head, err := h.headOf(ctx, ws)
+			if err != nil {
+				return false, fmt.Errorf("reading the head of branch %s: %w", ws.VCSBranch, err)
+			}
+			if head != s.commit {
+				return false, errStalePush
+			}
+		}
+		if h.pushDecided != nil {
+			h.pushDecided()
+		}
+		created, err := h.runRepo.CreatePushedContext(ctx, cv, run, state, supersede)
+		if !errors.Is(err, repository.ErrPushOvertaken) {
+			return created, err
+		}
+	}
+	return false, repository.ErrPushOvertaken
+}
+
 // queueCapturedRun creates ws's run for a webhook delivery together with a configuration version
 // in status fetching, pinned to the delivered commit (#938). The API clones nothing: the
 // orchestrator requests the run's configuration_snapshot work item, and an executor fetches the
 // commit with the workspace's own connection. supersede runs only when a pair is created. created
-// is false when the commit already has one.
+// is false when the commit already has one. The error is errStalePush for a push the branch has left
+// behind.
 func (h *VCSAppInstallationHandlerV2) queueCapturedRun(ctx context.Context, ws *models.Workspace, s captureSpec, supersede func(*gorm.DB, *repository.RunRepository, *repository.ConfigurationVersionRepository)) (run *models.Run, created bool, err error) {
 	if gitargs.CommitSHARe.FindString(s.commit) == "" {
 		return nil, false, fmt.Errorf("delivered commit %q is not a commit id", s.commit)
@@ -85,7 +158,11 @@ func (h *VCSAppInstallationHandlerV2) queueCapturedRun(ctx context.Context, ws *
 	if s.speculative {
 		run.Operation, run.AutoApplyAfterPlan, run.AutoApply = models.RunOperationPlanOnly, false, false
 	}
-	created, err = h.runRepo.CreateCapturedContext(ctx, cv, run, supersede)
+	if s.speculative {
+		created, err = h.runRepo.CreateCapturedContext(ctx, cv, run, supersede)
+	} else {
+		created, err = h.createPushedRun(ctx, ws, s, cv, run, supersede)
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("queueing the run of workspace %s at %s: %w", ws.ID, s.commit, err)
 	}

@@ -12,10 +12,12 @@
         "created-at": "\u003ctimestamp\u003e",
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
+        "last-occurrence-skipped": false,
         "last-run-at": "\u003ctimestamp\u003e",
         "last-run-followed": false,
         "last-run-status": "successful",
         "latest-failure": null,
+        "misfire-grace": 3600,
         "name": "nightly-patch-baseline",
         "next-run-at": "\u003ctimestamp\u003e",
         "recent-run-counts": {
@@ -23,6 +25,7 @@
           "failed": 0,
           "pending": 0,
           "running": 0,
+          "skipped": 0,
           "successful": 0
         },
         "recent-runs": [],

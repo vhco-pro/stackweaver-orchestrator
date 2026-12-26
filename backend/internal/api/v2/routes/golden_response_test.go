@@ -212,8 +212,8 @@ var goldenVariants = map[string][]map[string]string{
 		{"schedule_id": "recording_inventory_source_schedule_id"},
 	},
 	// The main recording's job has no inventory sync warning; the history schedule's job has one of
-	// each kind.
-	"GET /api/v2/ansible/jobs/:id": {{"id": "recording_history_job_id"}},
+	// each kind. The last is a workflow step's.
+	"GET /api/v2/ansible/jobs/:id": {{"id": "recording_history_job_id"}, {"id": "recording_step_job_id"}},
 	// The seeded workflow run was launched directly; the workflow schedule started these, one when it
 	// was due and one with Run now.
 	"GET /api/v2/ansible/workflow-jobs/:id": {{"id": "recording_scheduled_workflow_job_id"}, {"id": "recording_run_now_workflow_job_id"}},
@@ -589,7 +589,7 @@ func seedScheduleStates(t *testing.T, db *gorm.DB) {
 	create(&history, historySchedule)
 	job := models.AnsibleJob{
 		ID: uuid.New(), ProjectID: template.ProjectID, InventoryID: template.InventoryID, PlaybookID: &template.PlaybookID,
-		TemplateID: &template.ID, Name: historySchedule + "-run", JobType: models.AnsibleJobTypeRun,
+		TemplateID: &template.ID, Name: historySchedule + "-run", JobType: models.AnsibleJobTypeRun, LaunchType: models.JobLaunchScheduled,
 		Status: models.AnsibleJobStatusFailed, ScheduleID: &history.ID, ScheduledFor: &ran,
 		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran,
 		// One warning of each kind, so the API reference has their schema. A fixture sorts
@@ -636,15 +636,25 @@ func seedScheduleStates(t *testing.T, db *gorm.DB) {
 		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran,
 	}
 	create(&workflowJob, "the workflow schedule's run")
+	create(&models.AnsibleJob{
+		ID: uuid.New(), ProjectID: template.ProjectID, InventoryID: template.InventoryID, PlaybookID: &template.PlaybookID,
+		TemplateID: &template.ID, Name: workflowSchedule + "-step", JobType: models.AnsibleJobTypeRun,
+		LaunchType: models.JobLaunchWorkflow, WorkflowJobID: &workflowJob.ID, Status: models.AnsibleJobStatusFailed,
+		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran.Add(-time.Minute),
+	}, "the workflow schedule's step")
 	create(&models.AnsibleWorkflowJob{
 		WorkflowID: workflow.ID, Name: workflowSchedule + "-run-now", Status: "successful", ScheduleID: &scheduledWorkflow.ID,
 		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran.Add(-time.Minute),
 	}, "the workflow schedule's Run now")
 	if err := db.Model(&scheduledWorkflow).Updates(map[string]any{
 		"last_run_at": ran, "last_workflow_job_id": workflowJob.ID, "last_run_status": "failed", "run_count": 1,
-		"last_skipped_at": finished, "last_skip_reason": models.ScheduleSkipPreviousQueued,
 	}).Error; err != nil {
 		t.Fatalf("record the workflow schedule's run: %v", err)
+	}
+	if err := repository.RecordScheduleSkip(db, models.AnsibleScheduleSkip{
+		ScheduleID: scheduledWorkflow.ID, ScheduledFor: finished, SkippedAt: finished, Reason: models.ScheduleSkipPreviousQueued,
+	}); err != nil {
+		t.Fatalf("seed the workflow schedule's skip: %v", err)
 	}
 	create(&models.AnsibleSchedule{
 		OrganizationID: first.OrganizationID, Name: refusedSchedule, Type: models.ScheduleTypeWorkflow,
@@ -1397,9 +1407,11 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 	if err := db.Raw(`SELECT id::text FROM ansible_inventories WHERE name = ?`, credentialInventory).Scan(&withCredential).Error; err == nil && withCredential != "" {
 		p["recording_credential_inventory_id"] = withCredential
 	}
-	var historyJob string
-	if err := db.Raw(`SELECT id::text FROM ansible_jobs WHERE name = ?`, historySchedule+"-run").Scan(&historyJob).Error; err == nil && historyJob != "" {
-		p["recording_history_job_id"] = historyJob
+	for param, name := range map[string]string{"recording_history_job_id": historySchedule + "-run", "recording_step_job_id": workflowSchedule + "-step"} {
+		var id string
+		if err := db.Raw(`SELECT id::text FROM ansible_jobs WHERE name = ?`, name).Scan(&id).Error; err == nil && id != "" {
+			p[param] = id
+		}
 	}
 	for param, name := range map[string]string{
 		"recording_scheduled_workflow_job_id": workflowSchedule + "-run",

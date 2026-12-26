@@ -64,6 +64,8 @@ type captureFixture struct {
 	prFiles http.HandlerFunc
 	// compareFiles answers GitHub's Compare two commits call; nil lists main.tf.
 	compareFiles http.HandlerFunc
+	// branchSHA is the head GitHub names for every branch.
+	branchSHA string
 }
 
 func setupCapture(t *testing.T) *captureFixture {
@@ -164,6 +166,14 @@ func setupCapture(t *testing.T) *captureFixture {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprint(w, `{"files":[{"filename":"main.tf"}]}`)
+	})
+	mux.HandleFunc("GET /repos/{owner}/{repo}/branches/{branch}", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ghs-of-"+strconv.FormatInt(f.instA, 10) || r.PathValue("owner")+"/"+r.PathValue("repo") != f.repo || r.PathValue("branch") != "main" {
+			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"commit":{"sha":%q}}`, f.branchSHA)
 	})
 	f.githubAPI = httptest.NewServer(mux)
 	t.Cleanup(f.githubAPI.Close)

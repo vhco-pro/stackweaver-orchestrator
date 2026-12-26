@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -46,6 +47,7 @@ var scheduleTypes = []models.ScheduleType{
 // list's meta so a client edits only what this API writes (the Schedules spec, Runtime detection).
 var schedulePatchAttributes = []string{
 	"name", "description", "cron-expression", "timezone", "config", "start-date-time", "end-date-time",
+	"misfire-grace",
 }
 
 // scheduleListMeta is the schedule list's meta: the page, the accepted schedule types and the
@@ -60,7 +62,7 @@ type scheduleListMeta struct {
 }
 
 // scheduleCreateAttributes are the optional create attributes the list meta advertises.
-var scheduleCreateAttributes = []string{"status"}
+var scheduleCreateAttributes = []string{"status", "misfire-grace"}
 
 // errTypeAndTargetFixed is the PATCH answer for a document that names the type or a target.
 const errTypeAndTargetFixed = "a schedule's type and target cannot change"
@@ -128,6 +130,9 @@ type CreateScheduleRequest struct {
 			// Status is enabled (the default when absent) or disabled: a schedule created
 			// disabled is stored so in the same insert and never fires until enabled (#1324).
 			Status *string `json:"status"`
+			// MisfireGrace is how many seconds late the scheduler may reach an occurrence and still
+			// launch it: 3600 when absent or null, 0 for no limit, otherwise 60 to 604800.
+			MisfireGrace misfireGrace `json:"misfire-grace"`
 		} `json:"attributes" binding:"required"`
 	} `json:"data" binding:"required"`
 }
@@ -150,6 +155,8 @@ type UpdateScheduleRequest struct {
 			// An omitted date is left as it is, null clears it, an RFC 3339 string sets it.
 			StartDateTime jsonapi.Nullable[string] `json:"start-date-time"`
 			EndDateTime   jsonapi.Nullable[string] `json:"end-date-time"`
+			// An omitted limit is left as it is, null puts back the default of 3600 seconds.
+			MisfireGrace misfireGrace `json:"misfire-grace"`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
 }
@@ -167,6 +174,38 @@ func optionalTime(name string, attr jsonapi.Nullable[string]) (ansible.OptionalT
 		return ansible.OptionalTime{}, fmt.Errorf("%s must be an RFC 3339 time or null", name)
 	}
 	return ansible.OptionalTime{Set: true, Value: &t}, nil
+}
+
+// misfireGrace is the misfire-grace attribute of a write. It keeps the JSON as it was sent, so that a
+// value that is no integer answers 422 at the attribute, as one out of range does.
+type misfireGrace struct{ sent json.RawMessage }
+
+// UnmarshalJSON keeps the value, which encoding/json has found to be well formed.
+func (g *misfireGrace) UnmarshalJSON(data []byte) error {
+	g.sent = bytes.Clone(data)
+	return nil
+}
+
+// NullableElem describes the attribute to the OpenAPI document as a nullable integer.
+func (misfireGrace) NullableElem() reflect.Type { return reflect.TypeFor[int]() }
+
+// readMisfireGrace is the limit on lateness a write sent: the default for null, and nil when the
+// attribute is absent. It reports false when it has answered 422 at the attribute, for a value that is
+// no limit a schedule may have.
+func readMisfireGrace(c *gin.Context, attr misfireGrace) (seconds *int, ok bool) {
+	if attr.sent == nil {
+		return nil, true
+	}
+	seconds = new(models.DefaultMisfireGraceSeconds)
+	if err := json.Unmarshal(attr.sent, seconds); err != nil { // null leaves the default
+		*seconds = -1 // no number of seconds is no limit either, and is refused with the same sentence
+	}
+	if err := ansible.ValidateMisfireGrace(*seconds); err != nil {
+		jsonapi.WritePointedErrors(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+			jsonapi.PointedDetail{Pointer: attributePointer("misfire-grace"), Detail: err.Error()})
+		return nil, false
+	}
+	return seconds, true
 }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
@@ -216,6 +255,11 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 	}
 	if !hasPermission {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to create schedules in this organization")
+		return
+	}
+
+	grace, ok := readMisfireGrace(c, req.Data.Attributes.MisfireGrace)
+	if !ok {
 		return
 	}
 
@@ -345,7 +389,7 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 			PlaybookID: playbookID, WorkflowID: workflowID, InventoryID: inventoryID,
 		},
 		Config: config, CreatedBy: createdBy, StartDateTime: startDateTime, EndDateTime: endDateTime,
-		Status: status,
+		Status: status, MisfireGraceSeconds: grace,
 	})
 	// The service validates the caller's input (cron expression, timezone, the referent) in the
 	// same call that writes the row. Input errors keep their sentence and answer 400; anything
@@ -373,7 +417,9 @@ func deref(p *string) string {
 	return *p
 }
 
-// formatScheduleResponse formats a schedule for JSON:API response
+// formatScheduleResponse formats a schedule for JSON:API response. workflowRuns is whether the schedule
+// launches a workflow whose runs the caller may read: without it a workflow schedule leaves out its last
+// run and its last skip.
 func formatScheduleResponse(schedule *models.AnsibleSchedule, workflowRuns bool) jsonapi.Resource[ScheduleAttributes] {
 	// Ensure config is not nil for response
 	config := schedule.Config
@@ -394,6 +440,7 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule, workflowRuns bool)
 		LastRunStatus:  schedule.LastRunStatus,
 		LastRunError:   schedule.LastRunError,
 		RunCount:       schedule.RunCount,
+		MisfireGrace:   int(schedule.MisfireGrace().Seconds()),
 	}
 	if schedule.InventoryID != nil {
 		attributes.InventoryID = schedule.InventoryID.String()
@@ -449,6 +496,9 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule, workflowRuns bool)
 			r = jsonapi.ToOne(schedule.LastWorkflowJobID.String(), "ansible-workflow-jobs")
 		}
 		relationships.LastWorkflowJob = &r
+	}
+	if workflowRuns || schedule.Type != models.ScheduleTypeWorkflow {
+		attributes.LastOccurrenceSkipped = &schedule.LastOccurrenceSkipped
 		if schedule.LastSkippedAt != nil {
 			attributes.LastSkippedAt, attributes.LastSkipReason = jsonapi.FormatTime(*schedule.LastSkippedAt), schedule.LastSkipReason
 		}
@@ -556,9 +606,13 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	grace, ok := readMisfireGrace(c, attrs.MisfireGrace)
+	if !ok {
+		return
+	}
 	schedule, err := h.schedulerService.UpdateScheduleFields(id, ansible.ScheduleUpdate{
 		Name: attrs.Name, Description: attrs.Description, CronExpression: attrs.CronExpression, Timezone: attrs.Timezone,
-		Config: attrs.Config, StartDateTime: start, EndDateTime: end,
+		Config: attrs.Config, StartDateTime: start, EndDateTime: end, MisfireGraceSeconds: grace,
 	})
 	if answeredRefusedFields(c, err, configPointer) {
 		return
@@ -800,7 +854,7 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	// other failure is logged and answered with an operator-authored message. An inventory source
 	// schedule answers once its sync work item is requested, with the run recorded pending; a
 	// launcher runs the sync.
-	ran, err := h.schedulerService.RunScheduleNowContext(c.Request.Context(), id)
+	ran, err := h.schedulerService.RunScheduleNowContext(c.Request.Context(), id, &user.ID)
 	if h.afterRunNow != nil {
 		h.afterRunNow()
 	}
@@ -945,12 +999,14 @@ func applyRecentRuns(attrs *ScheduleAttributes, recent *repository.ScheduleRecen
 		attrs.RecentRuns = append(attrs.RecentRuns, ScheduleRunJSON{
 			Kind: run.Kind, ID: run.ID, Status: run.Status, CreatedAt: jsonapi.FormatTime(run.CreatedAt),
 			ScheduledFor: jsonapi.FormatTimePtr(run.ScheduledFor), FinishedAt: jsonapi.FormatTimePtr(run.FinishedAt),
+			Reason: run.Reason,
 		})
 	}
 	attrs.RecentRunsTruncated = &recent.Truncated
 	attrs.RecentRunCounts = &ScheduleRunCountsJSON{
 		Pending: recent.Counts.Pending, Running: recent.Counts.Running, Successful: recent.Counts.Successful,
 		Failed: recent.Counts.Failed, Canceled: recent.Counts.Canceled,
+		Skipped: recent.Counts.Skipped,
 	}
 	attrs.LatestFailure = &LatestFailureJSON{}
 	if f := recent.LatestFailure; f != nil {

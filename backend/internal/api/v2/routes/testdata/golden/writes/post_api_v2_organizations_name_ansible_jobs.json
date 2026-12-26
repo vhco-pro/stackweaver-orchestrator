@@ -207,10 +207,7 @@
         "error-message": "",
         "exit-code": null,
         "extra-vars": {
-          "release": "1.4.2",
-          "stackweaver_inventory_id": "\u003cuuid\u003e",
-          "stackweaver_playbook_id": "\u003cuuid\u003e",
-          "stackweaver_project_id": "\u003cuuid\u003e"
+          "release": "1.4.2"
         },
         "extra-vars-withheld": false,
         "finished-at": null,
@@ -226,6 +223,7 @@
         "hosts-unreachable": 0,
         "inventory-sync-warnings": [],
         "job-type": "check",
+        "launch-type": "manual",
         "limit": "webservers",
         "name": "golden-write-job",
         "placement": {

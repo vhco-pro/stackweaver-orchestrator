@@ -3,25 +3,29 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/core/models"
+	"gorm.io/gorm"
 )
 
 // OrgResolver resolves the target organization of a request from its URL
 // parameters. Each method takes the raw path-parameter string (the wall
 // does not know whether a given id is a uuid or a prefixed string id) and
-// returns the owning organization's uuid, or an error if the resource does
-// not exist. UserInOrg answers the membership question for user-bound
-// tokens and JWT identities.
+// returns the owning organization's uuid. It returns an error that wraps
+// gorm.ErrRecordNotFound when the resource does not exist or the id is
+// malformed, and any other error when the lookup itself failed. UserInOrg
+// answers the membership question for user-bound tokens and JWT identities.
 //
 // The interface is intentionally one-method-per-resource so it can be faked
 // in unit tests without a database - see org_wall_test.go.
@@ -210,14 +214,15 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 				denyWall(c, http.StatusForbidden, scopeDenied)
 				return
 			}
+			if err != nil && !namesNoRecord(err) {
+				denyUnresolved(c, err)
+				return
+			}
 			denyWall(c, http.StatusNotFound, entry.missing)
 			return
 		}
 		if err != nil {
-			// Resource (or org) does not exist. Return 404 rather than 403
-			// so the wall does not disclose the existence of resources in
-			// other tenants.
-			denyWall(c, http.StatusNotFound, outsideOrgDetail)
+			denyUnresolved(c, err)
 			return
 		}
 
@@ -227,6 +232,11 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 				// resource above: it says nothing about the team.
 				if detail == scopeDenied {
 					denyWall(c, http.StatusForbidden, scopeDenied)
+					return
+				}
+				// Past the membership check, a failed read tells a member nothing new.
+				if detail == policyUnverified {
+					denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
 					return
 				}
 				logger.Warnf("org-wall: refusal on %s answered as missing: %s", fullPath, detail)
@@ -246,8 +256,20 @@ func OrgResolutionWall(resolver OrgResolver) gin.HandlerFunc {
 
 const scopeDenied = "this token's scope does not permit this action"
 
+// lookupFailedDetail is the 503 for a lookup that failed, which says nothing about the resource.
+const lookupFailedDetail = "the resource could not be looked up; try again"
+
+// membershipUnverified and policyUnverified are resolvedOrgDenial's reasons for a read that failed.
+// policyUnverified refuses a member of the organization. membershipUnverified refuses an identity that
+// may be outside it, so a route that conceals its resources answers it as a missing resource.
+const (
+	membershipUnverified = "unable to verify your membership of this organization"
+	policyUnverified     = "unable to verify this organization's token policy"
+)
+
 // tokenBelongsTo reports whether orgID is the organization the token is bound to or, for a user's token,
-// one the user is a member of. What the token may do there is resolvedOrgDenial's to decide.
+// one the user is a member of. A membership that cannot be read does not count: an error here would say
+// that the resource exists. What the token may do there is resolvedOrgDenial's to decide.
 func tokenBelongsTo(c *gin.Context, resolver OrgResolver, kind string, orgID uuid.UUID) bool {
 	switch kind {
 	case models.APIKeyKindOrg:
@@ -261,6 +283,9 @@ func tokenBelongsTo(c *gin.Context, resolver OrgResolver, kind string, orgID uui
 			return false
 		}
 		member, err := resolver.UserInOrg(userID, orgID)
+		if err != nil {
+			logger.Errorf("org-wall: membership lookup failed for user %s in org %s on %s: %s", userID, orgID, c.FullPath(), failure.Class(err))
+		}
 		return err == nil && member
 	default:
 		return resolvedOrgDenial(c, resolver, kind, orgID, c.FullPath()) == ""
@@ -285,9 +310,8 @@ func tokenBelongsTo(c *gin.Context, resolver OrgResolver, kind string, orgID uui
 //
 // resolve is invoked only for api-key identities, so the org lookup costs nothing on the
 // browser path. Pass one of the OrgResolver's By*ID methods, which is the same chain the
-// wall would have walked had the id been in the URL. A resolve error is reported as 404
-// rather than 403, matching the wall: the response must not disclose that a resource
-// exists in another tenant.
+// wall would have walked had the id been in the URL. A resolve error is answered as
+// the wall answers it: see denyUnresolved.
 //
 // Non-token identities (JWT, session) return true untouched: the wall never governs
 // them and this helper must not start.
@@ -308,10 +332,31 @@ func AuthorizeBodyResolvedOrg(c *gin.Context, resolver OrgResolver, resolve func
 
 	targetOrg, err := resolve(resolver)
 	if err != nil {
-		denyWall(c, http.StatusNotFound, outsideOrgDetail)
+		denyUnresolved(c, err)
 		return false
 	}
 	return authorizeResolvedOrg(c, resolver, kind, targetOrg, c.FullPath())
+}
+
+// denyUnresolved answers a request whose target organization could not be resolved. A resource that does
+// not exist is a 404 rather than a 403, so the wall does not disclose the resources of other tenants. A
+// lookup that failed says nothing about the resource and is a 503: Terraform drops a resource from its
+// state on a 404, so a short database failure must not look like one.
+func denyUnresolved(c *gin.Context, err error) {
+	if namesNoRecord(err) {
+		denyWall(c, http.StatusNotFound, outsideOrgDetail)
+		return
+	}
+	logger.Errorf("org-wall: looking up the organization of %s %s: %s", c.Request.Method, c.FullPath(), failure.Class(err))
+	denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
+}
+
+// namesNoRecord reports whether a lookup failed because its id matches no record: none was found, or
+// PostgreSQL cannot read the id as the column's type (22P02) or as text at all (22021).
+func namesNoRecord(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.Is(err, gorm.ErrRecordNotFound) ||
+		errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "22021")
 }
 
 // authorizeResolvedOrg authorizes an already-resolved target org against the request's
@@ -439,7 +484,7 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		member, memberErr := resolver.UserInOrg(userID, targetOrg)
 		if memberErr != nil {
 			logger.Warnf("org-wall: membership lookup failed for user %s in org %s on %s: %s", userID, targetOrg, fullPath, failure.Class(memberErr))
-			return "unable to verify your membership of this organization"
+			return membershipUnverified
 		}
 		if !member {
 			logger.Warnf("org-wall: user-bound token (user %s) blocked from org %s on %s", userID, targetOrg, fullPath)
@@ -452,11 +497,15 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		restricted, restrictErr := resolver.OrgDisallowsUserTokens(targetOrg)
 		if restrictErr != nil {
 			logger.Warnf("org-wall: user-tokens policy lookup failed for org %s on %s: %s", targetOrg, fullPath, failure.Class(restrictErr))
-			return "unable to verify this organization's token policy"
+			return policyUnverified
 		}
 		if restricted {
 			owner, ownerErr := resolver.UserIsOrgOwner(userID, targetOrg)
-			if ownerErr != nil || !owner {
+			if ownerErr != nil {
+				logger.Warnf("org-wall: owner lookup failed for user %s in org %s on %s: %s", userID, targetOrg, fullPath, failure.Class(ownerErr))
+				return policyUnverified
+			}
+			if !owner {
 				logger.Warnf("org-wall: user-bound token (user %s) denied - user tokens disabled for org %s on %s", userID, targetOrg, fullPath)
 				return "user tokens are disabled for this organization"
 			}

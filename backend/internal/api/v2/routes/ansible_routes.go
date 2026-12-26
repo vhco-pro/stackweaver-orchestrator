@@ -196,7 +196,6 @@ func SetupAnsibleRoutes(
 		playbookRepo,
 		inventorySourceService,
 		jobService,
-		orgRepo,
 	)
 	schedulerService.SetWorkItems(workItems)
 

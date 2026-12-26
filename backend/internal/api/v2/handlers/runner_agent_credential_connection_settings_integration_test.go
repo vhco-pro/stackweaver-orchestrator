@@ -426,7 +426,7 @@ func TestAnsibleArtifacts_CredentialByPath(t *testing.T) {
 	jobs := ansible.NewJobService(jobRepo, playbookRepo, repository.NewAnsibleInventoryRepository(db), templateRepo, repository.NewProjectRepository(db), nil)
 	jobs.SetOrganizationRepo(orgRepo)
 	engine := ansible.NewWorkflowEngineService(repository.NewAnsibleWorkflowRepository(db), jobRepo, jobs, nil, nil)
-	scheduler := ansible.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobs, orgRepo)
+	scheduler := ansible.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobs)
 
 	launched := func(job *models.AnsibleJob, err error) uuid.UUID {
 		t.Helper()
@@ -476,7 +476,7 @@ func TestAnsibleArtifacts_CredentialByPath(t *testing.T) {
 	}
 	yields("a workflow node", *step.AnsibleJobID, ofB)
 
-	ran, err := scheduler.RunScheduleNowContext(t.Context(), schedule.ID)
+	ran, err := scheduler.RunScheduleNowContext(t.Context(), schedule.ID, nil)
 	if err != nil || ran.LastJobID == nil {
 		t.Fatalf("the schedule started no job: %+v (%v)", ran, err)
 	}

@@ -9,16 +9,19 @@
         "created-at": "\u003ctimestamp\u003e",
         "cron-expression": "0 2 * * *",
         "description": "Applies the patch baseline across the fleet overnight.",
+        "last-occurrence-skipped": false,
         "last-run-at": "\u003ctimestamp\u003e",
         "last-run-followed": false,
         "last-run-status": "successful",
         "latest-failure": null,
+        "misfire-grace": 3600,
         "name": "nightly-patch-baseline",
         "recent-run-counts": {
           "canceled": 0,
           "failed": 0,
           "pending": 0,
           "running": 0,
+          "skipped": 0,
           "successful": 0
         },
         "recent-runs": [],
@@ -62,6 +65,7 @@
           "cron-expression": "0 * * * *",
           "description": "",
           "end-date-time": "\u003ctimestamp\u003e",
+          "last-occurrence-skipped": false,
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
@@ -70,12 +74,14 @@
             "id": "\u003cuuid\u003e",
             "kind": "job"
           },
+          "misfire-grace": 3600,
           "name": "zz-state-history",
           "recent-run-counts": {
             "canceled": 0,
             "failed": 1,
             "pending": 0,
             "running": 0,
+            "skipped": 0,
             "successful": 0
           },
           "recent-runs": [
@@ -133,6 +139,7 @@
           "created-at": "\u003ctimestamp\u003e",
           "cron-expression": "0 4 * * *",
           "description": "",
+          "last-occurrence-skipped": false,
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
@@ -141,12 +148,14 @@
             "id": "\u003cid\u003e",
             "kind": "playbook-sync"
           },
+          "misfire-grace": 3600,
           "name": "zz-state-playbook",
           "recent-run-counts": {
             "canceled": 0,
             "failed": 1,
             "pending": 0,
             "running": 0,
+            "skipped": 0,
             "successful": 0
           },
           "recent-runs": [
@@ -197,6 +206,7 @@
           "created-at": "\u003ctimestamp\u003e",
           "cron-expression": "0 5 * * *",
           "description": "",
+          "last-occurrence-skipped": true,
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
@@ -207,12 +217,14 @@
             "id": "\u003cuuid\u003e",
             "kind": "workflow"
           },
+          "misfire-grace": 3600,
           "name": "zz-state-workflow",
           "recent-run-counts": {
             "canceled": 0,
             "failed": 1,
             "pending": 0,
             "running": 0,
+            "skipped": 1,
             "successful": 1
           },
           "recent-runs": [
@@ -231,6 +243,15 @@
               "kind": "workflow",
               "scheduled-for": null,
               "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "finished-at": null,
+              "id": "\u003cuuid\u003e",
+              "kind": "skipped",
+              "reason": "previous_occurrence_queued",
+              "scheduled-for": "\u003ctimestamp\u003e",
+              "status": "skipped"
             }
           ],
           "recent-runs-truncated": false,
@@ -271,16 +292,19 @@
           "created-at": "\u003ctimestamp\u003e",
           "cron-expression": "0 5 * * *",
           "description": "",
+          "last-occurrence-skipped": false,
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
           "latest-failure": null,
+          "misfire-grace": 3600,
           "name": "zz-state-workflow-refused",
           "recent-run-counts": {
             "canceled": 0,
             "failed": 0,
             "pending": 0,
             "running": 0,
+            "skipped": 0,
             "successful": 0
           },
           "recent-runs": [],
@@ -322,6 +346,7 @@
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
+          "misfire-grace": 3600,
           "name": "zz-state-workflow-withheld",
           "schedule-type": "workflow",
           "status": "disabled",
@@ -348,17 +373,20 @@
           "cron-expression": "0 6 * * *",
           "description": "",
           "inventory-id": "\u003cuuid\u003e",
+          "last-occurrence-skipped": false,
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-error": "the inventory's file has not synced successfully yet",
           "last-run-followed": false,
           "last-run-status": "failed",
           "latest-failure": null,
+          "misfire-grace": 3600,
           "name": "zz-state-vcs-inventory",
           "recent-run-counts": {
             "canceled": 0,
             "failed": 0,
             "pending": 0,
             "running": 0,
+            "skipped": 0,
             "successful": 0
           },
           "recent-runs": [],
@@ -394,16 +422,19 @@
           "created-at": "\u003ctimestamp\u003e",
           "cron-expression": "0 3 * * *",
           "description": "Demo schedule syncing the AWS source.",
+          "last-occurrence-skipped": false,
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": true,
           "last-run-status": "successful",
           "latest-failure": null,
+          "misfire-grace": 3600,
           "name": "nightly-source-refresh",
           "recent-run-counts": {
             "canceled": 0,
             "failed": 0,
             "pending": 0,
             "running": 0,
+            "skipped": 0,
             "successful": 0
           },
           "recent-runs": [],

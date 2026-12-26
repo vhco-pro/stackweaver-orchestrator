@@ -13,19 +13,21 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/variable"
 	"gorm.io/gorm"
 )
 
 // variableExplainer is the variable service's merge explanation.
 type variableExplainer interface {
-	ExplainVariablesForAnsibleJob(ctx context.Context, projectID uuid.UUID, templateID *uuid.UUID, templateExtraVars map[string]interface{}, jobExtraVars map[string]interface{}, jobSecretVars map[string]interface{}, inventoryID *uuid.UUID, playbookID *uuid.UUID) (*variable.AnsibleVariableExplanation, error)
+	ExplainVariablesForAnsibleJob(ctx context.Context, projectID uuid.UUID, templateID *uuid.UUID, templateExtraVars map[string]interface{}, jobExtraVars map[string]interface{}, jobSecretVars map[string]interface{}) (*variable.AnsibleVariableExplanation, error)
 }
 
 // EffectiveVariablesHandler serves GET /ansible/job-templates/:id/effective-variables: what a launch
 // of the template without overrides passes to Ansible as extra vars, entry by entry, computed by the
-// merge a launch uses (variable.Service.ExplainVariablesForAnsibleJob). Launch-time extra vars and
-// the become password a machine credential adds at run time exist only per launch and are not in it.
+// merge a launch uses (variable.Service.ExplainVariablesForAnsibleJob), and the names of the variables
+// a job sets itself. Launch-time extra vars and the become password a machine credential adds at run
+// time exist only per launch and are not in it.
 type EffectiveVariablesHandler struct {
 	templateRepo *repository.AnsibleJobTemplateRepository
 	setRepo      *repository.VariableSetRepository
@@ -50,12 +52,21 @@ type EffectiveVariablesMeta struct {
 	// they define.
 	Withheld bool                     `json:"withheld"`
 	Entries  []EffectiveVariableEntry `json:"entries"`
+	// JobVariables are the variables a job sets itself when it is queued, the same for every template.
+	// Their values exist per job, and nothing stored under one of their names is passed to it.
+	JobVariables []EffectiveJobVariable `json:"job-variables" doc:"The variables that describe a job to its play, which the platform sets when it is queued, and the condition under which a job has each. The list is the same for every template and has no values: they exist per job, and a play receives them as extra vars. A user name is a label its user can change and is not unique; the user_id identifies the user. The values are in the files the runner gets, not in the job resource. When a play prints one or a task result holds one, the name of its schedule or the email address of its user for example, it is in the job's output and events, which everyone who may read the job can read."`
+}
+
+// EffectiveJobVariable is a variable the platform gives a job, and when it does.
+type EffectiveJobVariable struct {
+	Name      string `json:"name"`
+	Condition string `json:"condition"`
 }
 
 // EffectiveVariableEntry is one (name, source) entry of the merge.
 type EffectiveVariableEntry struct {
 	Name string `json:"name"`
-	// Source is platform, variable-set, template-variable or template-extra-vars.
+	// Source is variable-set, template-variable or template-extra-vars.
 	Source     string  `json:"source"`
 	SourceID   *string `json:"source-id"`
 	SourceName *string `json:"source-name"`
@@ -65,6 +76,9 @@ type EffectiveVariableEntry struct {
 	Value        any                      `json:"value"`
 	Wins         bool                     `json:"wins"`
 	OverriddenBy *EffectiveVariableWinner `json:"overridden-by"`
+	// Reserved is present, and true, when the name is one of the platform's (ReservedJobVariableNames), so
+	// the entry is not passed to the job.
+	Reserved bool `json:"reserved,omitempty" doc:"Present, and true, on an entry with a name that is reserved for a variable the platform sets. The entry is not passed to the job, also when the job has no value of its own for the name. An inventory or the playbook can still define a variable of that name then."`
 }
 
 // EffectiveVariableWinner names the source of the entry that overrides another.
@@ -75,7 +89,6 @@ type EffectiveVariableWinner struct {
 
 // lookupReasons says which source a preview is missing, without the internal error.
 var lookupReasons = map[variable.VariableSource]string{
-	variable.SourcePlatform:         "the platform variables could not be computed",
 	variable.SourceVariableSet:      "the project's variable sets could not be read",
 	variable.SourceTemplateVariable: "the template's variables could not be read",
 }
@@ -91,7 +104,7 @@ func optional(s string) *string {
 // which readable is true. Every name an unreadable set defines is removed, with every source's entry
 // for it, so neither its keys, values, provenance nor the winner of those names is disclosed.
 func effectiveVariablesMeta(e *variable.AnsibleVariableExplanation, readable func(setID string) bool) EffectiveVariablesMeta {
-	meta := EffectiveVariablesMeta{Complete: len(e.LookupErrors) == 0, Entries: []EffectiveVariableEntry{}}
+	meta := EffectiveVariablesMeta{Complete: len(e.LookupErrors) == 0, Entries: []EffectiveVariableEntry{}, JobVariables: jobVariableCatalog()}
 	if !meta.Complete {
 		reason, ok := lookupReasons[e.LookupErrors[0].Source]
 		if !ok {
@@ -113,6 +126,7 @@ func effectiveVariablesMeta(e *variable.AnsibleVariableExplanation, readable fun
 		entry := EffectiveVariableEntry{
 			Name: v.Key, Source: string(v.Source), SourceID: optional(v.SourceID), SourceName: optional(v.SourceName),
 			Priority: v.Priority, Sensitive: v.Sensitive, Wins: v.Wins,
+			Reserved: ansible.ReservedJobVariableNames[v.Key],
 		}
 		if !v.Sensitive {
 			entry.Value = v.Value
@@ -124,6 +138,15 @@ func effectiveVariablesMeta(e *variable.AnsibleVariableExplanation, readable fun
 		meta.Entries = append(meta.Entries, entry)
 	}
 	return meta
+}
+
+func jobVariableCatalog() []EffectiveJobVariable {
+	catalog := ansible.JobVariableCatalog()
+	out := make([]EffectiveJobVariable, len(catalog))
+	for i, v := range catalog {
+		out[i] = EffectiveJobVariable(v)
+	}
+	return out
 }
 
 // Get - GET /ansible/job-templates/:id/effective-variables. Reading needs the template's read
@@ -160,7 +183,7 @@ func (h *EffectiveVariablesHandler) Get(c *gin.Context) {
 		return
 	}
 
-	e, err := h.variables.ExplainVariablesForAnsibleJob(ctx, tpl.ProjectID, &tpl.ID, tpl.ExtraVars, nil, nil, &tpl.InventoryID, &tpl.PlaybookID)
+	e, err := h.variables.ExplainVariablesForAnsibleJob(ctx, tpl.ProjectID, &tpl.ID, tpl.ExtraVars, nil, nil)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to compute the template's variables")
 		return

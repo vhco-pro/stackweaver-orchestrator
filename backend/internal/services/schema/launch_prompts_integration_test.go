@@ -180,7 +180,7 @@ func TestUpgradeKeepsEveryLaunchThatWorked(t *testing.T) {
 	// No queue and no work items: a launch stores its job and dispatches nothing.
 	jobs := ansible.NewJobService(jobRepo, playbookRepo, repository.NewAnsibleInventoryRepository(db), templateRepo, repository.NewProjectRepository(db), nil)
 	engine := ansible.NewWorkflowEngineService(repository.NewAnsibleWorkflowRepository(db), jobRepo, jobs, nil, nil)
-	scheduler := ansible.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobs, repository.NewOrganizationRepository(db))
+	scheduler := ansible.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobs)
 
 	limit, tags, none := "db", "migrate", ""
 	seen := map[uuid.UUID]bool{older: true}
@@ -201,7 +201,7 @@ func TestUpgradeKeepsEveryLaunchThatWorked(t *testing.T) {
 			return err
 		}, "web", "deploy", "slow", map[string]string{"release": "2.0", "color": "red"}},
 		{"a schedule", func() error {
-			_, err := scheduler.RunScheduleNowContext(t.Context(), schedule)
+			_, err := scheduler.RunScheduleNowContext(t.Context(), schedule, nil)
 			return err
 		}, "db", "migrate", "", map[string]string{"release": "2.0"}},
 		{"a relaunch of an older job", func() error {

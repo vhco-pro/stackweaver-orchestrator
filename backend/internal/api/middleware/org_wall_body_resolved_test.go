@@ -15,7 +15,6 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,6 +22,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"gorm.io/gorm"
 )
 
 type bodyResolvedCase struct {
@@ -213,7 +213,7 @@ func TestAuthorizeBodyResolvedOrg(t *testing.T) {
 			name:          "unresolvable target is a 404, not a 403",
 			tokenKind:     models.APIKeyKindOrg,
 			tokenOrgID:    &orgA,
-			resolveErr:    errors.New("not found"),
+			resolveErr:    gorm.ErrRecordNotFound,
 			resolver:      &fakeResolver{},
 			wantStatus:    http.StatusNotFound,
 			wantHandlerOK: false,

@@ -5,6 +5,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -109,6 +110,15 @@ func NewDBOrgResolver(db *gorm.DB) OrgResolver {
 	}
 }
 
+// parseRecordID parses the id of a record keyed by UUID. A malformed id names no record.
+func parseRecordID(id string) (uuid.UUID, error) {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("parsing the id: %w", gorm.ErrRecordNotFound)
+	}
+	return parsed, nil
+}
+
 // --- internal chaining helpers ---
 
 func (r *dbOrgResolver) orgByProjectUUID(projectID uuid.UUID) (uuid.UUID, error) {
@@ -170,7 +180,7 @@ func (r *dbOrgResolver) ByOrgName(name string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByOrgMembershipID(id string) (uuid.UUID, error) {
-	memberID, err := uuid.Parse(id)
+	memberID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -182,7 +192,7 @@ func (r *dbOrgResolver) ByOrgMembershipID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByProjectID(id string) (uuid.UUID, error) {
-	projectID, err := uuid.Parse(id)
+	projectID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -310,6 +320,9 @@ func (r *dbOrgResolver) ByVariableID(id string) (uuid.UUID, error) {
 // ByGitCredentialID resolves a git credential or TFE SSH key to its organization.
 func (r *dbOrgResolver) ByGitCredentialID(id string) (uuid.UUID, error) {
 	c, err := r.gitCredential.GetByID(context.Background(), id)
+	if errors.Is(err, repository.ErrGitCredentialNotFound) {
+		return uuid.Nil, gorm.ErrRecordNotFound
+	}
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -325,7 +338,7 @@ func (r *dbOrgResolver) ByVariableSetID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByTeamID(id string) (uuid.UUID, error) {
-	teamID, err := uuid.Parse(id)
+	teamID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -333,7 +346,7 @@ func (r *dbOrgResolver) ByTeamID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByTeamWorkspaceAccessID(id string) (uuid.UUID, error) {
-	accessID, err := uuid.Parse(id)
+	accessID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -345,7 +358,7 @@ func (r *dbOrgResolver) ByTeamWorkspaceAccessID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByTeamProjectAccessID(id string) (uuid.UUID, error) {
-	accessID, err := uuid.Parse(id)
+	accessID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -357,7 +370,7 @@ func (r *dbOrgResolver) ByTeamProjectAccessID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAgentPoolID(id string) (uuid.UUID, error) {
-	poolID, err := uuid.Parse(id)
+	poolID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -371,7 +384,7 @@ func (r *dbOrgResolver) ByAgentPoolID(id string) (uuid.UUID, error) {
 // ByAuthTokenID resolves an agent token (/authentication-tokens/:id, tfe_agent_token) to its
 // organization via the backing api_key's OrganizationID.
 func (r *dbOrgResolver) ByAuthTokenID(id string) (uuid.UUID, error) {
-	tokenID, err := uuid.Parse(id)
+	tokenID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -386,7 +399,7 @@ func (r *dbOrgResolver) ByAuthTokenID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByRunnerID(id string) (uuid.UUID, error) {
-	runnerID, err := uuid.Parse(id)
+	runnerID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -396,13 +409,13 @@ func (r *dbOrgResolver) ByRunnerID(id string) (uuid.UUID, error) {
 	}
 	if runner.OrganizationID == nil {
 		// A hosted runner belongs to no organization; no organization route reaches it.
-		return uuid.Nil, errors.New("the launcher is a hosted launcher of no organization")
+		return uuid.Nil, fmt.Errorf("the launcher is a hosted launcher of no organization: %w", gorm.ErrRecordNotFound)
 	}
 	return *runner.OrganizationID, nil
 }
 
 func (r *dbOrgResolver) ByVCSConnectionID(id string) (uuid.UUID, error) {
-	connID, err := uuid.Parse(id)
+	connID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -445,7 +458,7 @@ func (r *dbOrgResolver) ByOIDCConfigID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByRegistryProviderID(id string) (uuid.UUID, error) {
-	provID, err := uuid.Parse(id)
+	provID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -457,7 +470,7 @@ func (r *dbOrgResolver) ByRegistryProviderID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleInventoryID(id string) (uuid.UUID, error) {
-	invID, err := uuid.Parse(id)
+	invID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -465,7 +478,7 @@ func (r *dbOrgResolver) ByAnsibleInventoryID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleHostID(id string) (uuid.UUID, error) {
-	hostID, err := uuid.Parse(id)
+	hostID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -477,7 +490,7 @@ func (r *dbOrgResolver) ByAnsibleHostID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleGroupID(id string) (uuid.UUID, error) {
-	groupID, err := uuid.Parse(id)
+	groupID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -489,7 +502,7 @@ func (r *dbOrgResolver) ByAnsibleGroupID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleInventorySourceID(id string) (uuid.UUID, error) {
-	sourceID, err := uuid.Parse(id)
+	sourceID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -501,7 +514,7 @@ func (r *dbOrgResolver) ByAnsibleInventorySourceID(id string) (uuid.UUID, error)
 }
 
 func (r *dbOrgResolver) ByAnsibleCredentialID(id string) (uuid.UUID, error) {
-	credID, err := uuid.Parse(id)
+	credID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -513,7 +526,7 @@ func (r *dbOrgResolver) ByAnsibleCredentialID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsiblePlaybookID(id string) (uuid.UUID, error) {
-	pbID, err := uuid.Parse(id)
+	pbID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -525,7 +538,7 @@ func (r *dbOrgResolver) ByAnsiblePlaybookID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleJobTemplateID(id string) (uuid.UUID, error) {
-	jtID, err := uuid.Parse(id)
+	jtID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -551,7 +564,7 @@ func (r *dbOrgResolver) ByWorkItemID(id string) (uuid.UUID, error) {
 
 // ByIdentityBindingID resolves an identity binding's organization, which it carries (#933, D8).
 func (r *dbOrgResolver) ByIdentityBindingID(id string) (uuid.UUID, error) {
-	bid, err := uuid.Parse(id)
+	bid, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -564,7 +577,7 @@ func (r *dbOrgResolver) ByIdentityBindingID(id string) (uuid.UUID, error) {
 
 // ByPullSecretID resolves a pool pull Secret's organization, which it carries (#933, D8).
 func (r *dbOrgResolver) ByPullSecretID(id string) (uuid.UUID, error) {
-	pid, err := uuid.Parse(id)
+	pid, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -577,7 +590,7 @@ func (r *dbOrgResolver) ByPullSecretID(id string) (uuid.UUID, error) {
 
 // ByRunImageID resolves a run image's organization, which it carries (#933, D6).
 func (r *dbOrgResolver) ByRunImageID(id string) (uuid.UUID, error) {
-	iid, err := uuid.Parse(id)
+	iid, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -589,7 +602,7 @@ func (r *dbOrgResolver) ByRunImageID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleJobID(id string) (uuid.UUID, error) {
-	jobID, err := uuid.Parse(id)
+	jobID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -601,7 +614,7 @@ func (r *dbOrgResolver) ByAnsibleJobID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleScheduleID(id string) (uuid.UUID, error) {
-	schedID, err := uuid.Parse(id)
+	schedID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -613,7 +626,7 @@ func (r *dbOrgResolver) ByAnsibleScheduleID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleWorkflowID(id string) (uuid.UUID, error) {
-	wfID, err := uuid.Parse(id)
+	wfID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -621,7 +634,7 @@ func (r *dbOrgResolver) ByAnsibleWorkflowID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleWorkflowNodeID(id string) (uuid.UUID, error) {
-	nodeID, err := uuid.Parse(id)
+	nodeID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -633,7 +646,7 @@ func (r *dbOrgResolver) ByAnsibleWorkflowNodeID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleWorkflowEdgeID(id string) (uuid.UUID, error) {
-	edgeID, err := uuid.Parse(id)
+	edgeID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -645,7 +658,7 @@ func (r *dbOrgResolver) ByAnsibleWorkflowEdgeID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleInventorySyncID(id string) (uuid.UUID, error) {
-	syncID, err := uuid.Parse(id)
+	syncID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -657,7 +670,7 @@ func (r *dbOrgResolver) ByAnsibleInventorySyncID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleNotificationTemplateID(id string) (uuid.UUID, error) {
-	tplID, err := uuid.Parse(id)
+	tplID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -669,7 +682,7 @@ func (r *dbOrgResolver) ByAnsibleNotificationTemplateID(id string) (uuid.UUID, e
 }
 
 func (r *dbOrgResolver) ByAnsibleWorkflowJobID(id string) (uuid.UUID, error) {
-	jobID, err := uuid.Parse(id)
+	jobID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -681,7 +694,7 @@ func (r *dbOrgResolver) ByAnsibleWorkflowJobID(id string) (uuid.UUID, error) {
 }
 
 func (r *dbOrgResolver) ByAnsibleWorkflowNodeJobID(id string) (uuid.UUID, error) {
-	nodeJobID, err := uuid.Parse(id)
+	nodeJobID, err := parseRecordID(id)
 	if err != nil {
 		return uuid.Nil, err
 	}

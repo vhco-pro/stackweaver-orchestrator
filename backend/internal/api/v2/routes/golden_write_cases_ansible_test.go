@@ -12,9 +12,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -833,9 +835,16 @@ func init() {
 			},
 		},
 		writeCase{
-			// Queue-backed: running a job-template schedule launches its template.
+			// Queue-backed: running a job-template schedule launches its template. The answer lists the
+			// schedule's recent runs with an occurrence it skipped, which has a reason.
 			route: "POST /api/v2/ansible/schedules/:schedule_id/actions/run-now",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				due := time.Now().Add(-time.Hour)
+				if err := repository.RecordScheduleSkip(w.db, models.AnsibleScheduleSkip{
+					ScheduleID: uuid.MustParse(w.id("schedules")), ScheduledFor: due, SkippedAt: due, Reason: models.ScheduleSkipPreviousQueued,
+				}); err != nil {
+					t.Fatalf("record a skipped occurrence: %v", err)
+				}
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/schedules/:schedule_id/actions/run-now"), nil)
 			},
 			responseVariants: []writeResponseVariant{

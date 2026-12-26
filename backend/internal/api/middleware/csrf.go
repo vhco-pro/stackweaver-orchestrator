@@ -45,15 +45,15 @@ func NewOriginPolicy(localhost bool, origins ...string) OriginPolicy {
 // loading from their own localhost could otherwise reach the API with credentials.
 func OriginPolicyFromEnv() OriginPolicy {
 	var origins []string
-	if app := originOf(os.Getenv("STACKWEAVER_APP_URL")); app != "" {
+	if app := OriginOf(os.Getenv("STACKWEAVER_APP_URL")); app != "" {
 		origins = append(origins, app)
 	}
 	origins = append(origins, strings.Split(os.Getenv("CORS_EXTRA_ORIGINS"), ",")...)
 	return NewOriginPolicy(os.Getenv("GIN_MODE") != "release", origins...)
 }
 
-// originOf is the scheme://host of a URL, or "" when it has neither.
-func originOf(raw string) string {
+// OriginOf is the scheme://host of a URL, or "" when it has neither.
+func OriginOf(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
@@ -79,7 +79,7 @@ func requestOrigin(r *http.Request) (origin string, present bool) {
 		return o, true
 	}
 	if ref := r.Header.Get("Referer"); ref != "" {
-		return originOf(ref), true
+		return OriginOf(ref), true
 	}
 	return "", false
 }

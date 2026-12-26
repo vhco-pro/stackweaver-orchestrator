@@ -6,50 +6,207 @@
     "meta": {
       "effective-variables": {
         "complete": true,
-        "entries": [
+        "entries": [],
+        "job-variables": [
           {
-            "name": "stackweaver_inventory_id",
-            "overridden-by": null,
-            "priority": false,
-            "sensitive": false,
-            "source": "platform",
-            "source-id": null,
-            "source-name": null,
-            "value": "\u003cuuid\u003e",
-            "wins": true
+            "condition": "Always",
+            "name": "awx_inventory_id"
           },
           {
-            "name": "stackweaver_job_template_id",
-            "overridden-by": null,
-            "priority": false,
-            "sensitive": false,
-            "source": "platform",
-            "source-id": null,
-            "source-name": null,
-            "value": "\u003cuuid\u003e",
-            "wins": true
+            "condition": "Always",
+            "name": "awx_inventory_name"
           },
           {
-            "name": "stackweaver_playbook_id",
-            "overridden-by": null,
-            "priority": false,
-            "sensitive": false,
-            "source": "platform",
-            "source-id": null,
-            "source-name": null,
-            "value": "\u003cuuid\u003e",
-            "wins": true
+            "condition": "Always",
+            "name": "awx_job_id"
           },
           {
-            "name": "stackweaver_project_id",
-            "overridden-by": null,
-            "priority": false,
-            "sensitive": false,
-            "source": "platform",
-            "source-id": null,
-            "source-name": null,
-            "value": "\u003cuuid\u003e",
-            "wins": true
+            "condition": "Always",
+            "name": "awx_job_launch_type"
+          },
+          {
+            "condition": "Always",
+            "name": "stackweaver_inventory_id"
+          },
+          {
+            "condition": "Always",
+            "name": "stackweaver_inventory_name"
+          },
+          {
+            "condition": "Always",
+            "name": "stackweaver_job_id"
+          },
+          {
+            "condition": "Always",
+            "name": "stackweaver_job_launch_type"
+          },
+          {
+            "condition": "Always",
+            "name": "stackweaver_project_id"
+          },
+          {
+            "condition": "Always",
+            "name": "tower_inventory_id"
+          },
+          {
+            "condition": "Always",
+            "name": "tower_inventory_name"
+          },
+          {
+            "condition": "Always",
+            "name": "tower_job_id"
+          },
+          {
+            "condition": "Always",
+            "name": "tower_job_launch_type"
+          },
+          {
+            "condition": "When a person or a token launched the job",
+            "name": "awx_user_id"
+          },
+          {
+            "condition": "When a person or a token launched the job",
+            "name": "stackweaver_user_id"
+          },
+          {
+            "condition": "When a person or a token launched the job",
+            "name": "tower_user_id"
+          },
+          {
+            "condition": "When a workflow of the job's own project started the job",
+            "name": "awx_workflow_job_launch_type"
+          },
+          {
+            "condition": "When a workflow of the job's own project started the job",
+            "name": "awx_workflow_job_name"
+          },
+          {
+            "condition": "When a workflow of the job's own project started the job",
+            "name": "stackweaver_workflow_job_launch_type"
+          },
+          {
+            "condition": "When a workflow of the job's own project started the job",
+            "name": "stackweaver_workflow_job_name"
+          },
+          {
+            "condition": "When a workflow of the job's own project started the job",
+            "name": "tower_workflow_job_launch_type"
+          },
+          {
+            "condition": "When a workflow of the job's own project started the job",
+            "name": "tower_workflow_job_name"
+          },
+          {
+            "condition": "When a workflow started the job",
+            "name": "awx_workflow_job_id"
+          },
+          {
+            "condition": "When a workflow started the job",
+            "name": "stackweaver_workflow_job_id"
+          },
+          {
+            "condition": "When a workflow started the job",
+            "name": "tower_workflow_job_id"
+          },
+          {
+            "condition": "When the job came from a schedule that still exists",
+            "name": "awx_schedule_id"
+          },
+          {
+            "condition": "When the job came from a schedule that still exists",
+            "name": "awx_schedule_name"
+          },
+          {
+            "condition": "When the job came from a schedule that still exists",
+            "name": "stackweaver_schedule_id"
+          },
+          {
+            "condition": "When the job came from a schedule that still exists",
+            "name": "stackweaver_schedule_name"
+          },
+          {
+            "condition": "When the job came from a schedule that still exists",
+            "name": "tower_schedule_id"
+          },
+          {
+            "condition": "When the job came from a schedule that still exists",
+            "name": "tower_schedule_name"
+          },
+          {
+            "condition": "When the job has a job template",
+            "name": "awx_job_template_id"
+          },
+          {
+            "condition": "When the job has a job template",
+            "name": "awx_job_template_name"
+          },
+          {
+            "condition": "When the job has a job template",
+            "name": "stackweaver_job_template_id"
+          },
+          {
+            "condition": "When the job has a job template",
+            "name": "stackweaver_job_template_name"
+          },
+          {
+            "condition": "When the job has a job template",
+            "name": "tower_job_template_id"
+          },
+          {
+            "condition": "When the job has a job template",
+            "name": "tower_job_template_name"
+          },
+          {
+            "condition": "When the job runs a playbook",
+            "name": "stackweaver_playbook_id"
+          },
+          {
+            "condition": "When the job runs a snapshot of its playbook's repository",
+            "name": "awx_project_revision"
+          },
+          {
+            "condition": "When the job runs a snapshot of its playbook's repository",
+            "name": "awx_project_scm_branch"
+          },
+          {
+            "condition": "When the job runs a snapshot of its playbook's repository",
+            "name": "stackweaver_project_revision"
+          },
+          {
+            "condition": "When the job runs a snapshot of its playbook's repository",
+            "name": "stackweaver_project_scm_branch"
+          },
+          {
+            "condition": "When the job runs a snapshot of its playbook's repository",
+            "name": "tower_project_revision"
+          },
+          {
+            "condition": "When the job runs a snapshot of its playbook's repository",
+            "name": "tower_project_scm_branch"
+          },
+          {
+            "condition": "When the user who launched the job has a user name",
+            "name": "awx_user_name"
+          },
+          {
+            "condition": "When the user who launched the job has a user name",
+            "name": "stackweaver_user_name"
+          },
+          {
+            "condition": "When the user who launched the job has a user name",
+            "name": "tower_user_name"
+          },
+          {
+            "condition": "When the user who launched the job has an email address",
+            "name": "awx_user_email"
+          },
+          {
+            "condition": "When the user who launched the job has an email address",
+            "name": "stackweaver_user_email"
+          },
+          {
+            "condition": "When the user who launched the job has an email address",
+            "name": "tower_user_email"
           }
         ],
         "reason": null,

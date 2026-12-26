@@ -31,7 +31,7 @@ import (
 // undecryptableVariables is a variable service with one variable it cannot decrypt.
 type undecryptableVariables struct{}
 
-func (undecryptableVariables) ExplainVariablesForAnsibleJob(context.Context, uuid.UUID, *uuid.UUID, map[string]interface{}, map[string]interface{}, map[string]interface{}, *uuid.UUID, *uuid.UUID) (*variable.AnsibleVariableExplanation, error) {
+func (undecryptableVariables) ExplainVariablesForAnsibleJob(context.Context, uuid.UUID, *uuid.UUID, map[string]interface{}, map[string]interface{}, map[string]interface{}) (*variable.AnsibleVariableExplanation, error) {
 	return nil, errors.New("decrypting variable set variable payroll_db_password: message authentication failed")
 }
 func (undecryptableVariables) Encrypt(value string) (string, error) { return value, nil }
