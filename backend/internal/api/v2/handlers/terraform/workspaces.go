@@ -293,6 +293,21 @@ func (h *WorkspaceHandlerV2) applyLevelRefs(c *gin.Context, workspace *models.Wo
 	return true
 }
 
+// namedVCSConnection is the connection an update names, nil when it names none. A null is accepted on
+// a workspace without a connection, where it asks for nothing, and refused on one that has a
+// connection: disconnecting is not an edit of this attribute, since runs may still be fetching from
+// the repository. It writes the refusal and returns false.
+func namedVCSConnection(c *gin.Context, workspace *models.Workspace, attr jsonapi.Nullable[uuid.UUID]) (*uuid.UUID, bool) {
+	if !attr.Null {
+		return attr.Pointer(), true
+	}
+	if workspace.VCSConnectionID != nil {
+		jsonapi.WriteNullRefused(c, "data.attributes.vcs-connection-id", "the workspace is connected to a repository and cannot be disconnected by an update")
+		return nil, false
+	}
+	return nil, true
+}
+
 // workspaceTarget is what a workspace's identity binding is checked against: its own binding, pool
 // and execution mode, captured before a save so only a save that changes one of them is checked.
 type workspaceTarget struct {
@@ -728,12 +743,12 @@ type UpdateWorkspaceRequestV2 struct {
 			// Description and WorkingDirectory are pointers so an omitted attribute keeps the stored
 			// value and an explicit "" clears it, as TFE does (#1089); go-tfe sends both as optional
 			// pointers.
-			Description     *string         `json:"description,omitempty"`
-			VCSConnectionID *uuid.UUID      `json:"vcs-connection-id,omitempty"`
-			VCSProvider     string          `json:"vcs-provider,omitempty"`
-			VCSRepository   string          `json:"vcs-repository,omitempty"`
-			VCSBranch       string          `json:"vcs-branch,omitempty"`
-			VCSRepo         *VCSRepoRequest `json:"vcs-repo,omitempty"`
+			Description     *string                     `json:"description,omitempty"`
+			VCSConnectionID jsonapi.Nullable[uuid.UUID] `json:"vcs-connection-id,omitempty"`
+			VCSProvider     string                      `json:"vcs-provider,omitempty"`
+			VCSRepository   string                      `json:"vcs-repository,omitempty"`
+			VCSBranch       string                      `json:"vcs-branch,omitempty"`
+			VCSRepo         *VCSRepoRequest             `json:"vcs-repo,omitempty"`
 			// TerraformVersion: null clears the stored version back to inheriting; absent or "" keeps it
 			// (#1069, Q4). go-tfe never sends null, so the provider cannot clear a pin by accident.
 			TerraformVersion           jsonapi.Nullable[string]           `json:"terraform-version,omitempty"`
@@ -744,7 +759,7 @@ type UpdateWorkspaceRequestV2 struct {
 			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
 			StatePublicationProfile    *string                            `json:"state-publication-profile,omitempty"`
 			ExecutionMode              string                             `json:"execution-mode,omitempty"`
-			AgentPoolID                *string                            `json:"agent-pool-id,omitempty"`
+			AgentPoolID                jsonapi.Nullable[string]           `json:"agent-pool-id,omitempty"`
 			SettingOverwrites          *WorkspaceSettingOverwritesRequest `json:"setting-overwrites,omitempty"`
 			QueueAllRuns               *bool                              `json:"queue-all-runs,omitempty"`
 			SpeculativeEnabled         *bool                              `json:"speculative-enabled,omitempty"`
@@ -756,8 +771,8 @@ type UpdateWorkspaceRequestV2 struct {
 			AssessmentsEnabled         *bool                              `json:"assessments-enabled,omitempty"`
 			TagNames                   []string                           `json:"tag-names,omitempty"`
 			RunTimeout                 *int                               `json:"run-timeout,omitempty"`
-			RunImageID                 *string                            `json:"run-image-id,omitempty"`
-			IdentityBindingID          *string                            `json:"identity-binding-id,omitempty"`
+			RunImageID                 jsonapi.Nullable[string]           `json:"run-image-id,omitempty"`
+			IdentityBindingID          jsonapi.Nullable[string]           `json:"identity-binding-id,omitempty"`
 			ForceDelete                *bool                              `json:"force-delete,omitempty"`
 		} `json:"attributes"`
 		Relationships *struct {
@@ -1826,6 +1841,10 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
 		return
 	}
+	vcsConnectionID, ok := namedVCSConnection(c, workspace, attrs.VCSConnectionID)
+	if !ok {
+		return
+	}
 
 	// Track changes for activity logging
 	changes := map[string]interface{}{}
@@ -1859,33 +1878,33 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 			attrs.VCSBranch = attrs.VCSRepo.Branch
 		}
 		// Resolve VCS connection from github-app-installation-id or oauth-token-id
-		if attrs.VCSConnectionID == nil {
+		if vcsConnectionID == nil {
 			resolved, ok := h.vcsRepoConnectionID(c, attrs.VCSRepo, org.ID)
 			if !ok {
 				return
 			}
-			attrs.VCSConnectionID = resolved
+			vcsConnectionID = resolved
 		}
 	}
 
 	// Update VCS connection (state-invalidating change - validate but allow)
-	if attrs.VCSConnectionID != nil {
+	if vcsConnectionID != nil {
 		// It must be a connection of the workspace's own organization (see vcsConnectionAccepted).
-		conn, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *attrs.VCSConnectionID)
+		conn, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *vcsConnectionID)
 		if !ok {
 			return
 		}
 
 		// Check if VCS connection is actually changing
 		oldVCSConnectionID := workspace.VCSConnectionID
-		if (oldVCSConnectionID == nil && attrs.VCSConnectionID != nil) ||
-			(oldVCSConnectionID != nil && attrs.VCSConnectionID != nil && *oldVCSConnectionID != *attrs.VCSConnectionID) {
-			changes["vcs_connection_id"] = attrs.VCSConnectionID.String()
+		if (oldVCSConnectionID == nil && vcsConnectionID != nil) ||
+			(oldVCSConnectionID != nil && vcsConnectionID != nil && *oldVCSConnectionID != *vcsConnectionID) {
+			changes["vcs_connection_id"] = vcsConnectionID.String()
 		}
 		// The loaded connection is replaced together with its identifier: the workspace came
 		// from the repository with its connection attached, and a save writes the attached
 		// row's identifier back over the one set here.
-		workspace.VCSConnectionID = attrs.VCSConnectionID
+		workspace.VCSConnectionID = vcsConnectionID
 		workspace.VCSConnection = conn
 	}
 
@@ -1901,8 +1920,8 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if attrs.VCSRepository != "" {
 		// If VCS connection is set or being set, repository should be provided
 		finalVCSConnectionID := workspace.VCSConnectionID
-		if attrs.VCSConnectionID != nil {
-			finalVCSConnectionID = attrs.VCSConnectionID
+		if vcsConnectionID != nil {
+			finalVCSConnectionID = vcsConnectionID
 		}
 		if finalVCSConnectionID != nil && attrs.VCSRepository == "" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "vcs_repository is required when vcs_connection_id is set")
@@ -1954,7 +1973,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
-	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID, changes)
+	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID.Pointer(), changes)
 	if poolDetail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
 		return
@@ -1971,7 +1990,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		}
 		workspace.RunTimeout = *attrs.RunTimeout
 	}
-	if !h.applyLevelRefs(c, workspace, org.ID, attrs.RunImageID, attrs.IdentityBindingID) {
+	if !h.applyLevelRefs(c, workspace, org.ID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
 		return
 	}
 
@@ -2070,7 +2089,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	}
 
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
-	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID); decided {
+	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID.Pointer()); decided {
 		if overwritten != workspace.ExecutionSettingsOverwritten() {
 			changes["execution_overwritten"] = overwritten
 		}
@@ -2598,6 +2617,10 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
 		return
 	}
+	vcsConnectionID, ok := namedVCSConnection(c, workspace, attrs.VCSConnectionID)
+	if !ok {
+		return
+	}
 
 	// Get the org for VCS connection resolution
 	project, _ := h.projectRepo.GetByID(workspace.ProjectID)
@@ -2619,20 +2642,20 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		}
 		// Without the organization nothing can be resolved within it, and the connection is
 		// left as it is.
-		if attrs.VCSConnectionID == nil && org != nil {
+		if vcsConnectionID == nil && org != nil {
 			resolved, ok := h.vcsRepoConnectionID(c, attrs.VCSRepo, org.ID)
 			if !ok {
 				return
 			}
-			attrs.VCSConnectionID = resolved
+			vcsConnectionID = resolved
 		}
 	}
 
 	// A connection the request names must be one of the workspace's own organization (see
 	// vcsConnectionAccepted). Checked before anything on the workspace is changed.
 	var newVCSConnection *models.VCSConnection
-	if attrs.VCSConnectionID != nil {
-		conn, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *attrs.VCSConnectionID)
+	if vcsConnectionID != nil {
+		conn, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *vcsConnectionID)
 		if !ok {
 			return
 		}
@@ -2640,7 +2663,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
-	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID, map[string]any{})
+	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID.Pointer(), map[string]any{})
 	if poolDetail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
 		return
@@ -2691,14 +2714,14 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		}
 		workspace.RunTimeout = *attrs.RunTimeout
 	}
-	if project != nil && !h.applyLevelRefs(c, workspace, project.OrganizationID, attrs.RunImageID, attrs.IdentityBindingID) {
+	if project != nil && !h.applyLevelRefs(c, workspace, project.OrganizationID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
 		return
 	}
 
 	// Update VCS connection. The loaded connection is replaced together with its identifier, or
 	// the save writes the attached row's identifier back (see the by-name Update above).
-	if attrs.VCSConnectionID != nil {
-		workspace.VCSConnectionID = attrs.VCSConnectionID
+	if vcsConnectionID != nil {
+		workspace.VCSConnectionID = vcsConnectionID
 		workspace.VCSConnection = newVCSConnection
 	}
 
@@ -2784,7 +2807,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
-	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID); decided {
+	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID.Pointer()); decided {
 		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
 	}
 

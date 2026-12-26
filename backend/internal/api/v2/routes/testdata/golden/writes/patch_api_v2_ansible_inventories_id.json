@@ -42,7 +42,6 @@
                 },
                 "input-inventory-ids": {
                   "type": "array",
-                  "nullable": true,
                   "items": {
                     "type": "string"
                   }

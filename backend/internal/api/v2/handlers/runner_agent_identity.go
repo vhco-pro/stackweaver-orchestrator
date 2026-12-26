@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -288,36 +289,41 @@ func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[st
 }
 
 // ansibleWorkloadIdentityEnv is an Ansible job's identity, the same four an OpenTofu run's artifacts
-// carry. An attached Azure credential wins over the organization's Azure identity.
-func (h *RunnerAgentHandler) ansibleWorkloadIdentityEnv(job *models.AnsibleJob, env map[string]string) (map[string]string, error) {
+// carry. An attached Azure credential wins over the organization's Azure identity. minted reports
+// whether env carries a token, which refuseChangedTemplate needs to know at the final authorization.
+func (h *RunnerAgentHandler) ansibleWorkloadIdentityEnv(job *models.AnsibleJob, env map[string]string) (_ map[string]string, minted bool, _ error) {
 	if h.oidcTokenService == nil {
-		return env, nil
+		return env, false, nil
 	}
 	var project models.Project
 	if err := h.db.Preload("Organization").First(&project, "id = ?", job.ProjectID).Error; err != nil {
 		logger.Errorf("Reading the project of Ansible job %s: %v", job.ID, err)
-		return nil, errors.New("the job's project could not be read for its per-run identity")
+		return nil, false, errors.New("the job's project could not be read for its per-run identity")
 	}
 	timeout := job.TimeoutSeconds
 	if timeout <= 0 {
 		timeout = settings.DeploymentRunTimeout(os.Getenv)
 	}
+	// Read once, and only when a provider needs a token: a rename in between would give the job's
+	// tokens different subjects.
+	subjectName := sync.OnceValues(func() (string, error) { return h.ansibleJobIdentityName(job) })
 	w := workload{
 		kind:      "job",
 		sessionID: job.ID.String(),
 		bound:     boundCloud(job.Placement, job.Attempt),
 		mint: func(audience string) (string, error) {
-			name, err := h.ansibleJobIdentityName(job)
+			name, err := subjectName()
 			if err != nil {
 				return "", err
 			}
+			minted = true
 			return h.oidcTokenService.GenerateWorkloadToken(oidc.WorkloadTokenRequest{
 				Audience:         audience,
 				OrganizationName: project.Organization.Name,
 				OrganizationID:   project.OrganizationID.String(),
 				ProjectName:      project.Name,
 				ProjectID:        project.ID.String(),
-				ResourceType:     oidc.ResourceTypeJob,
+				ResourceType:     ansible.JobIdentityType(job),
 				ResourceName:     name,
 				ActionKind:       oidc.ActionRun,
 				ActionID:         job.ID.String(),
@@ -340,7 +346,21 @@ func (h *RunnerAgentHandler) ansibleWorkloadIdentityEnv(job *models.AnsibleJob, 
 			env["ARM_USE_OIDC"] = "true"
 		}
 	}
-	return h.workloadIdentityEnv(project.OrganizationID, w, env)
+	env, err := h.workloadIdentityEnv(project.OrganizationID, w, env)
+	return env, minted, err
+}
+
+// refuseChangedTemplate refuses a prepared identity whose subject no longer follows from what the job
+// stores (#1438, D6): deleting the job's template cleared the reference the subject was decided from.
+// current is the job row, locked by the final authorization, so a deletion after it comes after the
+// handout. It answers with the identity refusal and returns true when the reference changed.
+func refuseChangedTemplate(c *gin.Context, prepared, current *models.AnsibleJob) bool {
+	was, is := prepared.TemplateID, current.TemplateID
+	if was == is || (was != nil && is != nil && *was == *is) {
+		return false
+	}
+	refuseWithoutIdentity(c, current.ID.String(), errors.New("the job's per-run identity could not be provided: its job template was deleted while the identity was prepared"))
+	return true
 }
 
 // ansibleJobIdentityName is the name in the job's subject, reading its template's when it has one.

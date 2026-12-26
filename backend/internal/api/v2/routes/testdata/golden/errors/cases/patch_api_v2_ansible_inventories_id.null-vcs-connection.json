@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/inventories/:id",
+  "case": "null-vcs-connection",
+  "summary": "The inventory is of type vcs, which needs its connection. On any other type a null vcs_connection clears it.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.relationships.vcs_connection.data cannot be null: an inventory of type vcs reads its hosts through its connection",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

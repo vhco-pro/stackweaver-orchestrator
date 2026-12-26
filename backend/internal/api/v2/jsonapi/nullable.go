@@ -5,7 +5,10 @@ package jsonapi
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"reflect"
+
+	"github.com/gin-gonic/gin"
 )
 
 // Nullable is a request attribute that tells an absent key, a JSON null and a value apart. A plain
@@ -37,3 +40,42 @@ func (n *Nullable[T]) UnmarshalJSON(data []byte) error {
 // NullableElem reports the type a Nullable carries, so the OpenAPI document describes the member
 // as that type, nullable, rather than as an opaque value.
 func (Nullable[T]) NullableElem() reflect.Type { return reflect.TypeFor[T]() }
+
+// Pointer is the attribute as code that takes a *T reads it: nil when the key is absent, and a
+// pointer to the zero value for a null. A reference that "" clears is cleared by null through it.
+func (n Nullable[T]) Pointer() *T {
+	if !n.Present {
+		return nil
+	}
+	return &n.Value
+}
+
+// NotNull is a Nullable whose null the handler refuses with WriteNullRefused, because the member
+// cannot be empty. The OpenAPI document describes it as not nullable.
+type NotNull[T any] struct{ Nullable[T] }
+
+// RefusesNull marks the type for the OpenAPI document.
+func (NotNull[T]) RefusesNull() {}
+
+// RelationshipUpdate is a to-one relationship in an update: absent leaves the reference, null data
+// or an empty id clears it.
+type RelationshipUpdate struct {
+	Data Nullable[ResourceID] `json:"data"`
+}
+
+// Clears reports that the update takes the reference away.
+func (r RelationshipUpdate) Clears() bool { return r.Data.Present && r.Data.Value.ID == "" }
+
+// Names reports that the update names an object, whose id is Data.Value.ID.
+func (r RelationshipUpdate) Names() bool { return r.Data.Value.ID != "" }
+
+// FixedRelationshipUpdate is a RelationshipUpdate whose reference cannot be empty: null is refused.
+type FixedRelationshipUpdate struct {
+	Data NotNull[ResourceID] `json:"data"`
+}
+
+// WriteNullRefused answers a null sent for a member that cannot be empty, naming the member and
+// why.
+func WriteNullRefused(c *gin.Context, member, reason string) {
+	WriteError(c, http.StatusBadRequest, TitleBadRequest, member+" cannot be null: "+reason)
+}

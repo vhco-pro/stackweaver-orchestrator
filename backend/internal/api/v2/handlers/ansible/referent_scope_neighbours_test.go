@@ -289,7 +289,11 @@ func neighbourDocument(t *testing.T, resourceType string, attrs map[string]any, 
 	t.Helper()
 	relationships := map[string]any{}
 	for name, id := range toOne {
-		relationships[name] = map[string]any{"data": map[string]any{"id": id}}
+		identifier := map[string]any{"id": id}
+		if name == "project" {
+			identifier["type"] = "projects" // a direct launch reads it
+		}
+		relationships[name] = map[string]any{"data": identifier}
 	}
 	if credentials != nil {
 		refs := make([]map[string]any, 0, len(credentials))

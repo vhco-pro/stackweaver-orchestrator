@@ -223,17 +223,17 @@ type UpdateProjectRequestV2 struct {
 			Name        *string `json:"name,omitempty"`
 			Description *string `json:"description,omitempty"`
 			// TFE tfe_project_settings: default workspace execution settings.
-			DefaultExecutionMode *string `json:"default-execution-mode,omitempty"`
-			DefaultAgentPoolID   *string `json:"default-agent-pool-id,omitempty"`
+			DefaultExecutionMode *string                  `json:"default-execution-mode,omitempty"`
+			DefaultAgentPoolID   jsonapi.Nullable[string] `json:"default-agent-pool-id,omitempty"`
 			// SettingOverwrites is computed by TFE; clearing a flag reverts to org defaults. Stackweaver
 			// has no org-default-settings yet, so `false` clears the project's own value (back to remote).
 			SettingOverwrites *projectSettingOverwritesReq `json:"setting-overwrites,omitempty"`
-			// Stackweaver extensions: the project's level of the level rule. Empty or zero inherits.
-			TofuVersion       *string `json:"tofu-version,omitempty"`
-			RunTimeout        *int    `json:"run-timeout,omitempty"`
-			TofuRunImageID    *string `json:"tofu-run-image-id,omitempty"`
-			AnsibleRunImageID *string `json:"ansible-run-image-id,omitempty"`
-			IdentityBindingID *string `json:"identity-binding-id,omitempty"`
+			// Stackweaver extensions: the project's level of the level rule. Null, empty or zero inherits.
+			TofuVersion       *string                  `json:"tofu-version,omitempty"`
+			RunTimeout        *int                     `json:"run-timeout,omitempty"`
+			TofuRunImageID    jsonapi.Nullable[string] `json:"tofu-run-image-id,omitempty"`
+			AnsibleRunImageID jsonapi.Nullable[string] `json:"ansible-run-image-id,omitempty"`
+			IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
 		} `json:"attributes"`
 		Relationships *tagBindingsRel `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
@@ -678,13 +678,13 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	}
 	if msg, ok := h.applyProjectSettings(project, projectSettingsAttrs{
 		DefaultExecutionMode: attrs.DefaultExecutionMode,
-		DefaultAgentPoolID:   attrs.DefaultAgentPoolID,
+		DefaultAgentPoolID:   attrs.DefaultAgentPoolID.Pointer(),
 		SettingOverwrites:    attrs.SettingOverwrites,
 		TofuVersion:          attrs.TofuVersion,
 		RunTimeout:           attrs.RunTimeout,
-		TofuRunImageID:       attrs.TofuRunImageID,
-		AnsibleRunImageID:    attrs.AnsibleRunImageID,
-		IdentityBindingID:    attrs.IdentityBindingID,
+		TofuRunImageID:       attrs.TofuRunImageID.Pointer(),
+		AnsibleRunImageID:    attrs.AnsibleRunImageID.Pointer(),
+		IdentityBindingID:    attrs.IdentityBindingID.Pointer(),
 	}); !ok {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
 		return
@@ -847,13 +847,13 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 	}
 	if msg, ok := h.applyProjectSettings(project, projectSettingsAttrs{
 		DefaultExecutionMode: attrs.DefaultExecutionMode,
-		DefaultAgentPoolID:   attrs.DefaultAgentPoolID,
+		DefaultAgentPoolID:   attrs.DefaultAgentPoolID.Pointer(),
 		SettingOverwrites:    attrs.SettingOverwrites,
 		TofuVersion:          attrs.TofuVersion,
 		RunTimeout:           attrs.RunTimeout,
-		TofuRunImageID:       attrs.TofuRunImageID,
-		AnsibleRunImageID:    attrs.AnsibleRunImageID,
-		IdentityBindingID:    attrs.IdentityBindingID,
+		TofuRunImageID:       attrs.TofuRunImageID.Pointer(),
+		AnsibleRunImageID:    attrs.AnsibleRunImageID.Pointer(),
+		IdentityBindingID:    attrs.IdentityBindingID.Pointer(),
 	}); !ok {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
 		return

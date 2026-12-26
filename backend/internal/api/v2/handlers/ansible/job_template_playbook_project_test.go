@@ -149,15 +149,30 @@ func TestJobTemplatePlaybookProject_Launch(t *testing.T) {
 	}
 }
 
-// A direct launch names its playbook itself, so one of another project or organization reads as one
-// that does not exist.
+// A direct launch runs in its playbook's project (#1438). The caller here owns the organization, so
+// a playbook of a sibling project is one it may read, and the request is refused for naming another
+// project than the playbook's. A playbook of another organization reads as one that does not exist.
 func TestJobTemplatePlaybookProject_DirectLaunch(t *testing.T) {
 	f := setupNeighbourScope(t)
 	_, siblingPlaybook := f.addSiblingPlaybook(t)
-	for _, id := range []string{siblingPlaybook.String(), f.otherPlaybook, uuid.NewString()} {
-		code, body := f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/jobs",
+	launch := func(id string) (int, []byte) {
+		return f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/jobs",
 			neighbourDocument(t, "ansible-jobs", neighbourName(), f.own("playbook", id), nil))
-		assertBadRequest(t, code, body, "playbook not found")
+	}
+	before := f.stored(t)
+	code, body := launch(siblingPlaybook.String())
+	assertBadRequest(t, code, body, "The playbook does not belong to the project the request names")
+
+	codeMissing, missing := launch(uuid.NewString())
+	codeForeign, foreign := launch(f.otherPlaybook)
+	if codeMissing != http.StatusNotFound || detail(t, missing) != "Playbook not found" {
+		t.Errorf("a missing playbook answers %d %s, want 404 Playbook not found", codeMissing, missing)
+	}
+	if codeForeign != codeMissing || string(foreign) != string(missing) {
+		t.Errorf("another organization's playbook answers %d %s, a missing one %d %s; want the same", codeForeign, foreign, codeMissing, missing)
+	}
+	if after := f.stored(t); after != before {
+		t.Errorf("the refused launches stored rows: %+v, want %+v", after, before)
 	}
 }
 

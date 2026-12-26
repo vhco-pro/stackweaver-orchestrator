@@ -85,11 +85,11 @@ type OrganizationAttributes struct {
 	// seconds, inherited by workspaces and job templates whose own level and project set none.
 	RunTimeout *int `json:"run-timeout"`
 	// Stackweaver extensions (#933, D6, D7, D8): the organization's run images, one per engine, its
-	// identity binding (empty clears either) and its cache bound in bytes (zero is the deployment's).
-	TofuRunImageID    *string `json:"tofu-run-image-id"`
-	AnsibleRunImageID *string `json:"ansible-run-image-id"`
-	IdentityBindingID *string `json:"identity-binding-id"`
-	CacheSizeLimit    *int64  `json:"cache-size-limit"`
+	// identity binding (null or empty clears either) and its cache bound in bytes (zero is the deployment's).
+	TofuRunImageID    jsonapi.Nullable[string] `json:"tofu-run-image-id"`
+	AnsibleRunImageID jsonapi.Nullable[string] `json:"ansible-run-image-id"`
+	IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id"`
+	CacheSizeLimit    *int64                   `json:"cache-size-limit"`
 	// AllowStoredVCSCredentialsOnAgentPools is a Stackweaver extension (#1113, Q13): whether file
 	// syncs of inventories whose VCS connection holds a stored credential may run on agent pools.
 	AllowStoredVCSCredentialsOnAgentPools *bool `json:"allow-stored-vcs-credentials-on-agent-pools"`
@@ -198,7 +198,7 @@ func (h *OrganizationHandlerV2) applyOrgLevelRefs(org *models.Organization, attr
 		}
 		org.CacheSizeLimit = *attrs.CacheSizeLimit
 	}
-	if attrs.TofuRunImageID == nil && attrs.AnsibleRunImageID == nil && attrs.IdentityBindingID == nil {
+	if !attrs.TofuRunImageID.Present && !attrs.AnsibleRunImageID.Present && !attrs.IdentityBindingID.Present {
 		return "", true, nil
 	}
 	refs := levelrefs.New(h.db)
@@ -207,8 +207,8 @@ func (h *OrganizationHandlerV2) applyOrgLevelRefs(org *models.Organization, attr
 		raw  *string
 		dst  **uuid.UUID
 	}{
-		{models.RunImageKindTofu, attrs.TofuRunImageID, &org.TofuRunImageID},
-		{models.RunImageKindAnsible, attrs.AnsibleRunImageID, &org.AnsibleRunImageID},
+		{models.RunImageKindTofu, attrs.TofuRunImageID.Pointer(), &org.TofuRunImageID},
+		{models.RunImageKindAnsible, attrs.AnsibleRunImageID.Pointer(), &org.AnsibleRunImageID},
 	} {
 		id, set, err := refs.RunImage(org.ID, ref.kind, ref.raw)
 		if err != nil {
@@ -221,7 +221,7 @@ func (h *OrganizationHandlerV2) applyOrgLevelRefs(org *models.Organization, attr
 			*ref.dst = id
 		}
 	}
-	id, set, err := refs.IdentityBinding(org.ID, attrs.IdentityBindingID)
+	id, set, err := refs.IdentityBinding(org.ID, attrs.IdentityBindingID.Pointer())
 	if err != nil {
 		if errors.Is(err, levelrefs.ErrInvalid) {
 			return err.Error(), false, nil

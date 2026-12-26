@@ -89,7 +89,7 @@
         "speculative-enabled": true,
         "structured-run-output-enabled": true,
         "tag-names": [],
-        "terraform-version": "1.13.1",
+        "terraform-version": "1.13.12",
         "trigger-patterns": [],
         "trigger-prefixes": [],
         "updated-at": "\u003ctimestamp\u003e",

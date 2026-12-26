@@ -1896,6 +1896,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 	held := holdResponse(c)
 	var prepared *models.AnsibleJob
 	var sliceFailure string
+	var identityMinted bool
 	func() {
 		jobID, err := uuid.Parse(jobIDStr)
 		if err != nil {
@@ -2201,7 +2202,8 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same
 		// four an OpenTofu run's artifacts carry (#933, D2, D8, AC37).
 		// A job never starts without an identity its organization configured.
-		environment, err := h.ansibleWorkloadIdentityEnv(job, response.EnvironmentVars)
+		environment, minted, err := h.ansibleWorkloadIdentityEnv(job, response.EnvironmentVars)
+		identityMinted = minted
 		if err != nil {
 			refuseWithoutIdentity(c, jobIDStr, err)
 			return
@@ -2233,7 +2235,8 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		}
 		scoped := *h
 		scoped.db = tx
-		return scoped.authorizeRunnerForAnsibleJob(c, &current, false) && !refuseFinishedAnsibleJob(c, &current)
+		return scoped.authorizeRunnerForAnsibleJob(c, &current, false) && !refuseFinishedAnsibleJob(c, &current) &&
+			(!identityMinted || !refuseChangedTemplate(c, prepared, &current))
 	}, func(tx *gorm.DB) error {
 		if sliceFailure == "" {
 			return nil

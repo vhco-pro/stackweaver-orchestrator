@@ -65,9 +65,10 @@ func schemaFor(t reflect.Type, inProgress map[reflect.Type]bool) *Schema {
 	}
 
 	if elem, ok := nullableElem(t); ok {
-		// A null-aware attribute (jsonapi.Nullable): its value's schema, nullable.
+		// A null-aware attribute (jsonapi.Nullable): its value's schema, nullable unless the
+		// handler refuses the null (jsonapi.NotNull).
 		s := schemaFor(elem, inProgress)
-		s.Nullable = true
+		s.Nullable = !t.Implements(refusesNullType)
 		return s
 	}
 
@@ -123,6 +124,9 @@ func schemaFor(t reflect.Type, inProgress map[reflect.Type]bool) *Schema {
 // nullableType is a type that decodes a value of another type or a JSON null, and names that type:
 // jsonapi.Nullable. The interface is spelled here so this package does not import jsonapi.
 var nullableType = reflect.TypeFor[interface{ NullableElem() reflect.Type }]()
+
+// refusesNullType is a null-aware type whose null is refused: jsonapi.NotNull.
+var refusesNullType = reflect.TypeFor[interface{ RefusesNull() }]()
 
 // nullableElem reports the type a null-aware attribute carries.
 func nullableElem(t reflect.Type) (reflect.Type, bool) {

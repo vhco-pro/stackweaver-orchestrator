@@ -14817,6 +14817,28 @@
           }
         }
       },
+      "patch-api-v2-ansible-inventories-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-inventories-id-error-404": {
         "type": "object",
         "properties": {
@@ -14866,7 +14888,6 @@
                   },
                   "input-inventory-ids": {
                     "type": "array",
-                    "nullable": true,
                     "items": {
                       "type": "string"
                     }
@@ -15246,7 +15267,6 @@
                     "properties": {
                       "data": {
                         "type": "object",
-                        "nullable": true,
                         "properties": {
                           "id": {
                             "type": "string"
@@ -15263,7 +15283,6 @@
                     "properties": {
                       "data": {
                         "type": "object",
-                        "nullable": true,
                         "properties": {
                           "id": {
                             "type": "string"
@@ -16655,7 +16674,6 @@
                     "properties": {
                       "data": {
                         "type": "array",
-                        "nullable": true,
                         "items": {
                           "type": "object",
                           "properties": {
@@ -16687,7 +16705,6 @@
                     "properties": {
                       "data": {
                         "type": "array",
-                        "nullable": true,
                         "items": {
                           "type": "object",
                           "properties": {
@@ -16716,6 +16733,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-organizations-name-workspaces-workspace_name-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-organizations-name-workspaces-workspace_name-error-404": {
         "type": "object",
@@ -18549,7 +18588,6 @@
                     "properties": {
                       "data": {
                         "type": "array",
-                        "nullable": true,
                         "items": {
                           "type": "object",
                           "properties": {
@@ -18581,7 +18619,6 @@
                     "properties": {
                       "data": {
                         "type": "array",
-                        "nullable": true,
                         "items": {
                           "type": "object",
                           "properties": {
@@ -18612,6 +18649,28 @@
         ]
       },
       "patch-api-v2-workspaces-change-requests-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-workspaces-id-error-400": {
         "type": "object",
         "properties": {
           "errors": {
@@ -22664,10 +22723,10 @@
                     "properties": {
                       "data": {
                         "type": "object",
-                        "nullable": true,
                         "properties": {
                           "id": {
-                            "type": "string"
+                            "type": "string",
+                            "format": "uuid"
                           },
                           "type": {
                             "type": "string"
@@ -40141,6 +40200,54 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "null-input-inventory-ids": {
+                    "summary": "A null input-inventory-ids is refused on every type of inventory. Leave the member out to keep the inputs.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.input-inventory-ids cannot be null: only a constructed inventory has input inventories, and it needs at least one",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  },
+                  "null-project": {
+                    "summary": "The inventory belongs to a project, which cannot change. A null project is accepted on an inventory outside a project.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.relationships.project.data cannot be null: the project of an inventory cannot be changed",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  },
+                  "null-vcs-connection": {
+                    "summary": "The inventory is of type vcs, which needs its connection. On any other type a null vcs_connection clears it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.relationships.vcs_connection.data cannot be null: an inventory of type vcs reads its hosts through its connection",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-inventories-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -46682,6 +46789,7 @@
         }
       },
       "post": {
+        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. An agent pool that the project may not use answers 400, as a pool that does not exist does.",
         "operationId": "post-api-v2-organizations-name-ansible-jobs",
         "parameters": [
           {
@@ -52348,6 +52456,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "null-vcs-connection": {
+                    "summary": "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.vcs-connection-id cannot be null: the workspace is connected to a repository and cannot be disconnected by an update",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-workspaces-workspace_name-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -60576,6 +60708,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "null-vcs-connection": {
+                    "summary": "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.vcs-connection-id cannot be null: the workspace is connected to a repository and cannot be disconnected by an update",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {

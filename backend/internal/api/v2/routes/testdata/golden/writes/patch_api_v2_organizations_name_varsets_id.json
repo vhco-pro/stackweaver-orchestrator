@@ -58,7 +58,6 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "nullable": true,
                       "items": {
                         "type": "object",
                         "properties": {
@@ -90,7 +89,6 @@
                   "properties": {
                     "data": {
                       "type": "array",
-                      "nullable": true,
                       "items": {
                         "type": "object",
                         "properties": {

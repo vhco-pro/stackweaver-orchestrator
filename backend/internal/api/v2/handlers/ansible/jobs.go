@@ -58,6 +58,69 @@ func (h *JobHandler) reader(c *gin.Context, user *models.User) *jobReader {
 	return newJobReader(c.Request.Context(), user.ID, h.rbacService, h.projectRepo)
 }
 
+// launchProject is the project relationship of a launch without a template.
+type launchProject struct {
+	Data jsonapi.Nullable[struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}] `json:"data"`
+
+	// present is set when the request has the relationship at all, and malformed when it does not
+	// hold one identifier or null.
+	present   bool
+	malformed bool
+}
+
+// UnmarshalJSON records that the relationship was in the document, which its value does not tell for
+// {} and null. It replaces what an earlier member of the same name left, so the last one counts
+// whole. A wrong shape is recorded and not returned, because the decoder's own error does not name
+// the relationship; named reports it.
+func (p *launchProject) UnmarshalJSON(raw []byte) error {
+	*p = launchProject{present: true}
+	var members struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(raw, &members) != nil {
+		p.malformed = true
+		return nil
+	}
+	if members.Data != nil {
+		p.malformed = json.Unmarshal(members.Data, &p.Data) != nil
+	}
+	return nil
+}
+
+// projectsType is the JSON:API resource type of a project.
+const projectsType = "projects"
+
+// named returns the project a launch names: nil when the request leaves the relationship out or sends
+// "data": null. Anything else that is not one identifier of a project is answered 400 here and
+// returns false, because reading it as an omitted one would start a job its caller described
+// incompletely.
+func (p *launchProject) named(c *gin.Context) (*uuid.UUID, bool) {
+	if !p.present {
+		return nil, true
+	}
+	if p.malformed {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
+			`data.relationships.project must be an object whose "data" is null or one identifier with the type "projects" and an id`)
+		return nil, false
+	}
+	if p.Data.Null {
+		return nil, true
+	}
+	id, err := uuid.Parse(p.Data.Value.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "Invalid project ID")
+		return nil, false
+	}
+	if p.Data.Value.Type != projectsType {
+		jsonapi.WriteWrongTypeAt(c, "data.relationships.project.data", projectsType, p.Data.Value.Type)
+		return nil, false
+	}
+	return &id, true
+}
+
 // LaunchJobRequest represents the request to launch a job
 type LaunchJobRequest struct {
 	Data struct {
@@ -76,12 +139,8 @@ type LaunchJobRequest struct {
 			AnsibleVersion string              `json:"ansible-version"`
 		} `json:"attributes"`
 		Relationships struct {
-			Project struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"project,omitempty"`
+			// Project is optional; launchProject.named tells an absent one from an incomplete one.
+			Project  launchProject `json:"project,omitempty"`
 			Playbook struct {
 				Data struct {
 					ID   string `json:"id"`
@@ -434,20 +493,10 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		return
 	}
 
-	// RBAC check
+	// The body names the playbook, and the launch is authorized in its project: authorizeDirectLaunch.
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-
-	hasPermission, err := h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to launch jobs in this organization")
 		return
 	}
 
@@ -471,29 +520,11 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		return
 	}
 
-	// Determine project ID - from request body or default to first project in org
-	var projectID uuid.UUID
-	if req.Data.Relationships.Project.Data != nil && req.Data.Relationships.Project.Data.ID != "" {
-		pid, err := uuid.Parse(req.Data.Relationships.Project.Data.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
-			return
-		}
-		// Validate project belongs to organization
-		project, err := h.projectRepo.GetByID(pid)
-		if err != nil || project.OrganizationID != org.ID {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project not found or does not belong to this organization")
-			return
-		}
-		projectID = pid
-	} else {
-		// Use first project in organization (TFE-compatible behavior)
-		projects, _, err := h.projectRepo.ListByOrganization(org.ID, 1, 0)
-		if err != nil || len(projects) == 0 {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization must have at least one project to launch jobs")
-			return
-		}
-		projectID = projects[0].ID
+	// The project is optional: the job runs in its playbook's project, and a project the request
+	// names must be that one (authorizeDirectLaunch).
+	namedProject, ok := req.Data.Relationships.Project.named(c)
+	if !ok {
+		return
 	}
 
 	// Parse playbook ID
@@ -532,6 +563,12 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		agentPoolID = &id
 	}
 
+	projectID, ok := authorizeDirectLaunch(c, h.rbacService, h.jobService, user.ID, org.ID, directLaunchReferents{
+		playbookID: playbookID, inventoryID: inventoryID, namedProject: namedProject, withCredentials: len(credentialIDs) > 0,
+	})
+	if !ok {
+		return
+	}
 	if !referentsAccepted(c, h.jobService.CheckNamedCredentials(c.Request.Context(), projectID, credentialIDs), "Failed to launch job") {
 		return
 	}
@@ -559,6 +596,11 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	}
 
 	job, err := h.jobService.LaunchJob(context.Background(), input)
+	// A caller of this route may hold a project key, which cannot list the organization's pools.
+	// A pool the project may not use therefore answers as one that does not exist, without its name.
+	if errors.Is(err, ansible.ErrPoolNotUsable) {
+		err = ansible.ErrPoolNotFound
+	}
 	// A credential or pool the job may not name answers 400 with the service's sentence, an
 	// identity its pool does not offer 422. AUD-063: any other service error is logged, not echoed.
 	if !launchAccepted(c, err, "Failed to launch job") {
