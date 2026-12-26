@@ -268,7 +268,7 @@ func (b *backchannelVerifier) verifyLogoutToken(ctx context.Context, raw string)
 	}
 
 	supported := []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256}
-	jws, err := jose.ParseSigned(raw, supported)
+	jws, err := jose.ParseSignedCompact(raw, supported)
 	if err != nil {
 		return nil, failure.Wrap("parse logout_token", err)
 	}
