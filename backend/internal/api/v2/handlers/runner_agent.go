@@ -1068,6 +1068,7 @@ type JobEventRequest = runnercontract.JobEventRequest
 // drive host counters and the task tree, is derived server-side from the streamed
 // output and must not be forgeable through this endpoint.
 var runnerJobEvents = []string{
+	"credential_defaults",
 	"galaxy_cache_seeded",
 	"galaxy_install",
 	"galaxy_install_failed",
@@ -2030,13 +2031,14 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				cred := &credentials[i]
 				switch cred.Type {
 				case models.CredentialTypeSSH, models.CredentialTypeMachineSSH:
-					credArtifact := &CredentialArtifact{Type: string(cred.Type), Username: cred.Username}
-					credArtifact.Password = decrypt(cred.Password)
+					credArtifact, err := h.machineCredentialArtifact(cred, decrypt)
+					if err != nil {
+						refuseWithoutIdentity(c, jobIDStr, err)
+						return
+					}
 					if cred.Type == models.CredentialTypeMachineSSH && credArtifact.Password != "" {
 						decryptedPassword = credArtifact.Password
 					}
-					credArtifact.SSHKey = decrypt(cred.SSHPrivateKey)
-					credArtifact.BecomePassword = decrypt(cred.BecomePassword)
 					response.Credential = credArtifact
 				case models.CredentialTypeVault:
 					if pw := decrypt(cred.VaultPassword); pw != "" {

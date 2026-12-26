@@ -21,6 +21,9 @@
           "source": "",
           "source-vars": "",
           "sync-schedulable": false,
+          "synced-variables": {},
+          "update-cache-timeout": 0,
+          "update-on-launch": false,
           "updated-at": "\u003ctimestamp\u003e",
           "variables": {},
           "vcs_branch": "main"
@@ -59,6 +62,9 @@
           "source": "",
           "source-vars": "",
           "sync-schedulable": false,
+          "synced-variables": {},
+          "update-cache-timeout": 0,
+          "update-on-launch": false,
           "updated-at": "\u003ctimestamp\u003e",
           "variables": {},
           "vcs_branch": "main"

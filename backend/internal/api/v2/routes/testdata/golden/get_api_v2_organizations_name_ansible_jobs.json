@@ -26,7 +26,24 @@
           "hosts-skipped": "\u003cinteger\u003e",
           "hosts-total": "\u003cinteger\u003e",
           "hosts-unreachable": "\u003cinteger\u003e",
-          "inventory-sync-warnings": [],
+          "inventory-sync-warnings": [
+            {
+              "error": "the sync failed",
+              "failed-at": "\u003ctimestamp\u003e",
+              "kind": "inventory_file",
+              "last-successful-sync-at": null,
+              "source-id": "",
+              "source-name": "inventory file"
+            },
+            {
+              "error": "the sync was canceled",
+              "failed-at": "\u003ctimestamp\u003e",
+              "kind": "",
+              "last-successful-sync-at": "\u003ctimestamp\u003e",
+              "source-id": "\u003cuuid\u003e",
+              "source-name": "cloud"
+            }
+          ],
           "job-type": "run",
           "limit": "",
           "name": "zz-state-history-run",

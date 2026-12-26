@@ -223,6 +223,7 @@ const (
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
 	stepNameAuditIntegrity      = "audit_integrity"
 	stepWorkspaceNames          = "workspace_names_in_organization"
+	stepCredentialDefaults      = "ansible_credential_defaults_to_none" //nolint:gosec // G101: a step name, not a credential
 )
 
 // sequence is the migration, in order. Mandatory and recorded steps stop the migration on error;
@@ -296,6 +297,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 			},
 		},
 		{name: stepCloudSourceOptions, kind: recorded, run: resetCloudSourceOptions},
+		{name: stepCredentialDefaults, kind: recorded, run: clearCredentialDefaults},
 		{name: "ansible_notification_config_sealed", kind: mandatory, run: m.sealNotificationConfigs},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},

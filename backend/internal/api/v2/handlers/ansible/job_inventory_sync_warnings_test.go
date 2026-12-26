@@ -75,3 +75,31 @@ func TestJobResponseInventorySyncWarnings(t *testing.T) {
 		t.Errorf("a job without warnings: inventory-sync-warnings is %#v, want []", attrs["inventory-sync-warnings"])
 	}
 }
+
+// A warning for the inventory's own repository file names its kind and no source; one for an inventory
+// source has an empty kind.
+func TestFormatJobResponse_InventoryFileWarning(t *testing.T) {
+	sourceID := uuid.New()
+	job := &models.AnsibleJob{
+		ID: uuid.New(), ProjectID: uuid.New(), InventoryID: uuid.New(), Status: models.AnsibleJobStatusSuccessful,
+		InventorySyncWarnings: models.InventorySyncWarnings{
+			{Kind: models.InventorySyncWarningInventoryFile, SourceName: "inventory file", FailedAt: time.Now(), Error: "the sync failed"},
+			{SourceID: sourceID, SourceName: "aws-prod", FailedAt: time.Now(), Error: "the sync failed"},
+		},
+	}
+	list, ok := encodeJobAttributes(t, job)["inventory-sync-warnings"].([]any)
+	if !ok || len(list) != 2 {
+		t.Fatalf("inventory-sync-warnings = %#v, want two entries", list)
+	}
+	for i, want := range []map[string]any{
+		{"kind": "inventory_file", "source-id": "", "source-name": "inventory file"},
+		{"kind": "", "source-id": sourceID.String(), "source-name": "aws-prod"},
+	} {
+		got, _ := list[i].(map[string]any)
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("entry %d: %s = %#v, want %#v", i, k, got[k], v)
+			}
+		}
+	}
+}

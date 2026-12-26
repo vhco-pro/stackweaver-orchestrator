@@ -130,7 +130,9 @@ func TestParseFile(t *testing.T) {
 		{"an error with an empty title", validName, validFile(`{"errors":[{"status":"409","title":"","meta":{"token":"` + secret + `"}}]}`)},
 		{"an error with a numeric detail", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","detail":5}]}`)},
 		{"an error with an empty detail", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","detail":""}]}`)},
-		{"an error with a source member", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","source":{}}]}`)},
+		{"an error source without a pointer", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","source":{}}]}`)},
+		{"an error source that points nowhere", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","source":{"pointer":"` + secret + `"}}]}`)},
+		{"an error source with another member", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","source":{"pointer":"/data","parameter":"` + secret + `"}}]}`)},
 		{"an error with an unknown member", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","reason":"` + secret + `"}]}`)},
 		{"an error meta that is not an object", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","meta":[]}]}`)},
 		{"a repeated member in an error object", validName, validFile(`{"errors":[{"status":"oops","status":"409","title":"Conflict"}]}`)},
@@ -163,6 +165,7 @@ func TestParseFile(t *testing.T) {
 		raw  string
 	}{
 		{"the constructed-inventory case", validName, validFile("")},
+		{"an error that points at an attribute", validName, validFile(`{"errors":[{"status":"409","title":"Conflict","source":{"pointer":"/data/attributes/name"}}]}`)},
 		{
 			"a registry management route", "post_api_registry_registry_v2_gpg-keys.bad-key.json",
 			`{"method":"POST","path":"/api/registry/:registry/v2/gpg-keys","case":"bad-key","summary":"s","status":422,` +

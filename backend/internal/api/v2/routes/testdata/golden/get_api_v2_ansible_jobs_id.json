@@ -96,5 +96,119 @@
       },
       "type": "ansible-jobs"
     }
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "agent-pool-source": "",
+          "ansible-version": "",
+          "become-enabled": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "diff-mode": false,
+          "error-message": "",
+          "exit-code": null,
+          "extra-vars": {},
+          "extra-vars-withheld": false,
+          "finished-at": "\u003ctimestamp\u003e",
+          "forks": "\u003cinteger\u003e",
+          "has-warnings": false,
+          "hosts-changed": "\u003cinteger\u003e",
+          "hosts-failed": "\u003cinteger\u003e",
+          "hosts-ignored": "\u003cinteger\u003e",
+          "hosts-ok": "\u003cinteger\u003e",
+          "hosts-rescued": "\u003cinteger\u003e",
+          "hosts-skipped": "\u003cinteger\u003e",
+          "hosts-total": "\u003cinteger\u003e",
+          "hosts-unreachable": "\u003cinteger\u003e",
+          "inventory-sync-warnings": [
+            {
+              "error": "the sync failed",
+              "failed-at": "\u003ctimestamp\u003e",
+              "kind": "inventory_file",
+              "last-successful-sync-at": null,
+              "source-id": "",
+              "source-name": "inventory file"
+            },
+            {
+              "error": "the sync was canceled",
+              "failed-at": "\u003ctimestamp\u003e",
+              "kind": "",
+              "last-successful-sync-at": "\u003ctimestamp\u003e",
+              "source-id": "\u003cuuid\u003e",
+              "source-name": "cloud"
+            }
+          ],
+          "job-type": "run",
+          "limit": "",
+          "name": "zz-state-history-run",
+          "placement": {
+            "attempt": "\u003cinteger\u003e",
+            "driver": "",
+            "identity-binding-id": null,
+            "image": "",
+            "image-digest": "",
+            "image-level": "",
+            "node": "",
+            "placement-id": "",
+            "queue-cap": null,
+            "queue-in-flight": null,
+            "queue-position": null,
+            "queue-reason": ""
+          },
+          "playbook-name": "",
+          "runner-id": null,
+          "scheduled-for": "\u003ctimestamp\u003e",
+          "skip-tags": "",
+          "slice-count": "\u003cinteger\u003e",
+          "slice-group-id": null,
+          "slice-number": "\u003cinteger\u003e",
+          "source-commit": "",
+          "source-repository": "",
+          "source-vcs-account": "",
+          "source-vcs-provider": "",
+          "started-at": "\u003ctimestamp\u003e",
+          "status": "failed",
+          "tags": "",
+          "updated-at": "\u003ctimestamp\u003e",
+          "verbosity": "\u003cinteger\u003e",
+          "warnings-count": "\u003cinteger\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "inventory": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-inventories"
+            }
+          },
+          "playbook": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-playbooks"
+            }
+          },
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          },
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
+            }
+          },
+          "template": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-job-templates"
+            }
+          }
+        },
+        "type": "ansible-jobs"
+      }
+    }
+  ]
 }

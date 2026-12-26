@@ -6,12 +6,16 @@
 package routes_test
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"golang.org/x/crypto/ssh"
 )
 
 // ansibleCreated performs a create a case needs before the write it records and returns the new
@@ -33,6 +37,20 @@ func ansibleAWSCredential(t *testing.T, w *writeRun) string {
 			"aws-access-key-id":     "golden-write-access-key-id",
 			"aws-secret-access-key": "golden-write-secret-access-key",
 		}), "project", "projects", ansibleProject(t, w)))
+}
+
+// ansiblePrivateKey is a new private key that passphrase opens: the API reads the key it is sent.
+func ansiblePrivateKey(t *testing.T, passphrase string) string {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(private, "", []byte(passphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(block))
 }
 
 // ansibleRelatedMany adds a to-many relationship to a document built by document.
@@ -311,11 +329,12 @@ func init() {
 						"description":     "Recorded by the golden write harness",
 						"credential-type": "ssh",
 						"username":        "deploy",
-						"ssh-private-key": "-----BEGIN OPENSSH PRIVATE KEY-----\ngolden-write-key\n-----END OPENSSH PRIVATE KEY-----\n",
+						"ssh-private-key": ansiblePrivateKey(t, "golden-write-passphrase"),
 						"ssh-passphrase":  "golden-write-passphrase",
 						"become-password": "golden-write-become",
 						"ssh-port":        2222,
-						"ssh-become-user": "root",
+						"ssh-become-user": "oracle",
+						"become-method":   "su",
 					}),
 					"project", "projects", w.id("projects")))
 			},
@@ -335,6 +354,7 @@ func init() {
 						"password":        "golden-write-password",
 						"ssh-port":        2200,
 						"ssh-become-user": "admin",
+						"become-method":   "sudo",
 					}))
 			},
 			requestSecrets: []string{"data.attributes.password"},

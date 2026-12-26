@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/inventories/:id",
+  "case": "cache-timeout-range",
+  "summary": "The cache timeout is outside 0 to 2147483647 seconds.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

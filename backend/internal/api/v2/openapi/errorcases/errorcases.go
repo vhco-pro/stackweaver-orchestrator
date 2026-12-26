@@ -255,9 +255,9 @@ func errorObjectRule(v any) string {
 	}
 	for k := range obj {
 		switch k {
-		case "status", "title", "code", "detail", "meta":
+		case "status", "title", "code", "detail", "source", "meta":
 		default:
-			return "an error has a member other than status, title, code, detail and meta"
+			return "an error has a member other than status, title, code, detail, source and meta"
 		}
 	}
 	status, _ := obj["status"].(string)
@@ -272,6 +272,12 @@ func errorObjectRule(v any) string {
 			if str, _ := s.(string); str == "" {
 				return fmt.Sprintf("an error's %s is present but not a non-empty string", k)
 			}
+		}
+	}
+	if s, present := obj["source"]; present {
+		source, _ := s.(map[string]any)
+		if pointer, _ := source["pointer"].(string); len(source) != 1 || !strings.HasPrefix(pointer, "/") {
+			return "an error's source is not an object with a pointer into the request and nothing else"
 		}
 	}
 	if m, present := obj["meta"]; present {
