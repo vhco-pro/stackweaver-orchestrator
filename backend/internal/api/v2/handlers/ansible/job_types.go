@@ -681,13 +681,15 @@ type FindOrCreateMeta struct {
 // CredentialAttributes is the ansible-credentials attribute block. Sensitive values are
 // never included; the has-* booleans report only whether one is stored.
 type CredentialAttributes struct {
-	Name                string                `json:"name"`
-	Description         string                `json:"description"`
-	CredentialType      models.CredentialType `json:"credential-type"`
-	Username            string                `json:"username"`
-	AzureTenantID       string                `json:"azure-tenant-id"`
-	AzureClientID       string                `json:"azure-client-id"`
-	AzureSubscriptionID string                `json:"azure-subscription-id"`
+	Name           string                `json:"name"`
+	Description    string                `json:"description"`
+	CredentialType models.CredentialType `json:"credential-type"`
+	Username       string                `json:"username"`
+	// VaultID is the label of a vault credential, and empty on an unlabelled one and on every other type.
+	VaultID             string `json:"vault-id"`
+	AzureTenantID       string `json:"azure-tenant-id"`
+	AzureClientID       string `json:"azure-client-id"`
+	AzureSubscriptionID string `json:"azure-subscription-id"`
 	// SSHPort is null, and SSHBecomeUser and BecomeMethod are empty, on a credential without one.
 	SSHPort           *int   `json:"ssh-port"`
 	SSHBecomeUser     string `json:"ssh-become-user"`

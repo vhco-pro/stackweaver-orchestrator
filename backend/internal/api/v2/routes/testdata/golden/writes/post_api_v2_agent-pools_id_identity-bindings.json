@@ -9,6 +9,7 @@
           "annotations": {
             "azure.workload.identity/client-id": "\u003cuuid\u003e"
           },
+          "azure-subscription-id": "\u003cuuid\u003e",
           "mechanism": "azure-workload-identity",
           "name": "golden-write-binding",
           "service-account": "sw-golden-write"
@@ -29,6 +30,11 @@
                   "type": "object",
                   "nullable": true,
                   "additionalProperties": true
+                },
+                "azure-subscription-id": {
+                  "type": "string",
+                  "description": "The Azure subscription, a UUID, that jobs running as the binding get unless they bring an Azure identity or a subscription of their own. Only for the mechanism azure-workload-identity. An empty string clears it. Omitted or null leaves it unset on a create and keeps it on an update.",
+                  "nullable": true
                 },
                 "mechanism": {
                   "type": "string",
@@ -69,6 +75,7 @@
         "annotations": {
           "azure.workload.identity/client-id": "\u003cuuid\u003e"
         },
+        "azure-subscription-id": "\u003cuuid\u003e",
         "created-at": "\u003ctimestamp\u003e",
         "declared-externally": false,
         "external-manager": "",

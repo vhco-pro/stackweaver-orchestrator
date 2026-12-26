@@ -5,6 +5,9 @@
   "body": {
     "data": {
       "attributes": {
+        "ansible-image-collections": [
+          "azure.azcollection"
+        ],
         "ansible-run-image-id": null,
         "created-at": "\u003ctimestamp\u003e",
         "credentials-count": 0,

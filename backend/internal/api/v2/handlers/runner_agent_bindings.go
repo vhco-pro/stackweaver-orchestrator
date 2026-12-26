@@ -28,8 +28,9 @@ import (
 //   - an attempt with no decision that already holds a job token started before decisions were
 //     recorded: it gets no identity, no check and no recorded decision;
 //   - otherwise this is the first token: it resolves the binding, which refuses one the pool does
-//     not offer, and records the decision with the attempt and the run image the attempt was given
-//     (nil for the platform image, #1276 D1), so both commit with the token or not at all.
+//     not offer, and records the decision with the attempt, the run image the attempt was given
+//     (nil for the platform image, #1276 D1) and the image collections of an Ansible job's project
+//     (#1600, D2), so all commit with the token or not at all.
 func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.JobType, jobID string, pool *uuid.UUID, attempt int, placement models.JobPlacement, target any, image *runnercontract.JobImage) (*runnercontract.Identity, error) {
 	if placement.IdentityAttempt == attempt && placement.Identity != nil {
 		return tokenIdentity(placement.Identity), nil
@@ -63,6 +64,9 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 		}
 		decision.RunImageID = &id
 	}
+	if decision.ImageCollections, err = h.projectImageCollections(kind, jobID); err != nil {
+		return nil, err
+	}
 	raw, err := json.Marshal(decision)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the identity decision: %w", err)
@@ -75,6 +79,42 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 		return nil, fmt.Errorf("recording the identity decision of %s: %w", jobID, err)
 	}
 	return tokenIdentity(decision), nil
+}
+
+// projectImageCollections are the collections the project of an Ansible job takes from the job image
+// as it stands now; every other kind of job has none.
+func (h *RunnerAgentHandler) projectImageCollections(kind models.JobType, jobID string) ([]string, error) {
+	if kind != models.JobTypeAnsibleJob {
+		return nil, nil
+	}
+	var project models.Project
+	if err := h.db.Select("id", "ansible_image_collections").
+		First(&project, "id = (?)", h.db.Model(&models.AnsibleJob{}).Select("project_id").Where("id = ?", jobID)).Error; err != nil {
+		return nil, fmt.Errorf("reading the image collections of the project of %s: %w", jobID, err)
+	}
+	return project.AnsibleImageCollections, nil
+}
+
+// attemptImageCollections are the image collections the attempt was admitted with; none without a
+// decision for it.
+func attemptImageCollections(p models.JobPlacement, attempt int) []string {
+	if p.Identity == nil || p.IdentityAttempt != max(attempt, 1) {
+		return nil
+	}
+	return p.Identity.ImageCollections
+}
+
+// attemptImageName is the reference of the image a job runs in, for a message to the job's owner: the
+// one recorded at its placement, else the run image it was admitted with, which may have been edited
+// since. It is empty when neither is known.
+func (h *RunnerAgentHandler) attemptImageName(p models.JobPlacement) string {
+	if p.Image == "" && p.Identity != nil && p.Identity.RunImageID != nil {
+		var image models.RunImage
+		if err := h.db.First(&image, "id = ?", *p.Identity.RunImageID).Error; err == nil {
+			return image.Reference()
+		}
+	}
+	return p.Image
 }
 
 // attemptAdmitted reports whether an attempt was admitted (#1276, D1): its first job token
@@ -125,7 +165,7 @@ func bindingSnapshot(b *models.IdentityBinding) *models.PlacementIdentity {
 		}
 	}
 	id := b.ID
-	return &models.PlacementIdentity{BindingID: &id, Name: b.Name, Mechanism: b.Mechanism, ServiceAccount: b.ServiceAccount, Annotations: ann, PerJobSA: b.PerJobSA}
+	return &models.PlacementIdentity{BindingID: &id, Name: b.Name, Mechanism: b.Mechanism, ServiceAccount: b.ServiceAccount, Annotations: ann, PerJobSA: b.PerJobSA, AzureSubscriptionID: b.AzureSubscriptionID}
 }
 
 // tokenIdentity is the identity a job token carries for a decision: nil for the platform identity.

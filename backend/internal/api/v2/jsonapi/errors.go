@@ -63,6 +63,18 @@ func WriteError(c *gin.Context, code int, title, detail string) {
 	}}})
 }
 
+// WriteAttributeError sends a single 422 error about an attribute of the request document, which its
+// source.pointer names, so a client can show the refusal at the field. path is the attribute's name,
+// followed by the member it is about when that is known: "tags" or "tags/2".
+func WriteAttributeError(c *gin.Context, title, path, detail string) {
+	c.JSON(http.StatusUnprocessableEntity, ErrorDocument{Errors: []Error{{
+		Status: strconv.Itoa(http.StatusUnprocessableEntity),
+		Title:  title,
+		Detail: &detail,
+		Source: &ErrorSource{Pointer: "/data/attributes/" + path},
+	}}})
+}
+
 // WriteCodedError sends a single-error document whose `code` member names the error for a
 // client that must act on it, rather than only show it. See CodeAuthenticationRequired in the auth
 // service, which the SPA signs out on.
@@ -72,17 +84,6 @@ func WriteCodedError(c *gin.Context, status int, code, title, detail string) {
 		Code:   code,
 		Title:  title,
 		Detail: &detail,
-	}}})
-}
-
-// WriteAttributeError sends a single 422 document for an attribute whose value the server cannot accept.
-// Its source points at the attribute, so a form can show the detail at the attribute's field.
-func WriteAttributeError(c *gin.Context, attribute, detail string) {
-	c.JSON(http.StatusUnprocessableEntity, ErrorDocument{Errors: []Error{{
-		Status: strconv.Itoa(http.StatusUnprocessableEntity),
-		Title:  "Unprocessable Entity",
-		Detail: &detail,
-		Source: &ErrorSource{Pointer: "/data/attributes/" + attribute},
 	}}})
 }
 

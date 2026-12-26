@@ -1,0 +1,19 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/projects/:id",
+  "case": "invalid-image-collection",
+  "summary": "An entry of ansible-image-collections is not a collection name. The pointer names the entry.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "ansible-image-collections: \"azcollection\" is not a collection name; write namespace.name, for example azure.azcollection",
+        "source": {
+          "pointer": "/data/attributes/ansible-image-collections/1"
+        },
+        "status": "422",
+        "title": "Invalid Project Settings"
+      }
+    ]
+  }
+}

@@ -14,15 +14,16 @@ import (
 // Schema is an OpenAPI 3.0 schema object: as much of one as the request side of the document
 // needs.
 type Schema struct {
-	Type                 string             `json:"type,omitempty"`
+	Type string `json:"type,omitempty"`
+	// Description is the member's `doc` tag: what its type cannot say, such as what null does and
+	// which value clears it.
+	Description          string             `json:"description,omitempty"`
 	Format               string             `json:"format,omitempty"`
 	Nullable             bool               `json:"nullable,omitempty"`
 	Items                *Schema            `json:"items,omitempty"`
 	Properties           map[string]*Schema `json:"properties,omitempty"`
 	Required             []string           `json:"required,omitempty"`
 	AdditionalProperties *bool              `json:"additionalProperties,omitempty"`
-	// Description is the member's `doc` tag: a rule its type cannot state, such as a range.
-	Description string `json:"description,omitempty"`
 
 	// Opaque marks a value whose shape its Go type does not state: `any`, json.RawMessage, an
 	// untyped map, or a type that decodes its own JSON. The golden write recorder (#869) reads it
@@ -199,7 +200,9 @@ func collectFields(t reflect.Type, s *Schema, inProgress map[reflect.Type]bool) 
 			// `json:",string"`: the value travels as a JSON string.
 			member = &Schema{Type: "string", Nullable: member.Nullable}
 		}
-		member.Description = f.Tag.Get("doc")
+		if doc := f.Tag.Get("doc"); doc != "" {
+			member.Description = doc
+		}
 		s.Properties[name] = member
 
 		if hasOption(f.Tag.Get("binding"), "required") {
@@ -309,6 +312,7 @@ func FillOpaque(s *Schema, example any) {
 	if s.Opaque && s.Type == "" {
 		filled := SchemaForValue(example)
 		filled.Nullable = filled.Nullable || s.Nullable
+		filled.Description = s.Description
 		*s = *filled
 		return
 	}

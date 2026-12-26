@@ -163,7 +163,7 @@ func init() {
 			route: "POST /api/v2/organizations/:name/projects",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/projects"), platformTagBindings(
-					document("projects", map[string]any{"name": "golden-write-project", "description": "Recorded by the golden write harness"}),
+					document("projects", map[string]any{"name": "golden-write-project", "description": "Recorded by the golden write harness", "ansible-image-collections": []string{"azure.azcollection"}}),
 					[2]string{"environment", "staging"}, [2]string{"cost-center", "platform-1042"}))
 			},
 		},
@@ -174,9 +174,10 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/organizations/:name/projects/:project_name"),
 					document("projects", map[string]any{
-						"description":            "Updated by the golden write harness",
-						"default-execution-mode": "agent",
-						"default-agent-pool-id":  w.id("agent-pools"),
+						"description":               "Updated by the golden write harness",
+						"default-execution-mode":    "agent",
+						"default-agent-pool-id":     w.id("agent-pools"),
+						"ansible-image-collections": []string{"azure.azcollection"},
 					}))
 			},
 		},
@@ -187,7 +188,8 @@ func init() {
 					document("projects", map[string]any{
 						"name": "golden-write-renamed", "description": "Updated by the golden write harness",
 						"tofu-run-image-id": goldenRunImage(t, w, "tofu"), "ansible-run-image-id": goldenRunImage(t, w, "ansible"),
-						"identity-binding-id": w.id("identity-bindings"),
+						"identity-binding-id":       w.id("identity-bindings"),
+						"ansible-image-collections": []string{"azure.azcollection", "community.general"},
 					}),
 					[2]string{"environment", "production"}))
 			},

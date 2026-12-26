@@ -4,7 +4,10 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -168,6 +171,39 @@ type projectSettingsAttrs struct {
 	IdentityBindingID    *string
 }
 
+// maxImageCollections bounds the collections a project takes from the job image.
+const maxImageCollections = 50
+
+// collectionName is a collection's full name as Ansible reads it: namespace.name, each an identifier.
+var collectionName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$`)
+
+// setImageCollections sets the project's image collections to names, sorted and without duplicates. An
+// invalid list is answered with 422 naming the entry, and reported as false (#1600, D1).
+func setImageCollections(c *gin.Context, project *models.Project, names []string) bool {
+	refuse := func(i int, reason string) bool {
+		jsonapi.WriteAttributeError(c, "Invalid Project Settings", fmt.Sprintf("ansible-image-collections/%d", i), fmt.Sprintf("ansible-image-collections: %q is %s", names[i], reason))
+		return false
+	}
+	out := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for i, name := range names {
+		if !collectionName.MatchString(name) {
+			return refuse(i, "not a collection name; write namespace.name, for example azure.azcollection")
+		}
+		if seen[name] {
+			continue
+		}
+		if len(out) == maxImageCollections {
+			return refuse(i, fmt.Sprintf("one more than the %d collections a project can name", maxImageCollections))
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	project.AnsibleImageCollections = out
+	return true
+}
+
 // projectSettingOverwritesReq is TFE's setting-overwrites object on a project update.
 type projectSettingOverwritesReq struct {
 	DefaultExecutionMode *bool `json:"default-execution-mode,omitempty"`
@@ -210,6 +246,8 @@ type CreateProjectRequestV2 struct {
 		Attributes struct {
 			Name        string `json:"name" binding:"required"`
 			Description string `json:"description"`
+			// Stackweaver extension: the collections the project's jobs take from the job image.
+			AnsibleImageCollections []string `json:"ansible-image-collections" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. Omitted, null or an empty array names none."`
 		} `json:"attributes" binding:"required"`
 		Relationships *tagBindingsRel `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
@@ -234,6 +272,8 @@ type UpdateProjectRequestV2 struct {
 			TofuRunImageID    jsonapi.Nullable[string] `json:"tofu-run-image-id,omitempty"`
 			AnsibleRunImageID jsonapi.Nullable[string] `json:"ansible-run-image-id,omitempty"`
 			IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
+			// The collections the project's jobs take from the job image.
+			AnsibleImageCollections *[]string `json:"ansible-image-collections,omitempty" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it."`
 		} `json:"attributes"`
 		Relationships *tagBindingsRel `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
@@ -279,13 +319,14 @@ func formatProjectResponse(project *models.Project, orgName string) jsonapi.Reso
 				DefaultExecutionMode: project.SettingsOverwritten,
 				DefaultAgentPool:     project.SettingsOverwritten,
 			},
-			TofuVersion:       project.TofuVersion,
-			RunTimeout:        project.RunTimeout,
-			TofuRunImageID:    levelrefs.UUIDString(project.TofuRunImageID),
-			AnsibleRunImageID: levelrefs.UUIDString(project.AnsibleRunImageID),
-			IdentityBindingID: levelrefs.UUIDString(project.IdentityBindingID),
-			CreatedAt:         jsonapi.FormatTime(project.CreatedAt),
-			UpdatedAt:         jsonapi.FormatTime(project.UpdatedAt),
+			TofuVersion:             project.TofuVersion,
+			RunTimeout:              project.RunTimeout,
+			TofuRunImageID:          levelrefs.UUIDString(project.TofuRunImageID),
+			AnsibleRunImageID:       levelrefs.UUIDString(project.AnsibleRunImageID),
+			IdentityBindingID:       levelrefs.UUIDString(project.IdentityBindingID),
+			AnsibleImageCollections: append([]string{}, project.AnsibleImageCollections...),
+			CreatedAt:               jsonapi.FormatTime(project.CreatedAt),
+			UpdatedAt:               jsonapi.FormatTime(project.UpdatedAt),
 		},
 		Relationships: relationships,
 		Links: jsonapi.SelfLink{
@@ -559,6 +600,9 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		Name:           attrs.Name,
 		Description:    attrs.Description,
 	}
+	if !setImageCollections(c, project, attrs.AnsibleImageCollections) {
+		return
+	}
 
 	if err := h.projectRepo.Create(project); err != nil {
 		// Handle duplicate key constraint violation (race condition)
@@ -687,6 +731,9 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		IdentityBindingID:    attrs.IdentityBindingID.Pointer(),
 	}); !ok {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
+		return
+	}
+	if attrs.AnsibleImageCollections != nil && !setImageCollections(c, project, *attrs.AnsibleImageCollections) {
 		return
 	}
 
@@ -856,6 +903,9 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		IdentityBindingID:    attrs.IdentityBindingID.Pointer(),
 	}); !ok {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
+		return
+	}
+	if attrs.AnsibleImageCollections != nil && !setImageCollections(c, project, *attrs.AnsibleImageCollections) {
 		return
 	}
 

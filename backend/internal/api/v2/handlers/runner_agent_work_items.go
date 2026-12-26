@@ -319,8 +319,9 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			return nil, err
 		}
 		art.Clone, art.InventoryPath = clone, inventory.InventoryPath
-		art.AzureSubscriptionID, err = h.orgAzureSubscription(item.OrganizationID)
-		if err != nil {
+		// The executor reads the file, so it decides whether the sync runs as the binding.
+		art.AzureBindingSubscriptionID = item.Placement.AzureSubscription(item.Attempt)
+		if art.AzureSubscriptionID, err = h.orgAzureSubscription(item.OrganizationID); err != nil {
 			return nil, fmt.Errorf("loading the organization's Azure subscription: %w", err)
 		}
 		if err := h.stillHeld(ctx, item); err != nil {
@@ -556,7 +557,7 @@ func cloneSourceFromURL(raw, branch string) *runnercontract.CloneSource {
 	return src
 }
 
-// orgAzureSubscription is the organization's Azure subscription, the fallback of a VCS inventory
+// orgAzureSubscription is the organization's Azure subscription, the last fallback of a VCS inventory
 // file that names none.
 func (h *RunnerAgentHandler) orgAzureSubscription(orgID uuid.UUID) (string, error) {
 	if h.azureOIDCRepo == nil {

@@ -8,6 +8,7 @@
         "annotations": {
           "eks.amazonaws.com/role-arn": "arn:aws:iam::123456789012:role/stackweaver-deploy"
         },
+        "azure-subscription-id": "",
         "created-at": "\u003ctimestamp\u003e",
         "declared-externally": false,
         "external-manager": "",

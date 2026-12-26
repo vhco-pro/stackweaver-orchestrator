@@ -310,14 +310,16 @@ type ProjectAttributes struct {
 	TofuRunImageID    *string `json:"tofu-run-image-id"`
 	AnsibleRunImageID *string `json:"ansible-run-image-id"`
 	IdentityBindingID *string `json:"identity-binding-id"`
-	CreatedAt         string  `json:"created-at"`
-	UpdatedAt         string  `json:"updated-at"`
-	WorkspacesCount   *int    `json:"workspaces-count,omitempty"`
-	InventoriesCount  *int    `json:"inventories-count,omitempty"`
-	PlaybooksCount    *int    `json:"playbooks-count,omitempty"`
-	JobTemplatesCount *int    `json:"job-templates-count,omitempty"`
-	WorkflowsCount    *int    `json:"workflows-count,omitempty"`
-	CredentialsCount  *int    `json:"credentials-count,omitempty"`
+	// The collections the project's Ansible jobs take from the job image (#1600, D1); never null.
+	AnsibleImageCollections []string `json:"ansible-image-collections"`
+	CreatedAt               string   `json:"created-at"`
+	UpdatedAt               string   `json:"updated-at"`
+	WorkspacesCount         *int     `json:"workspaces-count,omitempty"`
+	InventoriesCount        *int     `json:"inventories-count,omitempty"`
+	PlaybooksCount          *int     `json:"playbooks-count,omitempty"`
+	JobTemplatesCount       *int     `json:"job-templates-count,omitempty"`
+	WorkflowsCount          *int     `json:"workflows-count,omitempty"`
+	CredentialsCount        *int     `json:"credentials-count,omitempty"`
 }
 
 // ProjectRelationships: default-agent-pool is always present, {data: null} when unset (TFE

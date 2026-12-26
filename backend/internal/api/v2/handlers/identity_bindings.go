@@ -24,17 +24,19 @@ import (
 // the ServiceAccount a customer pool's job pods run as. declared-externally, external-manager,
 // object-present and reported-at are what the pool's launcher last reported, read-only.
 type IdentityBindingAttributes struct {
-	Name               string            `json:"name"`
-	Mechanism          string            `json:"mechanism"`
-	ServiceAccount     string            `json:"service-account"`
-	Annotations        map[string]string `json:"annotations"`
-	PerJobSA           bool              `json:"per-job-sa"`
-	Reference          bool              `json:"reference"`
-	DeclaredExternally bool              `json:"declared-externally"`
-	ExternalManager    string            `json:"external-manager"`
-	ObjectPresent      *bool             `json:"object-present"`
-	ReportedAt         *string           `json:"reported-at"`
-	CreatedAt          string            `json:"created-at"`
+	Name           string            `json:"name"`
+	Mechanism      string            `json:"mechanism"`
+	ServiceAccount string            `json:"service-account"`
+	Annotations    map[string]string `json:"annotations"`
+	PerJobSA       bool              `json:"per-job-sa"`
+	Reference      bool              `json:"reference"`
+	// AzureSubscriptionID is the subscription jobs that run as an Azure binding get, empty when unset.
+	AzureSubscriptionID string  `json:"azure-subscription-id"`
+	DeclaredExternally  bool    `json:"declared-externally"`
+	ExternalManager     string  `json:"external-manager"`
+	ObjectPresent       *bool   `json:"object-present"`
+	ReportedAt          *string `json:"reported-at"`
+	CreatedAt           string  `json:"created-at"`
 }
 
 // IdentityBindingRelationships names the binding's pool.
@@ -42,16 +44,28 @@ type IdentityBindingRelationships struct {
 	AgentPool jsonapi.Relationship `json:"agent-pool"`
 }
 
+// IdentityBindingListMeta is the meta of a list of bindings. Capabilities names the optional
+// attributes a binding takes, so a client can tell before a pool has any binding (#1600, D3).
+type IdentityBindingListMeta struct {
+	jsonapi.PaginationMeta
+	Capabilities []string `json:"capabilities"`
+}
+
+func newIdentityBindingListMeta(page, size int, total int64) IdentityBindingListMeta {
+	return IdentityBindingListMeta{PaginationMeta: jsonapi.NewPaginationMeta(page, size, total), Capabilities: []string{"azure-subscription-id"}}
+}
+
 type identityBindingRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name           *string            `json:"name"`
-			Mechanism      *string            `json:"mechanism"`
-			ServiceAccount *string            `json:"service-account"`
-			Annotations    *map[string]string `json:"annotations"`
-			PerJobSA       *bool              `json:"per-job-sa"`
-			Reference      *bool              `json:"reference"`
+			Name                *string            `json:"name"`
+			Mechanism           *string            `json:"mechanism"`
+			ServiceAccount      *string            `json:"service-account"`
+			Annotations         *map[string]string `json:"annotations"`
+			PerJobSA            *bool              `json:"per-job-sa"`
+			Reference           *bool              `json:"reference"`
+			AzureSubscriptionID *string            `json:"azure-subscription-id" doc:"The Azure subscription, a UUID, that jobs running as the binding get unless they bring an Azure identity or a subscription of their own. Only for the mechanism azure-workload-identity. An empty string clears it. Omitted or null leaves it unset on a create and keeps it on an update."`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -152,7 +166,7 @@ func (h *IdentityBindingHandler) ListOrganization(c *gin.Context) {
 	total := len(out)
 	start := min(jsonapi.Offset(page, size), total)
 	end := min(start+size, total)
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, out[start:end], jsonapi.NewPaginationMeta(page, size, int64(total)))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, out[start:end], newIdentityBindingListMeta(page, size, int64(total)))
 }
 
 // readableInventory loads filter[inventory]: an inventory of the organization the caller may read.
@@ -212,7 +226,7 @@ func identityBindingResource(b *models.IdentityBinding) jsonapi.Resource[Identit
 		Type: "identity-bindings",
 		Attributes: IdentityBindingAttributes{
 			Name: b.Name, Mechanism: b.Mechanism, ServiceAccount: b.ServiceAccount, Annotations: ann,
-			PerJobSA: b.PerJobSA, Reference: b.Reference, DeclaredExternally: b.DeclaredExternally,
+			PerJobSA: b.PerJobSA, Reference: b.Reference, AzureSubscriptionID: b.AzureSubscriptionID, DeclaredExternally: b.DeclaredExternally,
 			ExternalManager: b.ExternalManager, ObjectPresent: b.ObjectPresent, ReportedAt: jsonapi.FormatTimePtr(b.ReportedAt), CreatedAt: jsonapi.FormatTime(b.CreatedAt),
 		},
 		Relationships: IdentityBindingRelationships{AgentPool: jsonapi.ToOne(b.AgentPoolID.String(), "agent-pools")},
@@ -291,7 +305,7 @@ var annotationKeyName = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0
 // IRSA's IAM role ARN in any partition, and Entra Workload ID's application client id.
 var (
 	iamRoleARN = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]+:role/\S+$`)
-	clientUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	azureUUID  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 )
 
 // requiredAnnotations is the ServiceAccount annotation each mechanism cannot work without (#933,
@@ -303,7 +317,7 @@ var requiredAnnotations = map[string]struct {
 	valid     *regexp.Regexp
 }{
 	models.IdentityMechanismAWSIRSA:               {"eks.amazonaws.com/role-arn", "an IAM role ARN (arn:aws:iam::<account>:role/<name>)", iamRoleARN},
-	models.IdentityMechanismAzureWorkloadIdentity: {"azure.workload.identity/client-id", "the application's client id (a UUID)", clientUUID},
+	models.IdentityMechanismAzureWorkloadIdentity: {"azure.workload.identity/client-id", "the application's client id (a UUID)", azureUUID},
 }
 
 // validAnnotationKey reports whether k is a Kubernetes annotation key: an optional DNS subdomain
@@ -319,14 +333,19 @@ func validAnnotationKey(k string) bool {
 	return len(name) <= 63 && annotationKeyName.MatchString(name)
 }
 
-func validateBinding(b *models.IdentityBinding) string {
+// validateBinding returns the attribute of b that is invalid and the reason, or two empty strings.
+func validateBinding(b *models.IdentityBinding) (attribute, reason string) {
 	switch {
 	case b.Name == "" || len(b.Name) > 100 || !bindingName.MatchString(b.Name):
-		return "name must be 1 to 100 letters, digits, '.', '_' or '-', starting with a letter or digit"
+		return "name", "name must be 1 to 100 letters, digits, '.', '_' or '-', starting with a letter or digit"
 	case !slices.Contains(models.IdentityMechanisms, b.Mechanism):
-		return "mechanism must be one of " + strings.Join(models.IdentityMechanisms, ", ")
+		return "mechanism", "mechanism must be one of " + strings.Join(models.IdentityMechanisms, ", ")
 	case len(b.ServiceAccount) > 253 || !serviceAccountName.MatchString(b.ServiceAccount):
-		return "service-account must be a Kubernetes ServiceAccount name (lowercase letters, digits, '-' and '.')"
+		return "service-account", "service-account must be a Kubernetes ServiceAccount name (lowercase letters, digits, '-' and '.')"
+	case b.AzureSubscriptionID != "" && b.Mechanism != models.IdentityMechanismAzureWorkloadIdentity:
+		return "azure-subscription-id", "azure-subscription-id applies only to a binding whose mechanism is " + models.IdentityMechanismAzureWorkloadIdentity
+	case b.AzureSubscriptionID != "" && !azureUUID.MatchString(b.AzureSubscriptionID):
+		return "azure-subscription-id", "azure-subscription-id must be a subscription ID (a UUID)"
 	}
 	keys := make([]string, 0, len(b.Annotations))
 	for k := range b.Annotations {
@@ -335,7 +354,7 @@ func validateBinding(b *models.IdentityBinding) string {
 	slices.Sort(keys)
 	for _, k := range keys {
 		if !validAnnotationKey(k) {
-			return fmt.Sprintf("annotation key %q is not a Kubernetes annotation key (an optional DNS prefix and '/', then up to 63 letters, digits, '-', '_' or '.')", k)
+			return "annotations", fmt.Sprintf("annotation key %q is not a Kubernetes annotation key (an optional DNS prefix and '/', then up to 63 letters, digits, '-', '_' or '.')", k)
 		}
 	}
 	// The launcher writes the annotations on an account it creates, a per-job clone included; a
@@ -343,10 +362,10 @@ func validateBinding(b *models.IdentityBinding) string {
 	if req, ok := requiredAnnotations[b.Mechanism]; ok && (!b.Reference || b.PerJobSA) {
 		v, _ := b.Annotations[req.key].(string)
 		if !req.valid.MatchString(strings.TrimSpace(v)) {
-			return fmt.Sprintf("a %s binding whose ServiceAccount Stackweaver creates needs the annotation %s, set to %s", b.Mechanism, req.key, req.form)
+			return "annotations", fmt.Sprintf("a %s binding whose ServiceAccount Stackweaver creates needs the annotation %s, set to %s", b.Mechanism, req.key, req.form)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // ValidateHostedBinding checks the hosted binding an operator configures (#1113, D3) with the
@@ -355,7 +374,7 @@ func validateBinding(b *models.IdentityBinding) string {
 // configuration is the one place the binding's client id or role is recorded. It returns the
 // reason, or "" when the binding is valid.
 func ValidateHostedBinding(b *models.IdentityBinding) string {
-	if reason := validateBinding(b); reason != "" {
+	if _, reason := validateBinding(b); reason != "" {
 		return reason
 	}
 	if req, ok := requiredAnnotations[b.Mechanism]; ok {
@@ -401,9 +420,9 @@ func (h *IdentityBindingHandler) Create(c *gin.Context) {
 	}
 	a := req.Data.Attributes
 	b := &models.IdentityBinding{ID: uuid.New(), OrganizationID: pool.OrganizationID, AgentPoolID: pool.ID, Annotations: models.JSONB{}}
-	applyBindingAttributes(b, a.Name, a.Mechanism, a.ServiceAccount, a.Annotations, a.PerJobSA, a.Reference)
-	if detail := validateBinding(b); detail != "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+	applyBindingAttributes(b, a.Name, a.Mechanism, a.ServiceAccount, a.Annotations, a.PerJobSA, a.Reference, a.AzureSubscriptionID)
+	if attribute, reason := validateBinding(b); reason != "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", attribute, reason)
 		return
 	}
 	if h.clash(c, b) {
@@ -420,7 +439,7 @@ func (h *IdentityBindingHandler) Create(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusCreated, identityBindingResource(b))
 }
 
-func applyBindingAttributes(b *models.IdentityBinding, name, mechanism, sa *string, ann *map[string]string, perJob, reference *bool) {
+func applyBindingAttributes(b *models.IdentityBinding, name, mechanism, sa *string, ann *map[string]string, perJob, reference *bool, subscription *string) {
 	if name != nil {
 		b.Name = strings.TrimSpace(*name)
 	}
@@ -442,6 +461,9 @@ func applyBindingAttributes(b *models.IdentityBinding, name, mechanism, sa *stri
 	if reference != nil {
 		b.Reference = *reference
 	}
+	if subscription != nil {
+		b.AzureSubscriptionID = strings.TrimSpace(*subscription)
+	}
 }
 
 // List returns a pool's identity bindings, readable by the organization's members.
@@ -461,7 +483,7 @@ func (h *IdentityBindingHandler) List(c *gin.Context) {
 	for i := range list {
 		data = append(data, identityBindingResource(&list[i]))
 	}
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(1, len(list), int64(len(list))))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, newIdentityBindingListMeta(1, len(list), int64(len(list))))
 }
 
 // Get reads one identity binding.
@@ -476,7 +498,8 @@ func (h *IdentityBindingHandler) Get(c *gin.Context) {
 }
 
 // Update changes a binding. Once its pool's launcher reported its ServiceAccount as managed outside
-// Stackweaver, its Kubernetes fields are read-only (AC49b); its name stays Stackweaver's.
+// Stackweaver, its Kubernetes fields are read-only (AC49b); its name and its Azure
+// subscription stay Stackweaver's.
 //
 // PATCH /api/v2/identity-bindings/:id
 func (h *IdentityBindingHandler) Update(c *gin.Context) {
@@ -495,9 +518,9 @@ func (h *IdentityBindingHandler) Update(c *gin.Context) {
 		return
 	}
 	saBefore, refBefore := b.ServiceAccount, b.Reference
-	applyBindingAttributes(b, a.Name, a.Mechanism, a.ServiceAccount, a.Annotations, a.PerJobSA, a.Reference)
-	if detail := validateBinding(b); detail != "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+	applyBindingAttributes(b, a.Name, a.Mechanism, a.ServiceAccount, a.Annotations, a.PerJobSA, a.Reference, a.AzureSubscriptionID)
+	if attribute, reason := validateBinding(b); reason != "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", attribute, reason)
 		return
 	}
 	if (b.ServiceAccount != saBefore || b.Reference != refBefore) && h.clash(c, b) {

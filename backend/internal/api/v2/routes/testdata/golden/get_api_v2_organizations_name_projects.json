@@ -6,6 +6,9 @@
     "data": [
       {
         "attributes": {
+          "ansible-image-collections": [
+            "azure.azcollection"
+          ],
           "ansible-run-image-id": null,
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",
@@ -41,6 +44,9 @@
       },
       {
         "attributes": {
+          "ansible-image-collections": [
+            "azure.azcollection"
+          ],
           "ansible-run-image-id": null,
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",
@@ -76,6 +82,9 @@
       },
       {
         "attributes": {
+          "ansible-image-collections": [
+            "azure.azcollection"
+          ],
           "ansible-run-image-id": null,
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",

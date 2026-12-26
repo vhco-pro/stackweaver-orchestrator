@@ -285,6 +285,12 @@ func errorObjectRule(v any) string {
 			return "an error's meta is not an object"
 		}
 	}
+	if s, present := obj["source"]; present {
+		source, _ := s.(map[string]any)
+		if pointer, _ := source["pointer"].(string); len(source) != 1 || !strings.HasPrefix(pointer, "/data/") {
+			return "an error's source is not a pointer into the request's data"
+		}
+	}
 	return ""
 }
 
