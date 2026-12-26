@@ -405,7 +405,7 @@ type idTokenClaims struct {
 // its audience names the BFF client, that it has not expired, and that its nonce is the one the
 // sign-in sent. It also requires the subject and the Zitadel session id.
 func (p *AuthProxy) verifyIDToken(ctx context.Context, raw, nonce string) (*idTokenClaims, error) {
-	jws, err := jose.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256})
+	jws, err := jose.ParseSignedCompact(raw, []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256})
 	if err != nil {
 		return nil, failure.Wrap("parsing the ID token", err)
 	}

@@ -221,7 +221,7 @@ func (v *ZitadelVerifier) VerifyToken(ctx context.Context, tokenString string) (
 
 	// Parse JWS to get signature info - needed for CheckSignature
 	supportedAlgs := []jose.SignatureAlgorithm{jose.RS256, jose.ES256, jose.PS256}
-	jws, err := jose.ParseSigned(tokenString, supportedAlgs)
+	jws, err := jose.ParseSignedCompact(tokenString, supportedAlgs)
 	if err != nil {
 		return nil, nil, failure.Wrap("failed to parse JWS", err)
 	}

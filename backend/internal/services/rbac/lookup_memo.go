@@ -194,7 +194,8 @@ func deepCopy[T any](v T) T {
 }
 
 func copyValue(dst, src reflect.Value) {
-	//exhaustive:ignore // Scalars, strings, channels and functions are copied as they are.
+	// Scalars, strings, channels and functions are copied as they are.
+	//exhaustive:ignore
 	switch src.Kind() {
 	case reflect.Pointer:
 		if src.IsNil() {

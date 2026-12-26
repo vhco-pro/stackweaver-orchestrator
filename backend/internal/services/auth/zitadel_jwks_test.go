@@ -125,7 +125,7 @@ func signedWithForeignKey(t *testing.T) *jose.JSONWebSignature {
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
 	}
-	jws, err := jose.ParseSigned(compact, []jose.SignatureAlgorithm{jose.RS256})
+	jws, err := jose.ParseSignedCompact(compact, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
