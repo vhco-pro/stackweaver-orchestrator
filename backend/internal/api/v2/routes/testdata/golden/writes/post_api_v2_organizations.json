@@ -41,6 +41,7 @@
                 },
                 "ansible-adhoc-modules": {
                   "type": "string",
+                  "description": "The modules Run Command may run, separated by commas. Empty means the default list. A module that writes files also lets its users read files, through diff mode.",
                   "nullable": true
                 },
                 "ansible-job-retention-days": {

@@ -8,8 +8,11 @@
 package handlers
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/settings"
 )
@@ -80,48 +83,60 @@ func TestApplyProjectSettings(t *testing.T) {
 }
 
 // TestApplyProjectRunDefaults covers the project's level of the level rule (#933, D0): the OpenTofu
-// version and the run timeout a workspace or job template inherits. Neither touches the execution
-// settings or marks the project as overwriting them.
+// version and the run timeout a workspace or job template inherits. The version does not mark the
+// project as overwriting the execution settings.
 func TestApplyProjectRunDefaults(t *testing.T) {
 	h := &ProjectHandlerV2{}
 	intPtr := func(i int) *int { return &i }
 
-	t.Run("version and timeout are stored", func(t *testing.T) {
+	t.Run("the version is stored", func(t *testing.T) {
 		p := &models.Project{DefaultExecutionMode: "remote"}
-		if msg, ok := h.applyProjectSettings(p, projectSettingsAttrs{TofuVersion: strPtr(" 1.9.0 "), RunTimeout: intPtr(1200)}); !ok {
+		if msg, ok := h.applyProjectSettings(p, projectSettingsAttrs{TofuVersion: strPtr(" 1.9.0 ")}); !ok {
 			t.Fatalf("rejected: %s", msg)
 		}
-		if p.TofuVersion != "1.9.0" || p.RunTimeout != 1200 {
-			t.Fatalf("got version %q timeout %d", p.TofuVersion, p.RunTimeout)
+		if p.TofuVersion != "1.9.0" {
+			t.Fatalf("got version %q", p.TofuVersion)
 		}
 		if p.SettingsOverwritten {
 			t.Fatal("run defaults must not mark the execution settings as overwritten")
 		}
 	})
 
-	t.Run("zero and empty reset to inherit", func(t *testing.T) {
-		p := &models.Project{TofuVersion: "1.9.0", RunTimeout: 1200}
-		if _, ok := h.applyProjectSettings(p, projectSettingsAttrs{TofuVersion: strPtr(""), RunTimeout: intPtr(0)}); !ok {
+	t.Run("an empty version resets to inherit", func(t *testing.T) {
+		p := &models.Project{TofuVersion: "1.9.0"}
+		if _, ok := h.applyProjectSettings(p, projectSettingsAttrs{TofuVersion: strPtr("")}); !ok {
 			t.Fatal("reset rejected")
 		}
-		if p.TofuVersion != "" || p.RunTimeout != 0 {
-			t.Fatalf("got version %q timeout %d, want both cleared", p.TofuVersion, p.RunTimeout)
+		if p.TofuVersion != "" {
+			t.Fatalf("got version %q, want it cleared", p.TofuVersion)
 		}
 	})
 
-	t.Run("a negative timeout is rejected", func(t *testing.T) {
-		p := &models.Project{}
-		if _, ok := h.applyProjectSettings(p, projectSettingsAttrs{RunTimeout: intPtr(-1)}); ok {
-			t.Fatal("negative timeout accepted")
-		}
-	})
-
-	t.Run("a timeout above the bound is rejected", func(t *testing.T) {
-		p := &models.Project{}
-		if _, ok := h.applyProjectSettings(p, projectSettingsAttrs{RunTimeout: intPtr(settings.MaxRunTimeoutSeconds + 1)}); ok {
-			t.Fatal("a timeout above settings.MaxRunTimeoutSeconds accepted")
-		}
-	})
+	for _, c := range []struct {
+		name     string
+		seconds  *int
+		accepted bool
+		want     int
+	}{
+		{"a timeout is stored", intPtr(1200), true, 1200},
+		{"zero resets the timeout to inherit", intPtr(0), true, 0},
+		{"an absent timeout changes nothing", nil, true, 600},
+		{"a negative timeout is rejected", intPtr(-1), false, 600},
+		{"a timeout above the maximum is rejected", intPtr(settings.DefaultRunTimeoutMaxSeconds + 1), false, 600},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(settings.EnvRunTimeoutMax, "")
+			p := &models.Project{RunTimeout: 600}
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			if ok := applyRunTimeout(ctx, "Invalid Project Settings", &p.RunTimeout, c.seconds); ok != c.accepted || p.RunTimeout != c.want {
+				t.Errorf("accepted = %t with %d stored, want %t with %d", ok, p.RunTimeout, c.accepted, c.want)
+			}
+			if !c.accepted && rec.Code != http.StatusUnprocessableEntity {
+				t.Errorf("the refusal is %d, want 422", rec.Code)
+			}
+		})
+	}
 
 	t.Run("the response carries both attributes", func(t *testing.T) {
 		res := formatProjectResponse(&models.Project{TofuVersion: "1.9.0", RunTimeout: 1200}, "acme")

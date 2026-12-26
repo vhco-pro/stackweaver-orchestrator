@@ -25,7 +25,9 @@
           "win_updates",
           "win_user",
           "yum"
-        ]
+        ],
+        "supports-check-mode": true,
+        "supports-diff-mode": true
       },
       "id": "\u003cuuid\u003e",
       "type": "adhoc-modules"

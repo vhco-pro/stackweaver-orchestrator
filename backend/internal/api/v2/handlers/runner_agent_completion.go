@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
+	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -115,6 +118,34 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 	return effect, err
 }
 
+// validTimeoutReport reports whether a completion's timeout members agree with each other: a phase is
+// one of the two and comes with the flag, and the flag with a failure (#1618, D2).
+func validTimeoutReport(req JobCompleteRequest) bool {
+	if !req.TimedOut {
+		return req.TimeoutPhase == ""
+	}
+	return req.Status == "failed" &&
+		slices.Contains([]string{"", runnercontract.TimeoutPhaseJob, runnercontract.TimeoutPhasePlay}, req.TimeoutPhase)
+}
+
+// timeoutPhase is the phase a timeout report names. A launcher of an earlier release names none.
+func timeoutPhase(req JobCompleteRequest) models.JobTimeoutPhase {
+	if req.TimeoutPhase == runnercontract.TimeoutPhasePlay {
+		return models.JobTimeoutPhasePlay
+	}
+	return models.JobTimeoutPhaseJob
+}
+
+// timeoutMessage is what a job stopped by its time limit says. It does not name the level that set
+// the limit, which not every reader of the job may see (#1618, D3).
+func timeoutMessage(job *models.AnsibleJob) string {
+	limit := settings.FormatTimeLimit(job.TimeoutSeconds)
+	if job.TimeoutPhase == models.JobTimeoutPhasePlay {
+		return "The play ran for the job's whole time limit of " + limit + " and was stopped."
+	}
+	return "The job reached its time limit of " + limit + " and was stopped."
+}
+
 func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
 	var job models.AnsibleJob
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", effect.id).Error; err != nil {
@@ -189,6 +220,14 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		case "completed":
 			job.Status = models.AnsibleJobStatusSuccessful
 		case "failed":
+			if req.TimedOut {
+				// Read while the job still counts as running, and kept: a job an earlier release claimed
+				// may have stored no limit.
+				limit := settings.JobTimeLimit(&job, settings.RunTimeoutLimits(os.Getenv))
+				job.TimeoutSeconds, job.TimeoutLevel = limit.Value, string(limit.Level)
+				job.TimedOut, job.TimeoutPhase = true, timeoutPhase(req)
+				req.ErrorMessage = timeoutMessage(&job)
+			}
 			job.Status = models.AnsibleJobStatusFailed
 			if req.ErrorMessage != "" {
 				job.ErrorMessage = req.ErrorMessage
@@ -207,7 +246,38 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 			job.HasWarnings, job.WarningsCount = true, warnings
 		}
 	}
-	return h.ansibleJobRepo.UpdateColumns(&job, "finished_at", "status", "error_message", "hosts_failed", "has_warnings", "warnings_count")
+	return h.ansibleJobRepo.UpdateColumns(&job, "finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "hosts_failed", "has_warnings", "warnings_count")
+}
+
+// failRunningAnsibleJob finishes a running job that its artifacts request found unable to run, with
+// its execution, so that neither counts as active. tx holds the claim's final authorization. The job
+// token stays: the executor still reports, and a finished job refuses it with the code that ends it,
+// which an unknown token does not get.
+func failRunningAnsibleJob(tx *gorm.DB, id uuid.UUID, reason string) error {
+	var job models.AnsibleJob
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", id).Error; err != nil {
+		return err
+	}
+	if job.Status != models.AnsibleJobStatusRunning {
+		return nil
+	}
+	now := time.Now()
+	job.Status, job.ErrorMessage, job.FinishedAt = models.AnsibleJobStatusFailed, reason, &now
+	if err := repository.NewAnsibleJobRepository(tx).UpdateColumns(&job, "status", "error_message", "finished_at"); err != nil {
+		return err
+	}
+	executions := repository.NewRunnerJobExecutionRepository(tx)
+	execution, err := executions.GetByJobID(id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := executions.UpdateStatus(execution.ID, models.JobExecutionStatusFailed, reason); err != nil {
+		return err
+	}
+	return updateRunnerAfterClaim(tx, execution.RunnerID)
 }
 
 func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {

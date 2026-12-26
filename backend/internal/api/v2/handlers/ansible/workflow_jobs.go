@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -52,20 +53,45 @@ func (h *WorkflowHandler) resolveWorkflowByID(c *gin.Context, id uuid.UUID, perm
 	return workflow
 }
 
-func formatWorkflowJob(job *models.AnsibleWorkflowJob) jsonapi.Resource[WorkflowJobAttributes] {
+// scheduleNameable reports whether the runs may name the schedule that started them: the caller may
+// read the organization's schedules. It asks only when a schedule started one of the runs. It writes
+// the error response and answers ok false on failure.
+func (h *WorkflowHandler) scheduleNameable(c *gin.Context, organizationID uuid.UUID, jobs ...models.AnsibleWorkflowJob) (nameable, ok bool) {
+	if !slices.ContainsFunc(jobs, func(job models.AnsibleWorkflowJob) bool { return job.ScheduleID != nil }) {
+		return false, true
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return false, false
+	}
+	nameable, err = h.rbacService.CheckOrgReadAnsible(c.Request.Context(), user.ID, organizationID)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return false, false
+	}
+	return nameable, true
+}
+
+// formatWorkflowJob renders a run; nameSchedule is whether the caller may see which schedule started it.
+func formatWorkflowJob(job *models.AnsibleWorkflowJob, nameSchedule bool) jsonapi.Resource[WorkflowJobAttributes] {
+	rels := WorkflowJobRelationships{Workflow: jsonapi.ToOne(job.WorkflowID.String(), "ansible-workflows")}
+	if nameSchedule && job.ScheduleID != nil {
+		r := jsonapi.ToOne(job.ScheduleID.String(), schedulesType)
+		rels.Schedule = &r
+	}
 	return jsonapi.Resource[WorkflowJobAttributes]{
 		ID:   job.ID.String(),
 		Type: "ansible-workflow-jobs",
 		Attributes: WorkflowJobAttributes{
-			Name:       job.Name,
-			Status:     job.Status,
-			StartedAt:  jsonapi.FormatTimePtr(job.StartedAt),
-			FinishedAt: jsonapi.FormatTimePtr(job.FinishedAt),
-			CreatedAt:  jsonapi.FormatTime(job.CreatedAt),
+			Name:         job.Name,
+			Status:       job.Status,
+			StartedAt:    jsonapi.FormatTimePtr(job.StartedAt),
+			FinishedAt:   jsonapi.FormatTimePtr(job.FinishedAt),
+			CreatedAt:    jsonapi.FormatTime(job.CreatedAt),
+			ScheduledFor: scheduledSlotOf(job.ScheduleID, job.ScheduledFor),
 		},
-		Relationships: WorkflowJobOnlyRelationships{
-			Workflow: jsonapi.ToOne(job.WorkflowID.String(), "ansible-workflows"),
-		},
+		Relationships: rels,
 	}
 }
 
@@ -202,7 +228,7 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, formatWorkflowJob(wfJob))
+	jsonapi.WriteDocument(c, http.StatusCreated, formatWorkflowJob(wfJob, false))
 }
 
 // ListWorkflowJobs lists a workflow's runs.
@@ -222,9 +248,13 @@ func (h *WorkflowHandler) ListWorkflowJobs(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workflow runs")
 		return
 	}
+	nameSchedule, ok := h.scheduleNameable(c, workflow.OrganizationID, jobs...)
+	if !ok {
+		return
+	}
 	data := make([]jsonapi.Resource[WorkflowJobAttributes], 0, len(jobs))
 	for i := range jobs {
-		data = append(data, formatWorkflowJob(&jobs[i]))
+		data = append(data, formatWorkflowJob(&jobs[i], nameSchedule))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -243,14 +273,19 @@ func (h *WorkflowHandler) GetWorkflowJob(c *gin.Context) {
 		return
 	}
 	// Permission via the parent workflow.
-	if h.resolveWorkflowByID(c, wfJob.WorkflowID, rbac.PermissionAnsibleJobTemplateRead) == nil {
+	workflow := h.resolveWorkflowByID(c, wfJob.WorkflowID, rbac.PermissionAnsibleJobTemplateRead)
+	if workflow == nil {
+		return
+	}
+	nameSchedule, ok := h.scheduleNameable(c, workflow.OrganizationID, *wfJob)
+	if !ok {
 		return
 	}
 	nodes := make([]jsonapi.Resource[WorkflowNodeJobAttributes], 0, len(wfJob.NodeJobs))
 	for i := range wfJob.NodeJobs {
 		nodes = append(nodes, formatWorkflowNodeJob(&wfJob.NodeJobs[i]))
 	}
-	jsonapi.WriteDoc(c, http.StatusOK, jsonapi.Document{Data: formatWorkflowJob(wfJob), Included: nodes})
+	jsonapi.WriteDoc(c, http.StatusOK, jsonapi.Document{Data: formatWorkflowJob(wfJob, nameSchedule), Included: nodes})
 }
 
 // ApproveWorkflowNode approves a waiting approval node.

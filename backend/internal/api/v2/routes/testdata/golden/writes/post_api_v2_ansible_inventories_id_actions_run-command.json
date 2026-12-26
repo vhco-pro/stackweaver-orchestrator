@@ -7,7 +7,9 @@
       "data": {
         "attributes": {
           "become-enabled": true,
+          "check-mode": true,
           "credential-id": "\u003cuuid\u003e",
+          "diff-mode": true,
           "forks": 10,
           "limit": "webservers",
           "module": "shell",
@@ -32,8 +34,16 @@
                 "become-enabled": {
                   "type": "boolean"
                 },
+                "check-mode": {
+                  "type": "boolean",
+                  "description": "Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400."
+                },
                 "credential-id": {
                   "type": "string"
+                },
+                "diff-mode": {
+                  "type": "boolean",
+                  "description": "Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400."
                 },
                 "extra-vars": {
                   "type": "object",
@@ -67,7 +77,7 @@
       }
     },
     "schema_source": "type",
-    "bound_type": "struct { Data struct { Attributes struct { Module string \"json:\\\"module\\\" binding:\\\"required\\\"\"; ModuleArgs string \"json:\\\"module-args\\\"\"; Limit string \"json:\\\"limit\\\"\"; ProjectID string \"json:\\\"project-id\\\"\"; CredentialID string \"json:\\\"credential-id\\\"\"; AgentPoolID string \"json:\\\"agent-pool-id\\\"\"; Verbosity int \"json:\\\"verbosity\\\"\"; Forks int \"json:\\\"forks\\\"\"; BecomeEnabled bool \"json:\\\"become-enabled\\\"\"; ExtraVars models.JobExtraVars \"json:\\\"extra-vars\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
+    "bound_type": "struct { Data struct { Attributes struct { Module string \"json:\\\"module\\\" binding:\\\"required\\\"\"; ModuleArgs string \"json:\\\"module-args\\\"\"; Limit string \"json:\\\"limit\\\"\"; ProjectID string \"json:\\\"project-id\\\"\"; CredentialID string \"json:\\\"credential-id\\\"\"; AgentPoolID string \"json:\\\"agent-pool-id\\\"\"; Verbosity int \"json:\\\"verbosity\\\"\"; Forks int \"json:\\\"forks\\\"\"; BecomeEnabled bool \"json:\\\"become-enabled\\\"\"; CheckMode ansible.modeSwitch \"json:\\\"check-mode\\\" doc:\\\"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400.\\\"\"; DiffMode ansible.modeSwitch \"json:\\\"diff-mode\\\" doc:\\\"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400.\\\"\"; ExtraVars models.JobExtraVars \"json:\\\"extra-vars\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
   },
   "status": 201,
   "response": {
@@ -76,8 +86,9 @@
         "agent-pool-source": "hosted",
         "ansible-version": "",
         "become-enabled": true,
+        "check-mode": true,
         "created-at": "\u003ctimestamp\u003e",
-        "diff-mode": false,
+        "diff-mode": true,
         "error-message": "",
         "exit-code": null,
         "extra-vars": {},
@@ -126,6 +137,10 @@
         "started-at": null,
         "status": "pending",
         "tags": "",
+        "timed-out": false,
+        "timeout-level": "deployment",
+        "timeout-phase": "",
+        "timeout-seconds": 7200,
         "updated-at": "\u003ctimestamp\u003e",
         "verbosity": 1,
         "warnings-count": 0

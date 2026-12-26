@@ -62,6 +62,11 @@
                 "name": {
                   "type": "string"
                 },
+                "require-refresh": {
+                  "type": "boolean",
+                  "nullable": true,
+                  "description": "Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null means false. Every inventory type accepts it."
+                },
                 "source": {
                   "type": "string"
                 },
@@ -158,6 +163,7 @@
         "last-sync-log": "",
         "last-sync-status": "",
         "name": "golden-write-inventory",
+        "require-refresh": false,
         "source": "",
         "source-vars": "",
         "sync-schedulable": false,

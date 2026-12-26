@@ -17,8 +17,10 @@ type DeploymentSettingsAttributes struct {
 	ImagesAllowedRegistries []string `json:"images-allowed-registries"`
 	// HostedDefaultMaxConcurrentJobs is hosted.default_max_concurrent_jobs; zero is unlimited (D9).
 	HostedDefaultMaxConcurrentJobs int `json:"hosted-default-max-concurrent-jobs"`
-	// RunTimeoutDefault and SyncTimeout are in seconds (D0, D2).
+	// RunTimeoutDefault, RunTimeoutMax and SyncTimeout are in seconds (D0, D2; #1618, D4). The
+	// defaults are as configured: one above the maximum is used as the maximum.
 	RunTimeoutDefault int   `json:"run-timeout-default"`
+	RunTimeoutMax     int   `json:"run-timeout-max"`
 	SyncTimeout       int   `json:"sync-timeout"`
 	JobLogMaxBytes    int64 `json:"job-log-max-bytes"`
 	// CacheSizeLimit is the per-organization cache bound in bytes when an organization sets none (D7).
@@ -75,6 +77,7 @@ func deploymentSettings(getenv func(string) string, readFile func(string) ([]byt
 		ImagesAllowedRegistries:        settings.AllowedRegistries(getenv),
 		HostedDefaultMaxConcurrentJobs: settings.HostedDefaultMaxConcurrentJobs(getenv),
 		RunTimeoutDefault:              settings.DeploymentRunTimeout(getenv),
+		RunTimeoutMax:                  settings.RunTimeoutLimits(getenv).Max,
 		SyncTimeout:                    settings.SyncTimeout(getenv),
 		JobLogMaxBytes:                 settings.JobLogMaxBytes(getenv),
 		CacheSizeLimit:                 settings.DeploymentCacheSizeLimit(getenv),

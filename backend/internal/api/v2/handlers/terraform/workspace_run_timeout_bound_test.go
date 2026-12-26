@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
 // A workspace's run timeout is zero (inherit) or a number of seconds up to
-// settings.MaxRunTimeoutSeconds, through every route that writes a workspace: a negative value or one
+// settings.DefaultRunTimeoutMaxSeconds, through every route that writes a workspace: a negative value or one
 // above the bound answers 422 rather than being dropped or stored.
 //
 //	go test -tags integration ./internal/api/v2/handlers/terraform/ -run 'TestWorkspaceRunTimeout'
@@ -23,7 +23,7 @@ func TestWorkspaceRunTimeout_IsBounded(t *testing.T) {
 	f := setupWorkspacePools(t)
 	name := "wstimeout-" + uuid.NewString()[:8]
 	create := "/api/v2/organizations/" + f.orgName + "/workspaces"
-	for _, bad := range []int{-10, settings.MaxRunTimeoutSeconds + 1} {
+	for _, bad := range []int{-10, settings.DefaultRunTimeoutMaxSeconds + 1} {
 		if rec := f.send(t, http.MethodPost, create, map[string]any{"name": name, "run-timeout": bad}); rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("create with run-timeout %d = %d, want 422 (%s)", bad, rec.Code, rec.Body.String())
 		}
@@ -36,7 +36,7 @@ func TestWorkspaceRunTimeout_IsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/api/v2/organizations/" + f.orgName + "/workspaces/" + name, "/api/v2/workspaces/" + ws.ID} {
-		for _, bad := range []int{-10, settings.MaxRunTimeoutSeconds + 1} {
+		for _, bad := range []int{-10, settings.DefaultRunTimeoutMaxSeconds + 1} {
 			if rec := f.send(t, http.MethodPatch, path, map[string]any{"run-timeout": bad}); rec.Code != http.StatusUnprocessableEntity {
 				t.Errorf("PATCH %s run-timeout %d = %d, want 422 (%s)", path, bad, rec.Code, rec.Body.String())
 			}

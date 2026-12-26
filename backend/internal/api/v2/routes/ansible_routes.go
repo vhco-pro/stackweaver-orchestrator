@@ -19,7 +19,6 @@ import (
 	"github.com/michielvha/stackweaver/core/services/oidc"
 	"github.com/michielvha/stackweaver/core/services/variable"
 	vcs "github.com/michielvha/stackweaver/core/services/vcs"
-	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
 
@@ -143,7 +142,6 @@ func SetupAnsibleRoutes(
 
 	// Create job service with variable set support
 	jobService := ansible.NewJobServiceWithVariables(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, variableService, redisQueue)
-	jobService.SetDeploymentRunTimeout(settings.DeploymentRunTimeout(os.Getenv))
 	workItems := workItemService(db, redisQueue)
 	jobService.SetWorkItems(workItems)
 	// An edit of a VCS inventory's source requests a sync of the new one when launches wait for it.

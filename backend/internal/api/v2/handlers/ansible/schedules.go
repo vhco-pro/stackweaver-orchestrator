@@ -4,6 +4,7 @@ package ansible
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -361,7 +362,7 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		return
 	}
 
-	h.writeScheduleDocument(c, http.StatusCreated, schedule)
+	h.writeScheduleDocument(c, user.ID, http.StatusCreated, schedule)
 }
 
 // deref is the string p points at, or "" for nil.
@@ -373,7 +374,7 @@ func deref(p *string) string {
 }
 
 // formatScheduleResponse formats a schedule for JSON:API response
-func formatScheduleResponse(schedule *models.AnsibleSchedule) jsonapi.Resource[ScheduleAttributes] {
+func formatScheduleResponse(schedule *models.AnsibleSchedule, workflowRuns bool) jsonapi.Resource[ScheduleAttributes] {
 	// Ensure config is not nil for response
 	config := schedule.Config
 	if config == nil {
@@ -442,6 +443,13 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule) jsonapi.Resource[S
 		r := jsonapi.ToOne(*schedule.LastWorkItemID, "work-items")
 		relationships.LastWorkItem = &r
 	}
+	if workflowRuns {
+		r := jsonapi.Relationship{}
+		if schedule.LastWorkflowJobID != nil {
+			r = jsonapi.ToOne(schedule.LastWorkflowJobID.String(), "ansible-workflow-jobs")
+		}
+		relationships.LastWorkflowJob = &r
+	}
 	if schedule.CreatedBy != nil {
 		r := jsonapi.ToOne(schedule.CreatedBy.String(), "users")
 		relationships.CreatedBy = &r
@@ -485,7 +493,7 @@ func (h *ScheduleHandler) Get(c *gin.Context) {
 		return
 	}
 
-	h.writeScheduleDocument(c, http.StatusOK, schedule)
+	h.writeScheduleDocument(c, user.ID, http.StatusOK, schedule)
 }
 
 // Update updates a schedule
@@ -561,7 +569,7 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		return
 	}
 
-	h.writeScheduleDocument(c, http.StatusOK, schedule)
+	h.writeScheduleDocument(c, user.ID, http.StatusOK, schedule)
 }
 
 // Delete deletes a schedule
@@ -644,7 +652,7 @@ func (h *ScheduleHandler) Enable(c *gin.Context) {
 		return
 	}
 
-	h.writeScheduleDocument(c, http.StatusOK, enabled)
+	h.writeScheduleDocument(c, user.ID, http.StatusOK, enabled)
 }
 
 // Disable disables a schedule
@@ -682,7 +690,7 @@ func (h *ScheduleHandler) Disable(c *gin.Context) {
 		return
 	}
 
-	h.writeScheduleDocument(c, http.StatusOK, disabled)
+	h.writeScheduleDocument(c, user.ID, http.StatusOK, disabled)
 }
 
 // ListByOrganization lists schedules for an organization by name
@@ -740,7 +748,7 @@ func (h *ScheduleHandler) ListByOrganization(c *gin.Context) {
 		return
 	}
 
-	formatted, err := h.scheduleResources(schedules)
+	formatted, err := h.scheduleResources(c.Request.Context(), user.ID, schedules)
 	if err != nil {
 		apierror.Internal(c, "Failed to read the schedules' recent runs", err)
 		return
@@ -812,14 +820,21 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Inventory source is disabled")
 		return
 	}
+	// A workflow that cannot be launched as it is answers as its own launch route does.
+	var refused *ansible.WorkflowLaunchRefusedError
+	if errors.As(err, &refused) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", refused.Reason.Error())
+		return
+	}
 	if err != nil {
 		apierror.Internal(c, "Failed to run schedule now", err)
 		return
 	}
 
-	// The schedule as the run left it: for an inventory_sync schedule the row its own transaction
-	// wrote, which a later run cannot change (#1112); for the other types the row read after the run.
-	h.writeScheduleDocument(c, http.StatusOK, ran)
+	// The schedule as the run left it: for an inventory_sync or a workflow schedule the row its own
+	// transaction wrote, which a later run cannot change (#1112); for the other types the row read
+	// after the run.
+	h.writeScheduleDocument(c, user.ID, http.StatusOK, ran)
 }
 
 // recentRunsWindow is how far back a schedule's recent runs reach.
@@ -828,11 +843,21 @@ const recentRunsWindow = 24 * time.Hour
 // recentRunsLimit is the most recent runs a schedule resource lists.
 const recentRunsLimit = 100
 
-// scheduleResources formats schedules with their recent runs, read in one pass for all of them.
-func (h *ScheduleHandler) scheduleResources(schedules []models.AnsibleSchedule) ([]jsonapi.Resource[ScheduleAttributes], error) {
-	ids := make([]uuid.UUID, len(schedules))
+// scheduleResources formats schedules for the caller, with their recent runs, read in one pass for
+// all of them. A workflow schedule's runs are left out for a caller who may not read them.
+func (h *ScheduleHandler) scheduleResources(ctx context.Context, userID uuid.UUID, schedules []models.AnsibleSchedule) ([]jsonapi.Resource[ScheduleAttributes], error) {
+	readable, err := h.workflowRunsReadable(ctx, userID, schedules)
+	if err != nil {
+		return nil, err
+	}
+	withheld := func(s *models.AnsibleSchedule) bool {
+		return s.Type == models.ScheduleTypeWorkflow && !readable[s.ID]
+	}
+	ids := make([]uuid.UUID, 0, len(schedules))
 	for i := range schedules {
-		ids[i] = schedules[i].ID
+		if !withheld(&schedules[i]) {
+			ids = append(ids, schedules[i].ID)
+		}
 	}
 	recent, err := h.schedulerService.RecentRuns(ids, time.Now().Add(-recentRunsWindow), recentRunsLimit)
 	if err != nil {
@@ -844,17 +869,57 @@ func (h *ScheduleHandler) scheduleResources(schedules []models.AnsibleSchedule) 
 	}
 	out := make([]jsonapi.Resource[ScheduleAttributes], 0, len(schedules))
 	for i := range schedules {
-		resource := formatScheduleResponse(&schedules[i])
-		applyRecentRuns(&resource.Attributes, recent[schedules[i].ID])
-		resource.Attributes.LastRunFollowed = followed[schedules[i].ID]
+		schedule := &schedules[i]
+		resource := formatScheduleResponse(schedule, readable[schedule.ID])
+		resource.Attributes.LastRunFollowed = followed[schedule.ID]
+		if withheld(schedule) {
+			resource.Attributes.RunCount = 0 // left out, as a schedule that has not run leaves it out
+		} else {
+			applyRecentRuns(&resource.Attributes, recent[schedule.ID])
+		}
 		out = append(out, resource)
 	}
 	return out, nil
 }
 
-// writeScheduleDocument answers with one schedule resource, its recent runs included.
-func (h *ScheduleHandler) writeScheduleDocument(c *gin.Context, code int, schedule *models.AnsibleSchedule) {
-	resources, err := h.scheduleResources([]models.AnsibleSchedule{*schedule})
+// workflowRunsReadable reports, for each workflow schedule, whether the caller may read its
+// workflow's runs, which GetWorkflowJob decides by the same check. Nobody may when the workflow was
+// deleted, which deletes its runs, or is another organization's.
+func (h *ScheduleHandler) workflowRunsReadable(ctx context.Context, userID uuid.UUID, schedules []models.AnsibleSchedule) (map[uuid.UUID]bool, error) {
+	workflows, err := h.schedulerService.ScheduledWorkflows(schedules)
+	if err != nil {
+		return nil, fmt.Errorf("reading the schedules' workflows: %w", err)
+	}
+	type scope struct{ organization, project uuid.UUID }
+	checked := map[scope]bool{}
+	out := make(map[uuid.UUID]bool, len(schedules))
+	for i := range schedules {
+		if schedules[i].Type != models.ScheduleTypeWorkflow {
+			continue
+		}
+		if schedules[i].WorkflowID == nil {
+			continue
+		}
+		workflow, ok := workflows[*schedules[i].WorkflowID]
+		if !ok || workflow.OrganizationID != schedules[i].OrganizationID {
+			continue
+		}
+		key := scope{workflow.OrganizationID, workflow.ProjectID}
+		allowed, seen := checked[key]
+		if !seen {
+			if allowed, err = checkWorkflowPermission(ctx, h.rbacService, userID, &workflow, rbac.PermissionAnsibleJobTemplateRead); err != nil {
+				return nil, fmt.Errorf("checking read on the schedules' workflows: %w", err)
+			}
+			checked[key] = allowed
+		}
+		out[schedules[i].ID] = allowed
+	}
+	return out, nil
+}
+
+// writeScheduleDocument answers the caller with one schedule resource, its recent runs included.
+func (h *ScheduleHandler) writeScheduleDocument(c *gin.Context, userID uuid.UUID, code int, schedule *models.AnsibleSchedule) {
+	resources, err := h.scheduleResources(c.Request.Context(), userID, []models.AnsibleSchedule{*schedule})
 	if err != nil {
 		apierror.Internal(c, "Failed to read the schedule's recent runs", err)
 		return
@@ -865,22 +930,23 @@ func (h *ScheduleHandler) writeScheduleDocument(c *gin.Context, code int, schedu
 // applyRecentRuns fills a schedule's run attributes; nil leaves an empty list, zero counts and no
 // failure.
 func applyRecentRuns(attrs *ScheduleAttributes, recent *repository.ScheduleRecentRuns) {
-	attrs.RecentRuns = []ScheduleRunJSON{}
 	if recent == nil {
-		return
+		recent = &repository.ScheduleRecentRuns{}
 	}
+	attrs.RecentRuns = make([]ScheduleRunJSON, 0, len(recent.Runs))
 	for _, run := range recent.Runs {
 		attrs.RecentRuns = append(attrs.RecentRuns, ScheduleRunJSON{
 			Kind: run.Kind, ID: run.ID, Status: run.Status, CreatedAt: jsonapi.FormatTime(run.CreatedAt),
 			ScheduledFor: jsonapi.FormatTimePtr(run.ScheduledFor), FinishedAt: jsonapi.FormatTimePtr(run.FinishedAt),
 		})
 	}
-	attrs.RecentRunsTruncated = recent.Truncated
-	attrs.RecentRunCounts = ScheduleRunCountsJSON{
+	attrs.RecentRunsTruncated = &recent.Truncated
+	attrs.RecentRunCounts = &ScheduleRunCountsJSON{
 		Pending: recent.Counts.Pending, Running: recent.Counts.Running, Successful: recent.Counts.Successful,
 		Failed: recent.Counts.Failed, Canceled: recent.Counts.Canceled,
 	}
+	attrs.LatestFailure = &LatestFailureJSON{}
 	if f := recent.LatestFailure; f != nil {
-		attrs.LatestFailure = &ScheduleFailureJSON{Kind: f.Kind, ID: f.ID, CreatedAt: jsonapi.FormatTime(f.CreatedAt)}
+		attrs.LatestFailure.Failure = &ScheduleFailureJSON{Kind: f.Kind, ID: f.ID, CreatedAt: jsonapi.FormatTime(f.CreatedAt)}
 	}
 }

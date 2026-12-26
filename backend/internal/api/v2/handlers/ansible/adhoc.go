@@ -59,6 +59,37 @@ func AdHocModules(org *models.Organization) []string {
 	return ansible.ResolveAdHocModules(org.AnsibleAdHocModules)
 }
 
+// modeSwitch is a mode a command can be launched in: off when the member is absent, else true or false.
+// encoding/json reads a null into a plain bool as false, which would run for real a command whose
+// sender asked for a dry run, and of a member sent twice it keeps the last. Neither ends the decode, so
+// that the refusal can name the attribute.
+type modeSwitch struct {
+	jsonapi.NotNull[bool]
+	sent    bool
+	refusal string // why the member is refused, empty when it is not
+}
+
+func (m *modeSwitch) UnmarshalJSON(data []byte) error {
+	switch {
+	case m.sent:
+		m.refusal = "may be sent only once"
+	case m.NotNull.UnmarshalJSON(data) != nil || m.Null:
+		m.refusal = "must be true or false"
+	}
+	m.sent = true
+	return nil
+}
+
+// accepted writes a 400 and returns false when the member is sent more than once, or is neither true
+// nor false.
+func (m *modeSwitch) accepted(c *gin.Context, attribute string) bool {
+	if m.refusal != "" {
+		jsonapi.WritePointedErrors(c, http.StatusBadRequest, "Bad Request",
+			jsonapi.PointedDetail{Pointer: attributePointer(attribute), Detail: attribute + " " + m.refusal})
+	}
+	return m.refusal == ""
+}
+
 // RunCommand launches an ad hoc command against an inventory.
 // POST /api/v2/ansible/inventories/:id/actions/run-command
 func (h *AdHocHandler) RunCommand(c *gin.Context) {
@@ -80,6 +111,8 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 				Verbosity     int                 `json:"verbosity"`
 				Forks         int                 `json:"forks"`
 				BecomeEnabled bool                `json:"become-enabled"`
+				CheckMode     modeSwitch          `json:"check-mode" doc:"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400."`
+				DiffMode      modeSwitch          `json:"diff-mode" doc:"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400."`
 				ExtraVars     models.JobExtraVars `json:"extra-vars"`
 			} `json:"attributes"`
 		} `json:"data"`
@@ -89,6 +122,9 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		return
 	}
 	attrs := req.Data.Attributes
+	if !attrs.CheckMode.accepted(c, "check-mode") || !attrs.DiffMode.accepted(c, "diff-mode") {
+		return
+	}
 
 	inventory, err := h.inventoryRepo.GetByID(inventoryID)
 	if err != nil {
@@ -203,6 +239,8 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		CredentialIDs: credentialIDs,
 		AgentPoolID:   agentPoolID,
 		BecomeEnabled: attrs.BecomeEnabled,
+		CheckMode:     attrs.CheckMode.Value,
+		DiffMode:      attrs.DiffMode.Value,
 		ExtraVars:     attrs.ExtraVars,
 		CreatedBy:     &user.ID,
 	})
@@ -243,7 +281,9 @@ func (h *AdHocHandler) ListModules(c *gin.Context) {
 		ID:   org.ID.String(),
 		Type: "adhoc-modules",
 		Attributes: AdHocModulesAttributes{
-			Modules: AdHocModules(org),
+			Modules:           AdHocModules(org),
+			SupportsCheckMode: true,
+			SupportsDiffMode:  true,
 		},
 	})
 }

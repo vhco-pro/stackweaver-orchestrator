@@ -88,19 +88,21 @@ func (h *ProvisioningCallbackHandler) Handle(c *gin.Context) {
 	}
 
 	input := ansible.LaunchJobInput{
-		ProjectID:     template.ProjectID,
-		PlaybookID:    template.PlaybookID,
-		InventoryID:   template.InventoryID,
-		TemplateID:    &template.ID,
-		Name:          "Callback: " + template.Name + " (" + hostName + ")",
-		JobType:       ansible.TemplateJobType(template),
-		ExtraVars:     models.JobExtraVars(template.ExtraVars),
-		Limit:         hostName, // callbacks only configure the requesting host
-		Tags:          template.Tags,
-		SkipTags:      template.SkipTags,
-		Verbosity:     template.Verbosity,
-		Forks:         template.Forks,
-		CredentialIDs: templateCredentialIDs,
+		ProjectID:   template.ProjectID,
+		PlaybookID:  template.PlaybookID,
+		InventoryID: template.InventoryID,
+		TemplateID:  &template.ID,
+		Name:        "Callback: " + template.Name + " (" + hostName + ")",
+		JobType:     ansible.TemplateJobType(template),
+		ExtraVars:   models.JobExtraVars(template.ExtraVars),
+		Limit:       hostName, // callbacks only configure the requesting host
+		// The executor keeps the job's ansible.cfg from connecting to another host.
+		CallbackAddress: clientIP,
+		Tags:            template.Tags,
+		SkipTags:        template.SkipTags,
+		Verbosity:       template.Verbosity,
+		Forks:           template.Forks,
+		CredentialIDs:   templateCredentialIDs,
 		// The pool resolves as for every template launch: the template's, else the project's or
 		// the organization's default, else hosted capacity (#1376).
 		BecomeEnabled: template.BecomeEnabled,

@@ -27,6 +27,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 type hostedRunnerFixture struct {
@@ -206,7 +207,7 @@ func TestHostedRunner_AMovedPoolLeavesItsOldGroup(t *testing.T) {
 	if code := start(running); code != http.StatusOK {
 		t.Errorf("repeating the start of the running run = %d, want its claim again", code)
 	}
-	claims, _, err := repository.NewRunnerRepository(f.db).ActiveClaims(t.Context(), f.runner.ID, 3600, 600)
+	claims, _, err := repository.NewRunnerRepository(f.db).ActiveClaims(t.Context(), f.runner.ID, settings.TimeoutLimits{Default: 3600}, settings.TimeoutLimits{Default: 600})
 	if err != nil || len(claims) != 1 || claims[0].JobID != running {
 		t.Errorf("active claims = %+v (%v), want the running run", claims, err)
 	}

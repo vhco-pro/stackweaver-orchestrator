@@ -1,5 +1,5 @@
-version: 33
-inputs: 123770fef5ff8d65e75a70eafa17f1c54e85c8d024bf4a7fa75ced6667e2180c
+version: 34
+inputs: a60f6c73609f8f3c24bec707cad0358d912c2d97de288eabdaf8fe0ec4acf5e0
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -75,6 +75,7 @@ column ansible_inventories.last_sync_status character varying(50) nullable=YES
 column ansible_inventories.name character varying(255) nullable=NO
 column ansible_inventories.organization_id uuid nullable=NO
 column ansible_inventories.project_id uuid nullable=YES
+column ansible_inventories.require_refresh boolean nullable=NO default false
 column ansible_inventories.source text nullable=YES
 column ansible_inventories.source_vars text nullable=YES
 column ansible_inventories.sync_status_version bigint nullable=NO default 0
@@ -237,6 +238,8 @@ column ansible_jobs.agent_pool_source character varying(16) nullable=NO default 
 column ansible_jobs.ansible_version character varying(50) nullable=YES
 column ansible_jobs.attempt bigint nullable=NO default 0
 column ansible_jobs.become_enabled boolean nullable=YES default false
+column ansible_jobs.callback_address character varying(64) nullable=NO default ''::character varying
+column ansible_jobs.check_mode boolean nullable=NO default false
 column ansible_jobs.claim_recovery boolean nullable=NO default false
 column ansible_jobs.created_at timestamp with time zone nullable=YES
 column ansible_jobs.created_by uuid nullable=YES
@@ -302,6 +305,9 @@ column ansible_jobs.started_at timestamp with time zone nullable=YES
 column ansible_jobs.status character varying(50) nullable=NO default 'pending'::character varying
 column ansible_jobs.tags character varying(500) nullable=YES
 column ansible_jobs.template_id uuid nullable=YES
+column ansible_jobs.timed_out boolean nullable=NO default false
+column ansible_jobs.timeout_level character varying(20) nullable=NO default ''::character varying
+column ansible_jobs.timeout_phase character varying(10) nullable=NO default ''::character varying
 column ansible_jobs.timeout_seconds bigint nullable=YES default 0
 column ansible_jobs.updated_at timestamp with time zone nullable=YES
 column ansible_jobs.variable_set_names jsonb nullable=YES
@@ -361,6 +367,7 @@ column ansible_schedules.last_run_at timestamp with time zone nullable=YES
 column ansible_schedules.last_run_error text nullable=YES
 column ansible_schedules.last_run_status character varying(50) nullable=YES
 column ansible_schedules.last_work_item_id character varying(64) nullable=YES
+column ansible_schedules.last_workflow_job_id uuid nullable=YES
 column ansible_schedules.name character varying(255) nullable=NO
 column ansible_schedules.next_run_at timestamp with time zone nullable=YES
 column ansible_schedules.organization_id uuid nullable=NO
@@ -388,6 +395,8 @@ column ansible_workflow_jobs.limit text nullable=YES
 column ansible_workflow_jobs.name text nullable=NO
 column ansible_workflow_jobs.notified_finished_at timestamp with time zone nullable=YES
 column ansible_workflow_jobs.notified_started_at timestamp with time zone nullable=YES
+column ansible_workflow_jobs.schedule_id uuid nullable=YES
+column ansible_workflow_jobs.scheduled_for timestamp with time zone nullable=YES
 column ansible_workflow_jobs.started_at timestamp with time zone nullable=YES
 column ansible_workflow_jobs.status character varying(20) nullable=NO default 'pending'::character varying
 column ansible_workflow_jobs.updated_at timestamp with time zone nullable=YES
@@ -1531,6 +1540,7 @@ index CREATE INDEX idx_ansible_workflow_edges_source_node_id ON public.ansible_w
 index CREATE INDEX idx_ansible_workflow_edges_target_node_id ON public.ansible_workflow_edges USING btree (target_node_id)
 index CREATE INDEX idx_ansible_workflow_edges_workflow_id ON public.ansible_workflow_edges USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflow_jobs_pkey ON public.ansible_workflow_jobs USING btree (id)
+index CREATE INDEX idx_ansible_workflow_jobs_schedule_created ON public.ansible_workflow_jobs USING btree (schedule_id, created_at)
 index CREATE INDEX idx_ansible_workflow_jobs_workflow_id ON public.ansible_workflow_jobs USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflow_node_jobs_pkey ON public.ansible_workflow_node_jobs USING btree (id)
 index CREATE INDEX idx_ansible_workflow_node_jobs_node_id ON public.ansible_workflow_node_jobs USING btree (node_id)
@@ -2188,6 +2198,7 @@ column ansible_inventories.last_sync_status character varying(50) nullable=YES
 column ansible_inventories.name character varying(255) nullable=NO
 column ansible_inventories.organization_id uuid nullable=NO
 column ansible_inventories.project_id uuid nullable=YES
+column ansible_inventories.require_refresh boolean nullable=NO default false
 column ansible_inventories.source text nullable=YES
 column ansible_inventories.source_vars text nullable=YES
 column ansible_inventories.sync_status_version bigint nullable=NO default 0
@@ -2351,6 +2362,8 @@ column ansible_jobs.agent_pool_source character varying(16) nullable=NO default 
 column ansible_jobs.ansible_version character varying(50) nullable=YES
 column ansible_jobs.attempt bigint nullable=NO default 0
 column ansible_jobs.become_enabled boolean nullable=YES default false
+column ansible_jobs.callback_address character varying(64) nullable=NO default ''::character varying
+column ansible_jobs.check_mode boolean nullable=NO default false
 column ansible_jobs.claim_recovery boolean nullable=NO default false
 column ansible_jobs.created_at timestamp with time zone nullable=YES
 column ansible_jobs.created_by uuid nullable=YES
@@ -2416,6 +2429,9 @@ column ansible_jobs.started_at timestamp with time zone nullable=YES
 column ansible_jobs.status character varying(50) nullable=NO default 'pending'::character varying
 column ansible_jobs.tags character varying(500) nullable=YES
 column ansible_jobs.template_id uuid nullable=YES
+column ansible_jobs.timed_out boolean nullable=NO default false
+column ansible_jobs.timeout_level character varying(20) nullable=NO default ''::character varying
+column ansible_jobs.timeout_phase character varying(10) nullable=NO default ''::character varying
 column ansible_jobs.timeout_seconds bigint nullable=YES default 0
 column ansible_jobs.updated_at timestamp with time zone nullable=YES
 column ansible_jobs.variable_set_names jsonb nullable=YES
@@ -2475,6 +2491,7 @@ column ansible_schedules.last_run_at timestamp with time zone nullable=YES
 column ansible_schedules.last_run_error text nullable=YES
 column ansible_schedules.last_run_status character varying(50) nullable=YES
 column ansible_schedules.last_work_item_id character varying(64) nullable=YES
+column ansible_schedules.last_workflow_job_id uuid nullable=YES
 column ansible_schedules.name character varying(255) nullable=NO
 column ansible_schedules.next_run_at timestamp with time zone nullable=YES
 column ansible_schedules.organization_id uuid nullable=NO
@@ -2502,6 +2519,8 @@ column ansible_workflow_jobs.limit text nullable=YES
 column ansible_workflow_jobs.name text nullable=NO
 column ansible_workflow_jobs.notified_finished_at timestamp with time zone nullable=YES
 column ansible_workflow_jobs.notified_started_at timestamp with time zone nullable=YES
+column ansible_workflow_jobs.schedule_id uuid nullable=YES
+column ansible_workflow_jobs.scheduled_for timestamp with time zone nullable=YES
 column ansible_workflow_jobs.started_at timestamp with time zone nullable=YES
 column ansible_workflow_jobs.status character varying(20) nullable=NO default 'pending'::character varying
 column ansible_workflow_jobs.updated_at timestamp with time zone nullable=YES
@@ -3657,6 +3676,7 @@ index CREATE INDEX idx_ansible_workflow_edges_source_node_id ON public.ansible_w
 index CREATE INDEX idx_ansible_workflow_edges_target_node_id ON public.ansible_workflow_edges USING btree (target_node_id)
 index CREATE INDEX idx_ansible_workflow_edges_workflow_id ON public.ansible_workflow_edges USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflow_jobs_pkey ON public.ansible_workflow_jobs USING btree (id)
+index CREATE INDEX idx_ansible_workflow_jobs_schedule_created ON public.ansible_workflow_jobs USING btree (schedule_id, created_at)
 index CREATE INDEX idx_ansible_workflow_jobs_workflow_id ON public.ansible_workflow_jobs USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflow_node_jobs_pkey ON public.ansible_workflow_node_jobs USING btree (id)
 index CREATE INDEX idx_ansible_workflow_node_jobs_node_id ON public.ansible_workflow_node_jobs USING btree (node_id)

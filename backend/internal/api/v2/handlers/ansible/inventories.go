@@ -209,6 +209,8 @@ type CreateInventoryRequest struct {
 			// is false or 0.
 			UpdateOnLaunch     *bool  `json:"update-on-launch" doc:"Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null means false. Only a VCS inventory accepts true; another type answers 422."`
 			UpdateCacheTimeout *int64 `json:"update-cache-timeout" doc:"How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null means 0. Only a VCS inventory accepts a value above 0; another type answers 422."`
+			// RequireRefresh applies to every inventory type: an absent one is false.
+			RequireRefresh *bool `json:"require-refresh" doc:"Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null means false. Every inventory type accepts it."`
 		} `json:"attributes"`
 		Relationships struct {
 			VCSConnection struct {
@@ -251,6 +253,9 @@ type UpdateInventoryRequest struct {
 			// is left as it is.
 			UpdateOnLaunch     *bool  `json:"update-on-launch" doc:"Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422."`
 			UpdateCacheTimeout *int64 `json:"update-cache-timeout" doc:"How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422."`
+			// RequireRefresh applies to every inventory type: an absent one is left
+			// as it is.
+			RequireRefresh *bool `json:"require-refresh" doc:"Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null leaves the stored value; false turns it off. Every inventory type accepts it."`
 		} `json:"attributes"`
 		Relationships struct {
 			VCSConnection jsonapi.RelationshipUpdate `json:"vcs_connection"`
@@ -428,6 +433,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
+	launchRefresh.RequireRefresh = req.Data.Attributes.RequireRefresh
 	edits := []ansible.InventoryEdit{launchRefresh}
 	if invType == models.InventoryTypeConstructed {
 		inputs, _, ok := h.constructedInputs(c, user.ID, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
@@ -688,6 +694,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
+	launchRefresh.RequireRefresh = req.Data.Attributes.RequireRefresh
 
 	// Parse VCS connection ID if provided
 	var vcsConnectionID *uuid.UUID
@@ -1187,6 +1194,7 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 	attributes.InventoryPath = inv.InventoryPath
 	attributes.IdentityBindingID = levelrefs.UUIDString(inv.IdentityBindingID)
 	attributes.UpdateOnLaunch, attributes.UpdateCacheTimeout = inv.UpdateOnLaunch, inv.UpdateCacheTimeout
+	attributes.RequireRefresh = inv.RequireRefresh
 
 	relationships := InventoryRelationships{
 		Organization: jsonapi.ToOne(inv.OrganizationID.String(), "organizations"),

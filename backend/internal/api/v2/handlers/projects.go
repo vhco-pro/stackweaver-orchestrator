@@ -23,7 +23,6 @@ import (
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
 
@@ -114,17 +113,11 @@ func (h *ProjectHandlerV2) applyProjectSettings(project *models.Project, attrs p
 		return "default-agent-pool-id is required when default-execution-mode is agent", false
 	}
 
-	// The project's level of the level rule (core/settings): the OpenTofu version and run timeout a
-	// workspace or job template without its own inherits. Empty or zero resets to inherit from the
-	// organization. These are not TFE execution settings, so they never mark the project overwritten.
+	// The project's level of the level rule (core/settings): the OpenTofu version a workspace
+	// without its own inherits. Empty resets to inherit from the organization. It is not a TFE execution
+	// setting, so it never marks the project overwritten.
 	if attrs.TofuVersion != nil {
 		project.TofuVersion = strings.TrimSpace(*attrs.TofuVersion)
-	}
-	if attrs.RunTimeout != nil {
-		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout); detail != "" {
-			return detail, false
-		}
-		project.RunTimeout = *attrs.RunTimeout
 	}
 	// The project's run images, one per engine, and its identity binding (#933, D6, D8). Empty
 	// clears the selection to inherit from the organization.
@@ -165,7 +158,6 @@ type projectSettingsAttrs struct {
 	DefaultAgentPoolID   *string
 	SettingOverwrites    *projectSettingOverwritesReq
 	TofuVersion          *string
-	RunTimeout           *int
 	TofuRunImageID       *string
 	AnsibleRunImageID    *string
 	IdentityBindingID    *string
@@ -725,12 +717,14 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		DefaultAgentPoolID:   attrs.DefaultAgentPoolID.Pointer(),
 		SettingOverwrites:    attrs.SettingOverwrites,
 		TofuVersion:          attrs.TofuVersion,
-		RunTimeout:           attrs.RunTimeout,
 		TofuRunImageID:       attrs.TofuRunImageID.Pointer(),
 		AnsibleRunImageID:    attrs.AnsibleRunImageID.Pointer(),
 		IdentityBindingID:    attrs.IdentityBindingID.Pointer(),
 	}); !ok {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
+		return
+	}
+	if !applyRunTimeout(c, "Invalid Project Settings", &project.RunTimeout, attrs.RunTimeout) {
 		return
 	}
 	if attrs.AnsibleImageCollections != nil && !setImageCollections(c, project, *attrs.AnsibleImageCollections) {
@@ -897,12 +891,14 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		DefaultAgentPoolID:   attrs.DefaultAgentPoolID.Pointer(),
 		SettingOverwrites:    attrs.SettingOverwrites,
 		TofuVersion:          attrs.TofuVersion,
-		RunTimeout:           attrs.RunTimeout,
 		TofuRunImageID:       attrs.TofuRunImageID.Pointer(),
 		AnsibleRunImageID:    attrs.AnsibleRunImageID.Pointer(),
 		IdentityBindingID:    attrs.IdentityBindingID.Pointer(),
 	}); !ok {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
+		return
+	}
+	if !applyRunTimeout(c, "Invalid Project Settings", &project.RunTimeout, attrs.RunTimeout) {
 		return
 	}
 	if attrs.AnsibleImageCollections != nil && !setImageCollections(c, project, *attrs.AnsibleImageCollections) {

@@ -1825,7 +1825,6 @@ func newWebhookTemplateLaunchService(db *gorm.DB, q queue.Queue, vcsRegistry *vc
 		variableService,
 		q,
 	)
-	jobService.SetDeploymentRunTimeout(settings.DeploymentRunTimeout(os.Getenv))
 	jobService.SetInventorySourceRepo(repository.NewAnsibleInventorySourceRepository(db))
 	jobService.SetWorkItems(workItemService(db, q))
 	return jobService

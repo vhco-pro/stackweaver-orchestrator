@@ -53,14 +53,15 @@ func (f *agentPrepFixture) jobTokenRouterWith(cs *crypto.CryptoService) (*gin.En
 	playbookRepo := repository.NewAnsiblePlaybookRepository(f.db)
 	registry := vcs.NewProviderRegistry(nil, nil, nil, nil)
 	h := &RunnerAgentHandler{
-		db:             f.db,
-		apiKeyService:  svc,
-		jobExecRepo:    repository.NewRunnerJobExecutionRepository(f.db),
-		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
-		playbookRepo:   playbookRepo,
-		vcsRegistry:    registry,
-		storageClient:  newSnapshotStore(),
-		cryptoService:  cs,
+		db:                f.db,
+		apiKeyService:     svc,
+		jobExecRepo:       repository.NewRunnerJobExecutionRepository(f.db),
+		ansibleJobRepo:    repository.NewAnsibleJobRepository(f.db),
+		playbookRepo:      playbookRepo,
+		vcsRegistry:       registry,
+		storageClient:     newSnapshotStore(),
+		ansibleConfigRepo: repository.NewAnsibleConfigRepository(f.db),
+		cryptoService:     cs,
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)

@@ -27,6 +27,7 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -180,7 +181,7 @@ func (f *claimRouteFixture) claimDirect(t *testing.T, cfg startRouteCase, id str
 	var err error
 	switch cfg.kind {
 	case "ansible":
-		_, _, err = repository.NewAnsibleJobRepository(f.db).ClaimAttempt(t.Context(), uuid.MustParse(id), f.runnerA1.ID, expected)
+		_, _, err = repository.NewAnsibleJobRepository(f.db).ClaimAttempt(t.Context(), uuid.MustParse(id), f.runnerA1.ID, settings.TimeoutLimits{}, expected)
 	case "work_item":
 		_, _, err = repository.NewWorkItemRepository(f.db).ClaimAttempt(t.Context(), id, f.runnerA1.ID, expected)
 	default:

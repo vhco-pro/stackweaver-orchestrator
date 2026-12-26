@@ -58,10 +58,16 @@ func NewWorkflowHandler(
 // checkWorkflowPermission reports whether the user holds permission on the workflow. A workflow
 // keeps no project once its project is deleted, so its organization's access decides then.
 func (h *WorkflowHandler) checkWorkflowPermission(ctx context.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow, permission rbac.Permission) (bool, error) {
+	return checkWorkflowPermission(ctx, h.rbacService, userID, workflow, permission)
+}
+
+// checkWorkflowPermission checks a permission on the workflow's project, or on its organization when
+// it belongs to none.
+func checkWorkflowPermission(ctx context.Context, service *rbac.Service, userID uuid.UUID, workflow *models.AnsibleWorkflow, permission rbac.Permission) (bool, error) {
 	if workflow.ProjectID == uuid.Nil {
-		return h.rbacService.CheckOrgAnsiblePermission(ctx, userID, workflow.OrganizationID, permission)
+		return service.CheckOrgAnsiblePermission(ctx, userID, workflow.OrganizationID, permission)
 	}
-	return h.rbacService.CheckAnsibleResourcePermission(ctx, userID, rbac.ResourceTypeAnsibleJobTemplate, workflow.ID.String(), permission, &workflow.ProjectID)
+	return service.CheckAnsibleResourcePermission(ctx, userID, rbac.ResourceTypeAnsibleJobTemplate, workflow.ID.String(), permission, &workflow.ProjectID)
 }
 
 // ============================================================================

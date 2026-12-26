@@ -993,3 +993,165 @@ func TestRunnerCompletion_NormalClientRetiresWhenRevokedBeforeDelivery(t *testin
 		})
 	}
 }
+
+// startedAnsibleJob is an Ansible job with a limit of two hours, started by the launcher and holding
+// its job token.
+func (f *claimRouteFixture) startedAnsibleJob(t *testing.T) (uuid.UUID, runnercontract.JobToken) {
+	t.Helper()
+	id, _, token := f.startCompletion(t, startRouteCases[0])
+	if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", id).Updates(map[string]any{"timeout_seconds": 7200, "timeout_level": "organization"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return uuid.MustParse(id), token
+}
+
+func (f *claimRouteFixture) ansibleJob(t *testing.T, id uuid.UUID) models.AnsibleJob {
+	t.Helper()
+	var job models.AnsibleJob
+	if err := f.db.First(&job, "id = ?", id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func (f *claimRouteFixture) report(t *testing.T, id uuid.UUID, token runnercontract.JobToken, req runnercontract.JobCompleteRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	req.RunnerID, req.Attempt = f.runnerA1.ID.String(), 1
+	return f.do(t, token.Token, http.MethodPost, "/jobs/"+id.String()+"/complete", req)
+}
+
+const (
+	jobLimitMessage  = "The job reached its time limit of 2 h and was stopped."
+	playLimitMessage = "The play ran for the job's whole time limit of 2 h and was stopped."
+)
+
+// A report that a timer ran out is stored as such with the API's own message, by the phase it names
+// (#1618, D2, AC-03). A launcher of an earlier release that names no phase is the job's timer. No
+// other outcome carries the mark, and a report that contradicts itself is refused whole.
+func TestJobCompletion_TimedOut(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		canceled bool
+		report   runnercontract.JobCompleteRequest
+		code     int
+		status   models.AnsibleJobStatus
+		timedOut bool
+		phase    models.JobTimeoutPhase
+		message  string
+	}{
+		{
+			name: "the launcher's timer", report: runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true, TimeoutPhase: runnercontract.TimeoutPhaseJob, ErrorMessage: "reporter's words"},
+			code: http.StatusOK, status: models.AnsibleJobStatusFailed, timedOut: true, phase: models.JobTimeoutPhaseJob, message: jobLimitMessage,
+		},
+		{
+			name: "the play's timer", report: runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true, TimeoutPhase: runnercontract.TimeoutPhasePlay, ErrorMessage: "reporter's words"},
+			code: http.StatusOK, status: models.AnsibleJobStatusFailed, timedOut: true, phase: models.JobTimeoutPhasePlay, message: playLimitMessage,
+		},
+		{
+			name: "a timer without a phase", report: runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true},
+			code: http.StatusOK, status: models.AnsibleJobStatusFailed, timedOut: true, phase: models.JobTimeoutPhaseJob, message: jobLimitMessage,
+		},
+		{
+			name: "a plain failure", report: runnercontract.JobCompleteRequest{Status: "failed", ErrorMessage: "exit 2"},
+			code: http.StatusOK, status: models.AnsibleJobStatusFailed, message: "exit 2",
+		},
+		{
+			name: "a canceled job", canceled: true, report: runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true, TimeoutPhase: runnercontract.TimeoutPhaseJob},
+			code: http.StatusOK, status: models.AnsibleJobStatusCanceled,
+		},
+		{
+			name: "an unknown phase", report: runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true, TimeoutPhase: "sync"},
+			code: http.StatusBadRequest, status: models.AnsibleJobStatusRunning,
+		},
+		{
+			name: "a phase without the flag", report: runnercontract.JobCompleteRequest{Status: "failed", TimeoutPhase: runnercontract.TimeoutPhasePlay},
+			code: http.StatusBadRequest, status: models.AnsibleJobStatusRunning,
+		},
+		{
+			name: "a completed job with the flag", report: runnercontract.JobCompleteRequest{Status: "completed", TimedOut: true},
+			code: http.StatusBadRequest, status: models.AnsibleJobStatusRunning,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := setupClaimRouteFixture(t)
+			id, token := f.startedAnsibleJob(t)
+			if c.canceled {
+				if ok, err := repository.NewAnsibleJobRepository(f.db).CancelIfActive(id, time.Now()); err != nil || !ok {
+					t.Fatalf("canceling the job: %t, %v", ok, err)
+				}
+			}
+			if rec := f.report(t, id, token, c.report); rec.Code != c.code {
+				t.Fatalf("complete = %d %s, want %d", rec.Code, rec.Body.String(), c.code)
+			}
+			job := f.ansibleJob(t, id)
+			if job.Status != c.status || job.TimedOut != c.timedOut || job.TimeoutPhase != c.phase || job.ErrorMessage != c.message {
+				t.Errorf("the job is %s, timed_out %t, phase %q, message %q; want %s, %t, %q, %q",
+					job.Status, job.TimedOut, job.TimeoutPhase, job.ErrorMessage, c.status, c.timedOut, c.phase, c.message)
+			}
+		})
+	}
+}
+
+// The first terminal write of a job stands, whichever two of them race (#1618, D2, AC-05).
+func TestJobTerminalWrites_FirstWins(t *testing.T) {
+	report := func(req runnercontract.JobCompleteRequest) func(*testing.T, *claimRouteFixture, uuid.UUID, runnercontract.JobToken) {
+		return func(t *testing.T, f *claimRouteFixture, id uuid.UUID, token runnercontract.JobToken) {
+			t.Helper()
+			// A report for a job that ended is refused, one for a canceled job accepted; neither may
+			// change what the first write left.
+			if rec := f.report(t, id, token, req); rec.Code != http.StatusOK && rec.Code != http.StatusForbidden {
+				t.Fatalf("complete = %d %s", rec.Code, rec.Body.String())
+			}
+		}
+	}
+	writes := []struct {
+		name  string
+		write func(*testing.T, *claimRouteFixture, uuid.UUID, runnercontract.JobToken)
+		want  models.AnsibleJob
+	}{
+		{"cancel", func(t *testing.T, f *claimRouteFixture, id uuid.UUID, _ runnercontract.JobToken) {
+			t.Helper()
+			if _, err := repository.NewAnsibleJobRepository(f.db).CancelIfActive(id, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}, models.AnsibleJob{Status: models.AnsibleJobStatusCanceled}},
+		{
+			"timeout report of the launcher", report(runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true, TimeoutPhase: runnercontract.TimeoutPhaseJob}),
+			models.AnsibleJob{Status: models.AnsibleJobStatusFailed, TimedOut: true, TimeoutPhase: models.JobTimeoutPhaseJob, ErrorMessage: jobLimitMessage},
+		},
+		{
+			"timeout report of the executor", report(runnercontract.JobCompleteRequest{Status: "failed", TimedOut: true, TimeoutPhase: runnercontract.TimeoutPhasePlay}),
+			models.AnsibleJob{Status: models.AnsibleJobStatusFailed, TimedOut: true, TimeoutPhase: models.JobTimeoutPhasePlay, ErrorMessage: playLimitMessage},
+		},
+		{
+			"ordinary failure", report(runnercontract.JobCompleteRequest{Status: "failed", ErrorMessage: "exit 2"}),
+			models.AnsibleJob{Status: models.AnsibleJobStatusFailed, ErrorMessage: "exit 2"},
+		},
+		{
+			"executor's canceled report", report(runnercontract.JobCompleteRequest{Status: "canceled"}),
+			models.AnsibleJob{Status: models.AnsibleJobStatusCanceled},
+		},
+		{"sweep", func(t *testing.T, f *claimRouteFixture, id uuid.UUID, _ runnercontract.JobToken) {
+			t.Helper()
+			if _, err := repository.NewAnsibleJobRepository(f.db).FailIfRunning(id, "presumed lost"); err != nil {
+				t.Fatal(err)
+			}
+		}, models.AnsibleJob{Status: models.AnsibleJobStatusFailed, ErrorMessage: "presumed lost"}},
+	}
+	for _, first := range writes {
+		for _, second := range writes {
+			t.Run(first.name+", then "+second.name, func(t *testing.T) {
+				f := setupClaimRouteFixture(t)
+				id, token := f.startedAnsibleJob(t)
+				first.write(t, f, id, token)
+				second.write(t, f, id, token)
+				got := f.ansibleJob(t, id)
+				if got.Status != first.want.Status || got.ErrorMessage != first.want.ErrorMessage || got.TimedOut != first.want.TimedOut || got.TimeoutPhase != first.want.TimeoutPhase {
+					t.Errorf("the job is %s, %q, timed_out %t, phase %q; want what the first write left: %s, %q, %t, %q",
+						got.Status, got.ErrorMessage, got.TimedOut, got.TimeoutPhase,
+						first.want.Status, first.want.ErrorMessage, first.want.TimedOut, first.want.TimeoutPhase)
+				}
+			})
+		}
+	}
+}

@@ -124,7 +124,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		authorize         func() bool
 	)
 	metadata := map[string]any{}
-	deployment := settings.DeploymentRunTimeout(os.Getenv)
+	limits := settings.RunTimeoutLimits(os.Getenv)
 	// The organization row comes first: organization deletion locks it FOR UPDATE before expiring the
 	// organization's job tokens, so the token is either refused here or issued before that expiry
 	// (#1262, D1 and D2). A hosted launcher serves several organizations, so the job names it.
@@ -154,13 +154,10 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			writeRunnerJobReadError(c, err)
 			return nil, false
 		}
-		orgID, kind, attempt, timeout, pool = item.OrganizationID, models.JobTypeWorkItem, item.Attempt, item.TimeoutSeconds, item.AgentPoolID
+		orgID, kind, attempt, timeout, pool = item.OrganizationID, models.JobTypeWorkItem, item.Attempt, settings.SyncTimeoutLimits(os.Getenv).Stored(item.TimeoutSeconds), item.AgentPoolID
 		recovery, active = item.ClaimRecovery, item.Status == models.WorkItemStatusRunning
 		target, placement = &models.WorkItem{ID: item.ID}, item.Placement
 		authorize = func() bool { return h.authorizeRunnerForWorkItem(c, item, true) }
-		if timeout <= 0 {
-			timeout = settings.SyncTimeout(os.Getenv)
-		}
 	case strings.HasPrefix(jobID, "run-"):
 		if err := repository.LockRunnerMutationWorkspace(h.db, jobID); err != nil {
 			writeRunnerJobReadError(c, err)
@@ -178,7 +175,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		if pool == nil {
 			pool = run.Workspace.AgentPoolID
 		}
-		timeout = settings.EffectiveWorkspaceRunTimeout(&run.Workspace, deployment).Value
+		timeout = settings.EffectiveWorkspaceRunTimeout(&run.Workspace, limits).Value
 		phase, runType, recovery = run.ClaimedPhase, run.ClaimedRunType, run.ClaimRecovery
 		active = run.Status == models.RunStatusPlanning || run.Status == models.RunStatusApplying
 		if phase != "" {
@@ -220,9 +217,14 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			writeRunnerJobReadError(c, err)
 			return nil, false
 		}
-		orgID, kind, attempt, timeout, pool = job.Project.OrganizationID, models.JobTypeAnsibleJob, job.Attempt, job.TimeoutSeconds, job.AgentPoolID
+		orgID, kind, attempt, timeout, pool = job.Project.OrganizationID, models.JobTypeAnsibleJob, job.Attempt, limits.Applied(job.TimeoutSeconds, settings.Level(job.TimeoutLevel)).Value, job.AgentPoolID
 		recovery, active = job.ClaimRecovery, job.Status == models.AnsibleJobStatusRunning
 		target, placement = &models.AnsibleJob{ID: job.ID}, job.Placement
+		// No token outlives the maximum of now. The launcher starts its timer with this token, so a job
+		// that ran while the maximum was lowered runs under the lower one from here on, and says so.
+		if limit := limits.Applied(job.TimeoutSeconds, settings.Level(job.TimeoutLevel)); limit.Value != job.TimeoutSeconds {
+			metadata["timeout_seconds"], metadata["timeout_level"] = limit.Value, string(limit.Level)
+		}
 		authorize = func() bool { return h.authorizeRunnerForAnsibleJob(c, job, true) }
 		*cacheHint = func(committed *RunnerAgentHandler) *runnercontract.CacheDescriptor {
 			// Token issuance can normalize a legacy attempt from zero to one.
@@ -234,9 +236,6 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 				return nil
 			}
 			return committed.ansibleCacheDescriptor(c.Request.Context(), &claim)
-		}
-		if timeout <= 0 {
-			timeout = deployment
 		}
 	}
 	if orgID != jobOrg {

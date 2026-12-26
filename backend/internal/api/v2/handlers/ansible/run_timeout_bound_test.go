@@ -1,7 +1,7 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
 // A job template's timeout and an inventory source's sync timeout are zero (inherit) or a number of
-// seconds up to settings.MaxRunTimeoutSeconds: a negative value or one above the bound answers 422
+// seconds up to settings.DefaultRunTimeoutMaxSeconds: a negative value or one above the bound answers 422
 // and changes nothing.
 //
 //	go test -tags integration ./internal/api/v2/handlers/ansible/ -run 'TestAnsibleTimeouts'
@@ -24,7 +24,7 @@ func TestAnsibleTimeouts_AreBounded(t *testing.T) {
 	template := "/api/v2/ansible/job-templates/" + f.template.String()
 	source := "/api/v2/ansible/inventory-sources/" + f.source.String()
 
-	for _, bad := range []int{-10, settings.MaxRunTimeoutSeconds + 1} {
+	for _, bad := range []int{-10, settings.DefaultRunTimeoutMaxSeconds + 1} {
 		attrs := neighbourName()
 		attrs["timeout-seconds"] = bad
 		if code, body := f.call(t, http.MethodPost, orgTemplates, neighbourDocument(t, "ansible-job-templates", attrs, f.own("", ""), nil)); code != http.StatusUnprocessableEntity {
@@ -49,7 +49,7 @@ func TestAnsibleTimeouts_AreBounded(t *testing.T) {
 		t.Errorf("the refused writes stored a template timeout %d and a sync timeout %d", tmpl.TimeoutSeconds, src.TimeoutSeconds)
 	}
 
-	if code, body := f.call(t, http.MethodPatch, template, neighbourDocument(t, "ansible-job-templates", map[string]any{"timeout-seconds": settings.MaxRunTimeoutSeconds}, nil, nil)); code != http.StatusOK {
+	if code, body := f.call(t, http.MethodPatch, template, neighbourDocument(t, "ansible-job-templates", map[string]any{"timeout-seconds": settings.DefaultRunTimeoutMaxSeconds}, nil, nil)); code != http.StatusOK {
 		t.Errorf("update a template to the bound = %d, want 200 (%s)", code, body)
 	}
 }

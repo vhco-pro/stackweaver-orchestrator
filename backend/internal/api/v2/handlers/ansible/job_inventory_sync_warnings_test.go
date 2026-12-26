@@ -17,7 +17,7 @@ import (
 
 func encodeJobAttributes(t *testing.T, job *models.AnsibleJob) map[string]any {
 	t.Helper()
-	raw, err := json.Marshal(formatJobResponse(job, variableSetReads{organization: true, project: true}))
+	raw, err := json.Marshal(formatJobResponse(job, variableSetReads{organization: true, project: true}, ""))
 	if err != nil {
 		t.Fatalf("encoding job: %v", err)
 	}
@@ -94,6 +94,36 @@ func TestFormatJobResponse_InventoryFileWarning(t *testing.T) {
 	for i, want := range []map[string]any{
 		{"kind": "inventory_file", "source-id": "", "source-name": "inventory file"},
 		{"kind": "", "source-id": sourceID.String(), "source-name": "aws-prod"},
+	} {
+		got, _ := list[i].(map[string]any)
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("entry %d: %s = %#v, want %#v", i, k, got[k], v)
+			}
+		}
+	}
+}
+
+// The three kinds of warning on the wire: only a source's has a source-id, and its kind is empty.
+func TestFormatJobResponse_WarningKinds(t *testing.T) {
+	sourceID := uuid.New()
+	rebuilt := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+	job := &models.AnsibleJob{
+		ID: uuid.New(), ProjectID: uuid.New(), InventoryID: uuid.New(), Status: models.AnsibleJobStatusSuccessful,
+		InventorySyncWarnings: models.InventorySyncWarnings{
+			{Kind: models.InventorySyncWarningInventoryFile, SourceName: "inventory file", FailedAt: time.Now(), Error: "the sync failed"},
+			{Kind: "constructed_rebuild", SourceName: "constructed inventory", FailedAt: time.Now(), Error: "the sync was canceled", LastSuccessfulSyncAt: &rebuilt},
+			{SourceID: sourceID, SourceName: "aws-prod", FailedAt: time.Now(), Error: "the sync failed"},
+		},
+	}
+	list, ok := encodeJobAttributes(t, job)["inventory-sync-warnings"].([]any)
+	if !ok || len(list) != 3 {
+		t.Fatalf("inventory-sync-warnings = %#v, want three entries", list)
+	}
+	for i, want := range []map[string]any{
+		{"kind": "inventory_file", "source-id": "", "source-name": "inventory file", "last-successful-sync-at": nil},
+		{"kind": "constructed_rebuild", "source-id": "", "source-name": "constructed inventory", "error": "the sync was canceled", "last-successful-sync-at": "2026-12-20T08:00:00Z"},
+		{"kind": "", "source-id": sourceID.String(), "source-name": "aws-prod", "last-successful-sync-at": nil},
 	} {
 		got, _ := list[i].(map[string]any)
 		for k, v := range want {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -1735,10 +1736,10 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 
 	// Set run timeout if provided (custom extension, not in TFE spec). Zero defers to the project,
 	// the organization and the deployment default (core/settings.EffectiveRunTimeout); a negative
-	// value or one above settings.MaxRunTimeoutSeconds is refused.
+	// value or one above the operator's maximum is refused.
 	if attrs.RunTimeout != nil {
-		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
 			return
 		}
 		workspace.RunTimeout = *attrs.RunTimeout
@@ -1981,8 +1982,8 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 
 	// Update run timeout if provided (custom extension, not in TFE spec). Zero resets it to inherit.
 	if attrs.RunTimeout != nil {
-		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
 			return
 		}
 		if workspace.RunTimeout != *attrs.RunTimeout {
@@ -2708,8 +2709,8 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 
 	// Update run timeout; zero resets it to inherit.
 	if attrs.RunTimeout != nil {
-		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
 			return
 		}
 		workspace.RunTimeout = *attrs.RunTimeout
