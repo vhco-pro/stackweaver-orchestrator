@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/workspaces/:id",
+  "case": "null-vcs-connection",
+  "summary": "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.attributes.vcs-connection-id cannot be null: the workspace is connected to a repository and cannot be disconnected by an update",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

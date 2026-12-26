@@ -179,7 +179,7 @@ type UpdateInventorySourceRequest struct {
 			Name               *string                       `json:"name"`
 			Description        *string                       `json:"description"`
 			SourceType         *string                       `json:"source-type"`
-			CredentialID       *string                       `json:"credential-id"`
+			CredentialID       jsonapi.Nullable[string]      `json:"credential-id"`
 			Config             *models.InventorySourceConfig `json:"config"`
 			Enabled            *bool                         `json:"enabled"`
 			UpdateOnLaunch     *bool                         `json:"update-on-launch"`
@@ -188,8 +188,8 @@ type UpdateInventorySourceRequest struct {
 			OverwriteVars      *bool                         `json:"overwrite-vars"`
 			Verbosity          *int                          `json:"verbosity"`
 			SyncTimeout        *int                          `json:"sync-timeout"`
-			RunImageID         *string                       `json:"run-image-id"`
-			IdentityBindingID  *string                       `json:"identity-binding-id"`
+			RunImageID         jsonapi.Nullable[string]      `json:"run-image-id"`
+			IdentityBindingID  jsonapi.Nullable[string]      `json:"identity-binding-id"`
 			GroupByInstanceID  *bool                         `json:"group-by-instance-id"`
 			GroupByRegion      *bool                         `json:"group-by-region"`
 			GroupByAZ          *bool                         `json:"group-by-availability-zone"`
@@ -406,16 +406,16 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 			return
 		}
 	}
-	if !h.levelRefOptions(c, source.InventoryID, &opts, attrs.RunImageID, attrs.IdentityBindingID) {
+	if !h.levelRefOptions(c, source.InventoryID, &opts, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
 		return
 	}
 
-	// Handle credential: empty string = clear credential (switch to OIDC), non-empty = set credential
-	if attrs.CredentialID != nil {
-		if *attrs.CredentialID == "" {
+	// Handle credential: null or empty string = clear credential (switch to OIDC), non-empty = set credential
+	if attrs.CredentialID.Present {
+		if attrs.CredentialID.Value == "" {
 			opts.ClearCredential = true
 		} else {
-			credID, err := uuid.Parse(*attrs.CredentialID)
+			credID, err := uuid.Parse(attrs.CredentialID.Value)
 			if err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential_id")
 				return

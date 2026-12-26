@@ -1118,10 +1118,11 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 		host = "localhost:8022"
 	}
 
-	// AUD-045: emit a short-TTL, run-scoped log token in the log-read-url instead of the caller's
-	// bearer token (which would leak into proxy logs / history). The CLI still prefers its
-	// Authorization header; the query token is the TFE-compatible fallback. If no scoped token can
-	// be minted (no user in context / signing disabled) the URL is emitted without a token.
+	// AUD-045: emit a run-scoped log token in the log-read-url instead of the caller's bearer
+	// token (which would leak into proxy logs / history). The link works for logtoken.Grace from
+	// issue, and beyond that while the run is unfinished and for logtoken.Grace after it ends. If
+	// no scoped token can be minted (no user in context / signing disabled) the URL is emitted
+	// without a token.
 	attributes.LogReadURL = buildLogReadURL(c, scheme, host, run.ID, "plan")
 
 	// TFE Plans API requires relationships.state-versions and links (self, json-output).
@@ -1300,8 +1301,8 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 		host = "localhost:8022"
 	}
 
-	// AUD-045: run-scoped short-TTL log token instead of the caller's bearer token (see the run
-	// response builder above).
+	// AUD-045: run-scoped log token instead of the caller's bearer token (see the plan response
+	// builder above).
 	attributes.LogReadURL = buildLogReadURL(c, scheme, host, run.ID, "apply")
 
 	// TFE Applies API: relationships.state-versions and a self link.

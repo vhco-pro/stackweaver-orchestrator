@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/inventories/:id",
+  "case": "null-project",
+  "summary": "The inventory belongs to a project, which cannot change. A null project is accepted on an inventory outside a project.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.relationships.project.data cannot be null: the project of an inventory cannot be changed",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

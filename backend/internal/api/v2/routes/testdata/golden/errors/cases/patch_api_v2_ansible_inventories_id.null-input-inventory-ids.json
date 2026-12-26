@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/inventories/:id",
+  "case": "null-input-inventory-ids",
+  "summary": "A null input-inventory-ids is refused on every type of inventory. Leave the member out to keep the inputs.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.attributes.input-inventory-ids cannot be null: only a constructed inventory has input inventories, and it needs at least one",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

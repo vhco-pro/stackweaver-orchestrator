@@ -47,36 +47,10 @@ var discardableRunStatusGroup = []models.RunStatus{
 	models.RunStatusPostPlanCompleted,
 }
 
-// finalRunStatuses are TFE's final run states that a Stackweaver run can reach.
-var finalRunStatuses = []models.RunStatus{
-	models.RunStatusApplied,
-	models.RunStatusPlannedAndFinished,
-	models.RunStatusDiscarded,
-	models.RunStatusErrored,
-	models.RunStatusCancelled,
-	models.RunStatusForceCanceled,
-}
-
-// nonFinalRunStatuses are the statuses a Stackweaver run holds before it is final.
-var nonFinalRunStatuses = []models.RunStatus{
-	models.RunStatusPending,
-	models.RunStatusPlanning,
-	models.RunStatusPlanned,
-	models.RunStatusApplying,
-	models.RunStatusPrePlanRunning,
-	models.RunStatusPrePlanCompleted,
-	models.RunStatusPostPlanRunning,
-	models.RunStatusPostPlanCompleted,
-	models.RunStatusPreApplyRunning,
-	models.RunStatusPreApplyCompleted,
-	models.RunStatusPostApplyRunning,
-	models.RunStatusPostApplyCompleted,
-}
-
 // runStatusGroups are the groups filter[status_group] names.
 var runStatusGroups = map[string][]models.RunStatus{
-	"final":       finalRunStatuses,
-	"non_final":   nonFinalRunStatuses,
+	"final":       models.FinalRunStatuses(),
+	"non_final":   models.NonFinalRunStatuses(),
 	"discardable": discardableRunStatusGroup,
 }
 

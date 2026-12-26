@@ -23,6 +23,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"gorm.io/gorm"
 )
 
 // shortTokenID returns a 16-hex-char SHA-256 prefix of the token, suitable
@@ -91,6 +92,13 @@ type UserLookup interface {
 	GetOrCreateByZitadelSubject(subject, email, name string) (*models.User, error)
 }
 
+// ErrRunNotFound means no run matches the run ID of a log-read-url token.
+var ErrRunNotFound = failure.New("run not found")
+
+// RunLogLookup returns the run (at minimum its status and completed_at) for log-token verification,
+// or ErrRunNotFound when no such run exists.
+type RunLogLookup func(ctx context.Context, runID string) (*models.Run, error)
+
 type Service struct {
 	userRepo      UserLookup
 	apiKeyService APIKeyVerifier
@@ -103,6 +111,8 @@ type Service struct {
 	sessions      *Sessions
 	sessionCheck  func(*http.Request) error
 	runnerLookups chan struct{} // slots for /api/v2/runner/ credential checks; nil means uncapped
+	runLogLookup  RunLogLookup
+	now           func() time.Time
 }
 
 // CodeAuthenticationRequired is the JSON:API error `code` of a 401 that means the browser has no
@@ -126,6 +136,63 @@ func (s *Service) SetSessionRequestCheck(check func(*http.Request) error) {
 // header is authenticated by its __Host-sw_session cookie.
 func (s *Service) SetBrowserSessions(ss *Sessions) {
 	s.sessions = ss
+}
+
+// SetRunLogLookup installs the run lookup that lets a log-read-url token keep working past its
+// embedded window while its run is unfinished and for logtoken.Grace after completed_at.
+func (s *Service) SetRunLogLookup(lookup RunLogLookup) {
+	s.runLogLookup = lookup
+}
+
+func (s *Service) currentTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// runAllowsLogToken reports whether run keeps an older log-read-url token alive at now: true
+// while the run is in a known non-final status, or in a known final status within logtoken.Grace
+// after completed_at. Unknown statuses and final runs without completed_at are refused once the
+// token's own window has passed.
+func runAllowsLogToken(run *models.Run, now time.Time) bool {
+	if run == nil {
+		return false
+	}
+	if run.Status.IsNonFinal() {
+		return true
+	}
+	if !run.Status.IsFinal() || run.CompletedAt == nil {
+		return false
+	}
+	return !now.After(run.CompletedAt.Add(logtoken.Grace))
+}
+
+func (s *Service) verifyLogToken(ctx context.Context, token, runID string) (logtoken.Credential, bool, error) {
+	now := s.currentTime()
+	var runAlive func() (bool, error)
+	if s.runLogLookup != nil {
+		runAlive = func() (bool, error) {
+			run, err := s.runLogLookup(ctx, runID)
+			if err != nil {
+				if errors.Is(err, ErrRunNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
+					return false, nil
+				}
+				return false, err
+			}
+			return runAllowsLogToken(run, now), nil
+		}
+	}
+	cred, ok, err := logtoken.VerifyWithRun(token, runID, now, runAlive)
+	if err != nil {
+		logger.Errorf("auth: looking up run %s for log token: %s", failure.ID(runID), failure.Class(err))
+		return logtoken.Credential{}, false, &AuthError{
+			Status: http.StatusServiceUnavailable,
+			Title:  "Service Unavailable",
+			Detail: "temporarily unable to verify log token; retry shortly",
+		}
+	}
+	return cred, ok, nil
 }
 
 // ErrEmailNotVerified means the account has an email address Zitadel has not verified. Such an
@@ -535,7 +602,11 @@ func (s *Service) authenticate(c *gin.Context) bool {
 	// accepted there, never a credential itself.
 	if pathToken := logTokenFromPath(c.Request.URL.Path); pathToken != "" {
 		err := error(&AuthError{Status: http.StatusUnauthorized, Title: "Unauthorized", Detail: "invalid or revoked log token"})
-		if cred, ok := logtoken.Verify(pathToken, runIDFromLogPath(c.Request.URL.Path)); ok {
+		cred, ok, verifyErr := s.verifyLogToken(c.Request.Context(), pathToken, runIDFromLogPath(c.Request.URL.Path))
+		switch {
+		case verifyErr != nil:
+			err = verifyErr
+		case ok:
 			err = s.authenticateLogToken(c, cred)
 		}
 		if err != nil {
@@ -550,7 +621,11 @@ func (s *Service) authenticate(c *gin.Context) bool {
 		tokenFromQuery := c.Query("token")
 		err := s.Authenticate(c, tokenFromQuery)
 		if err != nil {
-			if cred, ok := logtoken.Verify(tokenFromQuery, runIDFromLogPath(c.Request.URL.Path)); ok {
+			cred, ok, verifyErr := s.verifyLogToken(c.Request.Context(), tokenFromQuery, runIDFromLogPath(c.Request.URL.Path))
+			switch {
+			case verifyErr != nil:
+				err = verifyErr
+			case ok:
 				err = s.authenticateLogToken(c, cred)
 			}
 		}

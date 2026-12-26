@@ -24,14 +24,17 @@ import (
 
 // InventoryHandler handles Ansible inventory API endpoints
 type InventoryHandler struct {
-	inventoryService  *ansible.InventoryService
-	inventoryRepo     *repository.AnsibleInventoryRepository
-	orgRepo           *repository.OrganizationRepository
-	projectRepo       *repository.ProjectRepository
-	authService       *auth.Service
-	rbacService       *rbac.Service
-	workItems         *ansible.WorkItemService
-	vcsRegistry       *vcs.ProviderRegistry
+	inventoryService *ansible.InventoryService
+	inventoryRepo    *repository.AnsibleInventoryRepository
+	orgRepo          *repository.OrganizationRepository
+	projectRepo      *repository.ProjectRepository
+	authService      *auth.Service
+	rbacService      *rbac.Service
+	workItems        *ansible.WorkItemService
+	vcsRegistry      *vcs.ProviderRegistry
+	// providers resolves a connection's VCS provider for the default branch lookup. It is the
+	// registry in production; a test serves a fixed answer through it.
+	providers         providerSource
 	vcsConnectionRepo *repository.VCSConnectionRepository
 	levelRefs         *levelrefs.Checker
 }
@@ -91,7 +94,7 @@ func NewInventoryHandler(
 	vcsRegistry *vcs.ProviderRegistry,
 	vcsConnectionRepo *repository.VCSConnectionRepository,
 ) *InventoryHandler {
-	return &InventoryHandler{
+	h := &InventoryHandler{
 		inventoryService:  inventoryService,
 		inventoryRepo:     inventoryRepo,
 		orgRepo:           orgRepo,
@@ -102,6 +105,10 @@ func NewInventoryHandler(
 		vcsRegistry:       vcsRegistry,
 		vcsConnectionRepo: vcsConnectionRepo,
 	}
+	if vcsRegistry != nil {
+		h.providers = vcsRegistry
+	}
+	return h
 }
 
 // storedVCSConnection loads the connection a stored inventory names, within the inventory's
@@ -120,6 +127,27 @@ func (h *InventoryHandler) storedVCSConnection(ctx context.Context, inventory *m
 		return nil
 	}
 	return conn
+}
+
+// namedVCSConnection loads the connection a write names, within the inventory's organization. It
+// is nil for a write that names none. One the inventory may not name gets the answer the write
+// itself gives (ansible.ErrInvalidInput), and false.
+func (h *InventoryHandler) namedVCSConnection(c *gin.Context, organizationID uuid.UUID, connectionID *uuid.UUID) (*models.VCSConnection, bool) {
+	if connectionID == nil || h.vcsConnectionRepo == nil {
+		return nil, true
+	}
+	scope := h.vcsConnectionRepo.OrganizationScope().WithContext(c.Request.Context())
+	conn, err := ansible.InventoryVCSConnection(scope, organizationID, *connectionID)
+	if errors.Is(err, ansible.ErrInvalidInput) {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return nil, false
+	}
+	if err != nil {
+		logger.Warnf("Loading VCS connection %s: %v", *connectionID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check the VCS connection")
+		return nil, false
+	}
+	return conn, true
 }
 
 // maybeRegisterADOWebhook registers Azure DevOps service hook subscriptions for a specific repo
@@ -184,27 +212,17 @@ type UpdateInventoryRequest struct {
 			VCSBranch     *string                    `json:"vcs_branch"`
 			InventoryPath *string                    `json:"inventory_path"`
 			// Constructed inventory fields
-			SourceVars              *string   `json:"source-vars"`
-			ConstructedLimit        *string   `json:"constructed-limit"`
-			ConstructedCacheTimeout *int      `json:"constructed-cache-timeout"`
-			InputInventoryIDs       *[]string `json:"input-inventory-ids"`
+			SourceVars              *string                   `json:"source-vars"`
+			ConstructedLimit        *string                   `json:"constructed-limit"`
+			ConstructedCacheTimeout *int                      `json:"constructed-cache-timeout"`
+			InputInventoryIDs       jsonapi.NotNull[[]string] `json:"input-inventory-ids"`
 			// IdentityBindingID is a VCS inventory's identity binding: null or empty inherits
 			// (#1113, D1).
 			IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id"`
 		} `json:"attributes"`
 		Relationships struct {
-			VCSConnection struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"vcs_connection"`
-			Project struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"project"`
+			VCSConnection jsonapi.RelationshipUpdate `json:"vcs_connection"`
+			Project       jsonapi.RelationshipUpdate `json:"project"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -374,6 +392,20 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 			SourceVars: &attrs.SourceVars, ConstructedLimit: &attrs.ConstructedLimit,
 			ConstructedCacheTimeout: &attrs.ConstructedCacheTimeout, ConstructedInputs: &inputs,
 		})
+	}
+
+	// Without a branch a VCS inventory follows its repository's default branch, read once here and
+	// stored by name (#1608).
+	if invType == models.InventoryTypeVCS && req.Data.Attributes.VCSBranch == "" && req.Data.Attributes.VCSRepository != "" {
+		conn, ok := h.namedVCSConnection(c, org.ID, vcsConnectionID)
+		if !ok {
+			return
+		}
+		branch, ok := defaultBranchForWrite(c, h.providers, conn, req.Data.Attributes.VCSRepository, "vcs_branch")
+		if !ok {
+			return
+		}
+		req.Data.Attributes.VCSBranch = branch
 	}
 
 	inventory, err := h.inventoryService.CreateInventory(
@@ -604,8 +636,13 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 
 	// Parse VCS connection ID if provided
 	var vcsConnectionID *uuid.UUID
-	if req.Data.Relationships.VCSConnection.Data != nil {
-		vid, err := uuid.Parse(req.Data.Relationships.VCSConnection.Data.ID)
+	connection := req.Data.Relationships.VCSConnection
+	if connection.Clears() && rbacInventory.Type == models.InventoryTypeVCS {
+		jsonapi.WriteNullRefused(c, "data.relationships.vcs_connection.data", "an inventory of type vcs reads its hosts through its connection")
+		return
+	}
+	if connection.Names() {
+		vid, err := uuid.Parse(connection.Data.Value.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
 			return
@@ -613,21 +650,57 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		vcsConnectionID = &vid
 	}
 
-	if project := req.Data.Relationships.Project.Data; project != nil && !h.keepsProject(c, rbacInventory, project.ID) {
+	project := req.Data.Relationships.Project.Data
+	if project.Null && rbacInventory.ProjectID != nil {
+		jsonapi.WriteNullRefused(c, "data.relationships.project.data", "the project of an inventory cannot be changed")
+		return
+	}
+	if project.Present && !project.Null && !h.keepsProject(c, rbacInventory, project.Value.ID) {
 		return
 	}
 
 	var inputs *[]uuid.UUID
 	var inputsKept []uuid.UUID
-	if rbacInventory.Type == models.InventoryTypeConstructed && req.Data.Attributes.InputInventoryIDs != nil {
-		ids, kept, ok := h.constructedInputs(c, user.ID, rbacInventory, *req.Data.Attributes.InputInventoryIDs)
+	inputIDs := req.Data.Attributes.InputInventoryIDs
+	if inputIDs.Null {
+		jsonapi.WriteNullRefused(c, "data.attributes.input-inventory-ids", "only a constructed inventory has input inventories, and it needs at least one")
+		return
+	}
+	if rbacInventory.Type == models.InventoryTypeConstructed && inputIDs.Present {
+		ids, kept, ok := h.constructedInputs(c, user.ID, rbacInventory, inputIDs.Value)
 		if !ok {
 			return
 		}
 		inputs, inputsKept = &ids, kept
 	}
 
+	// A repository changed without a branch, or a branch cleared, follows the default branch of
+	// the repository the inventory will have (#1608).
+	if attrs := &req.Data.Attributes; rbacInventory.Type == models.InventoryTypeVCS &&
+		leavesBranchToDefault(rbacInventory.VCSRepository, attrs.VCSRepository, attrs.VCSBranch) {
+		repo := rbacInventory.VCSRepository
+		if attrs.VCSRepository != nil {
+			repo = *attrs.VCSRepository
+		}
+		if repo != "" {
+			conn := h.storedVCSConnection(c.Request.Context(), rbacInventory)
+			if vcsConnectionID != nil {
+				named, ok := h.namedVCSConnection(c, rbacInventory.OrganizationID, vcsConnectionID)
+				if !ok {
+					return
+				}
+				conn = named
+			}
+			branch, ok := defaultBranchForWrite(c, h.providers, conn, repo, "vcs_branch")
+			if !ok {
+				return
+			}
+			attrs.VCSBranch = &branch
+		}
+	}
+
 	inventory, err := h.updateInventory(id, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, ansible.InventoryEdit{
+		ClearVCSConnection:      connection.Clears(),
 		SourceVars:              req.Data.Attributes.SourceVars,
 		ConstructedLimit:        req.Data.Attributes.ConstructedLimit,
 		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,

@@ -41,12 +41,12 @@ type runImageRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name                 *string `json:"name"`
-			Kind                 *string `json:"kind"`
-			Image                *string `json:"image"`
-			Digest               *string `json:"digest"`
-			RegistryCredentialID *string `json:"registry-credential-id"`
-			Description          *string `json:"description"`
+			Name                 *string                  `json:"name"`
+			Kind                 *string                  `json:"kind"`
+			Image                *string                  `json:"image"`
+			Digest               *string                  `json:"digest"`
+			RegistryCredentialID jsonapi.Nullable[string] `json:"registry-credential-id"`
+			Description          *string                  `json:"description"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -174,10 +174,10 @@ func applyRunImageAttributes(r *models.RunImage, req *runImageRequest) {
 	if a.Description != nil {
 		r.Description = *a.Description
 	}
-	if a.RegistryCredentialID != nil {
-		if *a.RegistryCredentialID == "" {
+	if a.RegistryCredentialID.Present {
+		if a.RegistryCredentialID.Value == "" {
 			r.RegistryCredentialID = nil
-		} else if id, err := uuid.Parse(*a.RegistryCredentialID); err == nil {
+		} else if id, err := uuid.Parse(a.RegistryCredentialID.Value); err == nil {
 			r.RegistryCredentialID = &id
 		} else {
 			bad := uuid.Nil

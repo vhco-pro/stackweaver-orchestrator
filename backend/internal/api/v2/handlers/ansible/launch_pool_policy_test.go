@@ -3,7 +3,8 @@
 // What every Ansible launch endpoint answers about pools, identities, job types and its body (#1376):
 //
 //   - a named pool of the organization that does not let the project use it answers 400 naming the
-//     pool and the project; another organization's pool and one that does not exist answer the same
+//     pool and the project, except on a direct launch, where it answers as a pool that does not
+//     exist; another organization's pool and one that does not exist answer the same
 //     400 byte for byte; the organization's hosted pool is accepted;
 //   - with no pool, a launch takes the project's default (or, for an organization-scoped inventory,
 //     its launch project's), and the job shows where the pool came from;
@@ -199,6 +200,10 @@ func TestLaunchPolicy_NamedPools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			code, body := launch(f.poolNo.ID.String())
 			want := fmt.Sprintf("agent pool %q does not let project %q use it; choose a pool the project may use, or add the project to the pool's allowed projects", f.poolNo.Name, f.projectName)
+			if name == "an ad hoc launch" {
+				// A direct launch may come from a project key, so it does not name the pool (#1438).
+				want = "Agent pool not found in this organization"
+			}
 			if code != http.StatusBadRequest || detail(t, body) != want {
 				t.Errorf("a pool the project may not use: %d %s, want 400 with %q", code, body, want)
 			}

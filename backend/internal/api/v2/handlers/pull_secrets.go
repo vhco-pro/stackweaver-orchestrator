@@ -44,11 +44,11 @@ type pullSecretRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name                 *string `json:"name"`
-			SecretName           *string `json:"secret-name"`
-			Registry             *string `json:"registry"`
-			RegistryCredentialID *string `json:"registry-credential-id"`
-			Reference            *bool   `json:"reference"`
+			Name                 *string                  `json:"name"`
+			SecretName           *string                  `json:"secret-name"`
+			Registry             *string                  `json:"registry"`
+			RegistryCredentialID jsonapi.Nullable[string] `json:"registry-credential-id"`
+			Reference            *bool                    `json:"reference"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -196,11 +196,11 @@ func applyPullSecretAttributes(p *models.PullSecret, req *pullSecretRequest) str
 	if a.Registry != nil {
 		p.Registry = strings.TrimSpace(*a.Registry)
 	}
-	if a.RegistryCredentialID != nil {
-		if *a.RegistryCredentialID == "" {
+	if a.RegistryCredentialID.Present {
+		if a.RegistryCredentialID.Value == "" {
 			p.RegistryCredentialID = nil
 		} else {
-			id, err := uuid.Parse(*a.RegistryCredentialID)
+			id, err := uuid.Parse(a.RegistryCredentialID.Value)
 			if err != nil {
 				return "registry-credential-id must be a credential id"
 			}
@@ -298,7 +298,7 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 		return
 	}
 	a := req.Data.Attributes
-	if p.DeclaredExternally && (a.SecretName != nil || a.Registry != nil || a.RegistryCredentialID != nil || a.Reference != nil) {
+	if p.DeclaredExternally && (a.SecretName != nil || a.Registry != nil || a.RegistryCredentialID.Present || a.Reference != nil) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("the pull Secret is declared outside Stackweaver (%s); change it where it is declared", p.ExternalManager))
 		return
 	}

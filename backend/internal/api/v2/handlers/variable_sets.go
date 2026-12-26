@@ -358,16 +358,16 @@ type UpdateVariableSetRequestV2 struct {
 			// A list replaces the set's attachments and an empty one removes them all; a relationship
 			// that is not sent leaves them as they are, so the two must stay apart.
 			Workspaces struct {
-				Data *[]jsonapi.ResourceID `json:"data,omitempty"`
+				Data jsonapi.NotNull[[]jsonapi.ResourceID] `json:"data,omitempty"`
 			} `json:"workspaces,omitempty"`
 			Projects struct {
-				Data *[]jsonapi.ResourceID `json:"data,omitempty"`
+				Data jsonapi.NotNull[[]jsonapi.ResourceID] `json:"data,omitempty"`
 			} `json:"projects,omitempty"`
 			Vars struct {
 				Data []gin.H `json:"data,omitempty"`
 			} `json:"vars,omitempty"`
 			Parent struct {
-				Data gin.H `json:"data,omitempty"`
+				Data jsonapi.NotNull[gin.H] `json:"data,omitempty"`
 			} `json:"parent,omitempty"`
 		} `json:"relationships,omitempty"`
 	} `json:"data" binding:"required"`
@@ -607,6 +607,14 @@ func (h *VariableSetHandlerV2) GetVariableSet(c *gin.Context) {
 	})
 }
 
+// inlineVarPrefix names a 1-based inline variable position, with its key when one is present.
+func inlineVarPrefix(pos int, key string) string {
+	if key == "" {
+		return fmt.Sprintf("Variable %d: ", pos)
+	}
+	return fmt.Sprintf("Variable %d (%s): ", pos, key)
+}
+
 // CreateVariableSet handles POST /api/v2/organizations/:name/varsets
 // TFE spec: POST /api/v2/organizations/:organization_name/varsets
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#create-a-variable-set
@@ -703,45 +711,71 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 	// variables/assignments silently dropped and no rollback.
 	var variables []*models.VariableSetVariable
 	if len(req.Data.Relationships.Vars.Data) > 0 {
-		for _, varData := range req.Data.Relationships.Vars.Data {
+		seenKeys := make(map[string]int, len(req.Data.Relationships.Vars.Data))
+		for i, varData := range req.Data.Relationships.Vars.Data {
+			pos := i + 1
+			attrs, _ := varData["attributes"].(map[string]any)
+			key := ""
+			if attrs != nil {
+				key, _ = attrs["key"].(string)
+			}
+			prefix := inlineVarPrefix(pos, key)
+
 			varType, _ := varData["type"].(string)
 			if varType != "vars" {
-				continue
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+"type must be 'vars'")
+				return
 			}
-			attrs, _ := varData["attributes"].(map[string]interface{})
 			if attrs == nil {
-				continue
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+"attributes are required.")
+				return
 			}
 
 			// As for a variable added to the set later: the whole create is refused, never one
 			// variable dropped from it. A variable needs a key; its value may be empty text.
-			key, _ := attrs["key"].(string)
 			if key == "" {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Every variable of the set needs a key.")
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+"Every variable of the set needs a key.")
 				return
 			}
 			value := ""
 			if raw, given := attrs["value"]; given && raw != nil {
 				text, isText := raw.(string)
 				if !isText {
-					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "A variable's value must be a string.")
+					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+"A variable's value must be a string.")
 					return
 				}
 				value = text
 			}
 
 			category := "terraform"
-			if cat, ok := attrs["category"].(string); ok && (cat == "terraform" || cat == "env") {
-				category = cat
+			if raw, given := attrs["category"]; given && raw != nil {
+				cat, ok := raw.(string)
+				if !ok || (cat != "" && cat != "terraform" && cat != "env") {
+					jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", prefix+"category must be 'terraform' or 'env'")
+					return
+				}
+				if cat != "" {
+					category = cat
+				}
 			}
 
 			hcl := false
-			if hclVal, ok := attrs["hcl"].(bool); ok {
+			if raw := attrs["hcl"]; raw != nil {
+				hclVal, ok := raw.(bool)
+				if !ok {
+					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+"hcl must be a boolean.")
+					return
+				}
 				hcl = hclVal
 			}
 
 			sensitive := false
-			if sensVal, ok := attrs["sensitive"].(bool); ok {
+			if raw := attrs["sensitive"]; raw != nil {
+				sensVal, ok := raw.(bool)
+				if !ok {
+					jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+"sensitive must be a boolean.")
+					return
+				}
 				sensitive = sensVal
 			}
 
@@ -752,13 +786,19 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 
 			if varsvc.IncompleteHCLValue(hcl, value) {
 				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
-					"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars.")
+					prefix+"An HCL variable cannot have an empty value - it would render as an incomplete assignment in the generated tfvars. Unset hcl, or supply a value.")
 				return
 			}
 			if err := varsvc.CheckEngineInput(category, key, hcl, value); err != nil {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", varsvc.EngineInputDetail(err))
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", prefix+varsvc.EngineInputDetail(err))
 				return
 			}
+			if firstPos, dup := seenKeys[key]; dup {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+					fmt.Sprintf("%sduplicate key, already given at variable %d. Variable keys must be unique within a variable set.", prefix, firstPos))
+				return
+			}
+			seenKeys[key] = pos
 
 			variable := &models.VariableSetVariable{
 				Key:         key,
@@ -875,7 +915,19 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		return
 	}
 
-	if !h.keepsOwner(c, variableSet, req.Data.Relationships.Parent.Data) {
+	rels := &req.Data.Relationships
+	switch {
+	case rels.Workspaces.Data.Null:
+		jsonapi.WriteNullRefused(c, "data.relationships.workspaces.data", "send an empty list to detach every workspace")
+		return
+	case rels.Projects.Data.Null:
+		jsonapi.WriteNullRefused(c, "data.relationships.projects.data", "send an empty list to detach every project")
+		return
+	case rels.Parent.Data.Null:
+		jsonapi.WriteNullRefused(c, "data.relationships.parent.data", "a variable set always has an owner")
+		return
+	}
+	if !h.keepsOwner(c, variableSet, rels.Parent.Data.Value) {
 		return
 	}
 
@@ -902,7 +954,7 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 		columns["priority"] = *attrs.Priority
 	}
 
-	workspaceRefs, projectRefs := req.Data.Relationships.Workspaces.Data, req.Data.Relationships.Projects.Data
+	workspaceRefs, projectRefs := rels.Workspaces.Data.Pointer(), rels.Projects.Data.Pointer()
 	var workspaceIDs []string
 	if workspaceRefs != nil {
 		if workspaceIDs, ok = h.workspacesToAttach(c, variableSet, *workspaceRefs); !ok {

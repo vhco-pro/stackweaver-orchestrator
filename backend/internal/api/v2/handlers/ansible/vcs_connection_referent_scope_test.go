@@ -183,7 +183,7 @@ func assertConnectionRefused(t *testing.T, send func(connection string) (int, []
 func (f *vcsConnectionScopeFixture) playbookDocument(t *testing.T, connection string) string {
 	t.Helper()
 	return neighbourDocument(t, "ansible-playbooks",
-		map[string]any{"name": "vcsscope-" + uuid.NewString()[:8], "vcs-repository": "acme/playbooks", "playbook-path": "site.yml"},
+		map[string]any{"name": "vcsscope-" + uuid.NewString()[:8], "vcs-repository": "acme/playbooks", "vcs-branch": "main", "playbook-path": "site.yml"},
 		map[string]string{"project": f.project, "vcs-connection": connection}, nil)
 }
 
@@ -266,7 +266,7 @@ func (f *vcsConnectionScopeFixture) inventoryDocument(t *testing.T, connection s
 	return neighbourDocument(t, "ansible-inventories",
 		map[string]any{
 			"name": "vcsscope-" + uuid.NewString()[:8], "inventory-type": "vcs",
-			"vcs_repository": "acme/inventories", "inventory_path": "hosts.yml",
+			"vcs_repository": "acme/inventories", "vcs_branch": "main", "inventory_path": "hosts.yml",
 		},
 		map[string]string{"project": f.project, "vcs_connection": connection}, nil)
 }

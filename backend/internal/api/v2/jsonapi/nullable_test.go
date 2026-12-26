@@ -3,6 +3,7 @@
 package jsonapi_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -84,5 +85,21 @@ func TestNullable_RendersInTheOpenAPIDocument(t *testing.T) {
 	member := attrs.Properties["terraform-version"]
 	if member == nil || member.Type != "string" || !member.Nullable || member.Opaque {
 		t.Fatalf("terraform-version schema = %+v, want a nullable string", member)
+	}
+}
+
+// Pointer reads an absent key as nil and a null as an empty value, so a null clears whatever an
+// empty value clears (#1660).
+func TestNullable_PointerReadsNullAsEmpty(t *testing.T) {
+	for body, want := range map[string]*string{`{}`: nil, `{"id":null}`: new(""), `{"id":""}`: new(""), `{"id":"x"}`: new("x")} {
+		var req struct {
+			ID jsonapi.Nullable[string] `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(body), &req); err != nil {
+			t.Fatal(err)
+		}
+		if got := req.ID.Pointer(); (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s: got %v, want %v", body, got, want)
+		}
 	}
 }

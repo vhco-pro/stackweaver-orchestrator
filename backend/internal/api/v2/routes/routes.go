@@ -5,6 +5,8 @@ package routes
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"strconv"
@@ -224,6 +226,18 @@ func SetupV2Routes(
 	// restarts). When unset, the log-read-url is emitted without a token and the CLI authenticates
 	// with its Authorization header.
 	logtoken.SetSecret(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
+	if authService != nil && db != nil {
+		authService.SetRunLogLookup(func(ctx context.Context, runID string) (*models.Run, error) {
+			var run models.Run
+			if err := db.WithContext(ctx).Select("status", "completed_at").Take(&run, "id = ?", runID).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, auth.ErrRunNotFound
+				}
+				return nil, fmt.Errorf("looking up run %s for log token: %w", runID, err)
+			}
+			return &run, nil
+		})
+	}
 	// Run-task access tokens (webhook access_token → callback / plan-json / config download) use the
 	// same key; the orchestrator (which mints them at delivery) resolves the identical key.
 	terraformHandlers.SetTaskTokenSecret(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))

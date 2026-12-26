@@ -4,16 +4,19 @@ package ansible
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
 )
 
 // authorizeInventoryResource gates a caller against an inventory's RBAC. It is the
@@ -142,6 +145,122 @@ func authorizeAdHoc(
 		return false
 	}
 	return !withCredential || authorizeCredentialUse(c, rbacService, userID, &projectID)
+}
+
+// directLaunchReferents is what a launch without a template names.
+type directLaunchReferents struct {
+	playbookID, inventoryID uuid.UUID
+	// namedProject is the project relationship of the request, nil when it names none.
+	namedProject    *uuid.UUID
+	withCredentials bool
+}
+
+// authorizeDirectLaunch gates a caller who launches a job without a template, in the project of
+// the playbook the launch names (#1438). In this order: read of the playbook, else it answers as a
+// playbook that does not exist; job template write and job execute, because the caller composes the
+// job as a template's author does; the project the request names, which must be the playbook's;
+// read of the inventory, else it answers as one that does not exist, and job execute in the
+// inventory's project when that is another one, as authorizeAdHoc requires ad hoc execute in both;
+// and credential use when the launch names credentials.
+//
+// Every check is CheckAnsibleResourcePermission or CheckOrgReadAnsible, which know three kinds of key.
+// A team's key is judged as the team. A project-scoped key needs the right in its scope and from
+// its owner, and holds nothing in another project or on the organization. An organization key that
+// the org wall admitted is judged as its owner. A refused scope is never made up for by the owner.
+//
+// It writes the JSON:API error response and returns false when the caller may not, and the
+// playbook's project, which the job runs in, when the caller may.
+func authorizeDirectLaunch(
+	c *gin.Context,
+	rbacService *rbac.Service,
+	jobService *ansible.JobService,
+	userID, orgID uuid.UUID,
+	launch directLaunchReferents,
+) (uuid.UUID, bool) {
+	ctx := c.Request.Context()
+	failed := func(err error) (uuid.UUID, bool) {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return uuid.Nil, false
+	}
+	refused := func(status int, title, detail string) (uuid.UUID, bool) {
+		jsonapi.WriteError(c, status, title, detail)
+		return uuid.Nil, false
+	}
+	playbookNotFound := func() (uuid.UUID, bool) {
+		return refused(http.StatusNotFound, "Not Found", "Playbook not found")
+	}
+	inventoryNotFound := func() (uuid.UUID, bool) {
+		return refused(http.StatusNotFound, "Not Found", "Inventory not found")
+	}
+
+	playbook, err := jobService.PlaybookInOrganization(ctx, orgID, launch.playbookID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return playbookNotFound()
+	}
+	if err != nil {
+		return failed(err)
+	}
+	projectID := playbook.ProjectID
+	mayRead, err := rbacService.CheckAnsibleResourcePermission(
+		ctx, userID, rbac.ResourceTypeAnsiblePlaybook, playbook.ID.String(), rbac.PermissionAnsiblePlaybookRead, &projectID,
+	)
+	if err != nil {
+		return failed(err)
+	}
+	if !mayRead {
+		return playbookNotFound()
+	}
+
+	for _, permission := range []rbac.Permission{rbac.PermissionAnsibleJobTemplateWrite, rbac.PermissionAnsibleJobExecute} {
+		resource := rbac.ResourceTypeAnsibleJobTemplate
+		if permission == rbac.PermissionAnsibleJobExecute {
+			resource = rbac.ResourceTypeAnsibleJob
+		}
+		allowed, err := rbacService.CheckAnsibleResourcePermission(ctx, userID, resource, "", permission, &projectID)
+		if err != nil {
+			return failed(err)
+		}
+		if !allowed {
+			return refused(http.StatusForbidden, "Forbidden", "You don't have permission to launch jobs directly in this project; it needs job template write and job execute")
+		}
+	}
+
+	// Compared only now: a caller who may not read the playbook does not learn its project.
+	if launch.namedProject != nil && *launch.namedProject != projectID {
+		return refused(http.StatusBadRequest, jsonapi.TitleBadRequest, "The playbook does not belong to the project the request names")
+	}
+
+	inventory, err := jobService.InventoryInOrganization(ctx, orgID, launch.inventoryID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return inventoryNotFound()
+	}
+	if err != nil {
+		return failed(err)
+	}
+	mayRead, err = inventoryPermission(c, rbacService, userID, inventory, false)
+	if err != nil {
+		return failed(err)
+	}
+	if !mayRead {
+		return inventoryNotFound()
+	}
+	if inventory.ProjectID != nil && *inventory.ProjectID != projectID {
+		// A job shows the hosts and the variables of its inventory in its output.
+		allowed, err := rbacService.CheckAnsibleResourcePermission(
+			ctx, userID, rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobExecute, inventory.ProjectID,
+		)
+		if err != nil {
+			return failed(err)
+		}
+		if !allowed {
+			return refused(http.StatusForbidden, "Forbidden", "You don't have permission to run jobs in the inventory's project")
+		}
+	}
+
+	if launch.withCredentials && !authorizeCredentialUse(c, rbacService, userID, &projectID) {
+		return uuid.Nil, false
+	}
+	return projectID, true
 }
 
 // authorizeLaunchVariables gates the variables a caller launches a job template or a workflow with. A

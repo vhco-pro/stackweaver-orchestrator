@@ -289,3 +289,21 @@ func memberNames(s *Schema) []string {
 	}
 	return out
 }
+
+type nullAware struct{}
+
+func (nullAware) NullableElem() reflect.Type { return reflect.TypeFor[string]() }
+
+type nullRefusing struct{ nullAware }
+
+func (nullRefusing) RefusesNull() {}
+
+// A null-aware member is nullable in the document unless its null is refused (#1660).
+func TestSchemaForType_NullAware(t *testing.T) {
+	if s := SchemaForType(reflect.TypeFor[nullAware]()); s.Type != "string" || !s.Nullable {
+		t.Errorf("a null-aware string is %+v, want a nullable string", s)
+	}
+	if s := SchemaForType(reflect.TypeFor[nullRefusing]()); s.Type != "string" || s.Nullable {
+		t.Errorf("a string whose null is refused is %+v, want one that is not nullable", s)
+	}
+}

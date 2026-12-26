@@ -39,12 +39,12 @@ type CreateTeamRequestV2 struct {
 	Data struct {
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
-			Name                       string                 `json:"name" binding:"required"`
-			Description                string                 `json:"description"`
-			Visibility                 string                 `json:"visibility"`
-			AllowMemberTokenManagement *bool                  `json:"allow-member-token-management"`
-			SSOTeamID                  *string                `json:"sso-team-id"`
-			OrganizationAccess         map[string]interface{} `json:"organization-access"`
+			Name                       string                   `json:"name" binding:"required"`
+			Description                string                   `json:"description"`
+			Visibility                 string                   `json:"visibility"`
+			AllowMemberTokenManagement *bool                    `json:"allow-member-token-management"`
+			SSOTeamID                  jsonapi.Nullable[string] `json:"sso-team-id"`
+			OrganizationAccess         map[string]interface{}   `json:"organization-access"`
 		} `json:"attributes" binding:"required"`
 		Relationships struct {
 			Organization struct {
@@ -61,12 +61,12 @@ type UpdateTeamRequestV2 struct {
 	Data struct {
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
-			Name                       string                 `json:"name"`
-			Description                string                 `json:"description"`
-			Visibility                 string                 `json:"visibility"`
-			AllowMemberTokenManagement *bool                  `json:"allow-member-token-management"`
-			SSOTeamID                  *string                `json:"sso-team-id"`
-			OrganizationAccess         map[string]interface{} `json:"organization-access"`
+			Name                       string                   `json:"name"`
+			Description                string                   `json:"description"`
+			Visibility                 string                   `json:"visibility"`
+			AllowMemberTokenManagement *bool                    `json:"allow-member-token-management"`
+			SSOTeamID                  jsonapi.Nullable[string] `json:"sso-team-id"`
+			OrganizationAccess         map[string]interface{}   `json:"organization-access"`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
 }
@@ -573,7 +573,7 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 		Description:                attrs.Description,
 		Visibility:                 visibility,
 		AllowMemberTokenManagement: allowTokenMgmt,
-		SSOTeamID:                  attrs.SSOTeamID,
+		SSOTeamID:                  ssoTeamID(attrs.SSOTeamID.Value),
 	}
 
 	if err := h.teamRepo.Create(team); err != nil {
@@ -618,6 +618,15 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	teamResp.Attributes.Permissions = permissions
 
 	jsonapi.WriteDocument(c, http.StatusCreated, teamResp)
+}
+
+// ssoTeamID is the stored form of an identity provider group: nil when there is none, because the
+// column is unique and two teams without a group must not collide on an empty string.
+func ssoTeamID(group string) *string {
+	if group == "" {
+		return nil
+	}
+	return &group
 }
 
 // allowTeamUpdate applies the rules that protect the system teams: they keep their names, no other
@@ -774,9 +783,9 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 		team.AllowMemberTokenManagement = *attrs.AllowMemberTokenManagement
 	}
 
-	// Update sso_team_id if provided
-	if attrs.SSOTeamID != nil {
-		team.SSOTeamID = attrs.SSOTeamID
+	// Update sso_team_id if provided; null or empty clears it.
+	if attrs.SSOTeamID.Present {
+		team.SSOTeamID = ssoTeamID(attrs.SSOTeamID.Value)
 	}
 
 	// Update organization access if it changes
@@ -1113,9 +1122,9 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 		team.AllowMemberTokenManagement = *attrs.AllowMemberTokenManagement
 	}
 
-	// Update sso_team_id if provided
-	if attrs.SSOTeamID != nil {
-		team.SSOTeamID = attrs.SSOTeamID
+	// Update sso_team_id if provided; null or empty clears it.
+	if attrs.SSOTeamID.Present {
+		team.SSOTeamID = ssoTeamID(attrs.SSOTeamID.Value)
 	}
 
 	// Update organization access if it changes

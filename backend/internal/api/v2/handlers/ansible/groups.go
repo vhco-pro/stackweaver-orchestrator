@@ -99,12 +99,8 @@ type UpdateGroupRequest struct {
 			Variables   *models.InventoryVariables `json:"variables"`
 		} `json:"attributes"`
 		Relationships struct {
-			Parent struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"parent,omitempty"`
+			// Parent: null or an empty id moves the group to the top level.
+			Parent jsonapi.RelationshipUpdate `json:"parent,omitempty"`
 		} `json:"relationships,omitempty"`
 	} `json:"data"`
 }
@@ -220,8 +216,9 @@ func (h *GroupHandler) Update(c *gin.Context) {
 	}
 
 	var parentID *uuid.UUID
-	if req.Data.Relationships.Parent.Data != nil {
-		pid, err := uuid.Parse(req.Data.Relationships.Parent.Data.ID)
+	parent := req.Data.Relationships.Parent
+	if parent.Names() {
+		pid, err := uuid.Parse(parent.Data.Value.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid parent group ID")
 			return
@@ -236,7 +233,7 @@ func (h *GroupHandler) Update(c *gin.Context) {
 		req.Data.Attributes.Description,
 		req.Data.Attributes.Variables,
 		parentID,
-		false, // Don't clear parent unless explicitly requested
+		parent.Clears(),
 	)
 	if err != nil {
 		writeInventoryWriteError(c, err, "Group not found")

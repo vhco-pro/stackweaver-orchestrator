@@ -262,18 +262,11 @@ const cancelMarker = "Stackweaver: the run was canceled."
 const jobCancelMarker = "Stackweaver: the job was canceled."
 
 // finishedRunStatuses are the statuses after which an OpenTofu run has no job left to execute.
-var finishedRunStatuses = []models.RunStatus{
-	models.RunStatusApplied,
-	models.RunStatusErrored,
-	models.RunStatusCancelled,
-	models.RunStatusPlannedAndFinished,
-	models.RunStatusDiscarded,
-	models.RunStatusForceCanceled,
-}
+var finishedRunStatuses = models.FinalRunStatuses()
 
 // runFinished reports whether a run has reached a terminal status.
 func runFinished(run *models.Run) bool {
-	return slices.Contains(finishedRunStatuses, run.Status)
+	return run.Status.IsFinal()
 }
 
 // finishedAnsibleJobStatuses are the terminal statuses of an Ansible job.

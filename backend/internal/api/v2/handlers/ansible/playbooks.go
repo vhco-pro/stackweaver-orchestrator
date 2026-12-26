@@ -235,7 +235,7 @@ type CreatePlaybookRequest struct {
 			Name          string `json:"name"`
 			Description   string `json:"description"`
 			VCSRepository string `json:"vcs-repository"` // Repository full name (e.g., "owner/repo")
-			VCSBranch     string `json:"vcs-branch"`     // Branch to use (defaults to "main")
+			VCSBranch     string `json:"vcs-branch"`     // Branch to use (empty: the repository's default branch)
 			PlaybookPath  string `json:"playbook-path"`  // Path to playbook file in repo
 			SourceMode    string `json:"source-mode"`    // "cached" (default) or "fresh"
 		} `json:"attributes"`
@@ -270,12 +270,7 @@ type UpdatePlaybookRequest struct {
 			SourceMode    *string `json:"source-mode,omitempty"`
 		} `json:"attributes"`
 		Relationships struct {
-			VCSConnection struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"vcs-connection,omitempty"`
+			VCSConnection jsonapi.RelationshipUpdate `json:"vcs-connection,omitempty"`
 		} `json:"relationships,omitempty"`
 	} `json:"data"`
 }
@@ -368,16 +363,16 @@ type UpdateJobTemplateRequest struct {
 			BecomeEnabled *bool                      `json:"become-enabled,omitempty"`
 			DiffMode      *bool                      `json:"diff-mode,omitempty"`
 			// JobType and the two ask-on-launch flags (#1376).
-			JobType             *string `json:"job-type,omitempty"`
-			AskJobTypeOnLaunch  *bool   `json:"ask-job-type-on-launch,omitempty"`
-			AskDiffModeOnLaunch *bool   `json:"ask-diff-mode-on-launch,omitempty"`
-			ScheduleEnabled     *bool   `json:"schedule-enabled,omitempty"`
-			ScheduleCron        *string `json:"schedule-cron,omitempty"`
-			Enabled             *bool   `json:"enabled,omitempty"`
-			TimeoutSeconds      *int    `json:"timeout-seconds,omitempty"`
-			RunImageID          *string `json:"run-image-id,omitempty"`
-			IdentityBindingID   *string `json:"identity-binding-id,omitempty"`
-			AllowSimultaneous   *bool   `json:"allow-simultaneous,omitempty"`
+			JobType             *string                  `json:"job-type,omitempty"`
+			AskJobTypeOnLaunch  *bool                    `json:"ask-job-type-on-launch,omitempty"`
+			AskDiffModeOnLaunch *bool                    `json:"ask-diff-mode-on-launch,omitempty"`
+			ScheduleEnabled     *bool                    `json:"schedule-enabled,omitempty"`
+			ScheduleCron        *string                  `json:"schedule-cron,omitempty"`
+			Enabled             *bool                    `json:"enabled,omitempty"`
+			TimeoutSeconds      *int                     `json:"timeout-seconds,omitempty"`
+			RunImageID          jsonapi.Nullable[string] `json:"run-image-id,omitempty"`
+			IdentityBindingID   jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
+			AllowSimultaneous   *bool                    `json:"allow-simultaneous,omitempty"`
 			// A negative value clears the override (inherit the org setting).
 			RetentionDays   *int  `json:"retention-days,omitempty"`
 			JobSliceCount   *int  `json:"job-slice-count,omitempty"`
@@ -385,34 +380,16 @@ type UpdateJobTemplateRequest struct {
 			LaunchOnWebhook *bool `json:"launch-on-webhook,omitempty"`
 		} `json:"attributes"`
 		Relationships struct {
-			Playbook struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"playbook,omitempty"`
-			Inventory struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"inventory,omitempty"`
+			Playbook  jsonapi.FixedRelationshipUpdate `json:"playbook,omitempty"`
+			Inventory jsonapi.FixedRelationshipUpdate `json:"inventory,omitempty"`
 			// Credentials is the template's credential set (AWX-style: at most one
 			// per type, vault credentials may repeat with distinct vault IDs).
 			// Omitting it on update leaves the set untouched; sending an empty
 			// array clears it.
 			Credentials struct {
-				Data []struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
+				Data jsonapi.NotNull[[]jsonapi.ResourceID] `json:"data"`
 			} `json:"credentials,omitempty"`
-			AgentPool struct {
-				Data *struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"agent-pool,omitempty"`
+			AgentPool jsonapi.RelationshipUpdate `json:"agent-pool,omitempty"`
 		} `json:"relationships,omitempty"`
 	} `json:"data"`
 }
@@ -612,9 +589,6 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 	if playbook.PlaybookPath == "" {
 		playbook.PlaybookPath = "site.yml"
 	}
-	if playbook.VCSBranch == "" {
-		playbook.VCSBranch = "main"
-	}
 
 	// Parse VCS connection ID (required for playbook creation). The connection must belong to
 	// the playbook's organization: everything that later syncs or runs the playbook clones
@@ -632,6 +606,16 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		}
 		vcsConn = conn
 		playbook.VCSConnectionID = &vid
+	}
+
+	// Without a branch the playbook follows its repository's default branch, read once here and
+	// stored by name (#1608). A playbook without a repository has no branch to resolve.
+	if playbook.VCSBranch == "" && playbook.VCSRepository != "" {
+		branch, ok := defaultBranchForWrite(c, h.providers, vcsConn, playbook.VCSRepository, "vcs-branch")
+		if !ok {
+			return
+		}
+		playbook.VCSBranch = branch
 	}
 
 	if err := h.playbookRepo.Create(playbook); err != nil {
@@ -700,16 +684,45 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 	attrs := req.Data.Attributes
 	var newConnectionID *uuid.UUID
 	clearConnection := false
-	if req.Data.Relationships.VCSConnection.Data != nil {
-		if req.Data.Relationships.VCSConnection.Data.ID == "" {
+	if connection := req.Data.Relationships.VCSConnection.Data; connection.Present {
+		if connection.Value.ID == "" { // null or an empty id
 			clearConnection = true
 		} else {
-			vid, err := uuid.Parse(req.Data.Relationships.VCSConnection.Data.ID)
+			vid, err := uuid.Parse(connection.Value.ID)
 			if err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
 				return
 			}
 			newConnectionID = &vid
+		}
+	}
+
+	// A repository changed without a branch, or a branch cleared, follows the default branch of
+	// the repository the playbook will have (#1608). The provider is asked before the row is
+	// locked, so no lock is held over a call to the VCS host.
+	if leavesBranchToDefault(current.VCSRepository, attrs.VCSRepository, attrs.VCSBranch) {
+		repo := current.VCSRepository
+		if attrs.VCSRepository != nil {
+			repo = *attrs.VCSRepository
+		}
+		if repo != "" {
+			var conn *models.VCSConnection
+			switch {
+			case clearConnection:
+			case newConnectionID != nil:
+				accepted, ok := h.vcsConnectionAccepted(c, current.ProjectID, *newConnectionID)
+				if !ok {
+					return
+				}
+				conn = accepted
+			default:
+				conn = h.storedVCSConnection(c.Request.Context(), current)
+			}
+			branch, ok := defaultBranchForWrite(c, h.providers, conn, repo, "vcs-branch")
+			if !ok {
+				return
+			}
+			attrs.VCSBranch = &branch
 		}
 	}
 
@@ -1476,27 +1489,39 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	}
 	var newPlaybookID, newInventoryID, newPoolID *uuid.UUID
 	clearPool := false
-	if req.Data.Relationships.Playbook.Data != nil {
-		pbid, err := uuid.Parse(req.Data.Relationships.Playbook.Data.ID)
+	rels := &req.Data.Relationships
+	switch {
+	case rels.Playbook.Data.Null:
+		jsonapi.WriteNullRefused(c, "data.relationships.playbook.data", "a job template needs a playbook")
+		return
+	case rels.Inventory.Data.Null:
+		jsonapi.WriteNullRefused(c, "data.relationships.inventory.data", "a job template needs an inventory")
+		return
+	case rels.Credentials.Data.Null:
+		jsonapi.WriteNullRefused(c, "data.relationships.credentials.data", "send an empty list to detach every credential")
+		return
+	}
+	if rels.Playbook.Data.Present {
+		pbid, err := uuid.Parse(rels.Playbook.Data.Value.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid playbook ID")
 			return
 		}
 		newPlaybookID = &pbid
 	}
-	if req.Data.Relationships.Inventory.Data != nil {
-		iid, err := uuid.Parse(req.Data.Relationships.Inventory.Data.ID)
+	if rels.Inventory.Data.Present {
+		iid, err := uuid.Parse(rels.Inventory.Data.Value.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid inventory ID")
 			return
 		}
 		newInventoryID = &iid
 	}
-	if req.Data.Relationships.AgentPool.Data != nil {
-		if req.Data.Relationships.AgentPool.Data.ID == "" {
+	if rels.AgentPool.Data.Present {
+		if rels.AgentPool.Data.Value.ID == "" { // null or an empty id
 			clearPool = true
 		} else {
-			apid, err := uuid.Parse(req.Data.Relationships.AgentPool.Data.ID)
+			apid, err := uuid.Parse(rels.AgentPool.Data.Value.ID)
 			if err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid agent pool ID")
 				return
@@ -1506,9 +1531,9 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	}
 	// Credential set update. Omitting the relationship leaves the set alone; sending it (including
 	// an empty array) replaces it wholesale.
-	credentialsProvided := req.Data.Relationships.Credentials.Data != nil
+	credentialsProvided := rels.Credentials.Data.Present
 	var credentialIDs []uuid.UUID
-	for _, ref := range req.Data.Relationships.Credentials.Data {
+	for _, ref := range rels.Credentials.Data.Value {
 		cid, err := uuid.Parse(ref.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential ID")
@@ -1518,7 +1543,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	}
 	// Whether the caller may use credentials decides two things on the locked row: whether the edit
 	// may add one, and whether it may change what the set it keeps is used with (templateCredentialUse).
-	namesCredentialUse := attrs.ExtraVars != nil || attrs.RunImageID != nil || attrs.BecomeEnabled != nil ||
+	namesCredentialUse := attrs.ExtraVars != nil || attrs.RunImageID.Present || attrs.BecomeEnabled != nil ||
 		newPlaybookID != nil || newInventoryID != nil || clearPool || newPoolID != nil
 	mayUseCreds := false
 	if credentialsProvided || namesCredentialUse {
@@ -1624,14 +1649,14 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			template.TimeoutSeconds = *attrs.TimeoutSeconds
 			set("timeout_seconds", template.TimeoutSeconds)
 		}
-		if attrs.RunImageID != nil || attrs.IdentityBindingID != nil {
-			if !b.applyTemplateLevelRefs(c, template, template.Project.OrganizationID, attrs.RunImageID, attrs.IdentityBindingID) {
+		if attrs.RunImageID.Present || attrs.IdentityBindingID.Present {
+			if !b.applyTemplateLevelRefs(c, template, template.Project.OrganizationID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
 				return nil, errUpdateAnswered
 			}
-			if attrs.RunImageID != nil {
+			if attrs.RunImageID.Present {
 				set("run_image_id", template.RunImageID)
 			}
-			if attrs.IdentityBindingID != nil {
+			if attrs.IdentityBindingID.Present {
 				set("identity_binding_id", template.IdentityBindingID)
 			}
 		}
