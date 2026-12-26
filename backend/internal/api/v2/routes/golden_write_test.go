@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -1070,7 +1071,7 @@ func TestGoldenWriteCoverage(t *testing.T) {
 	for _, wc := range writeCases {
 		routes = append(routes, wc.route)
 	}
-	for _, problem := range writeCoverageProblems(mutating, routes, writeNamed) {
+	for _, problem := range writeCoverageProblems(mutating, sessionOnlyReads(t), routes, writeNamed) {
 		t.Error(problem)
 	}
 
@@ -1094,10 +1095,60 @@ func TestGoldenWriteCoverage(t *testing.T) {
 	}
 }
 
+// sessionOnlyReads is the GET routes whose read fixture records InteractiveOnly's refusal: the reads
+// a token may not make, which only this recorder, signed in, can record succeeding.
+func sessionOnlyReads(t *testing.T) map[string]bool {
+	t.Helper()
+	entries, err := os.ReadDir(goldenDir)
+	if err != nil {
+		t.Fatalf("read %s: %v", goldenDir, err)
+	}
+	out := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "get_") || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(goldenDir, e.Name())) //nolint:gosec // G304: a committed fixture
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		var fx struct {
+			Method string          `json:"method"`
+			Path   string          `json:"path"`
+			Status int             `json:"status"`
+			Body   json.RawMessage `json:"body"`
+		}
+		if err := json.Unmarshal(raw, &fx); err != nil {
+			t.Fatalf("parse %s: %v", e.Name(), err)
+		}
+		// A body recorded as text (an INI export) is no error envelope.
+		var body struct {
+			Errors []struct {
+				Detail string `json:"detail"`
+			} `json:"errors"`
+		}
+		if fx.Status != http.StatusForbidden || json.Unmarshal(fx.Body, &body) != nil || len(body.Errors) != 1 {
+			continue
+		}
+		if body.Errors[0].Detail == middleware.InteractiveOnlyRefusal {
+			out[fx.Method+" "+fx.Path] = true
+		}
+	}
+	// None found means the refusal's wording changed, not that every read admits a token.
+	if len(out) == 0 {
+		t.Fatalf("no read fixture records the interactive-only refusal %q", middleware.InteractiveOnlyRefusal)
+	}
+	return out
+}
+
 // writeCoverageProblems is the coverage rule itself, apart from where the three lists come from:
 // every mutating route is recorded once or named once, never both; a case or a name that matches
 // no route is stale; and a name carries one of the four reasons and says what the route needs.
-func writeCoverageProblems(mutating map[string]bool, cases []string, named map[string]namedWrite) []string {
+//
+// A session-only read (sessionReads) is recorded here too, by a case like a write's: the read
+// recorder authenticates with an API token and pins only its 403, and this recorder is the one that
+// signs in (#902). Every such read has a case, and a read case is only ever one of them.
+func writeCoverageProblems(mutating, sessionReads map[string]bool, cases []string, named map[string]namedWrite) []string {
 	var problems []string
 	recorded := map[string]bool{}
 	for _, route := range cases {
@@ -1105,9 +1156,20 @@ func writeCoverageProblems(mutating map[string]bool, cases []string, named map[s
 			problems = append(problems, fmt.Sprintf("%s has more than one case; a route is recorded once", route))
 		}
 		recorded[route] = true
-		if !mutating[route] {
-			problems = append(problems, fmt.Sprintf("case %s matches no mutating route the server registers", route))
+		if !mutating[route] && !sessionReads[route] {
+			problems = append(problems, fmt.Sprintf("case %s matches no mutating route and no session-only read the server registers", route))
 		}
+	}
+	var unread []string
+	for route := range sessionReads {
+		if !recorded[route] {
+			unread = append(unread, route)
+		}
+	}
+	sort.Strings(unread)
+	if len(unread) > 0 {
+		problems = append(problems, fmt.Sprintf("%d of %d session-only reads are not recorded:\n  %s",
+			len(unread), len(sessionReads), strings.Join(unread, "\n  ")))
 	}
 	reasons := map[namedReason]bool{needsOutsideSystem: true, needsAuthenticator: true, needsRunnerArtefact: true, needsInstanceSetting: true}
 	for _, route := range sortedKeys(named) {

@@ -337,6 +337,7 @@ func TestActivityProjection(t *testing.T) {
 		"no user_agent":       {DropColumns: []string{"user_agent"}},
 		"an extra index":      {ExtraIndex: true},
 		"no organization_id":  {DropColumns: []string{"organization_id"}},
+		"an enum action":      {ActionEnum: true},
 	} {
 		t.Run("a legacy table with "+label, func(t *testing.T) {
 			g, af, name := newProjectionFixture(t, &shape)
@@ -361,6 +362,20 @@ func TestActivityProjection(t *testing.T) {
 				}
 				if _, personal := g.list(t, "/api/v2/activities", g.ownerTok); !strings.Contains(actions(personal), "legacy") {
 					t.Fatal("a legacy row without an organization is missing from its user's own feed")
+				}
+			}
+			if label == "an enum action" {
+				legacy := 0
+				for _, r := range rows {
+					if r.PreChain {
+						legacy++
+						if r.Action != "update" {
+							t.Errorf("a legacy %s row is listed; only resource rows belong in the feed", r.Action)
+						}
+					}
+				}
+				if legacy == 0 {
+					t.Fatal("no legacy row is listed from a table whose action is an enum")
 				}
 			}
 			if label == "no user_agent" {

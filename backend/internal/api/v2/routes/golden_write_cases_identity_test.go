@@ -579,3 +579,80 @@ func init() {
 		},
 	)
 }
+
+// The reads only a signed-in session may make (#902). The read recorder authenticates with an API
+// token, so its fixtures for these routes pin InteractiveOnly's 403; these cases record what the
+// settings pages receive. Each first creates what its list shows, so the recording describes an
+// entry rather than an empty list.
+func init() {
+	registerWriteCases(
+		writeCase{
+			route: "GET /api/v2/settings/2fa/status",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				sess := w.signIn(w.newUser(true))
+				w.sendJSON(identityJSON(t, sess, http.MethodPost, "/api/v2/settings/2fa/verify",
+					document("two-factor", map[string]any{"code": identityEnrolTOTP(t, w, sess)})))
+				identityAwait(t, w, sess, "/api/v2/settings/2fa/status", `"enabled":true`)
+				return identityJSON(t, sess, http.MethodGet, "/api/v2/settings/2fa/status", nil)
+			},
+		},
+		writeCase{
+			route: "GET /api/v2/settings/mfa-devices",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				sess := w.signIn(w.newUser(true))
+				w.sendJSON(identityJSON(t, sess, http.MethodPost, "/api/v2/settings/2fa/verify",
+					document("two-factor", map[string]any{"code": identityEnrolTOTP(t, w, sess)})))
+				identityAwait(t, w, sess, "/api/v2/settings/mfa-devices", `AUTH_FACTOR_STATE_READY`)
+				return identityJSON(t, sess, http.MethodGet, "/api/v2/settings/mfa-devices", nil)
+			},
+		},
+		writeCase{
+			route: "GET /api/v2/settings/sessions",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				sess := w.signIn(w.newUser(true))
+				identityAwait(t, w, sess, "/api/v2/settings/sessions", sess.SessionID)
+				return identityJSON(t, sess, http.MethodGet, "/api/v2/settings/sessions", nil)
+			},
+			// With no user agent on the session, the label names the session and its date.
+			responseVaries: []string{"data.0.attributes.user-agent"},
+		},
+		writeCase{
+			route: "GET /api/v2/settings/api-keys",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				sess := w.signIn(w.newUser(true))
+				w.sendJSON(identityJSON(t, sess, http.MethodPost, "/api/v2/settings/api-keys",
+					identityAPIKey(identityJoinOrganization(t, w, sess))))
+				return identityJSON(t, sess, http.MethodGet, "/api/v2/settings/api-keys", nil)
+			},
+			// The prefix is the first characters of the key itself.
+			responseSecrets: []string{"data.0.attributes.key-prefix"},
+		},
+		writeCase{
+			route: "GET /api/v2/tokens",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				sess := w.signIn(w.newUser(true))
+				w.sendJSON(identityJSON(t, sess, http.MethodPost, "/api/v2/tokens",
+					document("tokens", map[string]any{"description": "Laptop CLI"})))
+				return identityJSON(t, sess, http.MethodGet, "/api/v2/tokens", nil)
+			},
+		},
+	)
+}
+
+// identityAwait reads target as the signed-in user until the answer is a 200 holding want. The
+// provider's views are projections that trail a write by a moment, so a read straight after a
+// sign-in or an enrolment can still show the state before it.
+func identityAwait(t *testing.T, w *writeRun, sess identitySession, target, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rec := w.send(identityJSON(t, sess, http.MethodGet, target, nil))
+		if rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("GET %s does not show %s after 10s (last answer %d: %s)", target, want, rec.Code, rec.Body.String())
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+}

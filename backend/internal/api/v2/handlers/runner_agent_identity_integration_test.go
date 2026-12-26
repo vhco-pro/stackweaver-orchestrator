@@ -30,6 +30,13 @@ import (
 // all four providers on the fixture's organization.
 func identityRouter(t *testing.T, f *agentPrepFixture, configured bool) *gin.Engine {
 	t.Helper()
+	h := identityHandler(t, f, configured)
+	return f.router(func(authed *gin.RouterGroup) { authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts) })
+}
+
+// identityHandler is the handler behind identityRouter.
+func identityHandler(t *testing.T, f *agentPrepFixture, configured bool) *RunnerAgentHandler {
+	t.Helper()
 	t.Setenv("DEV_INSECURE_KEY", "1")
 	signingKey, err := oidc.NewSigningKey()
 	if err != nil {
@@ -60,7 +67,7 @@ func identityRouter(t *testing.T, f *agentPrepFixture, configured bool) *gin.Eng
 	h.SetOIDCServices(repository.NewAzureOIDCConfigurationRepository(f.db), repository.NewAWSOIDCConfigurationRepository(f.db),
 		repository.NewGCPOIDCConfigurationRepository(f.db), repository.NewVaultOIDCConfigurationRepository(f.db),
 		oidc.NewTokenService(signingKey, "https://stackweaver.example.com"))
-	return f.router(func(authed *gin.RouterGroup) { authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts) })
+	return h
 }
 
 // seedTemplate is a job template of the fixture's project.

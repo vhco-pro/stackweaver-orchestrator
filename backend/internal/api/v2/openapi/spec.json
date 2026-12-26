@@ -4571,6 +4571,108 @@
           }
         }
       },
+      "api-keys-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expires-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "key-prefix": {
+                      "type": "string"
+                    },
+                    "last-used-at": {
+                      "nullable": true
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "api-keys-response": {
         "type": "object",
         "properties": {
@@ -12959,6 +13061,71 @@
                 },
                 "use": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "mfa-devices-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "device-type": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
                 }
               }
             }
@@ -33213,6 +33380,82 @@
           }
         }
       },
+      "sessions-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "creation-date": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "expiration-date": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "factors": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "is-current": {
+                      "type": "boolean"
+                    },
+                    "user-agent": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "sessions-response": {
         "type": "object",
         "properties": {
@@ -34982,6 +35225,79 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "tokens-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "nullable": true
+                    },
+                    "last_used_at": {
+                      "nullable": true
+                    },
+                    "platform_admin": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
               }
             }
           }
@@ -56238,8 +56554,19 @@
     },
     "/api/v2/settings/2fa/status": {
       "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
         "operationId": "get-api-v2-settings-2fa-status",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/two-factor-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -56309,8 +56636,19 @@
     },
     "/api/v2/settings/api-keys": {
       "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
         "operationId": "get-api-v2-settings-api-keys",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/api-keys-collection"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -56418,8 +56756,19 @@
     },
     "/api/v2/settings/mfa-devices": {
       "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
         "operationId": "get-api-v2-settings-mfa-devices",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/mfa-devices-collection"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -56483,8 +56832,19 @@
     },
     "/api/v2/settings/sessions": {
       "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
         "operationId": "get-api-v2-settings-sessions",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sessions-collection"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "403": {
             "content": {
               "application/json": {
@@ -58580,8 +58940,19 @@
     },
     "/api/v2/tokens": {
       "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
         "operationId": "get-api-v2-tokens",
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/tokens-collection"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "403": {
             "content": {
               "application/json": {

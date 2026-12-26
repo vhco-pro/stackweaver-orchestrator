@@ -253,9 +253,7 @@ func TestLookupMemoReusesRows(t *testing.T) {
 	}
 	dashboard := counter.during(func() {
 		var scope repository.DashboardScope
-		err = f.service.AddDashboardScope(ctx, f.alice, f.orgA,
-			[]models.Workspace{{ID: f.wsA1a, ProjectID: f.a1}, {ID: f.wsA1b, ProjectID: f.a1}},
-			[]models.Project{{ID: f.a1}, {ID: f.a2}, {ID: f.a3}}, &scope)
+		err = f.service.AddDashboardScope(ctx, f.alice, f.orgA, &scope)
 	})
 	if err != nil {
 		t.Fatal(err)

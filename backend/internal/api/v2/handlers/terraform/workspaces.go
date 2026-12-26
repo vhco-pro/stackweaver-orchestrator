@@ -1088,27 +1088,15 @@ func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
 			return
 		}
 	} else {
-		candidates, _, err := h.workspaceRepo.WithContext(c.Request.Context()).ListByOrganization(orgName, -1, 0)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workspaces")
-			return
-		}
-		readable, err := h.rbacService.ReadableWorkspaces(c.Request.Context(), user.ID, org.ID, candidates, rbac.PermissionWorkspaceRead)
+		scope, err := h.rbacService.WorkspaceReadScope(c.Request.Context(), user.ID, org.ID, rbac.PermissionWorkspaceRead)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 			return
 		}
-		ids := make([]string, len(readable))
-		for i := range readable {
-			ids[i] = readable[i].ID
-		}
-		workspaces, total = []models.Workspace{}, 0
-		if len(ids) > 0 {
-			workspaces, total, err = h.workspaceRepo.WithContext(c.Request.Context()).ListByOrganizationAndIDs(orgName, ids, repoLimit, repoOffset)
-			if err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workspaces")
-				return
-			}
+		workspaces, total, err = h.workspaceRepo.WithContext(c.Request.Context()).ListReadable(scope, repoLimit, repoOffset)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workspaces")
+			return
 		}
 	}
 

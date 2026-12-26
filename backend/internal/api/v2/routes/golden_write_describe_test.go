@@ -245,7 +245,7 @@ func TestWriteCoverageRule(t *testing.T) {
 	mutating := map[string]bool{"POST /a": true, "PATCH /a/:id": true, "DELETE /a/:id": true}
 	good := map[string]namedWrite{"DELETE /a/:id": {reason: needsOutsideSystem, detail: "a VCS provider to answer"}}
 
-	if got := writeCoverageProblems(mutating, []string{"POST /a", "PATCH /a/:id"}, good); len(got) != 0 {
+	if got := writeCoverageProblems(mutating, nil, []string{"POST /a", "PATCH /a/:id"}, good); len(got) != 0 {
 		t.Fatalf("every route recorded or named, and the rule reported: %v", got)
 	}
 
@@ -285,7 +285,34 @@ func TestWriteCoverageRule(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := strings.Join(writeCoverageProblems(mutating, c.routes, c.named), "\n")
+			got := strings.Join(writeCoverageProblems(mutating, nil, c.routes, c.named), "\n")
+			if !strings.Contains(got, c.want) {
+				t.Errorf("problems = %q, want one containing %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestSessionReadCoverageRule pins #902's guard: every read that admits only a signed-in session has
+// a case in the write recorder, which signs in, and a read case is only ever one of those.
+func TestSessionReadCoverageRule(t *testing.T) {
+	mutating := map[string]bool{"POST /a": true}
+	writes := []string{"POST /a"}
+	sessionReads := map[string]bool{"GET /a": true}
+
+	if got := writeCoverageProblems(mutating, sessionReads, append(writes, "GET /a"), nil); len(got) != 0 {
+		t.Fatalf("every write and session read recorded, and the rule reported: %v", got)
+	}
+	for _, c := range []struct {
+		name   string
+		routes []string
+		want   string
+	}{
+		{"a session-only read without a case", writes, "1 of 1 session-only reads are not recorded:\n  GET /a"},
+		{"a read case for a read a token may make", append(writes, "GET /a", "GET /b"), "case GET /b matches no mutating route and no session-only read"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := strings.Join(writeCoverageProblems(mutating, sessionReads, c.routes, nil), "\n")
 			if !strings.Contains(got, c.want) {
 				t.Errorf("problems = %q, want one containing %q", got, c.want)
 			}

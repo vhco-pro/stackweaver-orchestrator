@@ -2070,47 +2070,38 @@ func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
 // API-key identities were authorized against this org by the wall (orgByName), and are not
 // re-checked by their creator's membership, which would break an org-bound token once its creator
 // leaves. Writes 401/403/404/500 and returns false when refused.
-func (h *RunHandlerV2) authorizeOrgRunList(c *gin.Context) (org *models.Organization, readable []string, readAll, ok bool) {
+func (h *RunHandlerV2) authorizeOrgRunList(c *gin.Context) (org *models.Organization, readable repository.ReadScope, readAll, ok bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return nil, nil, false, false
+		return nil, readable, false, false
 	}
 	org, err = h.orgRepo.GetByName(c.Param("name"))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-		return nil, nil, false, false
+		return nil, readable, false, false
 	}
 	ctx := c.Request.Context()
 	if _, isToken := c.Get("token_kind"); !isToken {
 		inOrg, err := h.rbacService.UserInOrg(ctx, user.ID, org.ID)
 		if err != nil || !inOrg {
 			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization")
-			return nil, nil, false, false
+			return nil, readable, false, false
 		}
 	}
 	// "View all workspaces", "manage all workspaces" and the owners team read every run.
 	readAll, err = h.rbacService.CheckOrgReadWorkspaces(ctx, user.ID, org.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return nil, nil, false, false
+		return nil, readable, false, false
 	}
 	if readAll {
-		return org, nil, true, true
+		return org, readable, true, true
 	}
-	candidates, _, err := h.workspaceRepo.WithContext(ctx).ListByOrganization(org.Name, -1, 0)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workspaces")
-		return nil, nil, false, false
-	}
-	workspaces, err := h.rbacService.ReadableWorkspaces(ctx, user.ID, org.ID, candidates, rbac.PermissionRunRead)
+	readable, err = h.rbacService.WorkspaceReadScope(ctx, user.ID, org.ID, rbac.PermissionRunRead)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return nil, nil, false, false
-	}
-	readable = make([]string, 0, len(workspaces))
-	for i := range workspaces {
-		readable = append(readable, workspaces[i].ID)
+		return nil, readable, false, false
 	}
 	return org, readable, false, true
 }
@@ -2136,7 +2127,7 @@ func (h *RunHandlerV2) ListByOrganization(c *gin.Context) {
 	if readAll {
 		runs, total, err = runRepo.ListByOrganization(org.ID, perPage, offset)
 	} else {
-		runs, total, err = runRepo.ListByOrganizationInWorkspaces(org.ID, readable, perPage, offset)
+		runs, total, err = runRepo.ListReadableByOrganization(readable, perPage, offset)
 	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list runs")
@@ -2170,7 +2161,7 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	if readAll {
 		runs, total, err = h.runRepo.ListQueued(org.ID, limit)
 	} else {
-		runs, total, err = h.runRepo.ListQueuedInWorkspaces(org.ID, readable, limit)
+		runs, total, err = h.runRepo.ListReadableQueued(readable, limit)
 	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get run queue")

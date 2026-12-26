@@ -347,7 +347,9 @@ func (h *ProjectHandlerV2) List(c *gin.Context) {
 	if perPage > 100 {
 		perPage = 100
 	}
-	offset := (page - 1) * perPage
+	// A page number far past the collection gives no negative offset, which would list the first
+	// page again.
+	offset := jsonapi.Offset(page, perPage)
 
 	var projects []models.Project
 	var total int64
@@ -363,20 +365,16 @@ func (h *ProjectHandlerV2) List(c *gin.Context) {
 			return
 		}
 	} else {
-		candidates, _, err := h.projectRepo.WithContext(c.Request.Context()).ListByOrganization(org.ID, 10000, 0)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list projects")
-			return
-		}
-		readable, err := h.rbacService.ReadableProjects(c.Request.Context(), user.ID, org.ID, candidates)
+		scope, err := h.rbacService.ProjectReadScope(c.Request.Context(), user.ID, org.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 			return
 		}
-		total = int64(len(readable))
-		start := min(offset, len(readable))
-		end := min(start+perPage, len(readable))
-		projects = readable[start:end]
+		projects, total, err = h.projectRepo.WithContext(c.Request.Context()).ListReadable(scope, perPage, offset)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list projects")
+			return
+		}
 	}
 
 	// Format projects in JSON:API format

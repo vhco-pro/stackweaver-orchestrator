@@ -111,15 +111,7 @@ func (h *DashboardHandler) readScope(c *gin.Context, userID uuid.UUID, orgs []mo
 	}
 	scope = &repository.DashboardScope{}
 	for _, org := range orgs {
-		workspaces, _, err := h.workspaceRepo.WithContext(ctx).ListByOrganization(org.Name, -1, 0)
-		if err != nil {
-			return nil, err
-		}
-		projects, _, err := h.projectRepo.WithContext(ctx).ListByOrganization(org.ID, 10000, 0)
-		if err != nil {
-			return nil, err
-		}
-		if err := h.rbacService.AddDashboardScope(ctx, userID, org.ID, workspaces, projects, scope); err != nil {
+		if err := h.rbacService.AddDashboardScope(ctx, userID, org.ID, scope); err != nil {
 			return nil, err
 		}
 	}

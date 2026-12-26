@@ -10,6 +10,10 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 )
 
+// InteractiveOnlyRefusal is the detail of the 403 InteractiveOnly answers a token with. The OpenAPI
+// generator and the golden write recorder recognise a session-only read by it.
+const InteractiveOnlyRefusal = "this endpoint requires an interactive sign-in and cannot be used with an API token"
+
 // InteractiveOnly admits a caller who signed in interactively and refuses every programmatic
 // token. It runs after AuthMiddleware, on routes where a person manages their own account and
 // credentials: the settings surface, the user-token routes and the browser half of
@@ -34,7 +38,7 @@ func InteractiveOnly() gin.HandlerFunc {
 		if method, _ := c.Get("auth_method"); method != "session" {
 			logger.Warnf("interactive-only: denying %v identity on %s %s", method, c.Request.Method, c.FullPath())
 			jsonapi.AbortError(c, http.StatusForbidden, jsonapi.TitleForbidden,
-				"this endpoint requires an interactive sign-in and cannot be used with an API token")
+				InteractiveOnlyRefusal)
 			return
 		}
 		c.Next()

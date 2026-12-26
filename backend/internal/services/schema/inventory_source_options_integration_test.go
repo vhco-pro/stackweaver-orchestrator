@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -60,7 +61,7 @@ func pluginConfig(t *testing.T, db *gorm.DB, source *models.AnsibleInventorySour
 	t.Helper()
 	service := ansible.NewInventorySourceService(repository.NewAnsibleInventorySourceRepository(db),
 		repository.NewAnsibleInventoryRepository(db), repository.NewAnsibleCredentialRepository(db), nil)
-	cmd, err := service.SourceSyncCommand(source)
+	cmd, err := service.SourceSyncCommand(source, ansible.SyncIdentity{Timeout: time.Hour})
 	if err != nil {
 		t.Fatalf("building the sync of %s: %v", source.Name, err)
 	}

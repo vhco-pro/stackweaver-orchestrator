@@ -167,9 +167,10 @@ func TestConfigurationVersionCreate_RequiresRunPermissions(t *testing.T) {
 			}
 		}
 
-		// Of an existing version, only the upload its token admits is logged.
+		// Of an existing version, only the upload its token admits is logged. The newest one: the
+		// fixture's own version is a day old, so its upload address has expired.
 		var version models.ConfigurationVersion
-		if err := f.db.Where("workspace_id = ?", f.workspace).First(&version).Error; err != nil {
+		if err := f.db.Where("workspace_id = ?", f.workspace).Order("created_at DESC").Take(&version).Error; err != nil {
 			t.Fatal(err)
 		}
 		for token, admitted := range map[string]bool{"the-token": false, version.UploadToken: true} {
