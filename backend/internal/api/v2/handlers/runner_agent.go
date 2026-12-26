@@ -1073,6 +1073,7 @@ var runnerJobEvents = []string{
 	"galaxy_install_failed",
 	"galaxy_install_complete",
 	"playbook_source",
+	"workload_identity",
 }
 
 // maxJobEventTaskLen is the width of AnsibleJobEvent.Task.
@@ -2321,6 +2322,10 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	guardedApply := run.Status == models.RunStatusApplying && h.mutationAuthority != nil
 	if guardedApply {
 		c.Header("Cache-Control", "private, no-store")
+		if err := guardedBindingRefusal(&run); err != nil {
+			refuseWithoutIdentity(c, runID, err)
+			return
+		}
 		if c.GetHeader(runnercontract.MutationPreparationHeader) != "1" {
 			writeMutationAdmissionConflict(c)
 			return
@@ -2415,7 +2420,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault (#933, D8).
 	// A run never starts without an identity its organization configured.
 	if !guardedApply {
-		environment, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars)
+		environment, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars, callerTokenExpiry(c))
 		if err != nil {
 			refuseWithoutIdentity(c, runID, err)
 			return

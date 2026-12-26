@@ -1,0 +1,31 @@
+{
+  "method": "GET",
+  "path": "/api/v2/settings/mfa-devices",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": [
+      {
+        "attributes": {
+          "device-type": "TOTP",
+          "name": "Authenticator App",
+          "state": "AUTH_FACTOR_STATE_READY"
+        },
+        "id": "otp",
+        "type": "mfa-devices"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 1,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

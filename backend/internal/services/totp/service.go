@@ -166,23 +166,20 @@ func (s *Service) ListMFADevices(userID string) ([]*MFADevice, error) {
 		return nil, fmt.Errorf("failed to list authentication factors: %w", err)
 	}
 
+	// The identity provider holds at most one authenticator app, one SMS and one email factor per
+	// user, so each has a fixed id; a security key has an id of its own.
 	for _, factor := range factorsResp.GetResult() {
-		var deviceType string
-		var deviceName string
+		var deviceID, deviceType, deviceName string
 
 		switch {
 		case factor.GetOtp() != nil:
-			deviceType = "TOTP"
-			deviceName = "Authenticator App"
+			deviceID, deviceType, deviceName = "otp", "TOTP", "Authenticator App"
 		case factor.GetU2F() != nil:
-			deviceType = "U2F"
-			deviceName = "Security Key (U2F)"
+			deviceID, deviceType, deviceName = factor.GetU2F().GetId(), "U2F", "Security Key (U2F)"
 		case factor.GetOtpSms() != nil:
-			deviceType = "OTP_SMS"
-			deviceName = "SMS One-Time Password"
+			deviceID, deviceType, deviceName = "otp-sms", "OTP_SMS", "SMS One-Time Password"
 		case factor.GetOtpEmail() != nil:
-			deviceType = "OTP_EMAIL"
-			deviceName = "Email One-Time Password"
+			deviceID, deviceType, deviceName = "otp-email", "OTP_EMAIL", "Email One-Time Password"
 		default:
 			continue
 		}
@@ -190,6 +187,7 @@ func (s *Service) ListMFADevices(userID string) ([]*MFADevice, error) {
 		devices = append(devices, &MFADevice{
 			Type:  deviceType,
 			Name:  deviceName,
+			ID:    deviceID,
 			State: factor.GetState().String(),
 		})
 	}

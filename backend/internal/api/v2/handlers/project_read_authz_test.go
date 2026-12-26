@@ -24,6 +24,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -124,5 +125,28 @@ func TestProjectReadAuthz(t *testing.T) {
 	}
 	if code := do(plain.ID); code != http.StatusForbidden {
 		t.Fatalf("member without access GET project = %d, want 403", code)
+	}
+
+	// A page number whose offset does not fit an int is past the end of the list: it holds nothing,
+	// and never the first page again.
+	router.GET("/organizations/:name/projects", h.List)
+	list := func(page string) (int, int) {
+		req := httptest.NewRequest(http.MethodGet, "/organizations/"+orgA.Name+"/projects?page[size]=20&page[number]="+page, nil)
+		req.Header.Set("X-Test-User", member.ID.String())
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		var doc struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+			t.Fatalf("page %s: %v in %s", page, err, rec.Body.String())
+		}
+		return rec.Code, len(doc.Data)
+	}
+	if code, n := list("1"); code != http.StatusOK || n != 1 {
+		t.Fatalf("first page = %d with %d projects, want 200 with the one readable project", code, n)
+	}
+	if code, n := list("4611686018427387904"); code != http.StatusOK || n != 0 {
+		t.Errorf("a page past any list = %d with %d projects, want 200 with none", code, n)
 	}
 }

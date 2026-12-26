@@ -82,40 +82,14 @@ func (h *WorkItemHandler) member(c *gin.Context, orgID uuid.UUID, notMember func
 	return true
 }
 
-// visibility resolves which of the organization's work items the caller can read, each target
-// judged as its own read is. An owner reads them all.
+// visibility resolves which of the organization's work items the caller can read
+// (rbac.Service.WorkItemVisibility).
 func (h *WorkItemHandler) visibility(c *gin.Context, org *models.Organization) (v repository.WorkItemVisibility, err error) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		return v, err
 	}
-	ctx := c.Request.Context()
-	if v.All, err = h.rbacService.IsOrgOwner(ctx, user.ID, org.ID); err != nil || v.All {
-		return v, err
-	}
-	db := h.items.DB()
-	projects, _, err := repository.NewProjectRepository(db).WithContext(ctx).ListByOrganization(org.ID, -1, 0)
-	if err != nil {
-		return v, fmt.Errorf("listing the organization's projects: %w", err)
-	}
-	workspaces, _, err := repository.NewWorkspaceRepository(db).WithContext(ctx).ListByOrganization(org.Name, -1, 0)
-	if err != nil {
-		return v, fmt.Errorf("listing the organization's workspaces: %w", err)
-	}
-	var scope repository.DashboardScope
-	if err := h.rbacService.AddDashboardScope(ctx, user.ID, org.ID, nil, projects, &scope); err != nil {
-		return v, err
-	}
-	v.PlaybookProjectIDs, v.InventoryProjectIDs = scope.PlaybookProjectIDs, scope.InventoryProjectIDs
-	v.OrgInventories = len(scope.OrgInventoryOrgIDs) > 0
-	readable, err := h.rbacService.ReadableWorkspaces(ctx, user.ID, org.ID, workspaces, rbac.PermissionRunRead)
-	if err != nil {
-		return v, err
-	}
-	for i := range readable {
-		v.WorkspaceIDs = append(v.WorkspaceIDs, readable[i].ID)
-	}
-	return v, nil
+	return h.rbacService.WorkItemVisibility(c.Request.Context(), user.ID, org.ID)
 }
 
 // List returns the organization's work items the caller can read, newest first.

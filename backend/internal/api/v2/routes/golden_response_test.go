@@ -742,9 +742,9 @@ func identityFromEnv() harnessIdentity {
 // /api/v2/tokens and POST /api/v2/oauth/authorize. The harness authenticates with an API token,
 // and those surfaces admit only an interactive sign-in (middleware.InteractiveOnly), so all
 // seventeen of their routes record the guard's 403. That is a true response for a token caller
-// and it keeps the routes in the manifest and the published document, but it says nothing about
-// the bodies the settings pages receive: recording those needs a Zitadel-signed JWT, which this
-// harness has no way to mint.
+// and it keeps the routes in the manifest and the published document. The bodies the settings
+// pages receive are recorded by the write recorder, which signs in with a browser session: its
+// writes, and its session-only reads (#902), whose success the generator adds beside the 403.
 //
 // SetupRoutes nil-guards each service and simply omits its routes when one is absent, so the
 // services have to be real instances rather than nils. They are constructed against the Zitadel

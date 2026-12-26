@@ -1,0 +1,36 @@
+{
+  "method": "GET",
+  "path": "/api/v2/settings/sessions",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": [
+      {
+        "attributes": {
+          "creation-date": "\u003ctimestamp\u003e",
+          "expiration-date": "\u003ctimestamp\u003e",
+          "factors": [
+            "Password",
+            "User"
+          ],
+          "is-current": true,
+          "user-agent": "\u003cvaries\u003e"
+        },
+        "id": "\u003csession-id\u003e",
+        "type": "sessions"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 1,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

@@ -124,20 +124,111 @@ func (s *Service) resourcePermissions(g *teamGrants, resourceType ResourceType, 
 	return all
 }
 
-// ReadableWorkspaces returns the candidate workspaces of orgID on which the caller holds
-// permission, each judged exactly as CheckResourcePermission judges it alone. It applies to every
-// caller, a user, a team token or a project token, so a listing holds exactly what its single
-// reads return.
+// callerGrants is what one caller holds in one organization, loaded once and judged for as many kinds
+// of resource as a listing needs.
+type callerGrants struct {
+	s      *Service
+	orgID  uuid.UUID
+	inOrg  bool
+	key    *Subject // a project-scoped key's cap, nil otherwise
+	grants *teamGrants
+}
+
+// callerGrants follows CheckResourcePermission up to the permission itself: a project-scoped key's
+// cap, the membership check, then the teams with every grant they hold.
+func (s *Service) callerGrants(ctx context.Context, userID, orgID uuid.UUID) (*callerGrants, error) {
+	c := &callerGrants{s: s, orgID: orgID}
+	if subj, ok := subjectFrom(ctx); ok && subj.kind == subjectProject {
+		c.key = &subj
+		ctx = withoutSubject(ctx)
+	}
+	in, err := s.inOrg(ctx, userID, orgID)
+	if err != nil || !in {
+		return c, err
+	}
+	teams, err := s.teamsOf(ctx, userID, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("getting teams of user %s: %w", userID, err)
+	}
+	if c.grants, err = s.allGrants(ctx, teams); err != nil {
+		return nil, err
+	}
+	c.inOrg = true
+	return c, nil
+}
+
+// scope is what the caller holds permission on, for resources of resourceType. It takes the grants
+// apart where resourcePermissions adds them up for one resource, through the same mappings, so a
+// listing holds exactly what its single reads return.
+func (c *callerGrants) scope(resourceType ResourceType, permission Permission) repository.ReadScope {
+	out := repository.ReadScope{OrganizationID: c.orgID}
+	if !c.inOrg {
+		return out
+	}
+	if c.key != nil {
+		if !c.key.projectScopeAllows(permission, &c.key.projectID) {
+			return out
+		}
+		out.Within = &c.key.projectID
+	}
+	out.All = memberOfOwnersTeam(c.grants.teams)
+	for _, team := range c.grants.teams {
+		if access := team.OrganizationAccess; access != nil && c.s.getPermissionsFromOrganizationAccess(access)[permission] {
+			out.All = true
+		}
+	}
+	if out.All {
+		return out
+	}
+	for _, projects := range c.grants.project {
+		for id, access := range projects {
+			if c.s.getPermissionsFromProjectAccess(access, resourceType)[permission] {
+				out.ProjectIDs = append(out.ProjectIDs, id)
+			}
+		}
+	}
+	if resourceType != ResourceTypeTerraformWorkspace {
+		return out
+	}
+	for _, workspaces := range c.grants.workspace {
+		for id, access := range workspaces {
+			if c.s.getPermissionsFromWorkspaceAccess(access)[permission] {
+				out.WorkspaceIDs = append(out.WorkspaceIDs, id)
+			}
+		}
+	}
+	return out
+}
+
+// WorkspaceReadScope is the scope of the workspaces of orgID on which the caller holds permission, for a
+// list to filter on. It applies to every caller, a user, a team token or a project token.
+func (s *Service) WorkspaceReadScope(ctx context.Context, userID, orgID uuid.UUID, permission Permission) (repository.ReadScope, error) {
+	c, err := s.callerGrants(ctx, userID, orgID)
+	if err != nil {
+		return repository.ReadScope{}, err
+	}
+	return c.scope(ResourceTypeTerraformWorkspace, permission), nil
+}
+
+// ProjectReadScope is WorkspaceReadScope for the read of projects.
+func (s *Service) ProjectReadScope(ctx context.Context, userID, orgID uuid.UUID) (repository.ReadScope, error) {
+	c, err := s.callerGrants(ctx, userID, orgID)
+	if err != nil {
+		return repository.ReadScope{}, err
+	}
+	return c.scope(ResourceTypeProject, PermissionProjectRead), nil
+}
+
+// ReadableWorkspaces returns the candidate workspaces, all of orgID, on which the caller holds
+// permission. It is for a few workspaces already loaded; a list filters on WorkspaceReadScope.
 func (s *Service) ReadableWorkspaces(ctx context.Context, userID, orgID uuid.UUID, candidates []models.Workspace, permission Permission) ([]models.Workspace, error) {
-	keep, err := s.readable(ctx, userID, orgID, len(candidates), func(i int) (ResourceType, string, uuid.UUID) {
-		return ResourceTypeTerraformWorkspace, candidates[i].ID, candidates[i].ProjectID
-	}, permission)
+	scope, err := s.WorkspaceReadScope(ctx, userID, orgID, permission)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]models.Workspace, 0, len(candidates))
 	for i := range candidates {
-		if keep[i] {
+		if scope.HasWorkspace(candidates[i].ID, candidates[i].ProjectID) {
 			out = append(out, candidates[i])
 		}
 	}
@@ -146,19 +237,34 @@ func (s *Service) ReadableWorkspaces(ctx context.Context, userID, orgID uuid.UUI
 
 // ReadableProjects is ReadableWorkspaces for the read of projects.
 func (s *Service) ReadableProjects(ctx context.Context, userID, orgID uuid.UUID, candidates []models.Project) ([]models.Project, error) {
-	keep, err := s.readable(ctx, userID, orgID, len(candidates), func(i int) (ResourceType, string, uuid.UUID) {
-		return ResourceTypeProject, candidates[i].ID.String(), candidates[i].ID
-	}, PermissionProjectRead)
+	scope, err := s.ProjectReadScope(ctx, userID, orgID)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]models.Project, 0, len(candidates))
 	for i := range candidates {
-		if keep[i] {
+		if scope.HasProject(candidates[i].ID) {
 			out = append(out, candidates[i])
 		}
 	}
 	return out, nil
+}
+
+// WorkItemVisibility is what the caller can read of orgID's work items, each target judged as its own
+// read is. An owner reads them all.
+func (s *Service) WorkItemVisibility(ctx context.Context, userID, orgID uuid.UUID) (v repository.WorkItemVisibility, err error) {
+	if v.All, err = s.IsOrgOwner(ctx, userID, orgID); err != nil || v.All {
+		return v, err
+	}
+	c, err := s.callerGrants(ctx, userID, orgID)
+	if err != nil {
+		return v, err
+	}
+	v.PlaybookProjects = c.scope(ResourceTypeAnsiblePlaybook, PermissionAnsiblePlaybookRead)
+	v.InventoryProjects = c.scope(ResourceTypeAnsibleInventory, PermissionAnsibleInventoryRead)
+	v.RunWorkspaces = c.scope(ResourceTypeTerraformWorkspace, PermissionRunRead)
+	v.OrgInventories, err = s.CheckOrgReadAnsible(ctx, userID, orgID)
+	return v, err
 }
 
 // ReadsWholeOrganization reports whether organization-level permissions, as
@@ -181,42 +287,24 @@ func ReadsWholeOrganization(perms map[Permission]bool) bool {
 // AddDashboardScope adds to scope what the caller can read in orgID, as the dashboard counts it:
 // the workspaces and projects it can read, and for each Ansible kind the projects it can read that
 // kind in, each judged as a single read is, so the counts cannot disagree with the listings.
-func (s *Service) AddDashboardScope(ctx context.Context, userID, orgID uuid.UUID, workspaces []models.Workspace, projects []models.Project, scope *repository.DashboardScope) error {
-	readableWorkspaces, err := s.ReadableWorkspaces(ctx, userID, orgID, workspaces, PermissionWorkspaceRead)
+func (s *Service) AddDashboardScope(ctx context.Context, userID, orgID uuid.UUID, scope *repository.DashboardScope) error {
+	c, err := s.callerGrants(ctx, userID, orgID)
 	if err != nil {
 		return err
-	}
-	readableProjects, err := s.ReadableProjects(ctx, userID, orgID, projects)
-	if err != nil {
-		return err
-	}
-	for i := range readableWorkspaces {
-		scope.WorkspaceIDs = append(scope.WorkspaceIDs, readableWorkspaces[i].ID)
-	}
-	for i := range readableProjects {
-		scope.ProjectIDs = append(scope.ProjectIDs, readableProjects[i].ID)
 	}
 	for _, kind := range []struct {
 		resourceType ResourceType
 		permission   Permission
-		into         *[]uuid.UUID
+		into         *[]repository.ReadScope
 	}{
-		{ResourceTypeAnsiblePlaybook, PermissionAnsiblePlaybookRead, &scope.PlaybookProjectIDs},
-		{ResourceTypeAnsibleJob, PermissionAnsibleJobRead, &scope.JobProjectIDs},
-		{ResourceTypeAnsibleJobTemplate, PermissionAnsibleJobTemplateRead, &scope.TemplateProjectIDs},
-		{ResourceTypeAnsibleInventory, PermissionAnsibleInventoryRead, &scope.InventoryProjectIDs},
+		{ResourceTypeTerraformWorkspace, PermissionWorkspaceRead, &scope.Workspaces},
+		{ResourceTypeProject, PermissionProjectRead, &scope.Projects},
+		{ResourceTypeAnsiblePlaybook, PermissionAnsiblePlaybookRead, &scope.PlaybookProjects},
+		{ResourceTypeAnsibleJob, PermissionAnsibleJobRead, &scope.JobProjects},
+		{ResourceTypeAnsibleJobTemplate, PermissionAnsibleJobTemplateRead, &scope.TemplateProjects},
+		{ResourceTypeAnsibleInventory, PermissionAnsibleInventoryRead, &scope.InventoryProjects},
 	} {
-		keep, err := s.readable(ctx, userID, orgID, len(projects), func(i int) (ResourceType, string, uuid.UUID) {
-			return kind.resourceType, "", projects[i].ID
-		}, kind.permission)
-		if err != nil {
-			return err
-		}
-		for i := range projects {
-			if keep[i] {
-				*kind.into = append(*kind.into, projects[i].ID)
-			}
-		}
+		*kind.into = append(*kind.into, c.scope(kind.resourceType, kind.permission))
 	}
 	// An inventory that belongs to no project is read on the organization-level Ansible read.
 	orgInventories, err := s.CheckOrgReadAnsible(ctx, userID, orgID)
@@ -227,36 +315,4 @@ func (s *Service) AddDashboardScope(ctx context.Context, userID, orgID uuid.UUID
 		scope.OrgInventoryOrgIDs = append(scope.OrgInventoryOrgIDs, orgID)
 	}
 	return nil
-}
-
-// readable follows CheckResourcePermission step for step: a project-scoped key's cap, the
-// membership check, the teams, then resourcePermissions, with the grants loaded once for all items.
-func (s *Service) readable(ctx context.Context, userID, orgID uuid.UUID, n int, item func(int) (ResourceType, string, uuid.UUID), permission Permission) ([]bool, error) {
-	keep := make([]bool, n)
-	subj, _ := subjectFrom(ctx)
-	projectKey := subj.kind == subjectProject
-	evalCtx := ctx
-	if projectKey {
-		evalCtx = withoutSubject(ctx)
-	}
-	in, err := s.inOrg(evalCtx, userID, orgID)
-	if err != nil || !in {
-		return keep, err
-	}
-	teams, err := s.teamsOf(evalCtx, userID, orgID)
-	if err != nil {
-		return nil, fmt.Errorf("getting teams of user %s: %w", userID, err)
-	}
-	g, err := s.allGrants(evalCtx, teams)
-	if err != nil {
-		return nil, err
-	}
-	for i := range keep {
-		resourceType, resourceID, projectID := item(i)
-		if projectKey && !subj.projectScopeAllows(permission, &projectID) {
-			continue
-		}
-		keep[i] = s.permits(g, resourceType, resourceID, projectID, permission)
-	}
-	return keep, nil
 }

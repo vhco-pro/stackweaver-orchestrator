@@ -137,7 +137,7 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	attempt.AuthorityID = request.AuthorityID
 	keyDigest := sha256.Sum256(key)
 	attempt.AdmissionKeyDigest = keyDigest[:]
-	environment, err := h.mutationEnvironment(ctx, run)
+	environment, err := h.mutationEnvironment(ctx, run, reporter.ExpiresAt)
 	if err != nil {
 		refuseWithoutIdentity(c, run.ID, err)
 		return
@@ -163,7 +163,10 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	}
 }
 
-func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *models.Run) (map[string]string, error) {
+func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *models.Run, tokenExpires *time.Time) (map[string]string, error) {
+	if err := guardedBindingRefusal(run); err != nil {
+		return nil, err
+	}
 	var env map[string]string
 	if h.variableService != nil {
 		values, err := h.variableService.GetEnvironmentVariablesForRun(ctx, run.WorkspaceID)
@@ -177,7 +180,7 @@ func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *model
 			return nil, err
 		}
 	}
-	return h.tofuWorkloadIdentityEnv(run, env)
+	return h.tofuWorkloadIdentityEnv(run, env, tokenExpires)
 }
 
 func writeMutationAdmissionConflict(c *gin.Context) {

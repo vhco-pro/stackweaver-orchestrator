@@ -65,28 +65,12 @@ func (h *ActivityHandlerV2) visibleActivity(c *gin.Context, userID uuid.UUID, or
 	if allWorkspaces && allProjects {
 		return visible, nil
 	}
-	workspaces, _, err := h.workspaceRepo.WithContext(ctx).ListByOrganization(org.Name, -1, 0)
-	if err != nil {
-		return nil, err
-	}
-	readableWorkspaces, err := h.rbacService.ReadableWorkspaces(ctx, userID, org.ID, workspaces, rbac.PermissionWorkspaceRead)
-	if err != nil {
-		return nil, err
-	}
-	projects, _, err := h.projectRepo.WithContext(ctx).ListByOrganization(org.ID, 10000, 0)
-	if err != nil {
-		return nil, err
-	}
-	readableProjects, err := h.rbacService.ReadableProjects(ctx, userID, org.ID, projects)
-	if err != nil {
-		return nil, err
-	}
 	v := &repository.AuditVisibility{}
-	for i := range readableWorkspaces {
-		v.WorkspaceIDs = append(v.WorkspaceIDs, readableWorkspaces[i].ID)
+	if v.Workspaces, err = h.rbacService.WorkspaceReadScope(ctx, userID, org.ID, rbac.PermissionWorkspaceRead); err != nil {
+		return nil, err
 	}
-	for i := range readableProjects {
-		v.ProjectIDs = append(v.ProjectIDs, readableProjects[i].ID)
+	if v.Projects, err = h.rbacService.ProjectReadScope(ctx, userID, org.ID); err != nil {
+		return nil, err
 	}
 	return v, nil
 }

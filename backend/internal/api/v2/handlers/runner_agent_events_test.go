@@ -241,6 +241,7 @@ func TestRunnerJobEvents_StoresEventWithNextCounter(t *testing.T) {
 		{Event: "galaxy_install_failed", Task: "Galaxy Installation Failed", Stderr: "ERROR! could not resolve\n", Failed: true},
 		{Event: "galaxy_install_complete", Task: "Galaxy Requirements Installed", Stdout: "Nothing to do.\n"},
 		{Event: "playbook_source", Task: "Playbook source", Stdout: "Source: cached snapshot\n"},
+		{Event: "workload_identity", Task: "Workload identity", Stdout: "Warning: continuing without a Vault token\n"},
 	}
 	for _, p := range posts {
 		if rec := postJobEvent(t, r, "a1", job.ID, p); rec.Code != http.StatusOK {
