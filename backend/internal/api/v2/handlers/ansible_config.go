@@ -11,6 +11,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/gorm"
 )
 
@@ -198,6 +199,10 @@ func (h *AnsibleConfigHandler) UpsertByOrganization(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if _, err := ansible.SplitStoredCfg(req.Data.Attributes.ConfigContent); err != nil {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The Galaxy settings cannot be used: "+err.Error())
+		return
+	}
 
 	config := &models.AnsibleConfig{
 		OrganizationID: &org.ID,
@@ -357,6 +362,10 @@ func (h *AnsibleConfigHandler) UpsertByProject(c *gin.Context) {
 	var req AnsibleConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if _, err := ansible.SplitStoredCfg(req.Data.Attributes.ConfigContent); err != nil {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The Galaxy settings cannot be used: "+err.Error())
 		return
 	}
 

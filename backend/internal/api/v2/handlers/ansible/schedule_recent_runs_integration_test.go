@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -193,9 +194,14 @@ func TestScheduleRecentRuns_SyncsAndWorkflows(t *testing.T) {
 		t.Errorf("counts %+v, latest failure %+v", got.RecentRunCounts, got.LatestFailure)
 	}
 
-	// A workflow schedule has none, and the attributes are present, empty.
+	// A workflow schedule that has not run has none, and the attributes are present, empty.
+	workflow := models.AnsibleWorkflow{ID: uuid.New(), OrganizationID: f.orgID, ProjectID: f.projectID, Name: "recent-wf-" + uuid.NewString()[:8]}
+	if err := f.db.Create(&workflow).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", workflow.ID).Delete(&models.AnsibleWorkflow{}) })
 	other := models.AnsibleSchedule{
-		ID: uuid.New(), OrganizationID: f.orgID, Name: "recent-wf-" + uuid.NewString()[:8], Type: models.ScheduleTypeWorkflow,
+		ID: uuid.New(), OrganizationID: f.orgID, Name: workflow.Name, Type: models.ScheduleTypeWorkflow, WorkflowID: &workflow.ID,
 		Status: models.ScheduleStatusEnabled, CronExpression: "0 2 * * *", Timezone: "UTC",
 	}
 	if err := f.db.Create(&other).Error; err != nil {
@@ -222,6 +228,68 @@ func TestScheduleRecentRuns_SyncsAndWorkflows(t *testing.T) {
 		if d.ID == f.enabledSourceSchedule && len(d.Attributes.RecentRuns) != 2 {
 			t.Errorf("list: %+v", d.Attributes)
 		}
+	}
+}
+
+// AC-04 of the workflow schedule outcomes spec: a workflow schedule's runs are the workflow jobs that
+// carry its id and were created in the last 24 hours. A canceled one is no failure, a deleted one is
+// not counted, and one that a person launched is not the schedule's.
+func TestScheduleRecentRuns_WorkflowJobs(t *testing.T) {
+	f := setupScheduleRuns(t)
+	slot := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	run := func(schedule *uuid.UUID, status string, age time.Duration, scheduledFor *time.Time) string {
+		t.Helper()
+		created := time.Now().Add(-age)
+		job := &models.AnsibleWorkflowJob{
+			ID: uuid.New(), WorkflowID: f.workflow.ID, Name: f.workflow.Name, Status: status,
+			ScheduleID: schedule, ScheduledFor: scheduledFor, CreatedAt: created,
+		}
+		if status != "pending" && status != "running" {
+			finished := created.Add(time.Minute)
+			job.FinishedAt = &finished
+		}
+		f.seed(t, job)
+		return job.ID.String()
+	}
+	own, other := &f.schedule.ID, uuid.New()
+	run(own, "failed", 25*time.Hour, nil)
+	want := []ScheduleRunJSON{
+		{ID: run(own, "successful", 23*time.Hour, nil), Status: "successful"},
+		{ID: run(own, "failed", 4*time.Hour, nil), Status: "failed"},
+		{ID: run(own, "failed", 3*time.Hour, &slot), Status: "failed"},
+		{ID: run(own, "canceled", 2*time.Hour, nil), Status: "canceled"},
+		{ID: run(own, "running", time.Hour, nil), Status: "running"},
+		{ID: run(own, "pending", 50*time.Minute, nil), Status: "pending"},
+	}
+	slices.Reverse(want)
+	deleted := run(own, "failed", 30*time.Minute, nil)
+	if err := f.db.Where("id = ?", deleted).Delete(&models.AnsibleWorkflowJob{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	run(nil, "failed", 20*time.Minute, nil)
+	run(&other, "failed", 10*time.Minute, nil)
+
+	got := f.scheduleRuns(t, f.schedule.ID.String())
+	if len(got.RecentRuns) != len(want) {
+		t.Fatalf("%d runs, want %d: %+v", len(got.RecentRuns), len(want), got.RecentRuns)
+	}
+	for i, r := range got.RecentRuns {
+		if r.ID != want[i].ID || r.Status != want[i].Status || r.Kind != "workflow" {
+			t.Errorf("run %d is %s %s %s, want workflow %s %s", i, r.Kind, r.ID, r.Status, want[i].ID, want[i].Status)
+		}
+		open := r.Status == "pending" || r.Status == "running"
+		if (r.FinishedAt == nil) != open {
+			t.Errorf("run %d is %s with finished-at %v", i, r.Status, r.FinishedAt)
+		}
+	}
+	if at := got.RecentRuns[3].ScheduledFor; at == nil || *at != slot.Format(time.RFC3339) {
+		t.Errorf("the run on the tick is scheduled for %v, want %s", at, slot.Format(time.RFC3339))
+	}
+	if c := (ScheduleRunCountsJSON{Pending: 1, Running: 1, Successful: 1, Failed: 2, Canceled: 1}); got.RecentRunCounts != c || got.RecentRunsTruncated {
+		t.Errorf("counts %+v, truncated %v; want %+v and false", got.RecentRunCounts, got.RecentRunsTruncated, c)
+	}
+	if got.LatestFailure == nil || got.LatestFailure.ID != want[3].ID || got.LatestFailure.Kind != "workflow" {
+		t.Errorf("latest failure %+v, want workflow %s", got.LatestFailure, want[3].ID)
 	}
 }
 

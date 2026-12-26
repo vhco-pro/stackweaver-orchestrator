@@ -52,7 +52,7 @@ func (h *RunnerAgentHandler) mutationClaim(c *gin.Context, run *models.Run) (run
 	if err != nil {
 		return runnercontract.MutationClaim{}, false
 	}
-	timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.DeploymentRunTimeout(os.Getenv)).Value
+	timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.RunTimeoutLimits(os.Getenv)).Value
 	execution := run.DispatchedAt.Add(time.Duration(timeout) * time.Second).UTC().Truncate(time.Microsecond)
 	report := execution.Add(apikey.JobTokenGrace)
 	if reporter.ExpiresAt.Before(report) {
@@ -144,7 +144,7 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	}
 	granted, err := repository.NewRunRepository(h.db).AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
 		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,
-		DeploymentTimeout: settings.DeploymentRunTimeout(os.Getenv), ReportGrace: apikey.JobTokenGrace,
+		TimeoutLimits: settings.RunTimeoutLimits(os.Getenv), ReportGrace: apikey.JobTokenGrace,
 		InputStateSizeBytes: proof.State.SizeBytes, CheckPublicationProfile: checkProfile,
 	})
 	switch {

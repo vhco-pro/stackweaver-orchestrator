@@ -76,5 +76,65 @@
         "type": "ansible-workflow-node-jobs"
       }
     ]
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "finished-at": "\u003ctimestamp\u003e",
+          "name": "zz-state-workflow-run",
+          "scheduled-for": "\u003ctimestamp\u003e",
+          "started-at": "\u003ctimestamp\u003e",
+          "status": "failed"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
+            }
+          },
+          "workflow": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-workflows"
+            }
+          }
+        },
+        "type": "ansible-workflow-jobs"
+      },
+      "included": []
+    },
+    {
+      "data": {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "finished-at": "\u003ctimestamp\u003e",
+          "name": "zz-state-workflow-run-now",
+          "scheduled-for": null,
+          "started-at": "\u003ctimestamp\u003e",
+          "status": "successful"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "schedule": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "schedules"
+            }
+          },
+          "workflow": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-workflows"
+            }
+          }
+        },
+        "type": "ansible-workflow-jobs"
+      },
+      "included": []
+    }
+  ]
 }

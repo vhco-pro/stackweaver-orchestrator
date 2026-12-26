@@ -242,6 +242,8 @@ func TestRunnerJobEvents_StoresEventWithNextCounter(t *testing.T) {
 		{Event: "galaxy_install_failed", Task: "Galaxy Installation Failed", Stderr: "ERROR! could not resolve\n", Failed: true},
 		{Event: "galaxy_install_complete", Task: "Galaxy Requirements Installed", Stdout: "Nothing to do.\n"},
 		{Event: "playbook_source", Task: "Playbook source", Stdout: "Source: cached snapshot\n"},
+		{Event: "ansible_cfg", Task: "Ansible configuration", Stdout: "ansible.cfg: none\n"},
+		{Event: "galaxy_servers", Task: "Galaxy servers", Stdout: "Galaxy servers from the project's stored file: hub\n"},
 		{Event: "workload_identity", Task: "Workload identity", Stdout: "Warning: continuing without a Vault token\n"},
 	}
 	for _, p := range posts {

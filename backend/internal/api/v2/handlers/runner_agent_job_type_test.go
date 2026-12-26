@@ -4,7 +4,7 @@
 // carry its type, and the executor that reads them runs a check job with --check and a syntax job
 // with --syntax-check, and diff mode adds -D. The runner rework dropped the type on the way, so a
 // check job ran the play for real. This test joins the real artifacts endpoint to the real
-// executor; only ansible-playbook is a stub that records its arguments.
+// executor; only the Ansible programs are stubs, and ansible-playbook records its arguments.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Every row is created under a
 // unique name and removed by primary key (see setupAgentPrepFixture). Run with:
@@ -39,6 +39,11 @@ echo "$@" > "$(dirname "$0")/args"
 echo "stub play ok"
 `
 
+// noConfigStub is an ansible-config that says the job's ansible.cfg sets nothing.
+const noConfigStub = `#!/bin/sh
+echo "[]"
+`
+
 // playbookTarball is a gzip-compressed tarball holding site.yml, the shape of a playbook snapshot.
 func playbookTarball(t *testing.T) []byte {
 	t.Helper()
@@ -67,8 +72,10 @@ func TestRunnerJobType_ReachesAnsiblePlaybook(t *testing.T) {
 	api := f.artifactsRouter(store)
 
 	stubDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(stubDir, "ansible-playbook"), []byte(argsStub), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable
-		t.Fatal(err)
+	for name, script := range map[string]string{"ansible-playbook": argsStub, "ansible-config": noConfigStub} {
+		if err := os.WriteFile(filepath.Join(stubDir, name), []byte(script), 0o700); err != nil { //nolint:gosec // G306: the stub must be executable
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 

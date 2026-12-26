@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
@@ -22,6 +24,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 // JobHandler handles Ansible job API endpoints
@@ -650,7 +653,15 @@ func (h *JobHandler) Get(c *gin.Context) {
 		return
 	}
 
+	waits, err := h.jobService.WaitingFor(c.Request.Context(), job)
+	if err != nil {
+		logger.Errorf("Reading job %s: %v", job.ID, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read what the job waits for")
+		return
+	}
+
 	doc := h.reader(c, user).one(job)
+	doc.Attributes.WaitingFor = &waits
 	doc.Attributes.Placement = placement.WithQueue(h.jobService.HostedQueueAt, doc.Attributes.Placement, job.AgentPoolID, job.CreatedAt,
 		job.Status == models.AnsibleJobStatusPending && job.RunnerID == nil)
 	jsonapi.WriteDocument(c, http.StatusOK, doc)
@@ -1081,7 +1092,7 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 type jobResource = jsonapi.Resource[JobAttributes]
 
 // formatJobResponse formats a job for a caller who may read the variable sets reads names.
-func formatJobResponse(job *models.AnsibleJob, reads variableSetReads) jobResource {
+func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLevel string) jobResource {
 	extraVars, withheld := shownExtraVars(job, reads)
 	attributes := JobAttributes{
 		Name:              job.Name,
@@ -1102,10 +1113,15 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads) jobResour
 		BecomeEnabled:     job.BecomeEnabled,
 		SliceNumber:       job.SliceNumber,
 		SliceCount:        job.SliceCount,
+		CheckMode:         job.JobType == models.AnsibleJobTypeCheck || (job.JobType == models.AnsibleJobTypeAdHoc && job.CheckMode),
 		DiffMode:          job.DiffMode,
 		AnsibleVersion:    job.AnsibleVersion,
 		ExitCode:          job.ExitCode,
 		ErrorMessage:      job.ErrorMessage,
+		TimeoutSeconds:    settings.JobTimeLimit(job, settings.RunTimeoutLimits(os.Getenv)).Value,
+		TimeoutLevel:      timeoutLevel,
+		TimedOut:          job.TimedOut,
+		TimeoutPhase:      job.TimeoutPhase,
 		HostsTotal:        job.HostsTotal,
 		HostsOk:           job.HostsOk,
 		HostsChanged:      job.HostsChanged,
@@ -1116,7 +1132,7 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads) jobResour
 		HostsIgnored:      job.HostsIgnored,
 		HasWarnings:       job.HasWarnings,
 		WarningsCount:     job.WarningsCount,
-		ScheduledFor:      scheduledSlotOf(job),
+		ScheduledFor:      scheduledSlotOf(job.ScheduleID, job.ScheduledFor),
 		CreatedAt:         jsonapi.FormatTime(job.CreatedAt),
 		UpdatedAt:         jsonapi.FormatTime(job.UpdatedAt),
 

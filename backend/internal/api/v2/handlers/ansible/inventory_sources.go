@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -283,8 +284,8 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		syncOpts.InstanceFilters = &attrs.InstanceFilters
 	}
 	if attrs.SyncTimeout != nil {
-		if detail := settings.CheckRunTimeout("sync-timeout", *attrs.SyncTimeout); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		if detail := settings.CheckRunTimeout("sync-timeout", *attrs.SyncTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "sync-timeout", detail)
 			return
 		}
 	}
@@ -426,8 +427,8 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 	}
 
 	if attrs.SyncTimeout != nil {
-		if detail := settings.CheckRunTimeout("sync-timeout", *attrs.SyncTimeout); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		if detail := settings.CheckRunTimeout("sync-timeout", *attrs.SyncTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "sync-timeout", detail)
 			return
 		}
 	}

@@ -12,6 +12,8 @@
 package routes_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -178,4 +180,94 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 			t.Errorf("a token bound to %s read the configuration of %s", org.Name, otherOrg.Name)
 		}
 	})
+}
+
+// A save checks the Galaxy part of an ansible.cfg (#1648, D2). A refusal names the section, the line
+// and the rule, quotes nothing of the file and leaves what was stored.
+func TestAnsibleConfig_ValidatesGalaxyPartOnSave(t *testing.T) {
+	h := setupGoldenHarness(t)
+
+	var owner models.User
+	if err := h.db.Raw(`
+		SELECT u.* FROM users u JOIN api_keys k ON k.user_id = u.id
+		WHERE k.name = 'golden-harness' LIMIT 1`).Scan(&owner).Error; err != nil || owner.ID == uuid.Nil {
+		t.Fatalf("find the harness user: %v", err)
+	}
+	suffix := uuid.NewString()[:8]
+	org := models.Organization{ID: uuid.New(), Name: "acfg-save-" + suffix}
+	owners := models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: "owners"}
+	project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "acfg-save-" + suffix}
+	for _, row := range []any{
+		&org, &owners, &project, &models.TeamMember{TeamID: owners.ID, UserID: owner.ID},
+		&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: owner.ID},
+	} {
+		if err := h.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	do := func(t *testing.T, method, path, content string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"data": map[string]any{"type": "ansible-configs", "attributes": map[string]any{"config-content": content}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+h.token)
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		rec := httptest.NewRecorder()
+		h.router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	const url = "url = https://hub.example.test\n"
+	const wellFormed = "[defaults]\nforks = 7\n[galaxy]\nserver_list = hub\n[galaxy_server.hub]\n" + url + "token = eight888\n"
+	for scope, path := range map[string]string{
+		"organization": "/api/v2/organizations/" + org.Name + "/ansible-config",
+		"project":      "/api/v2/projects/" + project.ID.String() + "/ansible-config",
+	} {
+		t.Run(scope, func(t *testing.T) {
+			if rec := do(t, http.MethodPut, path, wellFormed); rec.Code != http.StatusOK {
+				t.Fatalf("saving a well-formed file: %d (%s)", rec.Code, rec.Body.String())
+			}
+			for _, tc := range []struct{ name, content, want string }{
+				{"a dash in a name", "[galaxy_server.marker-hub]\n" + url, "section galaxy_server, line 1: a server's section is named galaxy_server.<name>, and the name holds letters, digits and underscores"},
+				{"names equal but for case", "[galaxy_server.hub]\n" + url + "[galaxy_server.HUB]\n" + url, "section galaxy_server.HUB, line 3: no two servers have the same name when case is ignored"},
+				{"a continuation line", "[galaxy_server.hub]\n" + url + "token = marker-one\n  marker-two\n", "section galaxy_server.hub, line 4: every option stands on one line"},
+				{"an option twice", "[galaxy_server.hub]\n" + url + "token = marker-one\ntoken = marker-two\n", "section galaxy_server.hub, line 4: a section sets token once"},
+				{"an unknown option", "[galaxy_server.hub]\n" + url + "marker = one\n", "section galaxy_server.hub, line 3: a server's options are url, token, username, password, auth_url, client_id, client_secret, validate_certs, api_version, timeout"},
+				{"no url", "[galaxy_server.hub]\ntoken = marker-one\n", "section galaxy_server.hub, line 1: a server has a url"},
+				{"a url with user information", "[galaxy_server.hub]\nurl = https://robot:marker@hub.example.test\n", "section galaxy_server.hub, line 2: a server's url is written without a user name or password"},
+				{"a short token", "[galaxy_server.hub]\n" + url + "token = marker7\n", "section galaxy_server.hub, line 3: a token is at least eight characters"},
+				{"a list that names an undefined server", "[galaxy]\nserver_list = marker\n[galaxy_server.hub]\n" + url, "section galaxy, line 2: server_list names only servers this file defines"},
+				{"a server's option in the shared section", "[defaults]\nforks = 3\n[DEFAULT]\ntoken = marker-one\n", "section DEFAULT, line 4: an option that a Galaxy server has stands in the section it is for, not in [DEFAULT]"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					rec := do(t, http.MethodPut, path, tc.content)
+					var refusal struct {
+						Errors []struct {
+							Detail string `json:"detail"`
+						} `json:"errors"`
+					}
+					if err := json.Unmarshal(rec.Body.Bytes(), &refusal); err != nil || rec.Code != http.StatusUnprocessableEntity ||
+						len(refusal.Errors) != 1 || !strings.HasSuffix(refusal.Errors[0].Detail, tc.want) {
+						t.Errorf("PUT = %d (%s, %v), want 422 with %q", rec.Code, rec.Body.String(), err, tc.want)
+					}
+					if strings.Contains(rec.Body.String(), "marker") {
+						t.Errorf("the refusal quotes the file: %s", rec.Body.String())
+					}
+					var stored struct {
+						Data struct {
+							Attributes struct {
+								Content string `json:"config-content"`
+							} `json:"attributes"`
+						} `json:"data"`
+					}
+					rec = do(t, http.MethodGet, path, "")
+					if err := json.Unmarshal(rec.Body.Bytes(), &stored); err != nil || stored.Data.Attributes.Content != wellFormed {
+						t.Errorf("GET after the refusal = %d, %q (%v), want the earlier file", rec.Code, stored.Data.Attributes.Content, err)
+					}
+				})
+			}
+		})
+	}
 }

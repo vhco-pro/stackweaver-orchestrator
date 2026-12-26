@@ -200,17 +200,23 @@ var goldenParamOverrides = map[string]map[string]string{
 var goldenVariants = map[string][]map[string]string{
 	// The schedule resource's optional members appear only on schedules in particular states
 	// (seedScheduleStates): a window, a failed run in the last 24 hours, a playbook sync with its
-	// work item, a workflow, a VCS inventory sync with its refusal, and an inventory source.
+	// work item, a workflow with its failed run, one whose launch was refused, one whose runs are
+	// withheld, a VCS inventory sync with its refusal, and an inventory source.
 	"GET /api/v2/ansible/schedules/:schedule_id": {
 		{"schedule_id": "recording_history_schedule_id"},
 		{"schedule_id": "recording_playbook_schedule_id"},
 		{"schedule_id": "recording_workflow_schedule_id"},
+		{"schedule_id": "recording_refused_workflow_schedule_id"},
+		{"schedule_id": "recording_withheld_workflow_schedule_id"},
 		{"schedule_id": "recording_vcs_inventory_schedule_id"},
 		{"schedule_id": "recording_inventory_source_schedule_id"},
 	},
 	// The main recording's job has no inventory sync warning; the history schedule's job has one of
 	// each kind.
-	"GET /api/v2/ansible/jobs/:id":                                    {{"id": "recording_history_job_id"}},
+	"GET /api/v2/ansible/jobs/:id": {{"id": "recording_history_job_id"}},
+	// The seeded workflow run was launched directly; the workflow schedule started these, one when it
+	// was due and one with Run now.
+	"GET /api/v2/ansible/workflow-jobs/:id":                           {{"id": "recording_scheduled_workflow_job_id"}, {"id": "recording_run_now_workflow_job_id"}},
 	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {{"schedule_id": "recording_removed_schedule_id"}},
 	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {{"schedule_id": "recording_removed_schedule_id"}},
 }
@@ -508,6 +514,8 @@ const (
 	historySchedule      = "zz-state-history"
 	playbookSchedule     = "zz-state-playbook"
 	workflowSchedule     = "zz-state-workflow"
+	refusedSchedule      = "zz-state-workflow-refused"
+	withheldSchedule     = "zz-state-workflow-withheld"
 	vcsInventorySchedule = "zz-state-vcs-inventory"
 )
 
@@ -589,10 +597,37 @@ func seedScheduleStates(t *testing.T, db *gorm.DB) {
 		t.Fatalf("record the playbook schedule's run: %v", err)
 	}
 
-	create(&models.AnsibleSchedule{
+	scheduledWorkflow := models.AnsibleSchedule{
 		OrganizationID: first.OrganizationID, Name: workflowSchedule, Type: models.ScheduleTypeWorkflow,
 		WorkflowID: &workflow.ID, CronExpression: "0 5 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
-	}, workflowSchedule)
+	}
+	create(&scheduledWorkflow, workflowSchedule)
+	workflowJob := models.AnsibleWorkflowJob{
+		WorkflowID: workflow.ID, Name: workflowSchedule + "-run", Status: "failed", ScheduleID: &scheduledWorkflow.ID, ScheduledFor: &ran,
+		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran,
+	}
+	create(&workflowJob, "the workflow schedule's run")
+	create(&models.AnsibleWorkflowJob{
+		WorkflowID: workflow.ID, Name: workflowSchedule + "-run-now", Status: "successful", ScheduleID: &scheduledWorkflow.ID,
+		StartedAt: &ran, FinishedAt: &finished, CreatedAt: ran.Add(-time.Minute),
+	}, "the workflow schedule's Run now")
+	if err := db.Model(&scheduledWorkflow).Updates(map[string]any{
+		"last_run_at": ran, "last_workflow_job_id": workflowJob.ID, "last_run_status": "failed", "run_count": 1,
+	}).Error; err != nil {
+		t.Fatalf("record the workflow schedule's run: %v", err)
+	}
+	create(&models.AnsibleSchedule{
+		OrganizationID: first.OrganizationID, Name: refusedSchedule, Type: models.ScheduleTypeWorkflow,
+		WorkflowID: &workflow.ID, CronExpression: "0 5 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
+		LastRunAt: &ran, LastRunStatus: "failed", RunCount: 1,
+	}, refusedSchedule)
+	// Its workflow was deleted, so its runs are withheld from the recording's owner, as they are from
+	// a caller who may not read the workflow.
+	create(&models.AnsibleSchedule{
+		OrganizationID: first.OrganizationID, Name: withheldSchedule, Type: models.ScheduleTypeWorkflow,
+		CronExpression: "0 5 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
+		LastRunAt: &ran, LastRunStatus: "failed", LastWorkflowJobID: &workflowJob.ID, RunCount: 1,
+	}, withheldSchedule)
 	create(&models.AnsibleSchedule{
 		OrganizationID: first.OrganizationID, Name: vcsInventorySchedule, Type: models.ScheduleTypeInventorySync,
 		InventoryID: &template.InventoryID, CronExpression: "0 6 * * *", Timezone: "UTC", Status: models.ScheduleStatusDisabled,
@@ -1312,13 +1347,15 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 		p["schedule_id"] = v
 	}
 	for param, name := range map[string]string{
-		"recording_moved_schedule_id":            upcomingMovedSchedule,
-		"recording_removed_schedule_id":          upcomingRemovedSchedule,
-		"recording_history_schedule_id":          historySchedule,
-		"recording_playbook_schedule_id":         playbookSchedule,
-		"recording_workflow_schedule_id":         workflowSchedule,
-		"recording_vcs_inventory_schedule_id":    vcsInventorySchedule,
-		"recording_inventory_source_schedule_id": "nightly-source-refresh",
+		"recording_moved_schedule_id":             upcomingMovedSchedule,
+		"recording_removed_schedule_id":           upcomingRemovedSchedule,
+		"recording_history_schedule_id":           historySchedule,
+		"recording_playbook_schedule_id":          playbookSchedule,
+		"recording_workflow_schedule_id":          workflowSchedule,
+		"recording_refused_workflow_schedule_id":  refusedSchedule,
+		"recording_withheld_workflow_schedule_id": withheldSchedule,
+		"recording_vcs_inventory_schedule_id":     vcsInventorySchedule,
+		"recording_inventory_source_schedule_id":  "nightly-source-refresh",
 	} {
 		var id string
 		if err := db.Raw(`SELECT id::text FROM ansible_schedules WHERE name = ?`, name).Scan(&id).Error; err == nil && id != "" {
@@ -1328,6 +1365,15 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 	var historyJob string
 	if err := db.Raw(`SELECT id::text FROM ansible_jobs WHERE name = ?`, historySchedule+"-run").Scan(&historyJob).Error; err == nil && historyJob != "" {
 		p["recording_history_job_id"] = historyJob
+	}
+	for param, name := range map[string]string{
+		"recording_scheduled_workflow_job_id": workflowSchedule + "-run",
+		"recording_run_now_workflow_job_id":   workflowSchedule + "-run-now",
+	} {
+		var id string
+		if err := db.Raw(`SELECT id::text FROM ansible_workflow_jobs WHERE name = ?`, name).Scan(&id).Error; err == nil && id != "" {
+			p[param] = id
+		}
 	}
 	// :variable_id under a varset means a variable-set variable, not a workspace variable.
 	// Resolving it from the workspace `variables` table made every varset relationship route

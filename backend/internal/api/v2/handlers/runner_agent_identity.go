@@ -282,7 +282,7 @@ func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[st
 	if run.Status == models.RunStatusApplying {
 		phase = "apply"
 	}
-	timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.DeploymentRunTimeout(os.Getenv)).Value
+	timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, settings.RunTimeoutLimits(os.Getenv)).Value
 	jobTimeout := time.Duration(timeout) * time.Second
 	if tokenExpires != nil {
 		jobTimeout = max(jobTimeout, time.Until(*tokenExpires)-apikey.JobTokenGrace)
@@ -330,10 +330,7 @@ func (h *RunnerAgentHandler) ansibleWorkloadIdentityEnv(job *models.AnsibleJob, 
 		logger.Errorf("Reading the project of Ansible job %s: %v", job.ID, err)
 		return nil, false, errors.New("the job's project could not be read for its per-run identity")
 	}
-	timeout := job.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = settings.DeploymentRunTimeout(os.Getenv)
-	}
+	timeout := settings.JobTimeLimit(job, settings.RunTimeoutLimits(os.Getenv)).Value
 	// Read once, and only when a provider needs a token: a rename in between would give the job's
 	// tokens different subjects.
 	subjectName := sync.OnceValues(func() (string, error) { return h.ansibleJobIdentityName(job) })

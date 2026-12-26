@@ -16,6 +16,7 @@
           },
           "mirror": null,
           "run-timeout-default": 7200,
+          "run-timeout-max": 86400,
           "runner-rate-limit": {
             "burst": 40,
             "rps": 20

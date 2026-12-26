@@ -32,7 +32,7 @@ func TestWorkspaceEffectiveSettings(t *testing.T) {
 			Organization: models.Organization{DefaultTofuVersion: "1.8.0", RunTimeout: 1800},
 		},
 	}
-	got := workspaceEffectiveSettings(ws, 7200, "1.13.1")
+	got := workspaceEffectiveSettings(ws, settings.TimeoutLimits{Default: 7200}, "1.13.1")
 
 	if got.ExecutionMode == nil || got.ExecutionMode.Value != "agent" || level(got, func(s EffectiveSettingsAttributes) *string { return s.ExecutionMode.Level }) != "project" {
 		t.Fatalf("execution-mode = %+v", got.ExecutionMode)
@@ -51,7 +51,7 @@ func TestWorkspaceEffectiveSettings(t *testing.T) {
 // A workspace whose levels set no version reads the installation default at the deployment level.
 // It used to read empty with a null level; #1069 (D2) gave the version a deployment level.
 func TestWorkspaceEffectiveSettingsInstallationVersion(t *testing.T) {
-	got := workspaceEffectiveSettings(&models.Workspace{}, 7200, "1.13.1")
+	got := workspaceEffectiveSettings(&models.Workspace{}, settings.TimeoutLimits{Default: 7200}, "1.13.1")
 	if got.TofuVersion == nil || got.TofuVersion.Value != "1.13.1" || got.TofuVersion.Level == nil || *got.TofuVersion.Level != "deployment" {
 		t.Fatalf("an unset version must read as the installation default from deployment, got %+v", got.TofuVersion)
 	}
@@ -66,7 +66,7 @@ func TestWorkspaceEffectiveSettingsInstallationVersion(t *testing.T) {
 func TestJobTemplateEffectiveSettings(t *testing.T) {
 	tplPool := uuid.New()
 	project := &models.Project{RunTimeout: 0, Organization: models.Organization{RunTimeout: 1800}}
-	got := jobTemplateEffectiveSettings(&models.AnsibleJobTemplate{AgentPoolID: &tplPool, TimeoutSeconds: 0}, project, 7200)
+	got := jobTemplateEffectiveSettings(&models.AnsibleJobTemplate{AgentPoolID: &tplPool, TimeoutSeconds: 0}, project, settings.TimeoutLimits{Default: 7200})
 	if got.AgentPoolID == nil || *got.AgentPoolID.Value != tplPool.String() || *got.AgentPoolID.Level != "job-template" {
 		t.Fatalf("agent-pool-id = %+v", got.AgentPoolID)
 	}
@@ -81,17 +81,17 @@ func TestJobTemplateEffectiveSettings(t *testing.T) {
 func TestInventorySourceEffectiveSettings(t *testing.T) {
 	org := &models.Organization{RunTimeout: 0}
 	// An org-scoped inventory has no project level.
-	got := inventorySourceEffectiveSettings(&models.AnsibleInventorySource{}, nil, org, 3600)
+	got := inventorySourceEffectiveSettings(&models.AnsibleInventorySource{}, nil, org, settings.TimeoutLimits{Default: 3600})
 	if got.RunTimeout.Value != 3600 || *got.RunTimeout.Level != "deployment" {
 		t.Fatalf("run-timeout = %+v", got.RunTimeout)
 	}
-	got = inventorySourceEffectiveSettings(&models.AnsibleInventorySource{}, &models.Project{RunTimeout: 900}, org, 3600)
+	got = inventorySourceEffectiveSettings(&models.AnsibleInventorySource{}, &models.Project{RunTimeout: 900}, org, settings.TimeoutLimits{Default: 3600})
 	if got.RunTimeout.Value != 900 || *got.RunTimeout.Level != "project" {
 		t.Fatalf("run-timeout = %+v", got.RunTimeout)
 	}
 	// The source's own sync timeout (`sync-timeout`, TimeoutSeconds) is its launching level, as it
 	// is for the sync itself (WorkItemService.RequestSourceSync).
-	got = inventorySourceEffectiveSettings(&models.AnsibleInventorySource{TimeoutSeconds: 600}, &models.Project{RunTimeout: 900}, org, 3600)
+	got = inventorySourceEffectiveSettings(&models.AnsibleInventorySource{TimeoutSeconds: 600}, &models.Project{RunTimeout: 900}, org, settings.TimeoutLimits{Default: 3600})
 	if got.RunTimeout.Value != 600 || *got.RunTimeout.Level != "inventory-source" {
 		t.Fatalf("run-timeout with the source's own sync timeout = %+v, want 600 from inventory-source", got.RunTimeout)
 	}
@@ -104,21 +104,21 @@ func TestEffectiveSettingsDeploymentDefaults(t *testing.T) {
 	t.Setenv(settings.EnvRunTimeoutDefault, "5000")
 	t.Setenv(settings.EnvSyncTimeout, "1500")
 	h := NewEffectiveSettingsHandlerV2(nil, nil, nil, nil, nil, nil, nil, nil)
-	if got := workspaceEffectiveSettings(&models.Workspace{}, h.deploymentTimeout, "1.13.1").RunTimeout; got.Value != 5000 || *got.Level != "deployment" {
+	if got := workspaceEffectiveSettings(&models.Workspace{}, h.runLimits, "1.13.1").RunTimeout; got.Value != 5000 || *got.Level != "deployment" {
 		t.Errorf("workspace run-timeout = %+v, want 5000 from deployment", got)
 	}
 	project := &models.Project{}
-	if got := jobTemplateEffectiveSettings(&models.AnsibleJobTemplate{}, project, h.deploymentTimeout).RunTimeout; got.Value != 5000 || *got.Level != "deployment" {
+	if got := jobTemplateEffectiveSettings(&models.AnsibleJobTemplate{}, project, h.runLimits).RunTimeout; got.Value != 5000 || *got.Level != "deployment" {
 		t.Errorf("job template run-timeout = %+v, want 5000 from deployment", got)
 	}
-	if got := inventorySourceEffectiveSettings(&models.AnsibleInventorySource{}, nil, &models.Organization{}, h.syncTimeout).RunTimeout; got.Value != 1500 || *got.Level != "deployment" {
+	if got := inventorySourceEffectiveSettings(&models.AnsibleInventorySource{}, nil, &models.Organization{}, h.syncLimits).RunTimeout; got.Value != 1500 || *got.Level != "deployment" {
 		t.Errorf("inventory source run-timeout = %+v, want sync_timeout 1500 from deployment", got)
 	}
 }
 
 // TestEffectiveSettingsWireShape pins the JSON:API attribute names the UI and the provider read.
 func TestEffectiveSettingsWireShape(t *testing.T) {
-	b, err := json.Marshal(effectiveSettingsResource("ws-abc", workspaceEffectiveSettings(&models.Workspace{}, 7200, "1.13.1")))
+	b, err := json.Marshal(effectiveSettingsResource("ws-abc", workspaceEffectiveSettings(&models.Workspace{}, settings.TimeoutLimits{Default: 7200}, "1.13.1")))
 	if err != nil {
 		t.Fatal(err)
 	}

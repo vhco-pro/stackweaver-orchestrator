@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "2e22221b121e36203fc37eff7a16d7f8bd6d01a22a3e9058a088941dad7cb76f",
+  "fingerprint": "53ec61ff1b514f7aeceeaf3d3c84857de79cb5b086e2056ab47c524fb56b897e",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -7933,6 +7933,14 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "supports-check-mode": {
+                  "type": "boolean",
+                  "description": "Run Command of this API reads check-mode. It does not say that a module supports check mode."
+                },
+                "supports-diff-mode": {
+                  "type": "boolean",
+                  "description": "Run Command of this API reads diff-mode. It does not say that a module reports differences."
                 }
               }
             },
@@ -9552,6 +9560,9 @@
                   "name": {
                     "type": "string"
                   },
+                  "require-refresh": {
+                    "type": "boolean"
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -9712,6 +9723,9 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "require-refresh": {
+                  "type": "boolean"
                 },
                 "source": {
                   "type": "string"
@@ -10333,6 +10347,10 @@
                   "become-enabled": {
                     "type": "boolean"
                   },
+                  "check-mode": {
+                    "type": "boolean",
+                    "description": "The mode that was requested: true for a check job and for an ad hoc command launched in check mode, also while the job is pending and when it was refused. It does not say that no host was changed: a module that ignores check mode can change hosts."
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
@@ -10390,12 +10408,13 @@
                   },
                   "inventory-sync-warnings": {
                     "type": "array",
+                    "description": "What did not refresh the job's inventory before the job was queued. The job ran on the hosts the inventory held, unless its inventory has require-refresh: then the job failed without running. So the list can hold entries also on a job that never started. started-at says whether a job ran. Empty when everything refreshed or nothing needed to.",
                     "items": {
                       "type": "object",
                       "properties": {
                         "error": {
                           "type": "string",
-                          "description": "Why, as one of these reasons: the sync failed; the sync was canceled; the sync did not finish within 30 minutes; the sync could not be requested. The sync's own error is in the inventory's sync history."
+                          "description": "Why, as one of these reasons: the sync failed; the sync was canceled; the sync did not finish within 30 minutes; the sync could not be requested; it has never synced. The sync's own error is in the inventory's sync history."
                         },
                         "failed-at": {
                           "type": "string",
@@ -10403,7 +10422,7 @@
                         },
                         "kind": {
                           "type": "string",
-                          "description": "What was not refreshed: inventory_file for the inventory's own repository file, empty for an inventory source."
+                          "description": "What was not refreshed: inventory_file for the inventory's own repository file, constructed_rebuild for a constructed inventory's rebuild, empty for an inventory source."
                         },
                         "last-successful-sync-at": {
                           "type": "string",
@@ -10413,11 +10432,11 @@
                         },
                         "source-id": {
                           "type": "string",
-                          "description": "The inventory source's identifier. Empty when kind is inventory_file."
+                          "description": "The inventory source's identifier. Empty when kind is inventory_file or constructed_rebuild."
                         },
                         "source-name": {
                           "type": "string",
-                          "description": "The inventory source's name, or the text inventory file when kind is inventory_file."
+                          "description": "The inventory source's name, the text inventory file when kind is inventory_file, or the text constructed inventory when kind is constructed_rebuild."
                         }
                       }
                     }
@@ -10515,6 +10534,18 @@
                   },
                   "tags": {
                     "type": "string"
+                  },
+                  "timed-out": {
+                    "type": "boolean"
+                  },
+                  "timeout-level": {
+                    "type": "string"
+                  },
+                  "timeout-phase": {
+                    "type": "string"
+                  },
+                  "timeout-seconds": {
+                    "type": "integer"
                   },
                   "updated-at": {
                     "type": "string",
@@ -10683,6 +10714,10 @@
                 "become-enabled": {
                   "type": "boolean"
                 },
+                "check-mode": {
+                  "type": "boolean",
+                  "description": "The mode that was requested: true for a check job and for an ad hoc command launched in check mode, also while the job is pending and when it was refused. It does not say that no host was changed: a module that ignores check mode can change hosts."
+                },
                 "created-at": {
                   "type": "string",
                   "format": "date-time"
@@ -10760,12 +10795,13 @@
                 },
                 "inventory-sync-warnings": {
                   "type": "array",
+                  "description": "What did not refresh the job's inventory before the job was queued. The job ran on the hosts the inventory held, unless its inventory has require-refresh: then the job failed without running. So the list can hold entries also on a job that never started. started-at says whether a job ran. Empty when everything refreshed or nothing needed to.",
                   "items": {
                     "type": "object",
                     "properties": {
                       "error": {
                         "type": "string",
-                        "description": "Why, as one of these reasons: the sync failed; the sync was canceled; the sync did not finish within 30 minutes; the sync could not be requested. The sync's own error is in the inventory's sync history."
+                        "description": "Why, as one of these reasons: the sync failed; the sync was canceled; the sync did not finish within 30 minutes; the sync could not be requested; it has never synced. The sync's own error is in the inventory's sync history."
                       },
                       "failed-at": {
                         "type": "string",
@@ -10773,7 +10809,7 @@
                       },
                       "kind": {
                         "type": "string",
-                        "description": "What was not refreshed: inventory_file for the inventory's own repository file, empty for an inventory source."
+                        "description": "What was not refreshed: inventory_file for the inventory's own repository file, constructed_rebuild for a constructed inventory's rebuild, empty for an inventory source."
                       },
                       "last-successful-sync-at": {
                         "type": "string",
@@ -10783,11 +10819,11 @@
                       },
                       "source-id": {
                         "type": "string",
-                        "description": "The inventory source's identifier. Empty when kind is inventory_file."
+                        "description": "The inventory source's identifier. Empty when kind is inventory_file or constructed_rebuild."
                       },
                       "source-name": {
                         "type": "string",
-                        "description": "The inventory source's name, or the text inventory file when kind is inventory_file."
+                        "description": "The inventory source's name, the text inventory file when kind is inventory_file, or the text constructed inventory when kind is constructed_rebuild."
                       }
                     }
                   }
@@ -10893,12 +10929,31 @@
                 "tags": {
                   "type": "string"
                 },
+                "timed-out": {
+                  "type": "boolean"
+                },
+                "timeout-level": {
+                  "type": "string"
+                },
+                "timeout-phase": {
+                  "type": "string"
+                },
+                "timeout-seconds": {
+                  "type": "integer"
+                },
                 "updated-at": {
                   "type": "string",
                   "format": "date-time"
                 },
                 "verbosity": {
                   "type": "integer"
+                },
+                "waiting-for": {
+                  "type": "array",
+                  "description": "What keeps the job from starting: inventory-refresh, playbook-capture, template-job, template-disabled, launcher. Empty when nothing does. Only the read of one job has it.",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "warnings-count": {
                   "type": "integer"
@@ -11436,6 +11491,11 @@
                   "name": {
                     "type": "string"
                   },
+                  "scheduled-for": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
                   "started-at": {
                     "type": "string",
                     "format": "date-time"
@@ -11452,6 +11512,23 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "schedule": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "workflow": {
                     "type": "object",
                     "properties": {
@@ -11532,6 +11609,11 @@
                 "name": {
                   "type": "string"
                 },
+                "scheduled-for": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
+                },
                 "started-at": {
                   "type": "string",
                   "format": "date-time"
@@ -11548,6 +11630,23 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "schedule": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "workflow": {
                   "type": "object",
                   "properties": {
@@ -17070,6 +17169,9 @@
                     "run-timeout-default": {
                       "type": "integer"
                     },
+                    "run-timeout-max": {
+                      "type": "integer"
+                    },
                     "runner-rate-limit": {
                       "type": "object",
                       "properties": {
@@ -19158,6 +19260,24 @@
                       }
                     }
                   },
+                  "last-workflow-job": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -19521,6 +19641,24 @@
                       "properties": {
                         "id": {
                           "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "last-workflow-job": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
                         },
                         "type": {
                           "type": "string"

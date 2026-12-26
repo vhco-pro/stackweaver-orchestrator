@@ -54,6 +54,11 @@
                   "type": "string",
                   "nullable": true
                 },
+                "require-refresh": {
+                  "type": "boolean",
+                  "nullable": true,
+                  "description": "Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null leaves the stored value; false turns it off. Every inventory type accepts it."
+                },
                 "source": {
                   "type": "string",
                   "nullable": true
@@ -152,6 +157,7 @@
         "last-sync-log": "",
         "last-sync-status": "",
         "name": "production",
+        "require-refresh": false,
         "source": "",
         "source-vars": "",
         "sync-schedulable": false,

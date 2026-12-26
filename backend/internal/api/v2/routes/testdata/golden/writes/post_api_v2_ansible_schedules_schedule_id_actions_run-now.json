@@ -122,6 +122,76 @@
           "type": "schedules"
         }
       }
+    },
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "config": {},
+            "created-at": "\u003ctimestamp\u003e",
+            "cron-expression": "0 * * * *",
+            "description": "",
+            "last-run-at": "\u003ctimestamp\u003e",
+            "last-run-followed": false,
+            "last-run-status": "running",
+            "latest-failure": null,
+            "name": "golden-write-workflow-schedule",
+            "next-run-at": "\u003ctimestamp\u003e",
+            "recent-run-counts": {
+              "canceled": 0,
+              "failed": 0,
+              "pending": 0,
+              "running": 1,
+              "successful": 0
+            },
+            "recent-runs": [
+              {
+                "created-at": "\u003ctimestamp\u003e",
+                "finished-at": null,
+                "id": "\u003cuuid\u003e",
+                "kind": "workflow",
+                "scheduled-for": null,
+                "status": "running"
+              }
+            ],
+            "recent-runs-truncated": false,
+            "run-count": 1,
+            "schedule-type": "workflow",
+            "status": "enabled",
+            "timezone": "Europe/Brussels",
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "created-by": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "users"
+              }
+            },
+            "last-workflow-job": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-workflow-jobs"
+              }
+            },
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            },
+            "workflow": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-workflows"
+              }
+            }
+          },
+          "type": "schedules"
+        }
+      }
     }
   ]
 }

@@ -99,6 +99,12 @@
         "status": {
           "type": "string"
         },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "timeout_phase": {
+          "type": "string"
+        },
         "unplaced": {
           "type": "boolean"
         },

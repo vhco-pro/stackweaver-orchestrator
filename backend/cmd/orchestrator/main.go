@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
+	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/core/crypto"
@@ -77,6 +78,11 @@ func main() {
 	// The audit schema is process-wide and fixed by its first read, so it is set before any query.
 	if err := configureAuditSchema(os.Getenv); err != nil {
 		logger.Fatalf("%v", err)
+	}
+
+	// The largest time limit, which the sweeps below apply as the API does (#1618, D4).
+	if _, err := settings.RunTimeoutMax(os.Getenv); err != nil {
+		logger.Fatalf("Invalid time limit settings: %v", err)
 	}
 
 	// Initialize queue. A malformed or refused Redis setting, or an unusable certificate file,
@@ -761,9 +767,9 @@ func processChangeRequestNotifications(
 
 func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) error {
 	// Find stuck runs (pending for more than 30 minutes, or running longer than their run timeout,
-	// resolved by the level rule down to the deployment default).
-	deploymentTimeout := settings.DeploymentRunTimeout(os.Getenv)
-	stuckRuns, err := runRepo.FindStuckRunsWithDefault(30*time.Minute, time.Duration(deploymentTimeout)*time.Second)
+	// resolved by the level rule down to the deployment default, at most the operator's maximum).
+	limits := settings.RunTimeoutLimits(os.Getenv)
+	stuckRuns, err := runRepo.FindStuckRunsWithDefault(30*time.Minute, limits)
 	if err != nil {
 		return fmt.Errorf("failed to find stuck runs: %w", err)
 	}
@@ -781,7 +787,7 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 			errorMessage = "Run was pending for too long and was automatically cancelled"
 		} else {
 			// Actively-executing run (planning/applying/legacy running) that exceeded its timeout.
-			timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, deploymentTimeout).Value
+			timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, limits).Value
 			errorMessage = fmt.Sprintf("Run exceeded timeout of %d seconds and was automatically cancelled", timeout)
 		}
 
@@ -857,11 +863,13 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 }
 
 // cleanupStuckAnsibleJobs recovers Ansible jobs whose executor died mid-run, leaving them stuck
-// in `running` forever (AUD-016 - Ansible previously had no stuck-job recovery at all). A job's
-// TimeoutSeconds is resolved by the level rule at launch; the deployment default covers a job
-// launched before that, which carries none.
+// in `running` forever (AUD-016 - Ansible previously had no stuck-job recovery at all). A
+// running job has the time limit its claim stored; the deployment default covers a job an earlier
+// release claimed without one. The job is not marked as stopped by its limit: its
+// launcher never said that it stopped the play (#1618, D2).
 func cleanupStuckAnsibleJobs(ctx context.Context, jobRepo *repository.AnsibleJobRepository) error {
-	stuckJobs, err := jobRepo.FindStuckJobs(time.Duration(settings.DeploymentRunTimeout(os.Getenv)) * time.Second)
+	limits := settings.RunTimeoutLimits(os.Getenv)
+	stuckJobs, err := jobRepo.FindStuckJobs(limits, apikey.JobTokenGrace)
 	if err != nil {
 		return fmt.Errorf("failed to find stuck ansible jobs: %w", err)
 	}
@@ -871,7 +879,9 @@ func cleanupStuckAnsibleJobs(ctx context.Context, jobRepo *repository.AnsibleJob
 
 	logger.Infof("Found %d stuck ansible job(s), marking as failed", len(stuckJobs))
 	for _, job := range stuckJobs {
-		msg := "Ansible job exceeded its timeout and was automatically failed (runner presumed dead)"
+		msg := fmt.Sprintf("The job did not report back within its time limit of %s and %d minutes. "+
+			"Its launcher is presumed lost; the play may still be running on the hosts.",
+			settings.FormatTimeLimit(settings.JobTimeLimit(&job, limits).Value), int(apikey.JobTokenGrace.Minutes()))
 		ok, failErr := jobRepo.FailIfRunning(job.ID, msg)
 		if failErr != nil {
 			logger.Errorf("Failed to mark stuck ansible job %s as failed: %v", job.ID.String(), failErr)

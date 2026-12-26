@@ -7,6 +7,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 // The deployment's runner settings read back, read-only, on platform-settings (#933, D0, D15): what
@@ -56,5 +58,25 @@ func TestDeploymentSettings(t *testing.T) {
 	d := deploymentSettings(func(string) string { return "" }, func(string) ([]byte, error) { return nil, errors.New("unset") })
 	if d.ImagesAllowedRegistries == nil || d.Mirror != nil || d.RunTimeoutDefault != 7200 || d.SyncTimeout != 3600 || d.CacheSizeLimit != 50<<30 {
 		t.Errorf("defaults = %+v, want an empty allowlist, no mirror and the documented defaults", d)
+	}
+}
+
+// The read shows the operator's maximum beside the default, and the built-in 24 hours when none is
+// set (#1618, D4).
+func TestDeploymentSettings_RunTimeoutMax(t *testing.T) {
+	for value, want := range map[string]string{"": `"run-timeout-max":86400`, "172800": `"run-timeout-max":172800`} {
+		getenv := func(name string) string {
+			if name == settings.EnvRunTimeoutMax {
+				return value
+			}
+			return ""
+		}
+		raw, err := json.Marshal(deploymentSettings(getenv, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("with %s=%q the settings hold no %s: %s", settings.EnvRunTimeoutMax, value, want, raw)
+		}
 	}
 }

@@ -20,6 +20,7 @@
         "last-sync-log": "",
         "last-sync-status": "syncing",
         "name": "golden-write-constructed",
+        "require-refresh": false,
         "source": "",
         "source-vars": "",
         "sync-schedulable": false,

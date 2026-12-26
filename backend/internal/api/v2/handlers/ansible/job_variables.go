@@ -4,29 +4,32 @@ package ansible
 
 import (
 	"context"
+	"os"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/settings"
 )
 
 // variableSetReads says whose variable sets a caller may read, of the two owners whose sets reach a job.
 type variableSetReads struct{ organization, project bool }
 
-// jobReader shows jobs to one caller. It remembers what the caller may read in each project, so a list
-// asks once per project.
+// jobReader shows jobs to one caller. It remembers what the caller may read of each project and
+// template, so a list asks once for each.
 type jobReader struct {
 	ctx         context.Context
 	userID      uuid.UUID
 	rbacService *rbac.Service
 	projectRepo *repository.ProjectRepository
 	reads       map[uuid.UUID]variableSetReads
+	limits      map[uuid.UUID]bool // whether the caller may read the time limit setting of a template or project
 }
 
 func newJobReader(ctx context.Context, userID uuid.UUID, rbacService *rbac.Service, projectRepo *repository.ProjectRepository) *jobReader {
-	return &jobReader{ctx: ctx, userID: userID, rbacService: rbacService, projectRepo: projectRepo, reads: map[uuid.UUID]variableSetReads{}}
+	return &jobReader{ctx: ctx, userID: userID, rbacService: rbacService, projectRepo: projectRepo, reads: map[uuid.UUID]variableSetReads{}, limits: map[uuid.UUID]bool{}}
 }
 
 // of returns what the caller may read for the job. A failed check counts as no access: the job itself is
@@ -93,8 +96,39 @@ func shownExtraVars(job *models.AnsibleJob, reads variableSetReads) (shown model
 	return shown, withheld
 }
 
+// timeoutLevel returns where the job's time limit was set, as the caller may know it. The level says
+// something about a setting, so it follows that setting's own read, the one effective settings makes:
+// the job's template, or its project for a job without one. The operator's maximum is public. A failed
+// check counts as no access.
+func (r *jobReader) timeoutLevel(job *models.AnsibleJob) string {
+	level := string(settings.JobTimeLimit(job, settings.RunTimeoutLimits(os.Getenv)).Level)
+	if level == "" || level == string(settings.LevelMaximum) {
+		return level
+	}
+	owner, kind, permission := job.ProjectID, rbac.ResourceTypeProject, rbac.PermissionProjectRead
+	if job.TemplateID != nil {
+		owner, kind, permission = *job.TemplateID, rbac.ResourceTypeAnsibleJobTemplate, rbac.PermissionAnsibleJobTemplateRead
+	}
+	may, known := r.limits[owner]
+	if !known {
+		var err error
+		may, err = r.rbacService.CheckResourcePermission(r.ctx, r.userID, kind, owner.String(), permission, &job.ProjectID)
+		if err != nil {
+			logger.Warnf("Withholding the time limit's level of job %s: checking access to its setting: %v", job.ID, err)
+			may = false
+		}
+		r.limits[owner] = may
+	}
+	if !may {
+		return ""
+	}
+	return level
+}
+
 // one formats a job for its reader.
-func (r *jobReader) one(job *models.AnsibleJob) jobResource { return formatJobResponse(job, r.of(job)) }
+func (r *jobReader) one(job *models.AnsibleJob) jobResource {
+	return formatJobResponse(job, r.of(job), r.timeoutLevel(job))
+}
 
 // all formats a list of jobs for its reader.
 func (r *jobReader) all(jobs []models.AnsibleJob) []jobResource {

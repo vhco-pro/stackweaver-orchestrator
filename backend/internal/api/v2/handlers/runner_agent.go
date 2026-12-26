@@ -1069,6 +1069,7 @@ type JobEventRequest = runnercontract.JobEventRequest
 // drive host counters and the task tree, is derived server-side from the streamed
 // output and must not be forgeable through this endpoint.
 var runnerJobEvents = []string{
+	"ansible_cfg",
 	"credential_defaults",
 	"galaxy_cache_seeded",
 	"galaxy_install",
@@ -1076,6 +1077,7 @@ var runnerJobEvents = []string{
 	"galaxy_install_complete",
 	"image_collection",
 	"image_collection_failed",
+	"galaxy_servers",
 	"playbook_source",
 	"workload_identity",
 }
@@ -1204,7 +1206,7 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		return
 	}
 	validStatus := req.Status == "completed" || req.Status == "failed" || req.Status == "canceled" || (isWorkItem(jobID) && req.Status == "successful")
-	if !validStatus || req.Attempt < 0 {
+	if !validStatus || req.Attempt < 0 || !validTimeoutReport(req) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid completion")
 		return
 	}
@@ -1245,7 +1247,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	}
 	if req.Attempt <= 0 || !validPhase || req.Status != "failed" || req.Output != "" || req.PlanJSON != "" ||
 		req.ResourceAdditions != 0 || req.ResourceChanges != 0 || req.ResourceDestructions != 0 ||
-		req.OutputChanges != 0 || req.HasChanges || req.WorkResult != nil || req.CacheManifest != nil {
+		req.OutputChanges != 0 || req.HasChanges || req.WorkResult != nil || req.CacheManifest != nil || req.TimedOut || req.TimeoutPhase != "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "launcher completion requires a bound failed startup without result data")
 		return
 	}
@@ -1367,7 +1369,7 @@ func (h *RunnerAgentHandler) lockWorkspaceForRun(run *models.Run) (bool, error) 
 	if err != nil {
 		return false, fmt.Errorf("loading workspace %s: %w", run.WorkspaceID, err)
 	}
-	timeout := settings.EffectiveWorkspaceRunTimeout(ws, settings.DeploymentRunTimeout(os.Getenv)).Value
+	timeout := settings.EffectiveWorkspaceRunTimeout(ws, settings.RunTimeoutLimits(os.Getenv)).Value
 	holder := run.ID
 	err = repository.NewStateLockRepository(h.db).AcquireLock(&models.StateLock{
 		WorkspaceID: run.WorkspaceID,
@@ -1516,7 +1518,7 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 		if err := keys.RevokeJobRegistryTokens(models.JobTypeTofuRun, current.ID); err != nil {
 			return err
 		}
-		timeout := settings.EffectiveWorkspaceRunTimeout(&current.Workspace, settings.DeploymentRunTimeout(os.Getenv)).Value
+		timeout := settings.EffectiveWorkspaceRunTimeout(&current.Workspace, settings.RunTimeoutLimits(os.Getenv)).Value
 		expiresAt := time.Now().Add(time.Duration(timeout)*time.Second + apikey.JobTokenGrace)
 		var err error
 		pool := current.AgentPoolID
@@ -1872,6 +1874,16 @@ func (h *RunnerAgentHandler) ansibleJobCredentials(c *gin.Context, job *models.A
 	return nil, false
 }
 
+// wireJobType is the job type an executor is served: the stored one, except for an ad hoc command in
+// check mode. That has a type of its own, so an executor from before check mode refuses the command
+// and does not run it for real.
+func wireJobType(job *models.AnsibleJob) string {
+	if job.JobType == models.AnsibleJobTypeAdHoc && job.CheckMode {
+		return runnercontract.AnsibleJobTypeAdHocCheck
+	}
+	return string(job.JobType)
+}
+
 // GetJobArtifacts returns all artifacts needed to execute a job
 // GET /api/v2/runner/jobs/:id/artifacts
 func (h *RunnerAgentHandler) GetJobArtifacts(c *gin.Context) {
@@ -1899,7 +1911,8 @@ func (h *RunnerAgentHandler) GetJobArtifacts(c *gin.Context) {
 func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr string) {
 	held := holdResponse(c)
 	var prepared *models.AnsibleJob
-	var sliceFailure string
+	// jobFailure, when set, is why the job cannot run at all.
+	var jobFailure string
 	var identityMinted bool
 	func() {
 		jobID, err := uuid.Parse(jobIDStr)
@@ -1946,7 +1959,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			ContractVersion: runnercontract.Version,
 			Mirror:          h.mirror,
 			JobConfig: &AnsibleJobConfig{
-				JobType:        string(job.JobType),
+				JobType:        wireJobType(job),
 				Limit:          job.Limit,
 				Tags:           job.Tags,
 				SkipTags:       job.SkipTags,
@@ -1954,7 +1967,9 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				Forks:          job.Forks,
 				BecomeEnabled:  job.BecomeEnabled,
 				DiffMode:       job.DiffMode,
-				TimeoutSeconds: job.TimeoutSeconds,
+				TimeoutSeconds: settings.JobTimeLimit(job, settings.RunTimeoutLimits(os.Getenv)).Value,
+
+				ProvisioningCallback: job.CallbackAddress != "",
 			},
 		}
 		if snapshotCapable {
@@ -2121,7 +2136,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 					logger.Warnf("Failed to slice inventory for job %s: %v", job.ID, err)
 					// The job's failure is written by the final authorization, only while this
 					// request's attempt still holds the job (#1262, R-1 implementation F-01).
-					sliceFailure = fmt.Sprintf("failed to slice inventory: %v", err)
+					jobFailure = fmt.Sprintf("failed to slice inventory: %v", err)
 					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to slice inventory: "+err.Error())
 					return
 				}
@@ -2170,7 +2185,19 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				return
 			}
 			if err == nil && config != nil {
-				response.AnsibleCfg = config.ConfigContent
+				response.AnsibleCfgLevel = runnercontract.AnsibleCfgLevelOrganization
+				if config.ProjectID != nil {
+					response.AnsibleCfgLevel = runnercontract.AnsibleCfgLevelProject
+				}
+				// The stored file itself stays here. One saved before its Galaxy part was checked can
+				// break a rule, and then nothing of it is handed over.
+				stored, err := ansible.SplitStoredCfg(config.ConfigContent)
+				if err != nil {
+					jobFailure = fmt.Sprintf("The %s's stored ansible.cfg has Galaxy settings that cannot be used: %v. Save the file again.", response.AnsibleCfgLevel, err)
+					jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+					return
+				}
+				response.AnsibleCfg, response.StoredGalaxy = stored.General, stored.Galaxy
 			}
 		}
 
@@ -2247,13 +2274,15 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		return scoped.authorizeRunnerForAnsibleJob(c, &current, false) && !refuseFinishedAnsibleJob(c, &current) &&
 			(!identityMinted || !refuseChangedTemplate(c, prepared, &current))
 	}, func(tx *gorm.DB) error {
-		if sliceFailure == "" {
+		if jobFailure == "" {
 			return nil
 		}
-		return tx.Model(&models.AnsibleJob{}).Where("id = ? AND status = ?", prepared.ID, models.AnsibleJobStatusRunning).
-			Updates(map[string]any{"status": models.AnsibleJobStatusFailed, "error_message": sliceFailure, "updated_at": time.Now()}).Error
+		return failRunningAnsibleJob(tx, prepared.ID, jobFailure)
 	}) {
 		return
+	}
+	if jobFailure != "" {
+		h.wakeCallersPool(c)
 	}
 	held.release()
 }

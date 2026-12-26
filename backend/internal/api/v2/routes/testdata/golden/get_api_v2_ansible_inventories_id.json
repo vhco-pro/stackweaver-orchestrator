@@ -17,6 +17,7 @@
         "last-sync-log": "",
         "last-sync-status": "",
         "name": "production",
+        "require-refresh": false,
         "source": "",
         "source-vars": "",
         "sync-schedulable": false,

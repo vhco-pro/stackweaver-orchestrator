@@ -41,7 +41,7 @@ func (h *RunnerAgentHandler) claimInventory(ctx context.Context, runnerID uuid.U
 	if h.db == nil {
 		return nil, 0
 	}
-	claims, refused, err := repository.NewRunnerRepository(h.db).ActiveClaims(ctx, runnerID, settings.DeploymentRunTimeout(os.Getenv), settings.SyncTimeout(os.Getenv))
+	claims, refused, err := repository.NewRunnerRepository(h.db).ActiveClaims(ctx, runnerID, settings.RunTimeoutLimits(os.Getenv), settings.SyncTimeoutLimits(os.Getenv))
 	if err != nil {
 		logger.Warnf("listing active claims for launcher %s failed (%v)", runnerID, err)
 		return nil, 0
@@ -106,7 +106,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 		scoped.jobExecRepo = repository.NewRunnerJobExecutionRepository(tx)
 		switch kind {
 		case models.JobTypeAnsibleJob:
-			job, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(ctx, jobID, runnerID, req)
+			job, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(ctx, jobID, runnerID, settings.RunTimeoutLimits(os.Getenv), req)
 			if err != nil {
 				return err
 			}

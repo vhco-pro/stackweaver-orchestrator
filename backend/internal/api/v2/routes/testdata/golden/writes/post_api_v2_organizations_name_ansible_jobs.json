@@ -201,6 +201,7 @@
         "agent-pool-source": "hosted",
         "ansible-version": "",
         "become-enabled": true,
+        "check-mode": true,
         "created-at": "\u003ctimestamp\u003e",
         "diff-mode": true,
         "error-message": "",
@@ -254,6 +255,10 @@
         "started-at": null,
         "status": "pending",
         "tags": "deploy",
+        "timed-out": false,
+        "timeout-level": "deployment",
+        "timeout-phase": "",
+        "timeout-seconds": 7200,
         "updated-at": "\u003ctimestamp\u003e",
         "verbosity": 1,
         "warnings-count": 0

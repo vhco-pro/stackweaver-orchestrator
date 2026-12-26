@@ -185,6 +185,8 @@ func init() {
 						"forks":          10,
 						"verbosity":      1,
 						"become-enabled": true,
+						"check-mode":     true,
+						"diff-mode":      true,
 					}))
 			},
 		},
@@ -801,6 +803,16 @@ func init() {
 						return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/schedules/"+id+"/actions/run-now", nil)
 					},
 				},
+				{
+					// A workflow schedule: the answer names the workflow run that Run now started.
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/schedules"), document("schedules", map[string]any{
+							"name": "golden-write-workflow-schedule", "schedule-type": "workflow", "workflow-id": ansibleGatedWorkflow(t, w),
+							"cron-expression": "0 * * * *", "timezone": "Europe/Brussels",
+						}))
+						return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/schedules/"+id+"/actions/run-now", nil)
+					},
+				},
 			},
 		},
 	)
@@ -833,9 +845,8 @@ func ansibleEdgeDocument(source, target string) map[string]any {
 		"target-node", "ansible-workflow-nodes", target)
 }
 
-// ansibleAwaitingApproval builds a workflow whose only node is an approval gate, launches it, and
-// returns the node's run, which waits for a decision from the moment the workflow starts.
-func ansibleAwaitingApproval(t *testing.T, w *writeRun) string {
+// ansibleGatedWorkflow creates a workflow whose only node is an approval gate.
+func ansibleGatedWorkflow(t *testing.T, w *writeRun) string {
 	t.Helper()
 	workflow := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/workflows"), related(
 		document("ansible-workflows", map[string]any{"name": "golden-write-gated"}),
@@ -846,6 +857,14 @@ func ansibleAwaitingApproval(t *testing.T, w *writeRun) string {
 			"identifier":       "approve-rollout",
 			"approval-message": "Approve the production rollout",
 		}))
+	return workflow
+}
+
+// ansibleAwaitingApproval launches a gated workflow and returns its node's run, which waits for a
+// decision from the moment the workflow starts.
+func ansibleAwaitingApproval(t *testing.T, w *writeRun) string {
+	t.Helper()
+	workflow := ansibleGatedWorkflow(t, w)
 	run := ansibleCreated(t, w, "/api/v2/ansible/workflows/"+workflow+"/launch", document("ansible-workflow-jobs", nil))
 	detail := w.mustSend(t, w.jsonRequest(t, http.MethodGet, "/api/v2/ansible/workflow-jobs/"+run, nil))
 	included, _ := detail["included"].([]any)

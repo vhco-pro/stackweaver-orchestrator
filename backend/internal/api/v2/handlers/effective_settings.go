@@ -61,11 +61,11 @@ func poolString(id *uuid.UUID) *string {
 // workspaceEffectiveSettings resolves a workspace's settings; installation is the installation
 // default OpenTofu version (repository.InstallationTofuVersion). The workspace must be loaded with
 // its Project and the Project's Organization.
-func workspaceEffectiveSettings(ws *models.Workspace, deploymentTimeout int, installation string) EffectiveSettingsAttributes {
+func workspaceEffectiveSettings(ws *models.Workspace, limits settings.TimeoutLimits, installation string) EffectiveSettingsAttributes {
 	exec := settings.EffectiveExecution(ws)
 	v := settings.EffectiveTofuVersion(ws, installation)
 	version := &EffectiveSetting[string]{Value: v.Value, Level: levelOf(v.Level)}
-	timeout := settings.EffectiveWorkspaceRunTimeout(ws, deploymentTimeout)
+	timeout := settings.EffectiveWorkspaceRunTimeout(ws, limits)
 	return EffectiveSettingsAttributes{
 		ExecutionMode:     &EffectiveSetting[string]{Value: exec.Value.Mode, Level: levelOf(exec.Level)},
 		AgentPoolID:       &EffectiveSetting[*string]{Value: poolString(exec.Value.PoolID), Level: levelOf(exec.Level)},
@@ -78,9 +78,9 @@ func workspaceEffectiveSettings(ws *models.Workspace, deploymentTimeout int, ins
 
 // jobTemplateEffectiveSettings resolves a job template's settings. The project must be loaded with
 // its Organization.
-func jobTemplateEffectiveSettings(tpl *models.AnsibleJobTemplate, project *models.Project, deploymentTimeout int) EffectiveSettingsAttributes {
+func jobTemplateEffectiveSettings(tpl *models.AnsibleJobTemplate, project *models.Project, limits settings.TimeoutLimits) EffectiveSettingsAttributes {
 	pool := settings.EffectiveJobPool(tpl, project)
-	timeout := settings.EffectiveRunTimeout(settings.LevelJobTemplate, tpl.TimeoutSeconds, project.RunTimeout, project.Organization.RunTimeout, deploymentTimeout)
+	timeout := settings.EffectiveRunTimeout(settings.LevelJobTemplate, tpl.TimeoutSeconds, project.RunTimeout, project.Organization.RunTimeout, limits)
 	return EffectiveSettingsAttributes{
 		AgentPoolID:       &EffectiveSetting[*string]{Value: poolString(pool.Value), Level: levelOf(pool.Level)},
 		RunTimeout:        &EffectiveSetting[int]{Value: timeout.Value, Level: levelOf(timeout.Level)},
@@ -92,14 +92,14 @@ func jobTemplateEffectiveSettings(tpl *models.AnsibleJobTemplate, project *model
 // inventorySourceEffectiveSettings resolves an inventory source's settings: the source's own, then
 // its project (nil for an organization-scoped inventory), then its organization, then the deployment
 // default. The timeout is the one its syncs run under (WorkItemService.RequestSourceSync): the
-// source's sync timeout, then the project's and organization's run timeout, then syncTimeout, the
-// deployment's sync_timeout.
-func inventorySourceEffectiveSettings(src *models.AnsibleInventorySource, project *models.Project, org *models.Organization, syncTimeout int) EffectiveSettingsAttributes {
+// source's sync timeout, then the project's and organization's run timeout, then the
+// deployment's sync_timeout, the default of limits.
+func inventorySourceEffectiveSettings(src *models.AnsibleInventorySource, project *models.Project, org *models.Organization, limits settings.TimeoutLimits) EffectiveSettingsAttributes {
 	projectSeconds := 0
 	if project != nil {
 		projectSeconds = project.RunTimeout
 	}
-	timeout := settings.EffectiveRunTimeout(settings.LevelInventorySource, src.TimeoutSeconds, projectSeconds, org.RunTimeout, syncTimeout)
+	timeout := settings.EffectiveRunTimeout(settings.LevelInventorySource, src.TimeoutSeconds, projectSeconds, org.RunTimeout, limits)
 	return EffectiveSettingsAttributes{
 		RunTimeout:        &EffectiveSetting[int]{Value: timeout.Value, Level: levelOf(timeout.Level)},
 		RunImageID:        idSetting(settings.EffectiveSourceRunImage(src, project, org)),
@@ -139,12 +139,12 @@ type EffectiveSettingsHandlerV2 struct {
 	orgRepo       *repository.OrganizationRepository
 	authService   *auth.Service
 	rbacService   *rbac.Service
-	// deploymentTimeout is the deployment default run timeout in seconds, the last level of a
-	// workspace's and a job template's walk.
-	deploymentTimeout int
-	// syncTimeout is the deployment's sync_timeout in seconds, the last level of an inventory
-	// source's walk.
-	syncTimeout int
+	// runLimits are the deployment's default, the last level of a workspace's and a job template's
+	// walk, and its maximum.
+	runLimits settings.TimeoutLimits
+	// syncLimits are the deployment's sync_timeout, the last level of an inventory source's walk, and
+	// its maximum.
+	syncLimits settings.TimeoutLimits
 }
 
 // NewEffectiveSettingsHandlerV2 builds the handler; the deployment default run timeout and
@@ -163,8 +163,8 @@ func NewEffectiveSettingsHandlerV2(
 		workspaceRepo: workspaceRepo, templateRepo: templateRepo, sourceRepo: sourceRepo,
 		inventoryRepo: inventoryRepo, projectRepo: projectRepo, orgRepo: orgRepo,
 		authService: authService, rbacService: rbacService,
-		deploymentTimeout: settings.DeploymentRunTimeout(os.Getenv),
-		syncTimeout:       settings.SyncTimeout(os.Getenv),
+		runLimits:  settings.RunTimeoutLimits(os.Getenv),
+		syncLimits: settings.SyncTimeoutLimits(os.Getenv),
 	}
 }
 
@@ -189,7 +189,7 @@ func (h *EffectiveSettingsHandlerV2) GetWorkspace(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(ws.ID, workspaceEffectiveSettings(ws, h.deploymentTimeout, repository.InstallationTofuVersion(h.workspaceRepo.DB()))))
+	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(ws.ID, workspaceEffectiveSettings(ws, h.runLimits, repository.InstallationTofuVersion(h.workspaceRepo.DB()))))
 }
 
 // GetJobTemplate - GET /ansible/job-templates/:id/effective-settings
@@ -223,7 +223,7 @@ func (h *EffectiveSettingsHandlerV2) GetJobTemplate(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the job template's project")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(tpl.ID.String(), jobTemplateEffectiveSettings(tpl, project, h.deploymentTimeout)))
+	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(tpl.ID.String(), jobTemplateEffectiveSettings(tpl, project, h.runLimits)))
 }
 
 // GetInventorySource - GET /ansible/inventory-sources/:source_id/effective-settings
@@ -277,7 +277,7 @@ func (h *EffectiveSettingsHandlerV2) GetInventorySource(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the inventory's organization")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(source.ID.String(), inventorySourceEffectiveSettings(source, project, org, h.syncTimeout)))
+	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(source.ID.String(), inventorySourceEffectiveSettings(source, project, org, h.syncLimits)))
 }
 
 // GetInventory - GET /ansible/inventories/:id/effective-settings: the identity binding a VCS

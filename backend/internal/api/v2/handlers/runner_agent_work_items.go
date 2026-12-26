@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/services/wakeup"
+	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -256,6 +257,8 @@ func heldBy(current, item *models.WorkItem) error {
 
 // workItemArtifacts builds what the sync executor needs for a work item.
 func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models.WorkItem, gate *handoutGate) (*runnercontract.WorkItemArtifacts, error) {
+	// The sync and the identity tokens it is given run under at most the operator's current maximum.
+	item.TimeoutSeconds = settings.SyncTimeoutLimits(os.Getenv).Stored(item.TimeoutSeconds)
 	art := &runnercontract.WorkItemArtifacts{
 		ContractVersion: runnercontract.Version, JobID: item.ID, Kind: item.Kind, Mirror: h.mirror, TimeoutSeconds: item.TimeoutSeconds,
 	}

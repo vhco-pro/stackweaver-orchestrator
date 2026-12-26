@@ -19,7 +19,8 @@ import (
 // launchAccepted answers a launch's service error the same way on every launch endpoint (#1376): a
 // pool the launch may not use, a referent of another organization or another refused input is 400
 // with the service's sentence, an identity binding the pool does not offer is 422 with its sentence,
-// a disabled template and one whose playbook belongs to another project are 409, and anything else
+// a disabled template, one whose playbook belongs to another project and a relaunch of a provisioning
+// callback's job are 409, and anything else
 // is logged and answered with failure. It returns true when err is nil.
 func launchAccepted(c *gin.Context, err error, failure string) bool {
 	switch {
@@ -33,6 +34,8 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Job template is disabled")
 	case errors.Is(err, ansible.ErrTemplatePlaybookProject):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
+	case errors.Is(err, ansible.ErrCallbackJobRelaunch):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", callbackJobRelaunchDetail)
 	case errors.Is(err, ansible.ErrJobPlaybookDeleted):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobPlaybookDeletedDetail)
 	default:
@@ -40,6 +43,8 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 	}
 	return false
 }
+
+const callbackJobRelaunchDetail = "A provisioning callback's job cannot be relaunched. The host calls again, or launch the template."
 
 // attributePointer points at an attribute of the request's document.
 func attributePointer(field string) string { return "/data/attributes/" + field }

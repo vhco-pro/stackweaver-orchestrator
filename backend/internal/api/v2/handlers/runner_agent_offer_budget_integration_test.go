@@ -24,6 +24,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
 
@@ -277,7 +278,7 @@ func TestOfferBudget_AReleaseLeavesAJobBeingClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := f.db.Transaction(func(tx *gorm.DB) error {
-		_, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(t.Context(), uuid.MustParse(id), f.runnerA1.ID, f.expected(startRouteCases[0]))
+		_, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(t.Context(), uuid.MustParse(id), f.runnerA1.ID, settings.TimeoutLimits{}, f.expected(startRouteCases[0]))
 		if err != nil || !created {
 			t.Fatalf("claim: created %v, %v", created, err)
 		}

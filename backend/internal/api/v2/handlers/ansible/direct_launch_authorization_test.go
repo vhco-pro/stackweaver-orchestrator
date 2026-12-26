@@ -189,6 +189,9 @@ func setupDirectLaunch(t *testing.T) *directLaunchFixture {
 	v2.Use(middleware.RBACLookupMemo())
 	v2.Use(middleware.OrgResolutionWall(middleware.NewDBOrgResolver(db)))
 	v2.POST("/organizations/:name/ansible/jobs", jobs.LaunchByOrganization)
+	v2.GET("/organizations/:name/ansible/jobs", jobs.ListByOrganization)
+	v2.GET("/projects/:id/ansible/jobs", jobs.ListByProject)
+	v2.GET("/ansible/jobs/:id", jobs.Get)
 
 	return &directLaunchFixture{
 		router: router, db: db, keys: keys, sfx: sfx, org: orgA, owner: owner, p: projP, q: projQ,

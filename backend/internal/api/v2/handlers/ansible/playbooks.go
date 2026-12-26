@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 
 	"github.com/gin-gonic/gin"
@@ -1215,8 +1216,8 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		agentPoolID = &apid
 	}
 
-	if detail := settings.CheckRunTimeout("timeout-seconds", req.Data.Attributes.TimeoutSeconds); detail != "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+	if detail := settings.CheckRunTimeout("timeout-seconds", req.Data.Attributes.TimeoutSeconds, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "timeout-seconds", detail)
 		return
 	}
 	if len(credentialIDs) > 0 && !authorizeCredentialUse(c, h.rbacService, user.ID, &projectID) {
@@ -1512,8 +1513,8 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	// Everything that can be read from the request alone is checked before the lock is taken.
 	attrs := req.Data.Attributes
 	if attrs.TimeoutSeconds != nil {
-		if detail := settings.CheckRunTimeout("timeout-seconds", *attrs.TimeoutSeconds); detail != "" {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		if detail := settings.CheckRunTimeout("timeout-seconds", *attrs.TimeoutSeconds, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "timeout-seconds", detail)
 			return
 		}
 	}

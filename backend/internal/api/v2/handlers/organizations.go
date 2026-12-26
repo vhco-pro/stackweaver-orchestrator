@@ -77,7 +77,7 @@ type OrganizationAttributes struct {
 	DefaultTerraformVersion jsonapi.Nullable[string] `json:"default-terraform-version"`
 	// Org-wide retention for finished Ansible jobs (0 = keep forever).
 	AnsibleJobRetentionDays *int    `json:"ansible-job-retention-days"`
-	AnsibleAdHocModules     *string `json:"ansible-adhoc-modules"`
+	AnsibleAdHocModules     *string `json:"ansible-adhoc-modules" doc:"The modules Run Command may run, separated by commas. Empty means the default list. A module that writes files also lets its users read files, through diff mode."`
 	// DefaultExecutionMode is the org-wide default workspace execution mode
 	// (tfe_organization_default_settings): remote|agent|local.
 	DefaultExecutionMode *string `json:"default-execution-mode"`
@@ -149,18 +149,20 @@ func applyAnsibleJobRetentionDays(org *models.Organization, days *int) {
 	}
 }
 
-// applyOrgRunTimeout copies run-timeout onto the organization: zero inherits the deployment default,
-// an absent attribute changes nothing, and a negative number or one above
-// settings.MaxRunTimeoutSeconds is refused with a detail.
-func applyOrgRunTimeout(org *models.Organization, seconds *int) (string, bool) {
+// applyRunTimeout copies the run-timeout of a request onto an organization or a project: zero inherits
+// the next level's, an absent attribute changes nothing, and a negative number or one above the
+// operator's maximum is refused. It writes the 422, which points at the attribute, and returns false on
+// a refusal.
+func applyRunTimeout(c *gin.Context, title string, target, seconds *int) bool {
 	if seconds == nil {
-		return "", true
+		return true
 	}
-	if detail := settings.CheckRunTimeout("run-timeout", *seconds); detail != "" {
-		return detail, false
+	if detail := settings.CheckRunTimeout("run-timeout", *seconds, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+		jsonapi.WriteAttributeError(c, title, "run-timeout", detail)
+		return false
 	}
-	org.RunTimeout = *seconds
-	return "", true
+	*target = *seconds
+	return true
 }
 
 // cacheLimitAllowed holds an organization's cache size limit to the deployment's (#933, D7): the
@@ -679,8 +681,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		AnsibleJobRetentionDays: defaultAnsibleJobRetentionDays,
 	}
 	applyAnsibleJobRetentionDays(org, attrs.AnsibleJobRetentionDays)
-	if detail, ok := applyOrgRunTimeout(org, attrs.RunTimeout); !ok {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", detail)
+	if !applyRunTimeout(c, "Invalid Attribute", &org.RunTimeout, attrs.RunTimeout) {
 		return
 	}
 
@@ -853,8 +854,7 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		org.DefaultTofuVersion = v.Value
 	}
 	applyAnsibleJobRetentionDays(org, attrs.AnsibleJobRetentionDays)
-	if detail, ok := applyOrgRunTimeout(org, attrs.RunTimeout); !ok {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", detail)
+	if !applyRunTimeout(c, "Invalid Attribute", &org.RunTimeout, attrs.RunTimeout) {
 		return
 	}
 	if !h.cacheLimitAllowed(c, org, attrs.CacheSizeLimit) {
