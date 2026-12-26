@@ -1,0 +1,48 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+  "request": {
+    "takes_none": true
+  },
+  "status": 201,
+  "response": {
+    "data": {
+      "attributes": {
+        "cancel-requested-at": null,
+        "canceled-by": null,
+        "created-at": "\u003ctimestamp\u003e",
+        "extra-vars": {},
+        "finished-at": null,
+        "launch-extra-vars": {},
+        "launched-by": "Avery Diaz",
+        "limit": "",
+        "name": "golden-write-gated #\u003cunix-time\u003e",
+        "permissions": {
+          "can-cancel": true,
+          "can-relaunch": false
+        },
+        "started-at": "\u003ctimestamp\u003e",
+        "status": "running"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "inventory": {
+          "data": null
+        },
+        "relaunched-from": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "ansible-workflow-jobs"
+          }
+        },
+        "workflow": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "ansible-workflows"
+          }
+        }
+      },
+      "type": "ansible-workflow-jobs"
+    }
+  }
+}

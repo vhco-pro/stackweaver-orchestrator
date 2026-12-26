@@ -15,6 +15,7 @@ package ansible
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -327,6 +328,42 @@ func TestPrompts_ATemplateLaunch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Without a field's flag, a launch by a caller who may not read the template takes no value of it: the
+// answer is the same for the template's own value and for another one.
+func TestPrompts_ATemplateLaunchByACallerWhoMayNotRead(t *testing.T) {
+	f := setupPrompts(t)
+	f.launcher(t)
+	fields := append(promptAttrs(),
+		promptAttr{field: "job-type", flag: "ask-job-type-on-launch", sent: "check", own: "run"},
+		promptAttr{field: "diff-mode", flag: "ask-diff-mode-on-launch", sent: true, own: false},
+	)
+	for _, tc := range fields {
+		t.Run(tc.field, func(t *testing.T) {
+			f.prompts(t)
+			before := f.templateJobs(t)
+			var answers []string
+			for _, value := range []any{tc.sent, tc.own} {
+				code, body := f.launch(t, map[string]any{tc.field: value})
+				assertStatus(t, "a launch with "+tc.field, code, body, http.StatusBadRequest)
+				assertPointers(t, "a launch with "+tc.field, body, "/data/attributes/"+tc.field)
+				sent := fmt.Sprintf(tc.field+" %v ", value)
+				if quoted, ok := value.(string); ok {
+					sent = fmt.Sprintf(tc.field+" %q ", quoted)
+				}
+				answers = append(answers, strings.ReplaceAll(answeredErrors(t, tc.field, body)[0].Detail, sent, tc.field+" "))
+			}
+			if answers[0] != answers[1] || !strings.Contains(answers[0], tc.flag) {
+				t.Errorf("another value answers %q and the template's own %q, want one answer that names %s", answers[0], answers[1], tc.flag)
+			}
+			if now := f.templateJobs(t); now != before {
+				t.Errorf("the refused launches stored %d job(s)", now-before)
+			}
+		})
+	}
+	code, body := f.launch(t, nil)
+	assertStatus(t, "a launch without values", code, body, http.StatusCreated)
 }
 
 // AC-14, AC-15: one answer names every refused field, an empty limit is an override, and an equal key

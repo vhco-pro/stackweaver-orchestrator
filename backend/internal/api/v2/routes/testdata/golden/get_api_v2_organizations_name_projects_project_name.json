@@ -9,6 +9,7 @@
           "azure.azcollection"
         ],
         "ansible-run-image-id": null,
+        "auto-destroy-activity-duration": null,
         "created-at": "\u003ctimestamp\u003e",
         "credentials-count": 0,
         "default-execution-mode": "remote",

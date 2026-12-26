@@ -73,6 +73,105 @@ func (h *InventoryHandler) identityBinding(c *gin.Context, typ models.InventoryT
 	return id, set, true
 }
 
+// sourceUseRefusal answers an edit that puts an inventory's credential to another use without the right
+// to use credentials (#1320, D2).
+const sourceUseRefusal = "Changing where this inventory's credential is used needs the right to use credentials. Remove the credential in the same request to change the source without it."
+
+// credentialType is the resource type of the credential relationship.
+const credentialType = "ansible-credentials" //nolint:gosec // G101: a resource type
+
+// credentialLinkage reads the credential relationship of a create or update. Only an absent one leaves
+// the credential as it is and only {"data": null} removes it. Anything else must name a credential in
+// full, so a malformed write never detaches one or passes for no change; it returns what is wrong.
+func credentialLinkage(rel jsonapi.NotNull[jsonapi.RelationshipUpdate]) (change ansible.CredentialChange, wrong *jsonapi.PointedDetail) {
+	const at = "/data/relationships/credential"
+	data := rel.Value.Data
+	switch {
+	case !rel.Present:
+		return change, nil
+	case !data.Present:
+		return change, &jsonapi.PointedDetail{Pointer: at, Detail: `The credential relationship needs a data member: the credential to use, or null for none`}
+	case data.Null:
+		return ansible.CredentialChange{Set: true}, nil
+	case data.Value.Type != credentialType:
+		return change, &jsonapi.PointedDetail{Pointer: at + "/data/type", Detail: fmt.Sprintf("The credential's type must be %q", credentialType)}
+	}
+	id, err := uuid.Parse(data.Value.ID)
+	if err != nil || id == uuid.Nil {
+		return change, &jsonapi.PointedDetail{Pointer: at + "/data/id", Detail: "Invalid credential ID"}
+	}
+	return ansible.CredentialChange{Set: true, ID: &id}, nil
+}
+
+// credentialEdit reads the credential a create or update sends for an inventory of the project, and
+// asks what the caller may do with credentials when the request names one or changes the source it is
+// used with (editsSource). The service decides on the locked row. It writes the error and returns
+// false when the request must stop.
+func (h *InventoryHandler) credentialEdit(c *gin.Context, userID uuid.UUID, projectID *uuid.UUID, credential jsonapi.NotNull[jsonapi.RelationshipUpdate], editsSource bool) (edit ansible.InventoryEdit, ok bool) {
+	change, wrong := credentialLinkage(credential)
+	if wrong != nil {
+		jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest, *wrong)
+		return edit, false
+	}
+	edit.Credential = change
+	if change.ID == nil && !editsSource {
+		return edit, true
+	}
+	edit.MayUseCredentials, ok = mayUseCredentials(c, h.rbacService, userID, projectID)
+	return edit, ok
+}
+
+// approveRepository looks up the repository an inventory's credential is approved for and adds it to
+// edit. before is the inventory as it was read, nil for one that is being created, and after is what the
+// write makes of it. It asks the provider only when the write puts the credential to another use by
+// someone who may do that; the service decides everything else. It writes the error and returns false
+// when the repository cannot be looked up.
+func (h *InventoryHandler) approveRepository(c *gin.Context, before, after *models.AnsibleInventory, edit *ansible.InventoryEdit) bool {
+	if after.Type != models.InventoryTypeVCS || after.VCSConnectionID == nil || after.VCSRepository == "" ||
+		!edit.MayUseCredentials || !ansible.ChangesCredentialUse(before, after) {
+		return true
+	}
+	conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.VCSConnectionID)
+	if !ok {
+		return false
+	}
+	id, err := h.repositoryID(c.Request.Context(), conn, after.VCSRepository)
+	if err != nil {
+		logger.Warnf("Repository of inventory credential: %v", err)
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf(
+			"The repository %s could not be read from its VCS provider, so its use of the credential cannot be approved. Check the repository's name and what the VCS connection may read.", after.VCSRepository))
+		return false
+	}
+	edit.CredentialRepository = &ansible.RepositoryIdentity{ConnectionID: *after.VCSConnectionID, Name: after.VCSRepository, ID: id}
+	return true
+}
+
+func (h *InventoryHandler) repositoryID(ctx context.Context, conn *models.VCSConnection, repository string) (string, error) {
+	if conn == nil || h.providers == nil {
+		return "", errors.New("no VCS provider to ask")
+	}
+	provider, err := h.providers.GetProvider(conn)
+	if err != nil {
+		return "", fmt.Errorf("selecting the VCS provider: %w", err)
+	}
+	return vcs.RepositoryID(ctx, provider, conn, repository)
+}
+
+// writeCredentialRefusal answers a write the inventory's credential does not allow, and reports
+// whether err was one.
+func writeCredentialRefusal(c *gin.Context, err error) bool {
+	var refused *ansible.InventoryCredentialError
+	switch {
+	case errors.Is(err, ansible.ErrCredentialNotHeld):
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", sourceUseRefusal)
+	case errors.As(err, &refused):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", refused.Detail)
+	default:
+		return false
+	}
+	return true
+}
+
 // maxUpdateCacheTimeout is the longest cache timeout an inventory takes, in seconds.
 const maxUpdateCacheTimeout = math.MaxInt32
 
@@ -225,6 +324,8 @@ type CreateInventoryRequest struct {
 					Type string `json:"type"`
 				} `json:"data"`
 			} `json:"project"`
+			// Credential is the cloud credential a VCS inventory's file sync uses (#1320).
+			Credential jsonapi.NotNull[jsonapi.RelationshipUpdate] `json:"credential" doc:"The cloud credential the inventory's file sync hands to the inventory plugin: one of type aws, azure, gcp or vmware that is the organization's or the inventory's project's. Absent, or with null data, means none. Only a VCS inventory without an identity binding of its own takes one; anything else answers 422. Naming one takes the right to use credentials, else 403."`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -260,6 +361,9 @@ type UpdateInventoryRequest struct {
 		Relationships struct {
 			VCSConnection jsonapi.RelationshipUpdate `json:"vcs_connection"`
 			Project       jsonapi.RelationshipUpdate `json:"project"`
+			// Credential is the cloud credential a VCS inventory's file sync uses: null data removes it,
+			// and an absent one is left as it is (#1320).
+			Credential jsonapi.NotNull[jsonapi.RelationshipUpdate] `json:"credential" doc:"The cloud credential the inventory's file sync hands to the inventory plugin: one of type aws, azure, gcp or vmware that is the organization's or the inventory's project's. Leaving the relationship out keeps the stored one; null data removes it; any other linkage names the credential by type and id, else 400. Only a VCS inventory without an identity binding of its own takes one; anything else answers 422. Attaching or replacing one, or changing the connection, repository, branch or path of an inventory that keeps one, takes the right to use credentials, else 403; naming the stored one again with an unchanged source does not."`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -434,6 +538,10 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		return
 	}
 	launchRefresh.RequireRefresh = req.Data.Attributes.RequireRefresh
+	credential, ok := h.credentialEdit(c, user.ID, projectID, req.Data.Relationships.Credential, false)
+	if !ok {
+		return
+	}
 	edits := []ansible.InventoryEdit{launchRefresh}
 	if invType == models.InventoryTypeConstructed {
 		inputs, _, ok := h.constructedInputs(c, user.ID, &models.AnsibleInventory{OrganizationID: org.ID}, req.Data.Attributes.InputInventoryIDs)
@@ -460,6 +568,13 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		}
 		req.Data.Attributes.VCSBranch = branch
 	}
+	if !h.approveRepository(c, nil, &models.AnsibleInventory{
+		OrganizationID: org.ID, Type: invType, VCSConnectionID: vcsConnectionID,
+		VCSRepository: req.Data.Attributes.VCSRepository, CredentialID: credential.Credential.ID,
+	}, &credential) {
+		return
+	}
+	edits = append(edits, credential)
 
 	inventory, err := h.inventoryService.CreateInventory(
 		org.ID,
@@ -478,6 +593,9 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		ansible.IdentityChange{Set: identitySet, ID: identityID},
 		edits...,
 	)
+	if writeCredentialRefusal(c, err) {
+		return
+	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
 		return
@@ -761,6 +879,30 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		}
 	}
 
+	attrs := &req.Data.Attributes
+	credential, ok := h.credentialEdit(c, user.ID, rbacInventory.ProjectID, req.Data.Relationships.Credential,
+		vcsConnectionID != nil || attrs.VCSRepository != nil || attrs.VCSBranch != nil || attrs.InventoryPath != nil)
+	if !ok {
+		return
+	}
+	after := *rbacInventory
+	if credential.Credential.Set {
+		after.CredentialID = credential.Credential.ID
+	}
+	if vcsConnectionID != nil {
+		after.VCSConnectionID = vcsConnectionID
+	}
+	for _, field := range []struct{ to, from *string }{
+		{&after.VCSRepository, attrs.VCSRepository}, {&after.VCSBranch, attrs.VCSBranch}, {&after.InventoryPath, attrs.InventoryPath},
+	} {
+		if field.from != nil {
+			*field.to = *field.from
+		}
+	}
+	if !h.approveRepository(c, rbacInventory, &after, &credential) {
+		return
+	}
+
 	inventory, err := h.updateInventory(id, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, ansible.InventoryEdit{
 		ClearVCSConnection:      connection.Clears(),
 		SourceVars:              req.Data.Attributes.SourceVars,
@@ -768,7 +910,10 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
 		ConstructedInputs:       inputs,
 		ConstructedInputsKept:   inputsKept,
-	}, launchRefresh)
+	}, launchRefresh, credential)
+	if writeCredentialRefusal(c, err) {
+		return
+	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", identityRefusal(err))
 		return
@@ -1207,6 +1352,13 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 	if inv.VCSConnectionID != nil {
 		r := jsonapi.ToOne(inv.VCSConnectionID.String(), "vcs-connections")
 		relationships.VCSConnection = &r
+	}
+
+	if inv.CredentialID != nil {
+		relationships.Credential = jsonapi.ToOne(inv.CredentialID.String(), credentialType)
+	}
+	if inv.Credential != nil {
+		attributes.CredentialName = inv.Credential.Name
 	}
 
 	return &jsonapi.Resource[InventoryAttributes]{

@@ -298,11 +298,12 @@ type ProjectSettingOverwrites struct {
 // ProjectAttributes is the TFE projects attribute block. The count members are pointers with
 // omitempty: the detail (with-counts) variant always sets them, the list variant never does.
 type ProjectAttributes struct {
-	Name                 string                   `json:"name"`
-	Description          string                   `json:"description"`
-	IsUnified            bool                     `json:"is-unified"`
-	DefaultExecutionMode string                   `json:"default-execution-mode"`
-	SettingOverwrites    ProjectSettingOverwrites `json:"setting-overwrites"`
+	Name                        string                   `json:"name"`
+	Description                 string                   `json:"description"`
+	AutoDestroyActivityDuration *string                  `json:"auto-destroy-activity-duration"`
+	IsUnified                   bool                     `json:"is-unified"`
+	DefaultExecutionMode        string                   `json:"default-execution-mode"`
+	SettingOverwrites           ProjectSettingOverwrites `json:"setting-overwrites"`
 	// Stackweaver extensions: the project's level of the level rule (empty or zero inherits).
 	TofuVersion string `json:"tofu-version"`
 	RunTimeout  int    `json:"run-timeout"`

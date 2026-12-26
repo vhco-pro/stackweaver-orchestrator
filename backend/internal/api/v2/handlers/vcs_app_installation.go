@@ -81,6 +81,10 @@ type VCSAppInstallationHandlerV2 struct {
 	// requests their captures. Only tests set it.
 	playbooksLoaded func(playbooks []models.AnsiblePlaybook)
 
+	// playbookCaptureRequested, when set, sees the capture a push delivery requested for a playbook, before
+	// the delivery launches the playbook's templates. Only tests set it.
+	playbookCaptureRequested func(capture *models.WorkItem)
+
 	// captureTimeout bounds the creation of one delivered run; zero means defaultCaptureTimeout.
 	// Only tests set it.
 	captureTimeout time.Duration
@@ -95,7 +99,7 @@ func (h *VCSAppInstallationHandlerV2) SetTemplateLauncher(templateRepo *reposito
 
 // launchWebhookTemplates launches every enabled template of the playbook that
 // opted into webhook launches. The jobs wait for capture, the snapshot the push requested, and run
-// it; without one nothing launches, because a job would run the code the push replaced. Best-effort:
+// it, also when it ended before they are launched; without one nothing launches, because a job would run the code the push replaced. Best-effort:
 // failures are logged and never fail the webhook delivery. Returns the number of launched jobs.
 func (h *VCSAppInstallationHandlerV2) launchWebhookTemplates(playbookID uuid.UUID, playbookName, repo, branch string, capture *models.WorkItem) int {
 	if h.templateRepo == nil || h.webhookJobService == nil || capture == nil {
@@ -279,6 +283,9 @@ func (h *VCSAppInstallationHandlerV2) syncPushedPlaybooks(matched []models.Ansib
 		}
 		synced.playbooks++
 		org.playbooks++
+		if h.playbookCaptureRequested != nil {
+			h.playbookCaptureRequested(item)
+		}
 		h.launchWebhookTemplates(playbook.ID, playbook.Name, repository, branch, item)
 	}
 }

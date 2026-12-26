@@ -33,7 +33,7 @@ func newVCSInventory(t *testing.T, w *writeRun) vcsInventory {
 		t.Fatalf("read the seeded inventory: %v", err)
 	}
 	inv := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: seeded.OrganizationID, Name: "golden-vcs", Type: models.InventoryTypeVCS}
-	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inv.ID, Name: "web1", Hostname: "10.0.1.11", Port: 22, Enabled: true}
+	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inv.ID, Name: "web1", Hostname: "10.0.1.11", Enabled: true}
 	parent := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inv.ID, Name: "all_web"}
 	group := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inv.ID, Name: "web", ParentID: &parent.ID}
 	loose := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inv.ID, Name: "loose"}

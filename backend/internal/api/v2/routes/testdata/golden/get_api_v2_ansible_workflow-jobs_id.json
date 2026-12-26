@@ -5,14 +5,30 @@
   "body": {
     "data": {
       "attributes": {
+        "cancel-requested-at": null,
+        "canceled-by": null,
         "created-at": "\u003ctimestamp\u003e",
+        "extra-vars": {},
         "finished-at": "\u003ctimestamp\u003e",
+        "launch-extra-vars": null,
+        "launched-by": null,
+        "limit": "",
         "name": "patch-and-verify #1",
+        "permissions": {
+          "can-cancel": false,
+          "can-relaunch": true
+        },
         "started-at": "\u003ctimestamp\u003e",
         "status": "successful"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "inventory": {
+          "data": null
+        },
+        "relaunched-from": {
+          "data": null
+        },
         "workflow": {
           "data": {
             "id": "\u003cuuid\u003e",
@@ -30,7 +46,8 @@
           "identifier": "patch",
           "node-type": "job_template",
           "started-at": "\u003ctimestamp\u003e",
-          "status": "successful"
+          "status": "successful",
+          "status-reason": ""
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
@@ -56,7 +73,8 @@
           "identifier": "refresh-inventory",
           "node-type": "inventory_sync",
           "started-at": "\u003ctimestamp\u003e",
-          "status": "successful"
+          "status": "successful",
+          "status-reason": ""
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
@@ -81,15 +99,31 @@
     {
       "data": {
         "attributes": {
+          "cancel-requested-at": null,
+          "canceled-by": null,
           "created-at": "\u003ctimestamp\u003e",
+          "extra-vars": {},
           "finished-at": "\u003ctimestamp\u003e",
+          "launch-extra-vars": null,
+          "launched-by": null,
+          "limit": "",
           "name": "zz-state-workflow-run",
+          "permissions": {
+            "can-cancel": false,
+            "can-relaunch": true
+          },
           "scheduled-for": "\u003ctimestamp\u003e",
           "started-at": "\u003ctimestamp\u003e",
           "status": "failed"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
+          "inventory": {
+            "data": null
+          },
+          "relaunched-from": {
+            "data": null
+          },
           "schedule": {
             "data": {
               "id": "\u003cuuid\u003e",
@@ -110,15 +144,31 @@
     {
       "data": {
         "attributes": {
+          "cancel-requested-at": null,
+          "canceled-by": null,
           "created-at": "\u003ctimestamp\u003e",
+          "extra-vars": {},
           "finished-at": "\u003ctimestamp\u003e",
+          "launch-extra-vars": null,
+          "launched-by": null,
+          "limit": "",
           "name": "zz-state-workflow-run-now",
+          "permissions": {
+            "can-cancel": false,
+            "can-relaunch": true
+          },
           "scheduled-for": null,
           "started-at": "\u003ctimestamp\u003e",
           "status": "successful"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
+          "inventory": {
+            "data": null
+          },
+          "relaunched-from": {
+            "data": null
+          },
           "schedule": {
             "data": {
               "id": "\u003cuuid\u003e",

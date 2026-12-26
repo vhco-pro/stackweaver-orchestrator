@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+  "case": "value-not-prompted",
+  "summary": "The original launch sent variables that differ from the workflow's own, and the workflow no longer prompts for them.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "the variables of the original launch need ask-variables-on-launch on the workflow",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

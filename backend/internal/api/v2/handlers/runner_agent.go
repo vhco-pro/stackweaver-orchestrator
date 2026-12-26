@@ -71,7 +71,9 @@ type RunnerAgentHandler struct {
 	inventoryService  *ansible.InventoryService
 	vcsRegistry       *vcs.ProviderRegistry
 	// tokenMinter mints one-repository GitHub tokens for the git credential broker; nil uses vcsRegistry.
-	tokenMinter   RepositoryTokenMinter
+	tokenMinter RepositoryTokenMinter
+	// repositoryIDs looks up a repository's permanent identifier; nil uses vcsRegistry.
+	repositoryIDs RepositoryIdentifier
 	cryptoService *crypto.CryptoService
 	// Terraform run support
 	variableService     *variable.Service
@@ -1218,6 +1220,11 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Job not found")
 		return
 	}
+	if errors.Is(err, errCompletionDeleted) {
+		// Final, so that the launcher stops repeating the report and frees the place it holds for the job.
+		writeRunnerJobReadError(c, gorm.ErrRecordNotFound)
+		return
+	}
 	if errors.Is(err, repository.ErrInvalidClaim) || errors.Is(err, errInvalidRunnerJobID) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid completion identity")
 		return
@@ -1228,6 +1235,14 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 	}
 	// The pool's next job does not wait for the log.
 	h.wakeCallersPool(c)
+	if effect.deleted {
+		writeRunnerJobReadError(c, gorm.ErrRecordNotFound)
+		return
+	}
+	if effect.stopping {
+		response.Status(c, http.StatusOK, "stopping")
+		return
+	}
 	h.finalizeCompletedClaim(c.Request.Context(), effect)
 	response.Status(c, http.StatusOK, "completed")
 }
@@ -1254,6 +1269,15 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	if h.db == nil || (isWorkItem(id) && h.workItems == nil) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
+	}
+	if jobID, err := uuid.Parse(id); err == nil {
+		// Committed apart: the claim below is refused for a job that is over, which undoes what it did.
+		if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+			return settleStoppedExecution(tx, jobID, runner.ID, req)
+		}); err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
 	}
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		expected := runnercontract.JobStartRequest{RunnerID: req.RunnerID, Attempt: req.Attempt, Phase: req.Phase}
@@ -2257,7 +2281,15 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		return
 	}
 	held.discard()
+	if snapshotAdmissionCheckpoint != nil {
+		snapshotAdmissionCheckpoint(c.Request.Context(), "artifacts")
+	}
 	if !h.finalizeHandout(c, prepared.Project.OrganizationID, func(tx *gorm.DB) bool {
+		playbook, err := lockSnapshotPlaybook(tx, prepared)
+		if err != nil {
+			writeAssignedSnapshotError(c, err)
+			return false
+		}
 		var current models.AnsibleJob
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Preload("Project").First(&current, "id = ?", prepared.ID).Error; err != nil {
 			writeRunnerJobReadError(c, err)
@@ -2272,7 +2304,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		scoped := *h
 		scoped.db = tx
 		return scoped.authorizeRunnerForAnsibleJob(c, &current, false) && !refuseFinishedAnsibleJob(c, &current) &&
-			(!identityMinted || !refuseChangedTemplate(c, prepared, &current))
+			!refuseUnavailableSnapshot(c, tx, &current, playbook) && (!identityMinted || !refuseChangedTemplate(c, prepared, &current))
 	}, func(tx *gorm.DB) error {
 		if jobFailure == "" {
 			return nil

@@ -461,6 +461,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/ansible/workflows/:id/jobs":                                          resource("id", rAnsibleWorkflow),
 	"/api/v2/ansible/workflows/:id/launch":                                        resource("id", rAnsibleWorkflow),
 	"/api/v2/ansible/workflow-jobs/:id":                                           resource("id", rAnsibleWorkflowJob),
+	"/api/v2/ansible/workflow-jobs/:id/actions/cancel":                            resource("id", rAnsibleWorkflowJob),
+	"/api/v2/ansible/workflow-jobs/:id/actions/relaunch":                          resource("id", rAnsibleWorkflowJob),
 	"/api/v2/ansible/workflow-node-jobs/:id/approve":                              resource("id", rAnsibleWorkflowNodeJob),
 	"/api/v2/ansible/workflow-node-jobs/:id/deny":                                 resource("id", rAnsibleWorkflowNodeJob),
 

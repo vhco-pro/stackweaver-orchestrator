@@ -12,7 +12,8 @@
     "ungrouped": {
       "hosts": {
         "web-01.demo.internal": {
-          "ansible_host": "10.0.1.11"
+          "ansible_host": "10.0.1.11",
+          "ansible_port": 22
         }
       }
     },

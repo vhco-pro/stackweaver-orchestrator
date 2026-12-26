@@ -29,6 +29,8 @@
         "assessments-enabled": false,
         "auto-apply": false,
         "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
         "auto-queue-runs": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "",

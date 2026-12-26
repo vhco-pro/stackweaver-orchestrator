@@ -56,8 +56,8 @@
                 },
                 "require-refresh": {
                   "type": "boolean",
-                  "nullable": true,
-                  "description": "Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null leaves the stored value; false turns it off. Every inventory type accepts it."
+                  "description": "Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null leaves the stored value; false turns it off. Every inventory type accepts it.",
+                  "nullable": true
                 },
                 "source": {
                   "type": "string",
@@ -69,13 +69,13 @@
                 },
                 "update-cache-timeout": {
                   "type": "integer",
-                  "nullable": true,
-                  "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422."
+                  "description": "How old, in seconds, a successful sync of the inventory's current source may be for a launch to reuse it: 0 to 2147483647, and 422 outside that range. 0 reuses no finished sync; a running one is still shared. Absent or null leaves the stored value. Only a VCS inventory accepts a value above 0; another type answers 422.",
+                  "nullable": true
                 },
                 "update-on-launch": {
                   "type": "boolean",
-                  "nullable": true,
-                  "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422."
+                  "description": "Whether a job launched on the inventory waits for a sync of its repository file. A launch does not wait while the inventory has no VCS connection, repository or path. Absent or null leaves the stored value; false turns it off. Only a VCS inventory accepts true; another type answers 422.",
+                  "nullable": true
                 },
                 "variables": {
                   "type": "object",
@@ -95,6 +95,24 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "credential": {
+                  "type": "object",
+                  "description": "The cloud credential the inventory's file sync hands to the inventory plugin: one of type aws, azure, gcp or vmware that is the organization's or the inventory's project's. Leaving the relationship out keeps the stored one; null data removes it; any other linkage names the credential by type and id, else 400. Only a VCS inventory without an identity binding of its own takes one; anything else answers 422. Attaching or replacing one, or changing the connection, repository, branch or path of an inventory that keeps one, takes the right to use credentials, else 403; naming the stored one again with an unchanged source does not.",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "project": {
                   "type": "object",
                   "properties": {
@@ -148,6 +166,7 @@
         "constructed-cache-timeout": 0,
         "constructed-limit": "",
         "created-at": "\u003ctimestamp\u003e",
+        "credential-name": "",
         "description": "Updated by the golden write harness",
         "identity-binding-id": null,
         "inventory-type": "static",
@@ -173,6 +192,9 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "credential": {
+          "data": null
+        },
         "organization": {
           "data": {
             "id": "\u003cuuid\u003e",
@@ -188,5 +210,123 @@
       },
       "type": "ansible-inventories"
     }
-  }
+  },
+  "response_variants": [
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "constructed-cache-timeout": 0,
+            "constructed-limit": "",
+            "created-at": "\u003ctimestamp\u003e",
+            "credential-name": "golden-write-aws",
+            "description": "Recorded by the golden write harness",
+            "identity-binding-id": null,
+            "inventory-type": "vcs",
+            "inventory_path": "aws/fleet.aws_ec2.yml",
+            "last-sync-at": null,
+            "last-sync-error": "",
+            "last-sync-hosts-discovered": 0,
+            "last-sync-log": "",
+            "last-sync-status": "",
+            "name": "golden-write-aws-fleet",
+            "require-refresh": false,
+            "source": "",
+            "source-vars": "",
+            "sync-schedulable": false,
+            "synced-variables": {},
+            "update-cache-timeout": 0,
+            "update-on-launch": false,
+            "updated-at": "\u003ctimestamp\u003e",
+            "variables": {},
+            "vcs_branch": "main",
+            "vcs_repository": "stackweaver-demo/inventories"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "credential": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "ansible-credentials"
+              }
+            },
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            },
+            "project": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "projects"
+              }
+            }
+          },
+          "type": "ansible-inventories"
+        }
+      }
+    },
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "constructed-cache-timeout": 0,
+            "constructed-limit": "",
+            "created-at": "\u003ctimestamp\u003e",
+            "credential-name": "",
+            "description": "Recorded by the golden write harness",
+            "identity-binding-id": null,
+            "inventory-type": "vcs",
+            "inventory_path": "aws/fleet.aws_ec2.yml",
+            "last-sync-at": null,
+            "last-sync-error": "",
+            "last-sync-hosts-discovered": 0,
+            "last-sync-log": "",
+            "last-sync-status": "",
+            "name": "golden-write-aws-fleet",
+            "require-refresh": false,
+            "source": "",
+            "source-vars": "",
+            "sync-schedulable": false,
+            "synced-variables": {},
+            "update-cache-timeout": 0,
+            "update-on-launch": false,
+            "updated-at": "\u003ctimestamp\u003e",
+            "variables": {},
+            "vcs_branch": "main",
+            "vcs_connection_id": "\u003cuuid\u003e",
+            "vcs_repository": "stackweaver-demo/inventories"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "credential": {
+              "data": null
+            },
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            },
+            "project": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "projects"
+              }
+            },
+            "vcs_connection": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "vcs-connections"
+              }
+            }
+          },
+          "type": "ansible-inventories"
+        }
+      }
+    }
+  ]
 }

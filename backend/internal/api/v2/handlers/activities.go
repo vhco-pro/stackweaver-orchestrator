@@ -218,8 +218,9 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 	// The legacy rows, the history from before the hash chain, are narrower (audit feature 1a, D3): a
 	// read of an organization, through a filter or an organization key, lists them only for a caller
 	// with whole-organization read and only those that store that organization.
-	var legacyOrg *uuid.UUID // the organization the read resolves, when it resolves one
-	legacyConflict := false  // the workspace and the organization filter name different organizations
+	var legacyOrg *uuid.UUID    // the organization the read resolves, when it resolves one
+	var workspaceOrg *uuid.UUID // the organization of the workspace filter's workspace
+	legacyConflict := false     // the workspace and the organization filter name different organizations
 	if workspaceID != nil {
 		workspace, err := h.workspaceRepo.GetByID(*workspaceID)
 		if err != nil {
@@ -239,8 +240,8 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
 			return
 		}
-		wsOrg := project.OrganizationID
-		legacyOrg = &wsOrg
+		workspaceOrg = &project.OrganizationID
+		legacyOrg = workspaceOrg
 	}
 	// An organization's activity names its workspaces and projects, so its feed holds only the
 	// rows about ones the caller can read.
@@ -293,6 +294,11 @@ func (h *ActivityHandlerV2) ListActivities(c *gin.Context) {
 		}
 	}
 
+	// Every event about a workspace stores the workspace's organization, so naming it leaves out no row
+	// and lets the read use the organization's index.
+	if orgID == nil {
+		orgID = workspaceOrg
+	}
 	filters := repository.AuditLogFilters{
 		Legacy:                legacy,
 		RestrictOrganizations: restricted,

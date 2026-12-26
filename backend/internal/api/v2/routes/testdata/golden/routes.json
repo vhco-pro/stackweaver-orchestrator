@@ -749,6 +749,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/ansible/workflow-jobs/:id/actions/cancel",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).CancelWorkflowJob-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).RelaunchWorkflowJob-fm"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/ansible/workflow-node-jobs/:id/approve",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).ApproveWorkflowNode-fm"

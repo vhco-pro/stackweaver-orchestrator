@@ -42,7 +42,8 @@
                   "type": "string"
                 },
                 "port": {
-                  "type": "integer"
+                  "type": "integer",
+                  "nullable": true
                 },
                 "variables": {
                   "type": "object",

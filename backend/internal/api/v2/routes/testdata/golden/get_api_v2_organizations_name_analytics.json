@@ -430,7 +430,7 @@
           }
         ],
         "resources": {
-          "inventories": 2,
+          "inventories": 3,
           "job_templates": 4,
           "playbooks": 3,
           "projects": 3,

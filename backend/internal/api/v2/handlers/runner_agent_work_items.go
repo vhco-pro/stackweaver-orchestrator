@@ -173,6 +173,10 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	case errors.Is(prepErr, ansible.ErrSnapshotBusy):
 		// Retryable: the executor retries a 503 (#1166, D1).
 		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Service Unavailable")
+	case errors.Is(prepErr, errProviderUnanswered):
+		// Retryable as well. The detail is what the sync ends with when the retries run out.
+		logger.Warnf("work item %s: %v", item.ID, prepErr)
+		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", providerUnanswered)
 	case prepErr != nil:
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 	default:
@@ -214,13 +218,14 @@ func lockHeldWorkItem(c *gin.Context, tx *gorm.DB, item *models.WorkItem) bool {
 }
 
 // sourceStillCurrent refuses a file sync's handout with ansible.ErrInvalidInput unless the inventory
-// still has the connection, repository, branch and path read as inv, and that connection still exists.
+// still has the connection, repository, branch, path and credential read as inv, the credential is still
+// approved for the same repository, and that connection still exists.
 func sourceStillCurrent(tx *gorm.DB, inv *models.AnsibleInventory) error {
 	var n int64
 	err := tx.Model(&models.AnsibleInventory{}).
 		Joins("JOIN vcs_connections ON vcs_connections.id = ansible_inventories.vcs_connection_id").
-		Where("ansible_inventories.id = ? AND ansible_inventories.vcs_connection_id = ? AND ansible_inventories.vcs_repository = ? AND ansible_inventories.vcs_branch = ? AND ansible_inventories.inventory_path = ?",
-			inv.ID, *inv.VCSConnectionID, inv.VCSRepository, inv.VCSBranch, inv.InventoryPath).
+		Where("ansible_inventories.id = ? AND ansible_inventories.vcs_connection_id = ? AND ansible_inventories.vcs_repository = ? AND ansible_inventories.vcs_branch = ? AND ansible_inventories.inventory_path = ? AND ansible_inventories.credential_id IS NOT DISTINCT FROM ? AND ansible_inventories.credential_repository_id = ?",
+			inv.ID, *inv.VCSConnectionID, inv.VCSRepository, inv.VCSBranch, inv.InventoryPath, inv.CredentialID, inv.CredentialRepositoryID).
 		Count(&n).Error
 	if err != nil {
 		return fmt.Errorf("reading the source of inventory %s: %w", inv.ID, err)
@@ -296,7 +301,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			if err := heldBy(&current, item); err != nil {
 				return err
 			}
-			if err := tx.Select("id", "organization_id", "project_id", "vcs_connection_id", "vcs_repository", "vcs_branch", "inventory_path").
+			if err := tx.Select("id", "organization_id", "project_id", "vcs_connection_id", "vcs_repository", "vcs_branch", "inventory_path", "credential_id", "credential_repository_id").
 				First(&inventory, "id = ?", *item.InventoryID).Error; err != nil {
 				return fmt.Errorf("loading inventory: %w", err)
 			}
@@ -318,15 +323,23 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err := h.stillHeld(ctx, item); err != nil {
 			return nil, err
 		}
+		credential, err := h.fileSyncCredential(ctx, item, &inventory)
+		if err != nil {
+			return nil, err
+		}
+		art.Inventory = credential
 		clone, err := h.fileSyncCloneSource(ctx, item, &inventory, gate)
 		if err != nil {
 			return nil, err
 		}
 		art.Clone, art.InventoryPath = clone, inventory.InventoryPath
-		// The executor reads the file, so it decides whether the sync runs as the binding.
-		art.AzureBindingSubscriptionID = item.Placement.AzureSubscription(item.Attempt)
-		if art.AzureSubscriptionID, err = h.orgAzureSubscription(item.OrganizationID); err != nil {
-			return nil, fmt.Errorf("loading the organization's Azure subscription: %w", err)
+		// A sync with a credential is given no subscription but the one its credential names.
+		if credential == nil {
+			// The executor reads the file, so it decides whether the sync runs as the binding.
+			art.AzureBindingSubscriptionID = item.Placement.AzureSubscription(item.Attempt)
+			if art.AzureSubscriptionID, err = h.orgAzureSubscription(item.OrganizationID); err != nil {
+				return nil, fmt.Errorf("loading the organization's Azure subscription: %w", err)
+			}
 		}
 		if err := h.stillHeld(ctx, item); err != nil {
 			return nil, err
@@ -430,7 +443,102 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	if err != nil {
 		return nil, fmt.Errorf("resolving the inventory's VCS connection: %w", err)
 	}
-	return h.cloneSource(ctx, item, gate, conn, inv.VCSRepository, inv.VCSBranch)
+	clone, err := h.cloneSource(ctx, item, gate, conn, inv.VCSRepository, inv.VCSBranch)
+	if inv.CredentialID == nil {
+		return clone, err
+	}
+	// A GitHub App is asked for its token first, so its answer is the lookup's.
+	switch {
+	case errors.Is(err, vcs.ErrRepositoryTokenRefused):
+		return nil, approvedRepositoryUnreadable(inv, err)
+	case errors.Is(err, errCloneToken):
+		return nil, fmt.Errorf("%w: %w", errProviderUnanswered, err)
+	case err != nil:
+		return nil, err
+	}
+	if clone.Commit, err = h.approvedCommit(ctx, conn, inv, clone.Branch); err != nil {
+		return nil, err
+	}
+	// A lookup may have refreshed a token that the clone inputs were built before, so the clone gets the
+	// one the lookups worked with. A GitHub App's is of the repository alone and stays.
+	if !conn.Narrowable() {
+		clone.Token = h.vcsRegistry.StoredToken(conn)
+	}
+	// The full name, for the fetch of a commit the branch has moved past: a tag may share the short one.
+	clone.FetchRef = "refs/heads/" + clone.Branch
+	return clone, nil
+}
+
+// RepositoryIdentifier looks up which repository a name stands for, and where a branch of the repository
+// with an identifier is; the VCS provider registry is one.
+type RepositoryIdentifier interface {
+	RepositoryID(ctx context.Context, conn *models.VCSConnection, repoPath string) (string, error)
+	BranchHead(ctx context.Context, conn *models.VCSConnection, repositoryID, branch string) (string, error)
+}
+
+// SetRepositoryIdentifier replaces the lookup a file sync with a credential uses (tests).
+func (h *RunnerAgentHandler) SetRepositoryIdentifier(r RepositoryIdentifier) { h.repositoryIDs = r }
+
+// errCloneToken marks a clone token that could not be fetched and was not refused.
+var errCloneToken = errors.New("fetching the clone token")
+
+// errProviderUnanswered marks a lookup that a retry may get an answer to.
+var errProviderUnanswered = errors.New("the VCS provider did not answer")
+
+// providerUnanswered is what the executor is told meanwhile, and what the sync ends with when its
+// retries run out.
+const providerUnanswered = "The VCS provider did not answer when the sync checked the repository that the inventory's credential is approved for. Request a sync again when the provider is available."
+
+// approvedCommit is the commit a file sync with a credential is held to: the head of the branch in the
+// repository the credential was approved for. The executor gives the credential to the plugin only with
+// that commit checked out, so it does not matter what the repository's name leads to by then.
+//
+// The name is checked against the stored identifier first, and the branch is then read through that
+// identifier, so the commit is the approved repository's also when the name changes hands between the two.
+//
+// A definitive answer, that the repository or the branch cannot be read or is another one, is
+// ansible.ErrInvalidInput and ends the sync. Any other failure is errProviderUnanswered and leaves the
+// sync for a retry.
+func (h *RunnerAgentHandler) approvedCommit(ctx context.Context, conn *models.VCSConnection, inv *models.AnsibleInventory, branch string) (string, error) {
+	var lookup RepositoryIdentifier = h.vcsRegistry
+	if h.repositoryIDs != nil {
+		lookup = h.repositoryIDs
+	}
+	id, err := lookup.RepositoryID(ctx, conn, inv.VCSRepository)
+	switch {
+	case errors.Is(err, vcs.ErrSignInRefused):
+		return "", reconnectRequired(conn, err)
+	case definitive(err):
+		return "", approvedRepositoryUnreadable(inv, err)
+	case err != nil:
+		return "", fmt.Errorf("checking the repository of inventory %s: %w: %w", inv.ID, errProviderUnanswered, err)
+	case inv.CredentialRepositoryID == "" || id != inv.CredentialRepositoryID:
+		return "", userRefusal{text: fmt.Sprintf("the inventory's credential was not approved for the repository that %s names now; remove the credential from the inventory and select it again to approve it", inv.VCSRepository), cause: ansible.ErrInvalidInput}
+	}
+	commit, err := lookup.BranchHead(ctx, conn, inv.CredentialRepositoryID, branch)
+	switch {
+	case errors.Is(err, vcs.ErrSignInRefused):
+		return "", reconnectRequired(conn, err)
+	case definitive(err):
+		return "", userRefusal{text: fmt.Sprintf("the VCS connection finds no branch %s in %s; a credential is used only with a branch: check the inventory's branch and what the connection may read, then request a sync again", branch, inv.VCSRepository), cause: errors.Join(ansible.ErrInvalidInput, err)}
+	case err != nil:
+		return "", fmt.Errorf("reading the branch of inventory %s: %w: %w", inv.ID, errProviderUnanswered, err)
+	}
+	return commit, nil
+}
+
+// reconnectRequired is the refusal of a sync whose connection can no longer get a token of its provider.
+func reconnectRequired(conn *models.VCSConnection, err error) error {
+	return userRefusal{text: fmt.Sprintf("the VCS provider no longer renews the access of the VCS connection %q; reconnect it, then request a sync again. If reconnecting fails too, an administrator has to check the app registration this installation signs in with", conn.AccountName), cause: errors.Join(ansible.ErrInvalidInput, err)}
+}
+
+func approvedRepositoryUnreadable(inv *models.AnsibleInventory, err error) error {
+	return userRefusal{text: fmt.Sprintf("the VCS connection cannot read the repository %s, which the inventory's credential is approved for; check that the repository exists and what the connection may read, then request a sync again", inv.VCSRepository), cause: errors.Join(ansible.ErrInvalidInput, err)}
+}
+
+// definitive reports whether asking the VCS provider again would get the same refusal.
+func definitive(err error) bool {
+	return errors.Is(err, vcs.ErrRepositoryUnreadable) || errors.Is(err, vcs.ErrNoRepositoryLookup)
 }
 
 // cloneSourceFor resolves a capture's clone through the connection lookup names, within the
@@ -503,7 +611,7 @@ func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkI
 		return nil, userRefusal{text: repositoryNotReadable(conn), cause: errors.Join(ansible.ErrInvalidInput, err)}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("fetching the clone token for %s: %w", repo, err)
+		return nil, fmt.Errorf("%w for %s: %w", errCloneToken, repo, err)
 	}
 	if branch == "" {
 		branch = "main"

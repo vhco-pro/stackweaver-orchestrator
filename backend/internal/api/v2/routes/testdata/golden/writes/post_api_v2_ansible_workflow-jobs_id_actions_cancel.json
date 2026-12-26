@@ -1,0 +1,45 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflow-jobs/:id/actions/cancel",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "cancel-requested-at": "\u003ctimestamp\u003e",
+        "canceled-by": "Avery Diaz",
+        "created-at": "\u003ctimestamp\u003e",
+        "extra-vars": {},
+        "finished-at": "\u003ctimestamp\u003e",
+        "launch-extra-vars": {},
+        "launched-by": "Avery Diaz",
+        "limit": "",
+        "name": "golden-write-gated #\u003cunix-time\u003e",
+        "permissions": {
+          "can-cancel": false,
+          "can-relaunch": true
+        },
+        "started-at": "\u003ctimestamp\u003e",
+        "status": "canceled"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "inventory": {
+          "data": null
+        },
+        "relaunched-from": {
+          "data": null
+        },
+        "workflow": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "ansible-workflows"
+          }
+        }
+      },
+      "type": "ansible-workflow-jobs"
+    }
+  }
+}

@@ -588,7 +588,7 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to load workflow nodes")
 			return
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{vars}, attributePointer("extra-vars"), nil) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{vars}, attributePointer("extra-vars"), nil, ansible.CheckLaunchVariables) {
 			return
 		}
 		if limitChanges {
@@ -662,7 +662,12 @@ func (h *WorkflowHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	if err := h.workflowRepo.Delete(id); err != nil {
+	err = h.workflowRepo.WithContext(c.Request.Context()).Delete(id)
+	if errors.Is(err, repository.ErrWorkflowRunActive) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
+	}
+	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to delete workflow")
 		return
 	}
@@ -720,11 +725,14 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 	// A node of a type the engine does not know is never started and never finished, so the
 	// run it is part of never ends.
 	nodeType := models.WorkflowNodeType(req.Data.Attributes.NodeType)
+	if nodeType == models.WorkflowNodeTypeWorkflow {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Running a workflow inside a workflow is not supported.")
+		return
+	}
 	if !nodeType.IsValid() {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, fmt.Sprintf(
-			"node-type must be one of %s, %s, %s, %s",
-			models.WorkflowNodeTypeJobTemplate, models.WorkflowNodeTypeWorkflow,
-			models.WorkflowNodeTypeInventorySync, models.WorkflowNodeTypeApproval,
+			"node-type must be one of %s, %s, %s",
+			models.WorkflowNodeTypeJobTemplate, models.WorkflowNodeTypeInventorySync, models.WorkflowNodeTypeApproval,
 		))
 		return
 	}
@@ -821,7 +829,7 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 				return
 			}
-			if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, []map[string]any{vars}, reaching.pointer, nil) {
+			if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, []map[string]any{vars}, reaching.pointer, nil, ansible.CheckLaunchVariables) {
 				return
 			}
 		}
@@ -992,7 +1000,7 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 				return
 			}
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sent}, attributePointer("extra-vars"), nil) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sent}, attributePointer("extra-vars"), nil, ansible.CheckLaunchVariables) {
 			return
 		}
 		// Only values this request sends are held to the template's flags, so a node whose template
@@ -1092,7 +1100,7 @@ func (h *WorkflowHandler) DeleteNode(c *gin.Context) {
 		return
 	}
 
-	if err := h.workflowRepo.DeleteNode(id); err != nil {
+	if err := h.workflowRepo.WithContext(c.Request.Context()).DeleteNode(id); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to delete node")
 		return
 	}
@@ -1265,7 +1273,7 @@ func (h *WorkflowHandler) DeleteEdge(c *gin.Context) {
 		return
 	}
 
-	if err := h.workflowRepo.DeleteEdge(id); err != nil {
+	if err := h.workflowRepo.WithContext(c.Request.Context()).DeleteEdge(id); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to delete edge")
 		return
 	}

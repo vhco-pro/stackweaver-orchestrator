@@ -243,52 +243,8 @@
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
-          "latest-failure": null,
-          "name": "zz-state-workflow-refused",
-          "recent-run-counts": {
-            "canceled": 0,
-            "failed": 0,
-            "pending": 0,
-            "running": 0,
-            "successful": 0
-          },
-          "recent-runs": [],
-          "recent-runs-truncated": false,
-          "run-count": 1,
-          "schedule-type": "workflow",
-          "status": "disabled",
-          "timezone": "UTC",
-          "updated-at": "\u003ctimestamp\u003e"
-        },
-        "id": "\u003cuuid\u003e",
-        "relationships": {
-          "last-workflow-job": {
-            "data": null
-          },
-          "organization": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "organizations"
-            }
-          },
-          "workflow": {
-            "data": {
-              "id": "\u003cuuid\u003e",
-              "type": "ansible-workflows"
-            }
-          }
-        },
-        "type": "schedules"
-      },
-      {
-        "attributes": {
-          "config": {},
-          "created-at": "\u003ctimestamp\u003e",
-          "cron-expression": "0 5 * * *",
-          "description": "",
-          "last-run-at": "\u003ctimestamp\u003e",
-          "last-run-followed": false,
-          "last-run-status": "failed",
+          "last-skip-reason": "previous_occurrence_queued",
+          "last-skipped-at": "\u003ctimestamp\u003e",
           "latest-failure": {
             "created-at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",
@@ -334,6 +290,52 @@
               "id": "\u003cuuid\u003e",
               "type": "ansible-workflow-jobs"
             }
+          },
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          },
+          "workflow": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-workflows"
+            }
+          }
+        },
+        "type": "schedules"
+      },
+      {
+        "attributes": {
+          "config": {},
+          "created-at": "\u003ctimestamp\u003e",
+          "cron-expression": "0 5 * * *",
+          "description": "",
+          "last-run-at": "\u003ctimestamp\u003e",
+          "last-run-followed": false,
+          "last-run-status": "failed",
+          "latest-failure": null,
+          "name": "zz-state-workflow-refused",
+          "recent-run-counts": {
+            "canceled": 0,
+            "failed": 0,
+            "pending": 0,
+            "running": 0,
+            "successful": 0
+          },
+          "recent-runs": [],
+          "recent-runs-truncated": false,
+          "run-count": 1,
+          "schedule-type": "workflow",
+          "status": "disabled",
+          "timezone": "UTC",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "last-workflow-job": {
+            "data": null
           },
           "organization": {
             "data": {

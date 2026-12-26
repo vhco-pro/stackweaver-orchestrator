@@ -216,7 +216,9 @@ var goldenVariants = map[string][]map[string]string{
 	"GET /api/v2/ansible/jobs/:id": {{"id": "recording_history_job_id"}},
 	// The seeded workflow run was launched directly; the workflow schedule started these, one when it
 	// was due and one with Run now.
-	"GET /api/v2/ansible/workflow-jobs/:id":                           {{"id": "recording_scheduled_workflow_job_id"}, {"id": "recording_run_now_workflow_job_id"}},
+	"GET /api/v2/ansible/workflow-jobs/:id": {{"id": "recording_scheduled_workflow_job_id"}, {"id": "recording_run_now_workflow_job_id"}},
+	// The main recording's inventory has no credential (seedInventoryCredential).
+	"GET /api/v2/ansible/inventories/:id":                             {{"id": "recording_credential_inventory_id"}},
 	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {{"schedule_id": "recording_removed_schedule_id"}},
 	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {{"schedule_id": "recording_removed_schedule_id"}},
 }
@@ -464,6 +466,33 @@ func seedImageCollections(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// credentialInventory is the VCS inventory seedInventoryCredential adds.
+const credentialInventory = "zz-vcs-with-credential"
+
+// seedInventoryCredential adds a VCS inventory whose file sync uses a cloud credential (#1320), so the
+// inventory recordings show the credential relationship with a value beside the seeded ones' null. It
+// has no connection: the demo seed has none (unseededFamilies).
+func seedInventoryCredential(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var first models.AnsibleInventory
+	if err := db.Order("name, id").First(&first).Error; err != nil {
+		t.Fatalf("no seeded inventory: %v", err)
+	}
+	credential := models.AnsibleCredential{
+		OrganizationID: first.OrganizationID, ProjectID: first.ProjectID, Name: "zz-inventory-reader",
+		Description: "Demo cloud credential; carries no secret material.", Type: models.CredentialTypeAWSAccessKey,
+	}
+	if err := db.Create(&credential).Error; err != nil {
+		t.Fatalf("seed the inventory's credential: %v", err)
+	}
+	if err := db.Create(&models.AnsibleInventory{
+		OrganizationID: first.OrganizationID, ProjectID: first.ProjectID, Name: credentialInventory, Type: models.InventoryTypeVCS,
+		VCSRepository: "stackweaver-demo/inventories", VCSBranch: "main", InventoryPath: "aws/fleet.aws_ec2.yml", CredentialID: &credential.ID,
+	}).Error; err != nil {
+		t.Fatalf("seed the inventory with a credential: %v", err)
+	}
+}
+
 // seedPlanAndAssessment gives the two value-free run reads of #1387 something to answer: a plan-only
 // run with a stored plan and a scheduled drift check (an assessment) that found drift. Both runs sit
 // on the last workspace by name and are created after the seeded runs, so the runs family, the
@@ -522,7 +551,7 @@ const (
 // seedScheduleStates adds schedules in the states that show the schedule resource's optional
 // members, which the seeded schedules (disabled, UTC, run long before now) do not: an active
 // window and a creator, a failed job in the last 24 hours (recent-runs, latest-failure and the
-// last job), a playbook sync whose failed work item it requested, a workflow, and a VCS inventory
+// last job), a playbook sync whose failed work item it requested, a workflow that skipped a run, and a VCS inventory
 // sync that recorded why it requested nothing. Its runs are dated from the wall clock, because the
 // handler reads the last 24 hours from it; their timestamps are normalised away.
 func seedScheduleStates(t *testing.T, db *gorm.DB) {
@@ -613,6 +642,7 @@ func seedScheduleStates(t *testing.T, db *gorm.DB) {
 	}, "the workflow schedule's Run now")
 	if err := db.Model(&scheduledWorkflow).Updates(map[string]any{
 		"last_run_at": ran, "last_workflow_job_id": workflowJob.ID, "last_run_status": "failed", "run_count": 1,
+		"last_skipped_at": finished, "last_skip_reason": models.ScheduleSkipPreviousQueued,
 	}).Error; err != nil {
 		t.Fatalf("record the workflow schedule's run: %v", err)
 	}
@@ -969,6 +999,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	seedUpcomingRecording(t, db)
 	seedScheduleStates(t, db)
 	seedImageCollections(t, db)
+	seedInventoryCredential(t, db)
 	seedPlanAndAssessment(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database
@@ -1361,6 +1392,10 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 		if err := db.Raw(`SELECT id::text FROM ansible_schedules WHERE name = ?`, name).Scan(&id).Error; err == nil && id != "" {
 			p[param] = id
 		}
+	}
+	var withCredential string
+	if err := db.Raw(`SELECT id::text FROM ansible_inventories WHERE name = ?`, credentialInventory).Scan(&withCredential).Error; err == nil && withCredential != "" {
+		p["recording_credential_inventory_id"] = withCredential
 	}
 	var historyJob string
 	if err := db.Raw(`SELECT id::text FROM ansible_jobs WHERE name = ?`, historySchedule+"-run").Scan(&historyJob).Error; err == nil && historyJob != "" {

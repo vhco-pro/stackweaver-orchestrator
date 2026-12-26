@@ -279,8 +279,10 @@ func TestCacheDescriptor_AnsibleRequirementsBesideANestedPlaybook(t *testing.T) 
 			}
 			f.publishFixtureSnapshot(t, pb, store, gzTar(t, tc.files))
 			job := f.seedSnapshotJob(t, pb, f.runnerA1)
-			// The job keeps the path its snapshot was assigned with, whatever the playbook says later.
-			if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).Update("playbook_snapshot_path", pb.PlaybookPath).Error; err != nil {
+			// The job keeps the path its snapshot was assigned with, whatever the playbook says later. Only a
+			// job from before the source was recorded is served after such a change.
+			if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).
+				Updates(map[string]any{"playbook_snapshot_path": pb.PlaybookPath, "playbook_snapshot_source": ""}).Error; err != nil {
 				t.Fatal(err)
 			}
 			if err := f.db.Model(pb).Update("playbook_path", "moved/site.yml").Error; err != nil {

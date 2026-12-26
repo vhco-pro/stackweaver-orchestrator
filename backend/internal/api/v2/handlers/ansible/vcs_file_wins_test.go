@@ -113,7 +113,7 @@ func setupFileWinsRoutes(t *testing.T) *fileWinsRoutesFixture {
 		t.Helper()
 		s := fileWinsInventory{
 			id:     id,
-			host:   &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: id, Name: "h1-" + f.sfx, Hostname: "10.0.0.1", Port: 22, Enabled: true, Variables: models.InventoryVariables{"a": 1}},
+			host:   &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: id, Name: "h1-" + f.sfx, Hostname: "10.0.0.1", Enabled: true, Variables: models.InventoryVariables{"a": 1}},
 			parent: &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: id, Name: "p1-" + f.sfx},
 			loose:  &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: id, Name: "g2-" + f.sfx},
 			legacy: &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: id, Name: "lg-" + f.sfx},
@@ -132,7 +132,7 @@ func setupFileWinsRoutes(t *testing.T) *fileWinsRoutesFixture {
 
 	source := &models.AnsibleInventorySource{ID: uuid.New(), InventoryID: vcsID, Name: "filewins-src-" + f.sfx, Type: models.InventorySourceTypeCustom, Status: models.InventorySourceStatusNeverSynced}
 	f.create(t, source)
-	f.vcs.ownedHost = &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: vcsID, Name: "sh-" + f.sfx, Hostname: "10.0.0.2", Port: 22, Enabled: true, Variables: models.InventoryVariables{"b": 2}, SourceID: &source.ID}
+	f.vcs.ownedHost = &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: vcsID, Name: "sh-" + f.sfx, Hostname: "10.0.0.2", Enabled: true, Variables: models.InventoryVariables{"b": 2}, SourceID: &source.ID}
 	f.vcs.ownedGroup = &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: vcsID, Name: "sg-" + f.sfx, ParentID: &f.vcs.parent.ID, SourceID: &source.ID}
 	f.create(t, f.vcs.ownedHost, f.vcs.ownedGroup)
 	f.link(t, f.vcs.ownedHost.ID, f.vcs.ownedGroup.ID)

@@ -53,6 +53,14 @@
                   "type": "string",
                   "nullable": true
                 },
+                "auto-destroy-activity-duration": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
+                "auto-destroy-at": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
                 "default-agent-pool-id": {
                   "type": "string",
                   "nullable": true
@@ -157,6 +165,7 @@
           "community.general"
         ],
         "ansible-run-image-id": "\u003cuuid\u003e",
+        "auto-destroy-activity-duration": null,
         "created-at": "\u003ctimestamp\u003e",
         "default-execution-mode": "remote",
         "description": "Updated by the golden write harness",

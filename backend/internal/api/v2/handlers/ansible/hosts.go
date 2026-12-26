@@ -72,6 +72,28 @@ func (h *HostHandler) authorizeInventoryByID(c *gin.Context, inventoryID uuid.UU
 	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write)
 }
 
+// hostPortMember is the port attribute of a write. A value that is neither an integer nor null
+// does not end the decode, so the refusal can answer 422 and name the attribute while malformed
+// JSON still answers 400.
+type hostPortMember struct {
+	jsonapi.Nullable[int]
+	notInt bool
+}
+
+func (m *hostPortMember) UnmarshalJSON(data []byte) error {
+	m.notInt = m.Nullable.UnmarshalJSON(data) != nil
+	return nil
+}
+
+// accepted writes a 422 and returns false when the value is neither an integer nor null.
+func (m *hostPortMember) accepted(c *gin.Context) bool {
+	if m.notInt {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "port", "port must be an integer from 1 to 65535 or null")
+		return false
+	}
+	return true
+}
+
 // CreateHostRequest represents the request to create a host
 type CreateHostRequest struct {
 	Data struct {
@@ -80,7 +102,7 @@ type CreateHostRequest struct {
 			Name        string                    `json:"name" binding:"required"`
 			Description string                    `json:"description"`
 			Hostname    string                    `json:"hostname"`
-			Port        int                       `json:"port"`
+			Port        hostPortMember            `json:"port"`
 			Variables   models.InventoryVariables `json:"variables"`
 			Enabled     *bool                     `json:"enabled"`
 		} `json:"attributes"`
@@ -95,7 +117,7 @@ type UpdateHostRequest struct {
 			Name        *string                    `json:"name"`
 			Description *string                    `json:"description"`
 			Hostname    *string                    `json:"hostname"`
-			Port        *int                       `json:"port"`
+			Port        hostPortMember             `json:"port"`
 			Variables   *models.InventoryVariables `json:"variables"`
 			Enabled     *bool                      `json:"enabled"`
 		} `json:"attributes"`
@@ -147,15 +169,18 @@ func (h *HostHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if !req.Data.Attributes.Port.accepted(c) {
+		return
+	}
+
+	var port *int
+	if p := req.Data.Attributes.Port; p.Present && !p.Null {
+		port = &p.Value
+	}
 
 	enabled := true
 	if req.Data.Attributes.Enabled != nil {
 		enabled = *req.Data.Attributes.Enabled
-	}
-
-	port := req.Data.Attributes.Port
-	if port == 0 {
-		port = 22
 	}
 
 	host, err := h.inventoryService.CreateHost(
@@ -213,6 +238,19 @@ func (h *HostHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if !req.Data.Attributes.Port.accepted(c) {
+		return
+	}
+
+	var port *int
+	clearPort := false
+	if p := req.Data.Attributes.Port; p.Present {
+		if p.Null {
+			clearPort = true
+		} else {
+			port = &p.Value
+		}
+	}
 
 	host, err := h.inventoryService.UpdateHost(
 		c.Request.Context(),
@@ -220,9 +258,10 @@ func (h *HostHandler) Update(c *gin.Context) {
 		req.Data.Attributes.Name,
 		req.Data.Attributes.Description,
 		req.Data.Attributes.Hostname,
-		req.Data.Attributes.Port,
+		port,
 		req.Data.Attributes.Variables,
 		req.Data.Attributes.Enabled,
+		clearPort,
 	)
 	if err != nil {
 		writeInventoryWriteError(c, err, "Host not found")
@@ -374,6 +413,9 @@ func writeInventoryWriteError(c *gin.Context, err error, notFound string) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Group not found")
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", notFound)
+	case len(ansible.RefusedFields(err)) > 0:
+		refusal := ansible.RefusedFields(err)[0]
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Field, refusal.Detail)
 	case errors.Is(err, ansible.ErrInvalidInput):
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 	default:

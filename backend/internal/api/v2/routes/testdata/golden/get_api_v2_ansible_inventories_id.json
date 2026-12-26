@@ -8,6 +8,7 @@
         "constructed-cache-timeout": 0,
         "constructed-limit": "",
         "created-at": "\u003ctimestamp\u003e",
+        "credential-name": "",
         "description": "",
         "identity-binding-id": null,
         "inventory-type": "static",
@@ -30,6 +31,9 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "credential": {
+          "data": null
+        },
         "organization": {
           "data": {
             "id": "\u003cuuid\u003e",
@@ -45,5 +49,60 @@
       },
       "type": "ansible-inventories"
     }
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "constructed-cache-timeout": 0,
+          "constructed-limit": "",
+          "created-at": "\u003ctimestamp\u003e",
+          "credential-name": "zz-inventory-reader",
+          "description": "",
+          "identity-binding-id": null,
+          "inventory-type": "vcs",
+          "inventory_path": "aws/fleet.aws_ec2.yml",
+          "last-sync-at": null,
+          "last-sync-error": "",
+          "last-sync-hosts-discovered": 0,
+          "last-sync-log": "",
+          "last-sync-status": "",
+          "name": "zz-vcs-with-credential",
+          "require-refresh": false,
+          "source": "",
+          "source-vars": "",
+          "sync-schedulable": false,
+          "synced-variables": {},
+          "update-cache-timeout": 0,
+          "update-on-launch": false,
+          "updated-at": "\u003ctimestamp\u003e",
+          "variables": {},
+          "vcs_branch": "main",
+          "vcs_repository": "stackweaver-demo/inventories"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "credential": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-credentials"
+            }
+          },
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          },
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          }
+        },
+        "type": "ansible-inventories"
+      }
+    }
+  ]
 }

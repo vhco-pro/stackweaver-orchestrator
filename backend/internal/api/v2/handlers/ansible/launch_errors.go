@@ -36,6 +36,8 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
 	case errors.Is(err, ansible.ErrCallbackJobRelaunch):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", callbackJobRelaunchDetail)
+	case errors.Is(err, ansible.ErrRunImageUnavailable):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", runImageUnavailableDetail)
 	case errors.Is(err, ansible.ErrJobPlaybookDeleted):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobPlaybookDeletedDetail)
 	default:
@@ -44,7 +46,12 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 	return false
 }
 
-const callbackJobRelaunchDetail = "A provisioning callback's job cannot be relaunched. The host calls again, or launch the template."
+const (
+	callbackJobRelaunchDetail = "A provisioning callback's job cannot be relaunched. The host calls again, or launch the template."
+	// runImageUnavailableDetail answers a relaunch that cannot repeat the original's run image.
+	runImageUnavailableDetail = "Cannot relaunch job: the run image it was launched with no longer exists, or its project may no longer use it. " +
+		"Launch the job template, or start a new job, to run with the current run image."
+)
 
 // attributePointer points at an attribute of the request's document.
 func attributePointer(field string) string { return "/data/attributes/" + field }

@@ -10,6 +10,7 @@
             "azure.azcollection"
           ],
           "ansible-run-image-id": null,
+          "auto-destroy-activity-duration": null,
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",
           "description": "",
@@ -48,6 +49,7 @@
             "azure.azcollection"
           ],
           "ansible-run-image-id": null,
+          "auto-destroy-activity-duration": null,
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",
           "description": "",
@@ -86,6 +88,7 @@
             "azure.azcollection"
           ],
           "ansible-run-image-id": null,
+          "auto-destroy-activity-duration": null,
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",
           "description": "",

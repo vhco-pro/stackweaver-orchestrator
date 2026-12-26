@@ -499,6 +499,18 @@ func TestPlaybookDelete_RanOnlyByPastJobsDeletes(t *testing.T) {
 	assertConflict(t, rec.Code, rec.Body.Bytes(), jobPlaybookDeletedDetail)
 }
 
+// A relaunch repeats the original's run image, so one that was deleted since refuses it (#1616, AC-11).
+func TestJobRelaunch_RunImageDeleted(t *testing.T) {
+	f := setupCredentialDelete(t)
+	job := f.job(t, nil)
+	if err := f.db.Model(job).Updates(map[string]any{"run_image_id": uuid.New(), "run_image_bound": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/ansible/jobs/"+job.ID.String()+"/actions/relaunch", nil))
+	assertConflict(t, rec.Code, rec.Body.Bytes(), runImageUnavailableDetail)
+}
+
 // A force delete removes the playbook's templates with the jobs they launched, as a template
 // delete does, and keeps the jobs that ran the playbook directly with the link cleared.
 func TestPlaybookForceDelete_KeepsJobsThatRanThePlaybookDirectly(t *testing.T) {

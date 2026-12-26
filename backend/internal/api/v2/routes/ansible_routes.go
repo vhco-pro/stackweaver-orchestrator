@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/oidc"
 	"github.com/michielvha/stackweaver/core/services/variable"
 	vcs "github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
 
@@ -88,6 +89,8 @@ func SetupAnsibleWorkflowRoutes(
 	workflowJobs := v2.Group("/ansible/workflow-jobs")
 	{
 		workflowJobs.GET("/:id", workflowHandler.GetWorkflowJob)
+		workflowJobs.POST("/:id/actions/cancel", workflowHandler.CancelWorkflowJob)
+		workflowJobs.POST("/:id/actions/relaunch", workflowHandler.RelaunchWorkflowJob)
 	}
 	workflowNodeJobs := v2.Group("/ansible/workflow-node-jobs")
 	{
@@ -142,6 +145,7 @@ func SetupAnsibleRoutes(
 
 	// Create job service with variable set support
 	jobService := ansible.NewJobServiceWithVariables(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, variableService, redisQueue)
+	jobService.SetAllowedRegistries(settings.AllowedRegistries(os.Getenv))
 	workItems := workItemService(db, redisQueue)
 	jobService.SetWorkItems(workItems)
 	// An edit of a VCS inventory's source requests a sync of the new one when launches wait for it.

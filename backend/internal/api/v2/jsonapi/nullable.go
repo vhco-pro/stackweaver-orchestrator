@@ -25,7 +25,8 @@ type Nullable[T any] struct {
 }
 
 // UnmarshalJSON records that the key was present and whether it was null. encoding/json calls it
-// for a null too, because Nullable is a struct and not a pointer.
+// for a null too, because Nullable is a struct and not a pointer. Repeated keys overwrite any
+// earlier state so the final value wins, including transitions between null and a value.
 func (n *Nullable[T]) UnmarshalJSON(data []byte) error {
 	n.Present = true
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
@@ -34,7 +35,13 @@ func (n *Nullable[T]) UnmarshalJSON(data []byte) error {
 		n.Value = zero
 		return nil
 	}
-	return json.Unmarshal(data, &n.Value)
+	var value T
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	n.Null = false
+	n.Value = value
+	return nil
 }
 
 // NullableElem reports the type a Nullable carries, so the OpenAPI document describes the member

@@ -133,7 +133,7 @@ func (h *ProvisioningCallbackHandler) Handle(c *gin.Context) {
 func (h *ProvisioningCallbackHandler) findRequestingHost(inventoryID uuid.UUID, clientIP string) string {
 	const pageSize = 500
 	for offset := 0; ; offset += pageSize {
-		hosts, _, err := h.inventoryRepo.ListHostsByInventory(inventoryID, pageSize, offset)
+		hosts, err := h.inventoryRepo.PageHosts(inventoryID, pageSize, offset)
 		if err != nil || len(hosts) == 0 {
 			return ""
 		}

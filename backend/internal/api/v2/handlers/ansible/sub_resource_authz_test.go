@@ -120,7 +120,7 @@ func setupAnsibleSubResourceAuthz(t *testing.T) *ansibleAuthzFixture {
 	if err != nil {
 		t.Fatalf("create inventory: %v", err)
 	}
-	host, err := inventoryService.CreateHost(context.Background(), inventory.ID, "host-"+sfx, "", "10.0.0.1", 22, models.InventoryVariables{"ansible_password": "s3cret"}, true)
+	host, err := inventoryService.CreateHost(context.Background(), inventory.ID, "host-"+sfx, "", "10.0.0.1", nil, models.InventoryVariables{"ansible_password": "s3cret"}, true)
 	if err != nil {
 		t.Fatalf("create host: %v", err)
 	}
@@ -135,7 +135,7 @@ func setupAnsibleSubResourceAuthz(t *testing.T) *ansibleAuthzFixture {
 	if err != nil {
 		t.Fatalf("create inventory B: %v", err)
 	}
-	hostB, err := inventoryService.CreateHost(context.Background(), inventoryB.ID, "hostb-"+sfx, "", "10.6.6.6", 22, models.InventoryVariables{}, true)
+	hostB, err := inventoryService.CreateHost(context.Background(), inventoryB.ID, "hostb-"+sfx, "", "10.6.6.6", nil, models.InventoryVariables{}, true)
 	if err != nil {
 		t.Fatalf("create host B: %v", err)
 	}

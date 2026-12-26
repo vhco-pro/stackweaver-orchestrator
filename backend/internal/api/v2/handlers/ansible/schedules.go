@@ -449,6 +449,9 @@ func formatScheduleResponse(schedule *models.AnsibleSchedule, workflowRuns bool)
 			r = jsonapi.ToOne(schedule.LastWorkflowJobID.String(), "ansible-workflow-jobs")
 		}
 		relationships.LastWorkflowJob = &r
+		if schedule.LastSkippedAt != nil {
+			attributes.LastSkippedAt, attributes.LastSkipReason = jsonapi.FormatTime(*schedule.LastSkippedAt), schedule.LastSkipReason
+		}
 	}
 	if schedule.CreatedBy != nil {
 		r := jsonapi.ToOne(schedule.CreatedBy.String(), "users")
@@ -818,6 +821,10 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	// A disabled inventory source is the same kind of failure for a sync schedule (#885).
 	if errors.Is(err, ansible.ErrInventorySourceDisabled) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Inventory source is disabled")
+		return
+	}
+	if errors.Is(err, ansible.ErrWorkflowQueueFull) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", ansible.ErrWorkflowQueueFull.Error())
 		return
 	}
 	// A workflow that cannot be launched as it is answers as its own launch route does.
