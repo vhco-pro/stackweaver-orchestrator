@@ -3,6 +3,8 @@
 package ansible
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,11 +12,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"gorm.io/gorm"
 )
 
 // resolveWorkflowForRun loads the workflow and checks the caller's permission.
@@ -73,38 +78,132 @@ func (h *WorkflowHandler) scheduleNameable(c *gin.Context, organizationID uuid.U
 	return nameable, true
 }
 
-// formatWorkflowJob renders a run; nameSchedule is whether the caller may see which schedule started it.
-func formatWorkflowJob(job *models.AnsibleWorkflowJob, nameSchedule bool) jsonapi.Resource[WorkflowJobAttributes] {
+// workflowRunView is what a caller may see of a workflow's runs and do to them.
+type workflowRunView struct {
+	nameSchedule  bool // which schedule started a run
+	readVariables bool
+	execute       bool
+	userNames     map[uuid.UUID]string
+}
+
+// workflowRunResources renders runs of the workflow for the caller. It writes the error response and
+// answers ok false on failure.
+func (h *WorkflowHandler) workflowRunResources(c *gin.Context, workflow *models.AnsibleWorkflow, runs ...models.AnsibleWorkflowJob) (resources []jsonapi.Resource[WorkflowJobAttributes], ok bool) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return nil, false
+	}
+	var view workflowRunView
+	if view.nameSchedule, ok = h.scheduleNameable(c, workflow.OrganizationID, runs...); !ok {
+		return nil, false
+	}
+	ctx := c.Request.Context()
+	for permission, allowed := range map[rbac.Permission]*bool{
+		rbac.PermissionAnsibleJobTemplateRead: &view.readVariables, rbac.PermissionAnsibleJobExecute: &view.execute,
+	} {
+		if *allowed, err = h.checkWorkflowPermission(ctx, user.ID, workflow, permission); err != nil {
+			apierror.Internal(c, "Failed to check permissions", err)
+			return nil, false
+		}
+	}
+	var people []uuid.UUID
+	for i := range runs {
+		for _, id := range []*uuid.UUID{runs[i].LaunchedBy, runs[i].CanceledBy} {
+			if id != nil {
+				people = append(people, *id)
+			}
+		}
+	}
+	if view.userNames, err = repository.NewUserRepository(h.workflowRepo.DB()).NamesByID(ctx, people); err != nil {
+		apierror.Internal(c, "Failed to read who launched the workflow runs", err)
+		return nil, false
+	}
+	resources = make([]jsonapi.Resource[WorkflowJobAttributes], len(runs))
+	for i := range runs {
+		resources[i] = formatWorkflowJob(&runs[i], view)
+	}
+	return resources, true
+}
+
+// writeWorkflowRun answers with one run.
+func (h *WorkflowHandler) writeWorkflowRun(c *gin.Context, code int, workflow *models.AnsibleWorkflow, run *models.AnsibleWorkflowJob) {
+	if resources, ok := h.workflowRunResources(c, workflow, *run); ok {
+		jsonapi.WriteDocument(c, code, resources[0])
+	}
+}
+
+func formatWorkflowJob(job *models.AnsibleWorkflowJob, view workflowRunView) jsonapi.Resource[WorkflowJobAttributes] {
 	rels := WorkflowJobRelationships{Workflow: jsonapi.ToOne(job.WorkflowID.String(), "ansible-workflows")}
-	if nameSchedule && job.ScheduleID != nil {
+	if view.nameSchedule && job.ScheduleID != nil {
 		r := jsonapi.ToOne(job.ScheduleID.String(), schedulesType)
 		rels.Schedule = &r
 	}
-	return jsonapi.Resource[WorkflowJobAttributes]{
-		ID:   job.ID.String(),
-		Type: "ansible-workflow-jobs",
-		Attributes: WorkflowJobAttributes{
-			Name:         job.Name,
-			Status:       job.Status,
-			StartedAt:    jsonapi.FormatTimePtr(job.StartedAt),
-			FinishedAt:   jsonapi.FormatTimePtr(job.FinishedAt),
-			CreatedAt:    jsonapi.FormatTime(job.CreatedAt),
-			ScheduledFor: scheduledSlotOf(job.ScheduleID, job.ScheduledFor),
+	if job.InventoryID != nil {
+		rels.Inventory = jsonapi.ToOne(job.InventoryID.String(), "ansible-inventories")
+	}
+	if job.RelaunchedFromID != nil {
+		rels.RelaunchedFrom = jsonapi.ToOne(job.RelaunchedFromID.String(), "ansible-workflow-jobs")
+	}
+	active := job.Status == models.WorkflowRunPending || job.Status == models.WorkflowRunRunning
+	attributes := WorkflowJobAttributes{
+		Name:              job.Name,
+		Status:            job.Status,
+		StartedAt:         jsonapi.FormatTimePtr(job.StartedAt),
+		FinishedAt:        jsonapi.FormatTimePtr(job.FinishedAt),
+		CreatedAt:         jsonapi.FormatTime(job.CreatedAt),
+		ScheduledFor:      scheduledSlotOf(job.ScheduleID, job.ScheduledFor),
+		Limit:             job.Limit,
+		LaunchedBy:        view.userName(job.LaunchedBy),
+		CancelRequestedAt: jsonapi.FormatTimePtr(job.CancelRequestedAt),
+		CanceledBy:        view.userName(job.CanceledBy),
+		Permissions: WorkflowJobPermissions{
+			CanCancel:   view.execute && active && job.CancelRequestedAt == nil,
+			CanRelaunch: view.execute && !active,
 		},
+	}
+	if view.readVariables {
+		attributes.ExtraVars, attributes.LaunchExtraVars = jsonOrNull(job.ExtraVars), jsonOrNull(job.LaunchExtraVars)
+	}
+	return jsonapi.Resource[WorkflowJobAttributes]{
+		ID:            job.ID.String(),
+		Type:          "ansible-workflow-jobs",
+		Attributes:    attributes,
 		Relationships: rels,
 	}
 }
 
+// userName is the name of a user, nil for none and for one that was deleted.
+func (v workflowRunView) userName(id *uuid.UUID) *string {
+	if id == nil {
+		return nil
+	}
+	if name, ok := v.userNames[*id]; ok {
+		return &name
+	}
+	return nil
+}
+
+// jsonOrNull is a JSON column as it is, or null for an empty one.
+func jsonOrNull(column []byte) json.RawMessage {
+	if len(column) == 0 {
+		return json.RawMessage("null")
+	}
+	return column
+}
+
 func formatWorkflowNodeJob(nodeJob *models.AnsibleWorkflowNodeJob) jsonapi.Resource[WorkflowNodeJobAttributes] {
-	rels := WorkflowNodeJobRelationships{
-		Node: jsonapi.ToOne(nodeJob.NodeID.String(), "ansible-workflow-nodes"),
+	step := nodeJob.Step()
+	var rels WorkflowNodeJobRelationships
+	if nodeJob.NodeID != nil {
+		rels.Node = jsonapi.ToOne(nodeJob.NodeID.String(), "ansible-workflow-nodes")
 	}
 	if nodeJob.AnsibleJobID != nil {
 		r := jsonapi.ToOne(nodeJob.AnsibleJobID.String(), "ansible-jobs")
 		rels.Job = &r
 	}
-	if nodeJob.Node.JobTemplateID != nil {
-		r := jsonapi.ToOne(nodeJob.Node.JobTemplateID.String(), "ansible-job-templates")
+	if step.JobTemplateID != nil {
+		r := jsonapi.ToOne(step.JobTemplateID.String(), "ansible-job-templates")
 		rels.JobTemplate = &r
 	}
 	if nodeJob.WorkItemID != nil {
@@ -115,12 +214,13 @@ func formatWorkflowNodeJob(nodeJob *models.AnsibleWorkflowNodeJob) jsonapi.Resou
 		ID:   nodeJob.ID.String(),
 		Type: "ansible-workflow-node-jobs",
 		Attributes: WorkflowNodeJobAttributes{
-			Status:     nodeJob.Status,
-			NodeType:   nodeJob.Node.NodeType,
-			Identifier: nodeJob.Node.Identifier,
-			StartedAt:  jsonapi.FormatTimePtr(nodeJob.StartedAt),
-			FinishedAt: jsonapi.FormatTimePtr(nodeJob.FinishedAt),
-			Denied:     nodeJob.Denied,
+			Status:       nodeJob.Status,
+			NodeType:     step.NodeType,
+			Identifier:   step.Identifier,
+			StartedAt:    jsonapi.FormatTimePtr(nodeJob.StartedAt),
+			FinishedAt:   jsonapi.FormatTimePtr(nodeJob.FinishedAt),
+			Denied:       nodeJob.Denied,
+			StatusReason: nodeJob.StatusReason,
 		},
 		Relationships: rels,
 	}
@@ -144,6 +244,15 @@ func (r *WorkflowLaunchRequest) PrimaryType() (string, bool) {
 		return "", false
 	}
 	return r.Data.Type, true
+}
+
+// on is the handler with its permission checks reading through tx, for a check made while tx holds a
+// lock.
+func (h *WorkflowHandler) on(tx *gorm.DB) *WorkflowHandler {
+	bound := *h
+	bound.workflowRepo = repository.NewAnsibleWorkflowRepository(tx)
+	bound.rbacService = rbac.NewServiceWithTeams(repository.NewOrganizationRepository(tx), repository.NewTeamRepository(tx), repository.NewProjectRepository(tx))
+	return &bound
 }
 
 // errLaunchAnswered marks a launch whose check has already written the error response.
@@ -173,21 +282,74 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 		extraVars = req.Data.Attributes.ExtraVars
 	}
 
+	h.launchRun(c, workflow, extraVars, ansible.CheckLaunchVariables, attributePointer, func(ctx context.Context, user uuid.UUID, authorize ansible.LaunchAuthorizer) (*models.AnsibleWorkflowJob, error) {
+		return h.engine.LaunchWorkflow(ctx, workflow.ID, &user, extraVars, authorize)
+	})
+}
+
+// RelaunchWorkflowJob launches the workflow of an ended run as it is now, with the variables the run's
+// launch submitted.
+// POST /api/v2/ansible/workflow-jobs/:id/actions/relaunch
+func (h *WorkflowHandler) RelaunchWorkflowJob(c *gin.Context) {
+	original, workflow := h.resolveRunToControl(c)
+	if original == nil {
+		return
+	}
+	if original.Active() { // before its variables are looked at: a run that goes on is refused for that
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", ansible.ErrWorkflowRunNotEnded.Error())
+		return
+	}
+	submitted, err := ansible.DecodeVariables(original.LaunchExtraVars)
+	if err != nil {
+		apierror.Internal(c, "Failed to read the variables of the workflow run", err)
+		return
+	}
+	sentNothing := func(string) string { return "" } // so no refusal points into the request
+	h.launchRun(c, workflow, submitted, ansible.CheckReplayedVariables, sentNothing, func(ctx context.Context, user uuid.UUID, authorize ansible.LaunchAuthorizer) (*models.AnsibleWorkflowJob, error) {
+		return h.engine.RelaunchWorkflowJob(ctx, original, &user, authorize)
+	})
+}
+
+// launchRun checks that the caller may launch the workflow with the submitted variables, launches it and
+// answers with the new run or the refusal. check is what the submitted variables are held to, as in
+// authorizeNodeTemplates, and pointer names the member of the request that holds a field. A caller who
+// may not read the workflow is refused without the names of its stored variables and nodes, and may send
+// variables only while the workflow prompts for them.
+func (h *WorkflowHandler) launchRun(
+	c *gin.Context, workflow *models.AnsibleWorkflow, extraVars map[string]any, check func(vars map[string]any) error, pointer func(field string) string,
+	launch func(ctx context.Context, user uuid.UUID, authorize ansible.LaunchAuthorizer) (*models.AnsibleWorkflowJob, error),
+) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if !authorizeLaunchVariables(c, ansible.CheckLaunchVariables(extraVars), attributePointer("extra-vars"), func() (bool, error) {
+	if !authorizeLaunchVariables(c, check(extraVars), pointer("extra-vars"), func() (bool, error) {
 		return h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateWrite)
 	}) {
 		return
 	}
 
+	mayRead, err := h.checkWorkflowPermission(c.Request.Context(), user.ID, workflow, rbac.PermissionAnsibleJobTemplateRead)
+	if err != nil {
+		apierror.Internal(c, "Failed to check permissions", err)
+		return
+	}
+	checkStored := check
+	if !mayRead {
+		checkStored = ansible.CheckReplayedVariables
+	}
+
 	// The nodes' templates run as this caller's launch, so it is checked on what the run will hold.
 	// Stored variables count too: a node written before node writes were checked may hold some its
 	// writer could not send.
-	authorize := func(nodes []models.AnsibleWorkflowNode, vars map[string]any) error {
+	authorize := func(tx *gorm.DB, workflow *models.AnsibleWorkflow, nodes []models.AnsibleWorkflowNode, vars map[string]any) (map[uuid.UUID]bool, error) {
+		if !mayRead { // before anything the workflow stores is looked at
+			if err := ansible.CheckVariablesPrompted(workflow, extraVars); err != nil {
+				return nil, err
+			}
+		}
+		onTx, withoutCredentials := h.on(tx), map[uuid.UUID]bool{}
 		for i := range nodes {
 			if nodes[i].NodeType != models.WorkflowNodeTypeJobTemplate {
 				continue
@@ -196,39 +358,58 @@ func (h *WorkflowHandler) LaunchWorkflow(c *gin.Context) {
 			// own. Any other reference it refuses may be mended before the node is dispatched, so it
 			// excuses nothing here.
 			template := &models.AnsibleWorkflowNode{JobTemplateID: nodes[i].JobTemplateID}
-			if err := h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, template); errors.Is(err, ansible.ErrInvalidInput) {
+			if err := ansible.CheckNodeReferentsOn(c.Request.Context(), tx, workflow.OrganizationID, template); errors.Is(err, ansible.ErrInvalidInput) {
 				continue
 			} else if err != nil {
 				apierror.Internal(c, "Failed to check workflow nodes", err)
-				return errLaunchAnswered
+				return nil, errLaunchAnswered
 			}
 			nodeVars, err := ansible.DecodeVariables(nodes[i].ExtraVars)
 			if err != nil {
-				return fmt.Errorf("node %q: %w", nodes[i].Identifier, err)
+				return nil, fmt.Errorf("node %q: %w", nodes[i].Identifier, err)
 			}
 			// vars is what the run will hold: the workflow's stored variables under the ones this
 			// launch sends. Only the sent ones are new to the templates' credentials.
-			if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], []map[string]any{extraVars}, attributePointer("extra-vars"), []map[string]any{vars, nodeVars}) {
-				return errLaunchAnswered
+			if !onTx.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], []map[string]any{extraVars}, pointer("extra-vars"), nil, check) ||
+				!onTx.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], nil, "", []map[string]any{vars, nodeVars}, checkStored) {
+				return nil, errLaunchAnswered
 			}
+			if nodes[i].JobTemplate == nil {
+				continue
+			}
+			// The template may hold a credential by the time the node starts.
+			without, ok := launchWithoutCredentials(c, onTx.rbacService, user.ID, nodes[i].JobTemplate, extraVars)
+			if !ok {
+				return nil, errLaunchAnswered
+			}
+			withoutCredentials[nodes[i].ID] = without
 		}
-		return nil
+		return withoutCredentials, nil
 	}
 
-	wfJob, err := h.engine.LaunchWorkflow(c.Request.Context(), workflow.ID, &user.ID, extraVars, authorize)
+	wfJob, err := launch(c.Request.Context(), user.ID, authorize)
 	if errors.Is(err, errLaunchAnswered) {
 		return
 	}
 	// A variable the workflow does not prompt for is the caller's input; every other refusal is about
 	// the state the workflow is in.
-	if errors.Is(err, ansible.ErrNotPrompted) && answeredRefusedFields(c, err, attributePointer) {
+	if errors.Is(err, ansible.ErrNotPrompted) && answeredRefusedFields(c, err, pointer) {
+		return
+	}
+	if errors.Is(err, ansible.ErrWorkflowNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workflow not found")
 		return
 	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		detail := err.Error()
+		if !mayRead && !errors.Is(err, ansible.ErrWorkflowQueueFull) && !errors.Is(err, ansible.ErrWorkflowRunNotEnded) {
+			logger.Warnf("Refused a launch of workflow %s: %v", workflow.ID, err)
+			detail = "the workflow cannot be launched as it is now; a member who may read it is told why"
+		}
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", detail)
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, formatWorkflowJob(wfJob, false))
+	h.writeWorkflowRun(c, http.StatusCreated, workflow, wfJob)
 }
 
 // ListWorkflowJobs lists a workflow's runs.
@@ -248,13 +429,9 @@ func (h *WorkflowHandler) ListWorkflowJobs(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workflow runs")
 		return
 	}
-	nameSchedule, ok := h.scheduleNameable(c, workflow.OrganizationID, jobs...)
+	data, ok := h.workflowRunResources(c, workflow, jobs...)
 	if !ok {
 		return
-	}
-	data := make([]jsonapi.Resource[WorkflowJobAttributes], 0, len(jobs))
-	for i := range jobs {
-		data = append(data, formatWorkflowJob(&jobs[i], nameSchedule))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -277,7 +454,7 @@ func (h *WorkflowHandler) GetWorkflowJob(c *gin.Context) {
 	if workflow == nil {
 		return
 	}
-	nameSchedule, ok := h.scheduleNameable(c, workflow.OrganizationID, *wfJob)
+	run, ok := h.workflowRunResources(c, workflow, *wfJob)
 	if !ok {
 		return
 	}
@@ -285,7 +462,59 @@ func (h *WorkflowHandler) GetWorkflowJob(c *gin.Context) {
 	for i := range wfJob.NodeJobs {
 		nodes = append(nodes, formatWorkflowNodeJob(&wfJob.NodeJobs[i]))
 	}
-	jsonapi.WriteDoc(c, http.StatusOK, jsonapi.Document{Data: formatWorkflowJob(wfJob, nameSchedule), Included: nodes})
+	jsonapi.WriteDoc(c, http.StatusOK, jsonapi.Document{Data: run[0], Included: nodes})
+}
+
+// CancelWorkflowJob cancels a run: what waits is canceled, what runs is asked to stop, and the run ends
+// once it has.
+// POST /api/v2/ansible/workflow-jobs/:id/actions/cancel
+func (h *WorkflowHandler) CancelWorkflowJob(c *gin.Context) {
+	run, workflow := h.resolveRunToControl(c)
+	if run == nil {
+		return
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	run, err = h.engine.CancelWorkflowJob(c.Request.Context(), run.ID, &user.ID)
+	switch {
+	case errors.Is(err, repository.ErrWorkflowRunEnded):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workflow run has already ended")
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Workflow run not found")
+		return
+	case err != nil:
+		apierror.Internal(c, "Failed to cancel the workflow run", err)
+		return
+	}
+	h.writeWorkflowRun(c, http.StatusOK, workflow, run)
+}
+
+// resolveRunToControl loads the run named in the path, and its workflow, for a caller who may launch the
+// workflow. It writes the error response and returns nil on failure.
+func (h *WorkflowHandler) resolveRunToControl(c *gin.Context) (*models.AnsibleWorkflowJob, *models.AnsibleWorkflow) {
+	if h.engine == nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Workflow engine not configured")
+		return nil, nil
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workflow job ID")
+		return nil, nil
+	}
+	run, err := h.workflowRepo.GetWorkflowJobByID(id)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workflow run not found")
+		return nil, nil
+	}
+	workflow := h.resolveWorkflowByID(c, run.WorkflowID, rbac.PermissionAnsibleJobExecute)
+	if workflow == nil {
+		return nil, nil
+	}
+	return run, workflow
 }
 
 // ApproveWorkflowNode approves a waiting approval node.

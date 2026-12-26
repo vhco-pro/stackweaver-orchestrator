@@ -304,11 +304,10 @@ func authorizeStoredTemplateVariables(c *gin.Context, rbacService *rbac.Service,
 // credentials. Those CheckLaunchVariables refuses decide how and where a play connects, so they are
 // part of what the template's credentials are used with (templateCredentialUse): sending them takes
 // credential read in the template's project, as storing them on the template does. Plain variables,
-// and any variable for a template that holds no credential, pass.
+// and any variable for a template that holds no credential, pass. refusal is that check's answer.
 //
 // It writes the JSON:API error response and returns false when the caller may not.
-func authorizeCredentialVariables(c *gin.Context, rbacService *rbac.Service, holds templateCredentials, userID uuid.UUID, template *models.AnsibleJobTemplate, vars map[string]any, pointer string) bool {
-	refusal := ansible.CheckLaunchVariables(vars)
+func authorizeCredentialVariables(c *gin.Context, rbacService *rbac.Service, holds templateCredentials, userID uuid.UUID, template *models.AnsibleJobTemplate, refusal error, pointer string) bool {
 	if refusal == nil {
 		return true
 	}
@@ -355,12 +354,14 @@ func launchWithoutCredentials(c *gin.Context, rbacService *rbac.Service, userID 
 // the caller needs what launching each template directly needs: job execute in the template's
 // project and, for a template outside the workflow's project, variables authorizeLaunchVariables
 // accepts there. sent are the variables this request makes reach the templates, which are also held
-// to authorizeCredentialVariables, and pointer is where the request holds them, or empty when it does not; stored are ones a launch finds on the workflow's nodes, which it
-// runs as they are.
+// to authorizeCredentialVariables, and pointer is where the request holds them, or empty when it does
+// not; stored are ones a launch finds on the workflow's nodes, which it runs as they are. check is
+// CheckLaunchVariables, or for a caller who may not learn a variable's name CheckReplayedVariables.
 //
 // It writes the JSON:API error response and returns false when the caller may not.
 func (h *WorkflowHandler) authorizeNodeTemplates(
 	c *gin.Context, userID uuid.UUID, workflow *models.AnsibleWorkflow, nodes []models.AnsibleWorkflowNode, sent []map[string]any, pointer string, stored []map[string]any,
+	check func(vars map[string]any) error,
 ) bool {
 	for i := range nodes {
 		template := nodes[i].JobTemplate
@@ -383,15 +384,15 @@ func (h *WorkflowHandler) authorizeNodeTemplates(
 		// In the workflow's own project the caller's permission to edit is the workflow's.
 		sameProject := template.ProjectID == workflow.ProjectID
 		for _, vars := range sent {
-			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, ansible.CheckLaunchVariables(vars), pointer) {
+			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, check(vars), pointer) {
 				return false
 			}
-			if !authorizeCredentialVariables(c, h.rbacService, h.workflowRepo.NodeTemplateHoldsCredentials, userID, template, vars, pointer) {
+			if !authorizeCredentialVariables(c, h.rbacService, h.workflowRepo.NodeTemplateHoldsCredentials, userID, template, check(vars), pointer) {
 				return false
 			}
 		}
 		for _, vars := range stored {
-			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, ansible.CheckLaunchVariables(vars), "") {
+			if !sameProject && !authorizeStoredTemplateVariables(c, h.rbacService, userID, template, check(vars), "") {
 				return false
 			}
 		}

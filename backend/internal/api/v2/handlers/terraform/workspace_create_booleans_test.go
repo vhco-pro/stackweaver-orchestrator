@@ -54,6 +54,7 @@ type workspaceBooleansFixture struct {
 	router    *gin.Engine
 	h         *WorkspaceHandlerV2
 	db        *gorm.DB
+	orgID     uuid.UUID
 	orgName   string
 	projectID uuid.UUID
 }
@@ -123,7 +124,11 @@ func setupWorkspaceBooleans(t *testing.T) *workspaceBooleansFixture {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
-		c.Set("user_id", owner.ID)
+		if id, err := uuid.Parse(c.GetHeader("X-Test-User")); err == nil {
+			c.Set("user_id", id)
+		} else {
+			c.Set("user_id", owner.ID)
+		}
 		c.Next()
 	})
 	router.POST("/api/v2/organizations/:name/workspaces", h.Create)
@@ -132,7 +137,7 @@ func setupWorkspaceBooleans(t *testing.T) *workspaceBooleansFixture {
 	router.GET("/api/v2/workspaces/:id", h.GetByID)
 	router.PATCH("/api/v2/workspaces/:id", h.UpdateByID)
 
-	return &workspaceBooleansFixture{router: router, h: h, db: db, orgName: org.Name, projectID: project.ID}
+	return &workspaceBooleansFixture{router: router, h: h, db: db, orgID: org.ID, orgName: org.Name, projectID: project.ID}
 }
 
 // do sends one JSON:API request and returns the status with the response's data.id and

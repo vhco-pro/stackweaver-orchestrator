@@ -286,9 +286,9 @@ func (h *GroupHandler) writeGroup(c *gin.Context, status int, group *models.Ansi
 
 // formatGroupResponse formats a group for JSON:API response
 func formatGroupResponse(group *models.AnsibleInventoryGroup, synced ansible.SyncedGroup) jsonapi.Resource[GroupAttributes] {
-	hosts := make([]jsonapi.ResourceID, len(group.Hosts))
-	for i, host := range group.Hosts {
-		hosts[i] = jsonapi.ResourceID{ID: host.ID.String(), Type: "ansible-hosts"}
+	hosts := make([]jsonapi.ResourceID, len(group.HostIDs))
+	for i, id := range group.HostIDs {
+		hosts[i] = jsonapi.ResourceID{ID: id.String(), Type: "ansible-hosts"}
 	}
 
 	children := make([]jsonapi.ResourceID, 0, len(group.Children)+len(synced.ChildIDs))

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+  "case": "run-not-ended",
+  "summary": "The run is still queued or running.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "the workflow run has not ended; cancel it or wait for it to end",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

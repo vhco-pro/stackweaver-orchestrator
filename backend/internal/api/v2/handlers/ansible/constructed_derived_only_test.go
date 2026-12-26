@@ -78,7 +78,7 @@ func setupDerivedOnlyRoutes(t *testing.T) *derivedOnlyRoutesFixture {
 	shape := func(inventory uuid.UUID) derivedOnlyInventory {
 		s := derivedOnlyInventory{
 			id:     inventory.String(),
-			host:   &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inventory, Name: "web1-" + sfx, Port: 22, Enabled: true},
+			host:   &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inventory, Name: "web1-" + sfx, Enabled: true},
 			parent: &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inventory, Name: "all_web-" + sfx},
 			loose:  &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inventory, Name: "loose-" + sfx},
 		}

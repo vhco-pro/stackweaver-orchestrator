@@ -103,3 +103,76 @@ func TestNullable_PointerReadsNullAsEmpty(t *testing.T) {
 		}
 	}
 }
+
+// When a JSON object repeats a key, encoding/json calls UnmarshalJSON in order and the final
+// value must win: transitioning from null to a value clears Null, and transitioning from a value
+// to null sets Null and resets Value.
+func TestNullable_LaterDuplicateKeyWins(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		body          string
+		present, null bool
+		value         string
+	}{
+		{
+			name:    "null then value",
+			body:    `{"v":null,"v":"14d"}`,
+			present: true,
+			null:    false,
+			value:   "14d",
+		},
+		{
+			name:    "value then null",
+			body:    `{"v":"14d","v":null}`,
+			present: true,
+			null:    true,
+			value:   "",
+		},
+		{
+			name:    "null then empty string",
+			body:    `{"v":null,"v":""}`,
+			present: true,
+			null:    false,
+			value:   "",
+		},
+		{
+			name:    "empty string then null",
+			body:    `{"v":"","v":null}`,
+			present: true,
+			null:    true,
+			value:   "",
+		},
+		{
+			name:    "value then later value",
+			body:    `{"v":"7d","v":"14d"}`,
+			present: true,
+			null:    false,
+			value:   "14d",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc struct {
+				V jsonapi.Nullable[string] `json:"v"`
+			}
+			if err := json.Unmarshal([]byte(tc.body), &doc); err != nil {
+				t.Fatalf("unmarshaling %s: %v", tc.body, err)
+			}
+			got := doc.V
+			if got.Present != tc.present || got.Null != tc.null || got.Value != tc.value {
+				t.Errorf("decoded %+v, want present=%t null=%t value=%q", got, tc.present, tc.null, tc.value)
+			}
+		})
+	}
+
+	t.Run("struct value resets stale fields on later duplicate key", func(t *testing.T) {
+		var doc struct {
+			R jsonapi.Nullable[jsonapi.ResourceID] `json:"r"`
+		}
+		if err := json.Unmarshal([]byte(`{"r":{"type":"projects","id":"prj-1"},"r":{"id":"prj-2"}}`), &doc); err != nil {
+			t.Fatalf("unmarshaling duplicate struct: %v", err)
+		}
+		if !doc.R.Present || doc.R.Null || doc.R.Value != (jsonapi.ResourceID{ID: "prj-2"}) {
+			t.Errorf("decoded %+v, want present=true null=false value={ID:prj-2}", doc.R)
+		}
+	})
+}

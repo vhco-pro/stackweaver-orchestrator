@@ -47,14 +47,36 @@
   "response": {
     "data": {
       "attributes": {
+        "cancel-requested-at": null,
+        "canceled-by": null,
         "created-at": "\u003ctimestamp\u003e",
+        "extra-vars": {
+          "canary": true,
+          "release": "1.4.2"
+        },
         "finished-at": null,
+        "launch-extra-vars": {
+          "canary": true,
+          "release": "1.4.2"
+        },
+        "launched-by": "Avery Diaz",
+        "limit": "",
         "name": "patch-and-verify #\u003cunix-time\u003e",
+        "permissions": {
+          "can-cancel": true,
+          "can-relaunch": false
+        },
         "started-at": "\u003ctimestamp\u003e",
         "status": "running"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "inventory": {
+          "data": null
+        },
+        "relaunched-from": {
+          "data": null
+        },
         "workflow": {
           "data": {
             "id": "\u003cuuid\u003e",

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
@@ -30,7 +31,8 @@ import (
 
 var (
 	errCompletionAnswered = errors.New("completion refusal already answered")
-	errCompletionMissing  = errors.New("completion job absent")
+	errCompletionMissing  = errors.New("completion execution absent")
+	errCompletionDeleted  = errors.New("completion run or work item deleted")
 )
 
 // completedClaim captures the phase whose SQL outcome won. External finalization
@@ -43,6 +45,8 @@ type completedClaim struct {
 	organization uuid.UUID
 	pool         *uuid.UUID
 	reporter     uuid.UUID
+	deleted      bool // the job's row is gone
+	stopping     bool // the job is over and still runs: nothing was settled, and its token stays valid
 }
 
 func refuseCompletedClaim(c *gin.Context) error {
@@ -101,10 +105,10 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 		default:
 			return repository.ErrInvalidClaim
 		}
-		if err != nil {
+		if err != nil || effect.stopping {
 			return err
 		}
-		if req.Status == "completed" && req.CacheManifest != nil && !effect.cancelMarker && effect.kind != models.JobTypeWorkItem {
+		if req.Status == "completed" && req.CacheManifest != nil && !effect.cancelMarker && !effect.deleted && effect.kind != models.JobTypeWorkItem {
 			if err := scoped.recordCachePromotions(c, effect.kind, id, effect.organization, effect.pool, req.CacheManifest); err != nil {
 				return err
 			}
@@ -128,6 +132,12 @@ func validTimeoutReport(req JobCompleteRequest) bool {
 		slices.Contains([]string{"", runnercontract.TimeoutPhaseJob, runnercontract.TimeoutPhasePlay}, req.TimeoutPhase)
 }
 
+// precedesStop reports whether a completion is the launcher's report of the job's time limit, which it
+// sends before it stops the job. The executor reports its own timer once the play has stopped.
+func precedesStop(req JobCompleteRequest) bool {
+	return req.TimedOut && timeoutPhase(req) == models.JobTimeoutPhaseJob
+}
+
 // timeoutPhase is the phase a timeout report names. A launcher of an earlier release names none.
 func timeoutPhase(req JobCompleteRequest) models.JobTimeoutPhase {
 	if req.TimeoutPhase == runnercontract.TimeoutPhasePlay {
@@ -146,23 +156,80 @@ func timeoutMessage(job *models.AnsibleJob) string {
 	return "The job reached its time limit of " + limit + " and was stopped."
 }
 
+// executionStatus is the status an execution ends with for a reported completion.
+func executionStatus(reported string, canceled bool) models.JobExecutionStatus {
+	switch {
+	case canceled || reported == "canceled":
+		return models.JobExecutionStatusCanceled
+	case reported == "failed":
+		return models.JobExecutionStatusFailed
+	}
+	return models.JobExecutionStatusCompleted
+}
+
+// completeDeletedAnsibleClaim settles the execution of a job that was deleted while it ran. The
+// execution outlives the job's row, and a workflow run waits for its end (StillStopping).
+func (h *RunnerAgentHandler) completeDeletedAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
+	execution, err := lockedExecution(h.db, uuid.MustParse(effect.id))
+	if err != nil || execution == nil {
+		return err
+	}
+	if execution.RunnerID != principal.RunnerID {
+		writeRunnerForbidden(c, "the execution belongs to a different launcher")
+		return errCompletionAnswered
+	}
+	if execution.FinishedAt != nil || execution.IsComplete() {
+		return nil
+	}
+	if precedesStop(req) {
+		effect.stopping = true
+		return nil
+	}
+	return h.jobExecRepo.UpdateStatus(execution.ID, executionStatus(req.Status, false), req.ErrorMessage)
+}
+
+// lockedExecution reads and locks the execution of a job, or returns nil when it has none.
+func lockedExecution(tx *gorm.DB, jobID uuid.UUID) (*models.RunnerJobExecution, error) {
+	var execution models.RunnerJobExecution
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&execution, "job_id = ?", jobID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil //nolint:nilnil // a job without an execution has nothing to settle
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the execution of the job: %w", err)
+	}
+	return &execution, nil
+}
+
+// settleStoppedExecution settles the runner's execution of an Ansible job that was deleted, or canceled
+// in the reported attempt, when the launcher reports with its own key that nothing of the job runs: it
+// stopped the placement after a restart, when it has no job token, or never placed it. The job itself is
+// over already, and the report is then answered as one for such a job is.
+func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompleteRequest) error {
+	var job models.AnsibleJob
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "attempt", "runner_id").First(&job, "id = ?", jobID).Error
+	deleted := errors.Is(err, gorm.ErrRecordNotFound)
+	if err != nil && !deleted {
+		return fmt.Errorf("reading the stopped job: %w", err)
+	}
+	if !deleted && (job.Status != models.AnsibleJobStatusCanceled || job.Attempt != req.Attempt || job.RunnerID == nil || *job.RunnerID != runnerID) {
+		return nil
+	}
+	execution, err := lockedExecution(tx, jobID)
+	if err != nil || execution == nil || execution.RunnerID != runnerID || execution.FinishedAt != nil || execution.IsComplete() {
+		return err
+	}
+	return repository.NewRunnerJobExecutionRepository(tx).UpdateStatus(execution.ID, executionStatus(req.Status, !deleted), req.ErrorMessage)
+}
+
 func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
 	var job models.AnsibleJob
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", effect.id).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		// A deleted job keeps its established missing result only after the
-		// surviving execution has been checked against this authenticated owner.
-		execution, lookup := h.jobExecRepo.GetByJobID(uuid.MustParse(effect.id))
-		if lookup != nil && !errors.Is(lookup, gorm.ErrRecordNotFound) {
-			return lookup
-		}
-		if lookup == nil && execution.RunnerID != principal.RunnerID {
-			writeRunnerForbidden(c, "the execution belongs to a different launcher")
-			return errCompletionAnswered
-		}
-		return errCompletionMissing
+		effect.deleted = true
+		return h.completeDeletedAnsibleClaim(c, principal, req, effect)
 	}
 	if !authorizeJobPrincipal(c, principal, effect.kind, effect.id, job.RunnerID, job.Attempt, false) || !h.authorizeRunnerForAnsibleJobReport(c, &job) {
 		return errCompletionAnswered
@@ -187,6 +254,10 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 	if execution.Status != models.JobExecutionStatusRunning {
 		return errors.New("active execution state unavailable")
 	}
+	if job.Status == models.AnsibleJobStatusCanceled && precedesStop(req) {
+		effect.stopping = true
+		return nil
+	}
 	events, _, err := h.ansibleJobRepo.ListEventsByJob(job.ID, 10000, 0)
 	if err != nil {
 		return err
@@ -196,13 +267,7 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		return err
 	}
 	effect.cancelMarker = job.Status == models.AnsibleJobStatusCanceled
-	status := models.JobExecutionStatusCompleted
-	if req.Status == "failed" {
-		status = models.JobExecutionStatusFailed
-	}
-	if req.Status == "canceled" || effect.cancelMarker {
-		status = models.JobExecutionStatusCanceled
-	}
+	status := executionStatus(req.Status, effect.cancelMarker)
 	if err := h.jobExecRepo.UpdateStatus(execution.ID, status, req.ErrorMessage); err != nil {
 		return err
 	}
@@ -283,7 +348,7 @@ func failRunningAnsibleJob(tx *gorm.DB, id uuid.UUID, reason string) error {
 func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
 	orgID, err := h.jobOrganizationID(effect.id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return errCompletionMissing
+		return errCompletionDeleted
 	}
 	if err != nil {
 		return err
@@ -293,14 +358,14 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	}
 	if err := repository.LockRunnerMutationWorkspace(h.db, effect.id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errCompletionMissing
+			return errCompletionDeleted
 		}
 		return err
 	}
 	var run models.Run
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, "id = ?", effect.id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errCompletionMissing
+			return errCompletionDeleted
 		}
 		return err
 	}
@@ -544,7 +609,7 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	var item models.WorkItem
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, "id = ?", effect.id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return errCompletionMissing
+			return errCompletionDeleted
 		}
 		return err
 	}
@@ -561,7 +626,11 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	case "canceled":
 		status = models.WorkItemStatusCanceled
 	}
-	finished, err := ansible.NewWorkItemRuntime(h.db, nil, nil).FinishedContext(c.Request.Context(), &item, status, req.ErrorMessage, req.WorkResult)
+	// The configured runtime: applying the result of a file sync with a credential reads the credential.
+	if h.workItems == nil {
+		return errors.New("work items are not configured")
+	}
+	finished, err := h.workItems.InTx(h.db).FinishedContext(c.Request.Context(), &item, status, req.ErrorMessage, req.WorkResult)
 	if err != nil {
 		return err
 	}

@@ -24,9 +24,9 @@ type JobAttributes struct {
 	// PlaybookName is the name of the playbook the job ran, recorded at launch. It stays when the
 	// playbook is deleted and the playbook relationship is gone; empty for ad hoc jobs.
 	PlaybookName string `json:"playbook-name"`
-	// SourceCommit is the commit of the playbook snapshot the job ran; empty for ad hoc jobs and
-	// jobs that ran before it was recorded.
-	SourceCommit string `json:"source-commit"`
+	// SourceCommit is the commit of the playbook snapshot the job is bound to; empty until it is bound,
+	// for ad hoc jobs and for jobs from before it was recorded.
+	SourceCommit string `json:"source-commit" doc:"The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."`
 	// SourceVCSProvider, SourceRepository and SourceVCSAccount name the provider, repository and
 	// connection account the source commit came from, recorded with it; empty when it is.
 	SourceVCSProvider string                  `json:"source-vcs-provider"`
@@ -384,6 +384,11 @@ type ScheduleAttributes struct {
 	LastRunError string `json:"last-run-error,omitempty"`
 	// RunCount is left out of a workflow schedule whose runs are withheld, as RecentRuns is.
 	RunCount int `json:"run-count,omitempty"`
+	// LastSkippedAt and LastSkipReason are when and why the timer last skipped an occurrence of a
+	// workflow schedule: previous_occurrence_queued or queue_full. They are left out until one was
+	// skipped, and for a caller who may not read the workflow's runs.
+	LastSkippedAt  string `json:"last-skipped-at,omitempty"`
+	LastSkipReason string `json:"last-skip-reason,omitempty"`
 	// InventoryID is the VCS inventory an inventory_sync schedule syncs (#1112).
 	InventoryID string `json:"inventory-id,omitempty"`
 	// RecentRuns, RecentRunsTruncated, RecentRunCounts and LatestFailure are the runs the schedule
@@ -462,13 +467,34 @@ type WorkflowJobAttributes struct {
 	// ScheduledFor is the slot the schedule that started the run started it for, null for Run now; a
 	// run no schedule started is served without it.
 	ScheduledFor *ScheduledSlot `json:"scheduled-for,omitempty"`
+	// ExtraVars are the variables the run holds: LaunchExtraVars, which its launch submitted, over the
+	// workflow's own at that time. Both are left out for a caller who may not read the workflow, and
+	// LaunchExtraVars is null on a run launched before it was stored.
+	ExtraVars       json.RawMessage `json:"extra-vars,omitempty"`
+	LaunchExtraVars json.RawMessage `json:"launch-extra-vars,omitempty"`
+	Limit           string          `json:"limit"`
+	// LaunchedBy and CanceledBy are names of users: null when there is none, or the user was deleted.
+	LaunchedBy        *string `json:"launched-by"`
+	CancelRequestedAt *string `json:"cancel-requested-at"`
+	CanceledBy        *string `json:"canceled-by"`
+	// Permissions is what the caller may do to the run in the state it is in.
+	Permissions WorkflowJobPermissions `json:"permissions"`
 }
 
-// WorkflowJobRelationships: the workflow always; the schedule on a run a schedule started, for a
-// caller who may read schedules. The schedule may be deleted since.
+// WorkflowJobPermissions is what the caller may do to a workflow run now.
+type WorkflowJobPermissions struct {
+	CanCancel   bool `json:"can-cancel"`
+	CanRelaunch bool `json:"can-relaunch"`
+}
+
+// WorkflowJobRelationships: the schedule only on a run a schedule started, for a caller who may read
+// schedules. The schedule may be deleted since. Inventory and RelaunchedFrom name nothing on a run
+// without them.
 type WorkflowJobRelationships struct {
-	Workflow jsonapi.Relationship  `json:"workflow"`
-	Schedule *jsonapi.Relationship `json:"schedule,omitempty"`
+	Workflow       jsonapi.Relationship  `json:"workflow"`
+	Schedule       *jsonapi.Relationship `json:"schedule,omitempty"`
+	Inventory      jsonapi.Relationship  `json:"inventory"`
+	RelaunchedFrom jsonapi.Relationship  `json:"relaunched-from"`
 }
 
 // WorkflowNodeJobAttributes is one node of a workflow run.
@@ -479,9 +505,12 @@ type WorkflowNodeJobAttributes struct {
 	StartedAt  *string                      `json:"started-at"`
 	FinishedAt *string                      `json:"finished-at"`
 	Denied     bool                         `json:"denied"`
+	// StatusReason says why the step ended as it did where its status does not; empty otherwise.
+	StatusReason string `json:"status-reason"`
 }
 
-// WorkflowNodeJobRelationships: node always; job and job-template when resolved.
+// WorkflowNodeJobRelationships are a step's links. Node is always there, with null data once the node was
+// deleted; the others only when there is something to link.
 type WorkflowNodeJobRelationships struct {
 	Node        jsonapi.Relationship  `json:"node"`
 	Job         *jsonapi.Relationship `json:"job,omitempty"`
@@ -576,6 +605,9 @@ type InventoryAttributes struct {
 	// IdentityBindingID is the identity binding a VCS inventory's file syncs use, null to inherit
 	// from the project and organization (#1113, D1).
 	IdentityBindingID *string `json:"identity-binding-id"`
+	// CredentialName names the inventory's credential to a caller who may not read credentials,
+	// empty when it has none.
+	CredentialName string `json:"credential-name" doc:"The name of the inventory's credential, or an empty string when it has none."`
 	// UpdateOnLaunch and UpdateCacheTimeout are a VCS inventory's launch refresh, false and 0 for
 	// every other type; always present, so false is never mistaken for an older API.
 	UpdateOnLaunch     bool `json:"update-on-launch"`
@@ -596,6 +628,9 @@ type InventoryRelationships struct {
 	// client can tell that from an API that does not report it (#1340).
 	Project       jsonapi.Relationship  `json:"project"`
 	VCSConnection *jsonapi.Relationship `json:"vcs_connection,omitempty"`
+	// Credential is always present: the cloud credential a VCS inventory's file sync uses, or null, so
+	// a client can tell none from an API that does not know it (#1320).
+	Credential jsonapi.Relationship `json:"credential"`
 }
 
 // HostAttributes is the ansible-hosts attribute block.
@@ -603,7 +638,7 @@ type HostAttributes struct {
 	Name        string                    `json:"name"`
 	Description string                    `json:"description"`
 	Hostname    string                    `json:"hostname"`
-	Port        int                       `json:"port"`
+	Port        *int                      `json:"port"`
 	Variables   models.InventoryVariables `json:"variables"`
 	Enabled     bool                      `json:"enabled"`
 	CreatedAt   string                    `json:"created-at"`

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflow-jobs/:id/actions/cancel",
+  "case": "run-ended",
+  "summary": "The run has already ended successful or failed.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The workflow run has already ended",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

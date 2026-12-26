@@ -25,9 +25,10 @@ var markerSteps = []string{stepVariableSetsGlobal, stepRunTriggersFiredAt, stepQ
 // preMarkerWorld seeds one row for each marker step on the pre-marker schema.
 type preMarkerWorld struct {
 	*world
-	varset    string
-	applied   string
-	legacyJob uuid.UUID
+	varset     string
+	applied    string
+	legacyJob  uuid.UUID
+	legacyHost uuid.UUID
 }
 
 func seedPreMarker(t *testing.T, db *gorm.DB) *preMarkerWorld {
@@ -36,6 +37,8 @@ func seedPreMarker(t *testing.T, db *gorm.DB) *preMarkerWorld {
 	w.varset = w.variableSet(t, db)
 	w.applied = w.run(t, db, "applied", "plan_and_apply", time.Now().Add(-48*time.Hour))
 	w.legacyJob = w.job(t, db, "successful", time.Now().Add(-49*time.Hour), time.Now().Add(-48*time.Hour))
+	w.legacyHost = uuid.New()
+	mustExec(t, db, `INSERT INTO ansible_inventory_hosts (id, inventory_id, name, port, enabled) VALUES (?, ?, 'legacy-host', 22, true)`, w.legacyHost, w.inventory)
 	return w
 }
 
@@ -53,6 +56,9 @@ func (w *preMarkerWorld) assertMarkersApplied(t *testing.T, db *gorm.DB) {
 	}
 	if !scalar[bool](t, db, `SELECT notified_started_at IS NOT NULL AND notified_finished_at IS NOT NULL FROM ansible_jobs WHERE id = ?`, w.legacyJob) {
 		t.Error("the finished legacy job is not marked notified")
+	}
+	if scalar[sql.NullInt64](t, db, `SELECT port FROM ansible_inventory_hosts WHERE id = ?`, w.legacyHost).Valid {
+		t.Error("the legacy host's default port 22 was not cleared")
 	}
 }
 
@@ -89,7 +95,7 @@ func TestConcurrentMigrationsMigrateOnce(t *testing.T) {
 			t.Fatalf("migrator %d: %v", i, err)
 		}
 	}
-	for _, s := range markerSteps {
+	for _, s := range append(slices.Clone(markerSteps), stepHostDefaultPort) {
 		if got := c.get(s); got != 1 {
 			t.Errorf("%s ran %d times, want once", s, got)
 		}
@@ -106,6 +112,7 @@ func businessRows(t *testing.T, db *gorm.DB) string {
 		`SELECT variable_set_id || ' ' || project_id FROM variable_set_projects ORDER BY 1`,
 		`SELECT id || ' ' || status || ' ' || COALESCE(run_triggers_fired_at::text, '-') FROM runs ORDER BY id`,
 		`SELECT id || ' ' || COALESCE(queued_at::text, '-') || ' ' || COALESCE(notified_started_at::text, '-') || ' ' || COALESCE(notified_finished_at::text, '-') FROM ansible_jobs ORDER BY id`,
+		`SELECT id || ' ' || COALESCE(port::text, '-') FROM ansible_inventory_hosts ORDER BY id`,
 		`SELECT ansible_job_template_id || ' ' || ansible_credential_id FROM ansible_job_template_credentials ORDER BY 1`,
 		`SELECT ansible_job_id || ' ' || ansible_credential_id FROM ansible_job_credentials ORDER BY 1`,
 		`SELECT name FROM schema_migration_steps ORDER BY name`,
@@ -160,6 +167,8 @@ func seedFixedWorld(t *testing.T, db *gorm.DB, w *world) {
 	mustExec(t, db, `INSERT INTO workspaces (id, name, project_id, allow_destroy_plan, file_triggers_enabled, queue_all_runs, speculative_enabled, structured_run_output_enabled)
 		VALUES (?, 'w', ?, true, false, false, true, true)`, w.workspace, w.project)
 	mustExec(t, db, `INSERT INTO ansible_inventories (id, name, organization_id) VALUES (?, 'inv', ?)`, w.inventory, w.org)
+	mustExec(t, db, `INSERT INTO ansible_inventory_hosts (id, inventory_id, name, port, enabled) VALUES (?, ?, 'host-22', 22, true)`, uuid.NewSHA1(w.org, []byte("host-22")), w.inventory)
+	mustExec(t, db, `INSERT INTO ansible_inventory_hosts (id, inventory_id, name, port, enabled) VALUES (?, ?, 'host-2222', 2222, true)`, uuid.NewSHA1(w.org, []byte("host-2222")), w.inventory)
 	mustExec(t, db, `INSERT INTO ansible_playbooks (id, name, project_id) VALUES (?, 'site.yml', ?)`, w.playbook, w.project)
 	mustExec(t, db, `INSERT INTO variable_sets (id, name, organization_id, scope) VALUES ('varset-fixed', 'v', ?, 'organization')`, w.org)
 	mustExec(t, db, `INSERT INTO runs (id, workspace_id, operation, status, completed_at, created_at, updated_at) VALUES ('run-fixed', ?, 'plan_and_apply', 'applied', ?, ?, ?)`, w.workspace, at, at, at)

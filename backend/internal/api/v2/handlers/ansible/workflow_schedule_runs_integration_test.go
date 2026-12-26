@@ -228,7 +228,8 @@ func TestWorkflowSchedule_RunsNeedReadOnTheWorkflow(t *testing.T) {
 func TestWorkflowSchedule_ADeletedWorkflowWithholdsTheRuns(t *testing.T) {
 	f := setupScheduleRuns(t)
 	f.runNow(t, f.owner.ID)
-	if err := repository.NewAnsibleWorkflowRepository(f.db).Delete(f.workflow.ID); err != nil {
+	// As a project delete removes it, which a run in progress does not refuse.
+	if err := f.db.Delete(&models.AnsibleWorkflow{}, "id = ?", f.workflow.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	f.lastRunID(t) // the row still holds the deleted run's ID
@@ -269,10 +270,10 @@ func TestWorkflowSchedule_WithheldRunsAreNotRead(t *testing.T) {
 // and the schedule records the failed run.
 func TestWorkflowSchedule_RunNowAnswersARefusalAsAConflict(t *testing.T) {
 	f := setupScheduleRuns(t)
-	if err := f.db.Model(f.workflow).Update("allow_simultaneous", false).Error; err != nil {
+	f.runNow(t, f.owner.ID)
+	if err := f.db.Delete(&models.AnsibleWorkflowNode{}, "workflow_id = ?", f.workflow.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	f.runNow(t, f.owner.ID)
 	direct := f.post("/ansible/workflows/"+f.workflow.ID.String()+"/launch", f.owner.ID)
 	rec := f.post("/ansible/schedules/"+f.schedule.ID.String()+"/actions/run-now", f.owner.ID)
 	if rec.Code != http.StatusConflict || rec.Body.String() != direct.Body.String() {

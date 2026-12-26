@@ -149,6 +149,7 @@ func (f *agentPrepFixture) bindFixtureSnapshot(t *testing.T, jobID uuid.UUID, pb
 	t.Helper()
 	if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", jobID).Updates(map[string]any{
 		"playbook_snapshot_upload_id": pb.PublishedSnapshotID,
+		"playbook_snapshot_source":    pb.SnapshotSource(),
 		"playbook_snapshot_mode":      playbookSourceMode(pb), "playbook_snapshot_path": pb.PlaybookPath,
 	}).Error; err != nil {
 		t.Fatal(err)

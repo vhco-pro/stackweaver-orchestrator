@@ -37,6 +37,14 @@
                   "type": "string",
                   "nullable": true
                 },
+                "auto-destroy-activity-duration": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
+                "auto-destroy-at": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
                 "default-agent-pool-id": {
                   "type": "string",
                   "nullable": true
@@ -140,6 +148,7 @@
           "azure.azcollection"
         ],
         "ansible-run-image-id": null,
+        "auto-destroy-activity-duration": null,
         "created-at": "\u003ctimestamp\u003e",
         "default-execution-mode": "agent",
         "description": "Updated by the golden write harness",

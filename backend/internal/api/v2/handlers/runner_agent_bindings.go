@@ -231,7 +231,7 @@ func (h *RunnerAgentHandler) jobBinding(kind models.JobType, jobID string, pool 
 			resolved = settings.EffectiveSourceIdentity(&src, project, org).Value
 		case item.Kind == models.WorkItemInventoryFileSync && item.InventoryID != nil:
 			var inv models.AnsibleInventory
-			if err := h.db.Select("id", "organization_id", "project_id", "identity_binding_id").First(&inv, "id = ?", *item.InventoryID).Error; err != nil {
+			if err := h.db.Select("id", "organization_id", "project_id", "identity_binding_id", "credential_id").First(&inv, "id = ?", *item.InventoryID).Error; err != nil {
 				return nil, nil, err
 			}
 			// The customer pool's policy was checked at admission, under its share lock, before the

@@ -87,9 +87,11 @@ type WorkspaceAttributes struct {
 	Description             string            `json:"description"`
 	VCSRepo                 *WorkspaceVCSRepo `json:"vcs-repo"`
 
-	Actions             WorkspaceActions `json:"actions"`
-	AutoApplyRunTrigger bool             `json:"auto-apply-run-trigger"`
-	AssessmentsEnabled  bool             `json:"assessments-enabled"`
+	Actions                     WorkspaceActions `json:"actions"`
+	AutoApplyRunTrigger         bool             `json:"auto-apply-run-trigger"`
+	AutoDestroyAt               *string          `json:"auto-destroy-at"`
+	AutoDestroyActivityDuration *string          `json:"auto-destroy-activity-duration"`
+	AssessmentsEnabled          bool             `json:"assessments-enabled"`
 	// LastAssessmentResultAt is when the current assessment result finished (#1387). Reads set it;
 	// a write response, and a workspace never assessed, omit it.
 	LastAssessmentResultAt     *string  `json:"last-assessment-result-at,omitempty"`

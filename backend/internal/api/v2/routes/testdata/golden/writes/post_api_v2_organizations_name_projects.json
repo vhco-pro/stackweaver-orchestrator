@@ -51,6 +51,14 @@
                     "type": "string"
                   }
                 },
+                "auto-destroy-activity-duration": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
+                "auto-destroy-at": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
                 "description": {
                   "type": "string"
                 },
@@ -118,6 +126,7 @@
           "azure.azcollection"
         ],
         "ansible-run-image-id": null,
+        "auto-destroy-activity-duration": null,
         "created-at": "\u003ctimestamp\u003e",
         "default-execution-mode": "remote",
         "description": "Recorded by the golden write harness",

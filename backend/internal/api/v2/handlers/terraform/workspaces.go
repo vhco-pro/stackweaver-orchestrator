@@ -523,18 +523,19 @@ type CreateWorkspaceRequestV2 struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name                       string                             `json:"name"`
-			Description                string                             `json:"description"`
-			ProjectID                  *uuid.UUID                         `json:"project-id,omitempty"`
-			VCSConnectionID            *uuid.UUID                         `json:"vcs-connection-id,omitempty"`
-			VCSRepository              string                             `json:"vcs-repository,omitempty"`
-			VCSBranch                  string                             `json:"vcs-branch,omitempty"`
-			VCSRepo                    *VCSRepoRequest                    `json:"vcs-repo,omitempty"`
-			WorkingDirectory           string                             `json:"working-directory,omitempty"`
-			TerraformVersion           string                             `json:"terraform-version,omitempty"`
-			AutoQueueRuns              *bool                              `json:"auto-queue-runs,omitempty"`
-			AutoApply                  *bool                              `json:"auto-apply,omitempty"`
-			AutoApplyRunTrigger        *bool                              `json:"auto-apply-run-trigger,omitempty"`
+			Name                string          `json:"name"`
+			Description         string          `json:"description"`
+			ProjectID           *uuid.UUID      `json:"project-id,omitempty"`
+			VCSConnectionID     *uuid.UUID      `json:"vcs-connection-id,omitempty"`
+			VCSRepository       string          `json:"vcs-repository,omitempty"`
+			VCSBranch           string          `json:"vcs-branch,omitempty"`
+			VCSRepo             *VCSRepoRequest `json:"vcs-repo,omitempty"`
+			WorkingDirectory    string          `json:"working-directory,omitempty"`
+			TerraformVersion    string          `json:"terraform-version,omitempty"`
+			AutoQueueRuns       *bool           `json:"auto-queue-runs,omitempty"`
+			AutoApply           *bool           `json:"auto-apply,omitempty"`
+			AutoApplyRunTrigger *bool           `json:"auto-apply-run-trigger,omitempty"`
+			UnsupportedAutoDestroyOptions
 			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
 			ExecutionMode              string                             `json:"execution-mode,omitempty"`
 			AgentPoolID                *string                            `json:"agent-pool-id,omitempty"`
@@ -752,11 +753,12 @@ type UpdateWorkspaceRequestV2 struct {
 			VCSRepo         *VCSRepoRequest             `json:"vcs-repo,omitempty"`
 			// TerraformVersion: null clears the stored version back to inheriting; absent or "" keeps it
 			// (#1069, Q4). go-tfe never sends null, so the provider cannot clear a pin by accident.
-			TerraformVersion           jsonapi.Nullable[string]           `json:"terraform-version,omitempty"`
-			WorkingDirectory           *string                            `json:"working-directory,omitempty"`
-			AutoQueueRuns              *bool                              `json:"auto-queue-runs,omitempty"`
-			AutoApply                  *bool                              `json:"auto-apply,omitempty"`
-			AutoApplyRunTrigger        *bool                              `json:"auto-apply-run-trigger,omitempty"`
+			TerraformVersion    jsonapi.Nullable[string] `json:"terraform-version,omitempty"`
+			WorkingDirectory    *string                  `json:"working-directory,omitempty"`
+			AutoQueueRuns       *bool                    `json:"auto-queue-runs,omitempty"`
+			AutoApply           *bool                    `json:"auto-apply,omitempty"`
+			AutoApplyRunTrigger *bool                    `json:"auto-apply-run-trigger,omitempty"`
+			UnsupportedAutoDestroyOptions
 			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
 			StatePublicationProfile    *string                            `json:"state-publication-profile,omitempty"`
 			ExecutionMode              string                             `json:"execution-mode,omitempty"`
@@ -1522,6 +1524,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	if tagsRegexRefused(c, req.Data.Attributes.VCSRepo) {
 		return
 	}
+	if req.Data.Attributes.RefuseAutoDestroy(c) {
+		return
+	}
 
 	workspaceName := req.Data.Attributes.Name
 	description := req.Data.Attributes.Description
@@ -1839,6 +1844,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 
 	// Update from JSON:API format (TFE-compatible)
 	attrs := req.Data.Attributes
+	if attrs.RefuseAutoDestroy(c) {
+		return
+	}
 	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
 		return
 	}
@@ -2615,6 +2623,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	attrs := req.Data.Attributes
+	if attrs.RefuseAutoDestroy(c) {
+		return
+	}
 	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
 		return
 	}

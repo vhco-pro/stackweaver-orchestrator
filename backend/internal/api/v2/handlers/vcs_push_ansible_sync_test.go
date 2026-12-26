@@ -35,6 +35,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
@@ -488,6 +489,63 @@ func wantLaunched(t *testing.T, f *installationWebhookFixture, playbook *models.
 	}
 }
 
+// wantPushedCommit completes the push's capture and then another one that publishes, and fails unless the
+// release gives the held job the push's snapshot (#1616, AC-05).
+func wantPushedCommit(t *testing.T, f *installationWebhookFixture, playbook *models.AnsiblePlaybook, on *models.AnsibleJobTemplate) {
+	t.Helper()
+	var capture models.WorkItem
+	if err := f.db.First(&capture, "playbook_id = ?", playbook.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var job models.AnsibleJob
+	if err := f.db.First(&job, "template_id = ?", on.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	runtime := coreansible.NewWorkItemRuntime(f.db, nil, nil)
+	complete := func(item models.WorkItem, commit string) uuid.UUID {
+		t.Helper()
+		now := time.Now()
+		upload := models.PlaybookSnapshotUpload{
+			ID: uuid.New(), PlaybookID: playbook.ID, WorkItemID: item.ID, Attempt: 1, Sequence: item.PlaybookSnapshotSequence,
+			Commit: commit, SizeBytes: 1, SHA256: "0", StoredAt: &now,
+		}
+		if err := f.db.Create(&upload).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.db.Delete(&models.PlaybookSnapshotUpload{}, "id = ?", upload.ID) })
+		item.Status, item.PlaybookSnapshotUploadID = models.WorkItemStatusRunning, &upload.ID
+		if err := f.db.Model(&item).Select("status", "playbook_snapshot_upload_id").Updates(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+		if applied, err := runtime.Finished(&item, "completed", "", &runnercontract.WorkResult{Commit: commit}); err != nil || !applied {
+			t.Fatalf("completing the capture of %s: %t %v", commit, applied, err)
+		}
+		return upload.ID
+	}
+	pushed := complete(capture, "pushed")
+	later, err := f.handler.workItems.RequestPlaybookSnapshot(t.Context(), playbook, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := complete(*later, "later")
+	var current models.AnsiblePlaybook
+	if err := f.db.First(&current, "id = ?", playbook.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if current.PublishedSnapshotID == nil || *current.PublishedSnapshotID != published {
+		t.Fatalf("the playbook publishes %v, want the later capture's", current.PublishedSnapshotID)
+	}
+	f.handler.webhookJobService.ReleaseHeldJobs(t.Context())
+	var released models.AnsibleJob
+	if err := f.db.First(&released, "id = ?", job.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if released.QueuedAt == nil || released.PlaybookSnapshotUploadID == nil || *released.PlaybookSnapshotUploadID != pushed || released.SourceCommit != "pushed" {
+		t.Errorf("the job is %s, queued %v, on snapshot %v at %q, want it queued on the push's own", released.Status, released.QueuedAt,
+			released.PlaybookSnapshotUploadID, released.SourceCommit)
+	}
+}
+
 // at moves a seeded playbook to another path of its repository.
 func at(t *testing.T, f *installationWebhookFixture, playbook *models.AnsiblePlaybook, path string) {
 	t.Helper()
@@ -527,24 +585,30 @@ func TestGitHubPush_WebhookLaunchRunsThePushedCommit(t *testing.T) {
 			if n := f.handler.launchWebhookTemplates(playbook.ID, playbook.Name, repo, "main", nil); n != 0 {
 				t.Errorf("%d job(s) launched without a capture, want none", n)
 			}
+			wantPushedCommit(t, f, playbook, on)
 		})
 	}
 }
 
 func TestAzureDevOpsPush_WebhookLaunchRunsThePushedCommit(t *testing.T) {
-	f := setupInstallationWebhook(t)
-	q := pushHandler(f)
-	acceptAzureDevOpsPushes(t, f)
-	org, verified := f.organization(t), time.Now()
-	adoOrg := "ado-launch-" + uuid.NewString()[:8]
-	conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderAzureDevOps, AccountName: adoOrg, AccountVerifiedAt: &verified}
-	repo := "infra/webhook-launch-" + uuid.NewString()[:8]
-	playbook, _ := ansibleOnlyRepo(t, f, q, org, conn, repo)
-	at(t, f, playbook, "playbooks/x/site.yml")
-	on, off := seedPushLaunch(t, f, org, playbook, models.PlaybookSourceModeCached)
+	for _, mode := range []string{models.PlaybookSourceModeCached, models.PlaybookSourceModeFresh} {
+		t.Run(mode, func(t *testing.T) {
+			f := setupInstallationWebhook(t)
+			q := pushHandler(f)
+			acceptAzureDevOpsPushes(t, f)
+			org, verified := f.organization(t), time.Now()
+			adoOrg := "ado-launch-" + uuid.NewString()[:8]
+			conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderAzureDevOps, AccountName: adoOrg, AccountVerifiedAt: &verified}
+			repo := "infra/webhook-launch-" + uuid.NewString()[:8]
+			playbook, _ := ansibleOnlyRepo(t, f, q, org, conn, repo)
+			at(t, f, playbook, "playbooks/x/site.yml")
+			on, off := seedPushLaunch(t, f, org, playbook, mode)
 
-	wantDelivered(t, azureDevOpsPush(t, f, repo, adoOrg, pushedCommit, "/roles/common/tasks/main.yml"))
-	wantLaunched(t, f, playbook, on, off)
+			wantDelivered(t, azureDevOpsPush(t, f, repo, adoOrg, pushedCommit, "/roles/common/tasks/main.yml"))
+			wantLaunched(t, f, playbook, on, off)
+			wantPushedCommit(t, f, playbook, on)
+		})
+	}
 }
 
 // A delivery is for the source it matched a playbook by. A playbook pointed at another branch before

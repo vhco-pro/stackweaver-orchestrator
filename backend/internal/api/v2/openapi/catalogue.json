@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "53ec61ff1b514f7aeceeaf3d3c84857de79cb5b086e2056ab47c524fb56b897e",
+  "fingerprint": "3cc327b32d3150c1b4b07ccf098f043d9a5ab60ceb7bdef0d3f6e81520f4db8e",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -6224,6 +6224,16 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/ansible/workflow-jobs/{id}/actions/cancel",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/ansible/workflow-jobs/{id}/actions/relaunch",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/ansible/workflow-node-jobs/{id}/approve",
       "reason": "not a read"
     },
@@ -8872,7 +8882,17 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   }
@@ -9533,6 +9553,9 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "credential-name": {
+                    "type": "string"
+                  },
                   "description": {
                     "type": "string"
                   },
@@ -9540,6 +9563,9 @@
                     "nullable": true
                   },
                   "inventory-type": {
+                    "type": "string"
+                  },
+                  "inventory_path": {
                     "type": "string"
                   },
                   "last-sync-at": {
@@ -9592,6 +9618,9 @@
                   },
                   "vcs_branch": {
                     "type": "string"
+                  },
+                  "vcs_repository": {
+                    "type": "string"
                   }
                 }
               },
@@ -9602,6 +9631,24 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -9697,6 +9744,9 @@
                   "type": "string",
                   "format": "date-time"
                 },
+                "credential-name": {
+                  "type": "string"
+                },
                 "description": {
                   "type": "string"
                 },
@@ -9704,6 +9754,9 @@
                   "nullable": true
                 },
                 "inventory-type": {
+                  "type": "string"
+                },
+                "inventory_path": {
                   "type": "string"
                 },
                 "last-sync-at": {
@@ -9752,19 +9805,12 @@
                 },
                 "variables": {
                   "type": "object",
-                  "properties": {
-                    "ansible_port": {
-                      "type": "integer"
-                    },
-                    "ansible_user": {
-                      "type": "string"
-                    },
-                    "ntp_server": {
-                      "type": "string"
-                    }
-                  }
+                  "additionalProperties": true
                 },
                 "vcs_branch": {
+                  "type": "string"
+                },
+                "vcs_repository": {
                   "type": "string"
                 }
               }
@@ -9776,6 +9822,24 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "credential": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "organization": {
                   "type": "object",
                   "properties": {
@@ -10514,7 +10578,8 @@
                     "type": "integer"
                   },
                   "source-commit": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
                   },
                   "source-repository": {
                     "type": "string"
@@ -10907,7 +10972,8 @@
                   "type": "integer"
                 },
                 "source-commit": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
                 },
                 "source-repository": {
                   "type": "string"
@@ -11480,16 +11546,59 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "cancel-requested-at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "canceled-by": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "extra-vars": {
+                    "type": "object",
+                    "additionalProperties": true
                   },
                   "finished-at": {
                     "type": "string",
                     "format": "date-time"
                   },
+                  "launch-extra-vars": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "canary": {
+                        "type": "boolean"
+                      },
+                      "release": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "launched-by": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "limit": {
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-cancel": {
+                        "type": "boolean"
+                      },
+                      "can-relaunch": {
+                        "type": "boolean"
+                      }
+                    }
                   },
                   "scheduled-for": {
                     "type": "string",
@@ -11512,6 +11621,22 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "relaunched-from": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
                   "schedule": {
                     "type": "object",
                     "properties": {
@@ -11597,17 +11722,67 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "cancel-requested-at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
+                },
+                "canceled-by": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "created-at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "extra-vars": {
+                  "type": "object",
+                  "properties": {
+                    "canary": {
+                      "type": "boolean"
+                    },
+                    "release": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "finished-at": {
                   "type": "string",
                   "format": "date-time",
                   "nullable": true
                 },
+                "launch-extra-vars": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "canary": {
+                      "type": "boolean"
+                    },
+                    "release": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "launched-by": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "limit": {
+                  "type": "string"
+                },
                 "name": {
                   "type": "string"
+                },
+                "permissions": {
+                  "type": "object",
+                  "properties": {
+                    "can-cancel": {
+                      "type": "boolean"
+                    },
+                    "can-relaunch": {
+                      "type": "boolean"
+                    }
+                  }
                 },
                 "scheduled-for": {
                   "type": "string",
@@ -11630,6 +11805,32 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "inventory": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "nullable": true
+                    }
+                  }
+                },
+                "relaunched-from": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "schedule": {
                   "type": "object",
                   "properties": {
@@ -11697,6 +11898,9 @@
                     "format": "date-time"
                   },
                   "status": {
+                    "type": "string"
+                  },
+                  "status-reason": {
                     "type": "string"
                   }
                 }
@@ -13134,6 +13338,9 @@
                   "properties": {
                     "ansible_host": {
                       "type": "string"
+                    },
+                    "ansible_port": {
+                      "type": "integer"
                     }
                   }
                 }
@@ -17225,6 +17432,9 @@
                     "format": "uuid",
                     "nullable": true
                   },
+                  "auto-destroy-activity-duration": {
+                    "nullable": true
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
@@ -17373,6 +17583,9 @@
                 "ansible-run-image-id": {
                   "type": "string",
                   "format": "uuid",
+                  "nullable": true
+                },
+                "auto-destroy-activity-duration": {
                   "nullable": true
                 },
                 "created-at": {
@@ -19053,6 +19266,13 @@
                   "last-run-status": {
                     "type": "string"
                   },
+                  "last-skip-reason": {
+                    "type": "string"
+                  },
+                  "last-skipped-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
                   "latest-failure": {
                     "type": "object",
                     "nullable": true,
@@ -19441,6 +19661,13 @@
                 },
                 "last-run-status": {
                   "type": "string"
+                },
+                "last-skip-reason": {
+                  "type": "string"
+                },
+                "last-skipped-at": {
+                  "type": "string",
+                  "format": "date-time"
                 },
                 "latest-failure": {
                   "type": "object",
@@ -22607,6 +22834,12 @@
                   "auto-apply-run-trigger": {
                     "type": "boolean"
                   },
+                  "auto-destroy-activity-duration": {
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "nullable": true
+                  },
                   "auto-queue-runs": {
                     "type": "boolean"
                   },
@@ -22987,6 +23220,12 @@
                 },
                 "auto-apply-run-trigger": {
                   "type": "boolean"
+                },
+                "auto-destroy-activity-duration": {
+                  "nullable": true
+                },
+                "auto-destroy-at": {
+                  "nullable": true
                 },
                 "auto-queue-runs": {
                   "type": "boolean"

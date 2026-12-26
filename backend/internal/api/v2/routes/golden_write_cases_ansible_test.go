@@ -93,6 +93,23 @@ func ansibleVCSConnection(t *testing.T, w *writeRun) string {
 	return conn.ID.String()
 }
 
+// ansibleVCSInventoryDocument is a VCS inventory of the project of ansibleAWSCredential. It names no
+// connection: a credential is approved for the repository a connection reads, so attaching one to an
+// inventory with a connection asks the VCS provider.
+func ansibleVCSInventoryDocument(t *testing.T, w *writeRun) map[string]any {
+	t.Helper()
+	return related(
+		document("inventories", map[string]any{
+			"name":           "golden-write-aws-fleet",
+			"description":    "Recorded by the golden write harness",
+			"inventory-type": "vcs",
+			"vcs_repository": "stackweaver-demo/inventories",
+			"vcs_branch":     "main",
+			"inventory_path": "aws/fleet.aws_ec2.yml",
+		}),
+		"project", "projects", ansibleProject(t, w))
+}
+
 // ansibleSyncedVCSInventory gives the seeded project a VCS inventory whose file sync has applied
 // once, the target an inventory_sync schedule needs (#1112), and returns its identifier.
 func ansibleSyncedVCSInventory(t *testing.T, w *writeRun) string {
@@ -136,6 +153,22 @@ func init() {
 					}),
 					"project", "projects", w.id("projects")))
 			},
+			responseVariants: []writeResponseVariant{
+				{
+					// A VCS inventory whose file sync uses a cloud credential (#1320).
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/inventories"),
+							related(ansibleVCSInventoryDocument(t, w), "credential", "ansible-credentials", ansibleAWSCredential(t, w)))
+					},
+				},
+				{
+					// A VCS inventory that reads its file through a connection.
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/inventories"),
+							related(ansibleVCSInventoryDocument(t, w), "vcs_connection", "vcs-connections", ansibleVCSConnection(t, w)))
+					},
+				},
+			},
 		},
 		writeCase{
 			route: "PATCH /api/v2/ansible/inventories/:id",
@@ -145,6 +178,24 @@ func init() {
 						"description": "Updated by the golden write harness",
 						"variables":   map[string]any{"ansible_user": "deploy", "ansible_port": 2222},
 					}))
+			},
+			responseVariants: []writeResponseVariant{
+				{
+					// Attaching a cloud credential to a VCS inventory (#1320).
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"), ansibleVCSInventoryDocument(t, w))
+						return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/inventories/"+id,
+							related(document("inventories", map[string]any{}), "credential", "ansible-credentials", ansibleAWSCredential(t, w)))
+					},
+				},
+				{
+					// Giving a VCS inventory the connection it reads its file through.
+					prepare: func(t *testing.T, w *writeRun) *http.Request {
+						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"), ansibleVCSInventoryDocument(t, w))
+						return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/inventories/"+id,
+							related(document("inventories", map[string]any{}), "vcs_connection", "vcs-connections", ansibleVCSConnection(t, w)))
+					},
+				},
 			},
 		},
 		writeCase{
@@ -860,12 +911,18 @@ func ansibleGatedWorkflow(t *testing.T, w *writeRun) string {
 	return workflow
 }
 
+// ansibleGatedRun launches a gated workflow and returns the run.
+func ansibleGatedRun(t *testing.T, w *writeRun) string {
+	t.Helper()
+	workflow := ansibleGatedWorkflow(t, w)
+	return ansibleCreated(t, w, "/api/v2/ansible/workflows/"+workflow+"/launch", document("ansible-workflow-jobs", nil))
+}
+
 // ansibleAwaitingApproval launches a gated workflow and returns its node's run, which waits for a
 // decision from the moment the workflow starts.
 func ansibleAwaitingApproval(t *testing.T, w *writeRun) string {
 	t.Helper()
-	workflow := ansibleGatedWorkflow(t, w)
-	run := ansibleCreated(t, w, "/api/v2/ansible/workflows/"+workflow+"/launch", document("ansible-workflow-jobs", nil))
+	run := ansibleGatedRun(t, w)
 	detail := w.mustSend(t, w.jsonRequest(t, http.MethodGet, "/api/v2/ansible/workflow-jobs/"+run, nil))
 	included, _ := detail["included"].([]any)
 	if len(included) != 1 {
@@ -988,6 +1045,21 @@ func init() {
 				id := ansibleCreated(t, w, w.path("/api/v2/ansible/workflows/:id/edges"),
 					ansibleEdgeDocument(ansibleSeededNode(t, w), ansibleVerifyNode(t, w)))
 				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/workflow-edges/"+id, nil)
+			},
+		},
+		writeCase{
+			route: "POST /api/v2/ansible/workflow-jobs/:id/actions/cancel",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/workflow-jobs/"+ansibleGatedRun(t, w)+"/actions/cancel", nil)
+			},
+		},
+		writeCase{
+			// The original run has to have ended, which a cancel does at once to a gated run.
+			route: "POST /api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				run := "/api/v2/ansible/workflow-jobs/" + ansibleGatedRun(t, w)
+				w.mustSend(t, w.jsonRequest(t, http.MethodPost, run+"/actions/cancel", nil))
+				return w.jsonRequest(t, http.MethodPost, run+"/actions/relaunch", nil)
 			},
 		},
 		writeCase{

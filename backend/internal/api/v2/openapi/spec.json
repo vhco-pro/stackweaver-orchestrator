@@ -1058,7 +1058,17 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }
@@ -1719,6 +1729,9 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "credential-name": {
+                      "type": "string"
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -1726,6 +1739,9 @@
                       "nullable": true
                     },
                     "inventory-type": {
+                      "type": "string"
+                    },
+                    "inventory_path": {
                       "type": "string"
                     },
                     "last-sync-at": {
@@ -1778,6 +1794,9 @@
                     },
                     "vcs_branch": {
                       "type": "string"
+                    },
+                    "vcs_repository": {
+                      "type": "string"
                     }
                   }
                 },
@@ -1788,6 +1807,24 @@
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "credential": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "organization": {
                       "type": "object",
                       "properties": {
@@ -1883,6 +1920,9 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "credential-name": {
+                    "type": "string"
+                  },
                   "description": {
                     "type": "string"
                   },
@@ -1890,6 +1930,9 @@
                     "nullable": true
                   },
                   "inventory-type": {
+                    "type": "string"
+                  },
+                  "inventory_path": {
                     "type": "string"
                   },
                   "last-sync-at": {
@@ -1938,19 +1981,12 @@
                   },
                   "variables": {
                     "type": "object",
-                    "properties": {
-                      "ansible_port": {
-                        "type": "integer"
-                      },
-                      "ansible_user": {
-                        "type": "string"
-                      },
-                      "ntp_server": {
-                        "type": "string"
-                      }
-                    }
+                    "additionalProperties": true
                   },
                   "vcs_branch": {
+                    "type": "string"
+                  },
+                  "vcs_repository": {
                     "type": "string"
                   }
                 }
@@ -1962,6 +1998,24 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -2700,7 +2754,8 @@
                       "type": "integer"
                     },
                     "source-commit": {
-                      "type": "string"
+                      "type": "string",
+                      "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
                     },
                     "source-repository": {
                       "type": "string"
@@ -3093,7 +3148,8 @@
                     "type": "integer"
                   },
                   "source-commit": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
                   },
                   "source-repository": {
                     "type": "string"
@@ -3887,16 +3943,59 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "cancel-requested-at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "canceled-by": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "created-at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "extra-vars": {
+                      "type": "object",
+                      "additionalProperties": true
                     },
                     "finished-at": {
                       "type": "string",
                       "format": "date-time"
                     },
+                    "launch-extra-vars": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "canary": {
+                          "type": "boolean"
+                        },
+                        "release": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "launched-by": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "limit": {
+                      "type": "string"
+                    },
                     "name": {
                       "type": "string"
+                    },
+                    "permissions": {
+                      "type": "object",
+                      "properties": {
+                        "can-cancel": {
+                          "type": "boolean"
+                        },
+                        "can-relaunch": {
+                          "type": "boolean"
+                        }
+                      }
                     },
                     "scheduled-for": {
                       "type": "string",
@@ -3919,6 +4018,22 @@
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "inventory": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "relaunched-from": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "nullable": true
+                        }
+                      }
+                    },
                     "schedule": {
                       "type": "object",
                       "properties": {
@@ -4004,17 +4119,67 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "cancel-requested-at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "canceled-by": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "extra-vars": {
+                    "type": "object",
+                    "properties": {
+                      "canary": {
+                        "type": "boolean"
+                      },
+                      "release": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "finished-at": {
                     "type": "string",
                     "format": "date-time",
                     "nullable": true
                   },
+                  "launch-extra-vars": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "canary": {
+                        "type": "boolean"
+                      },
+                      "release": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "launched-by": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "limit": {
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-cancel": {
+                        "type": "boolean"
+                      },
+                      "can-relaunch": {
+                        "type": "boolean"
+                      }
+                    }
                   },
                   "scheduled-for": {
                     "type": "string",
@@ -4037,6 +4202,32 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
+                  "relaunched-from": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "schedule": {
                     "type": "object",
                     "properties": {
@@ -4104,6 +4295,9 @@
                       "format": "date-time"
                     },
                     "status": {
+                      "type": "string"
+                    },
+                    "status-reason": {
                       "type": "string"
                     }
                   }
@@ -8138,6 +8332,9 @@
                     "properties": {
                       "ansible_host": {
                         "type": "string"
+                      },
+                      "ansible_port": {
+                        "type": "integer"
                       }
                     }
                   }
@@ -15210,6 +15407,192 @@
           }
         }
       },
+      "patch-api-v2-ansible-inventories-id-200-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "constructed-cache-timeout": {
+                    "type": "integer"
+                  },
+                  "constructed-limit": {
+                    "type": "string"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "credential-name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "identity-binding-id": {
+                    "nullable": true
+                  },
+                  "inventory-type": {
+                    "type": "string"
+                  },
+                  "inventory_path": {
+                    "type": "string"
+                  },
+                  "last-sync-at": {
+                    "nullable": true
+                  },
+                  "last-sync-error": {
+                    "type": "string"
+                  },
+                  "last-sync-hosts-discovered": {
+                    "type": "integer"
+                  },
+                  "last-sync-log": {
+                    "type": "string"
+                  },
+                  "last-sync-status": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "require-refresh": {
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "source-vars": {
+                    "type": "string"
+                  },
+                  "sync-schedulable": {
+                    "type": "boolean"
+                  },
+                  "synced-variables": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer"
+                  },
+                  "update-on-launch": {
+                    "type": "boolean"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "variables": {
+                    "type": "object",
+                    "properties": {
+                      "ansible_port": {
+                        "type": "integer"
+                      },
+                      "ansible_user": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "vcs_branch": {
+                    "type": "string"
+                  },
+                  "vcs_connection_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "vcs_repository": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "credential": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "project": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "vcs_connection": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-inventories-id-error-400": {
         "type": "object",
         "properties": {
@@ -15356,6 +15739,24 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential": {
+                    "type": "object",
+                    "description": "The cloud credential the inventory's file sync hands to the inventory plugin: one of type aws, azure, gcp or vmware that is the organization's or the inventory's project's. Leaving the relationship out keeps the stored one; null data removes it; any other linkage names the credential by type and id, else 400. Only a VCS inventory without an identity binding of its own takes one; anything else answers 422. Attaching or replacing one, or changing the connection, repository, branch or path of an inventory that keeps one, takes the right to use credentials, else 403; naming the stored one again with an unchanged source does not.",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "project": {
                     "type": "object",
                     "properties": {
@@ -16810,6 +17211,14 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "auto-destroy-activity-duration": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
                   "default-agent-pool-id": {
                     "type": "string",
                     "nullable": true
@@ -17365,6 +17774,14 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "auto-destroy-activity-duration": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
                   "auto-queue-runs": {
                     "type": "boolean",
                     "nullable": true
@@ -17568,6 +17985,12 @@
                   },
                   "auto-apply-run-trigger": {
                     "type": "boolean"
+                  },
+                  "auto-destroy-activity-duration": {
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "nullable": true
                   },
                   "auto-queue-runs": {
                     "type": "boolean"
@@ -17952,6 +18375,14 @@
                   },
                   "ansible-run-image-id": {
                     "type": "string",
+                    "nullable": true
+                  },
+                  "auto-destroy-activity-duration": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
                     "nullable": true
                   },
                   "default-agent-pool-id": {
@@ -19460,6 +19891,14 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "auto-destroy-activity-duration": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
                   "auto-queue-runs": {
                     "type": "boolean",
                     "nullable": true
@@ -19664,6 +20103,12 @@
                   },
                   "auto-apply-run-trigger": {
                     "type": "boolean"
+                  },
+                  "auto-destroy-activity-duration": {
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "nullable": true
                   },
                   "auto-queue-runs": {
                     "type": "boolean"
@@ -21254,7 +21699,8 @@
                     "type": "string"
                   },
                   "port": {
-                    "type": "integer"
+                    "type": "integer",
+                    "nullable": true
                   },
                   "variables": {
                     "type": "object",
@@ -22061,6 +22507,160 @@
         }
       },
       "post-api-v2-ansible-schedules-schedule_id-actions-run-now-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-cancel-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-cancel-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-cancel-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -23034,6 +23634,192 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-inventories-201-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "constructed-cache-timeout": {
+                    "type": "integer"
+                  },
+                  "constructed-limit": {
+                    "type": "string"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "credential-name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "identity-binding-id": {
+                    "nullable": true
+                  },
+                  "inventory-type": {
+                    "type": "string"
+                  },
+                  "inventory_path": {
+                    "type": "string"
+                  },
+                  "last-sync-at": {
+                    "nullable": true
+                  },
+                  "last-sync-error": {
+                    "type": "string"
+                  },
+                  "last-sync-hosts-discovered": {
+                    "type": "integer"
+                  },
+                  "last-sync-log": {
+                    "type": "string"
+                  },
+                  "last-sync-status": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "require-refresh": {
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "source-vars": {
+                    "type": "string"
+                  },
+                  "sync-schedulable": {
+                    "type": "boolean"
+                  },
+                  "synced-variables": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "update-cache-timeout": {
+                    "type": "integer"
+                  },
+                  "update-on-launch": {
+                    "type": "boolean"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "variables": {
+                    "type": "object",
+                    "properties": {
+                      "ansible_user": {
+                        "type": "string"
+                      },
+                      "ntp_server": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "vcs_branch": {
+                    "type": "string"
+                  },
+                  "vcs_connection_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "vcs_repository": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "credential": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "project": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "vcs_connection": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-inventories-error-404": {
         "type": "object",
         "properties": {
@@ -23154,6 +23940,24 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential": {
+                    "type": "object",
+                    "description": "The cloud credential the inventory's file sync hands to the inventory plugin: one of type aws, azure, gcp or vmware that is the organization's or the inventory's project's. Absent, or with null data, means none. Only a VCS inventory without an identity binding of its own takes one; anything else answers 422. Naming one takes the right to use credentials, else 403.",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "project": {
                     "type": "object",
                     "properties": {
@@ -24905,6 +25709,14 @@
                       "type": "string"
                     }
                   },
+                  "auto-destroy-activity-duration": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
                   "description": {
                     "type": "string"
                   },
@@ -25987,6 +26799,14 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "auto-destroy-activity-duration": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                    "nullable": true
+                  },
                   "auto-queue-runs": {
                     "type": "boolean",
                     "nullable": true
@@ -26205,6 +27025,12 @@
                   },
                   "auto-apply-run-trigger": {
                     "type": "boolean"
+                  },
+                  "auto-destroy-activity-duration": {
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "nullable": true
                   },
                   "auto-queue-runs": {
                     "type": "boolean"
@@ -27793,6 +28619,9 @@
           },
           "phase": {
             "type": "string"
+          },
+          "placed": {
+            "type": "boolean"
           },
           "run_type": {
             "type": "string"
@@ -31613,6 +32442,9 @@
                       "format": "uuid",
                       "nullable": true
                     },
+                    "auto-destroy-activity-duration": {
+                      "nullable": true
+                    },
                     "created-at": {
                       "type": "string",
                       "format": "date-time"
@@ -31761,6 +32593,9 @@
                   "ansible-run-image-id": {
                     "type": "string",
                     "format": "uuid",
+                    "nullable": true
+                  },
+                  "auto-destroy-activity-duration": {
                     "nullable": true
                   },
                   "created-at": {
@@ -33703,6 +34538,13 @@
                     "last-run-status": {
                       "type": "string"
                     },
+                    "last-skip-reason": {
+                      "type": "string"
+                    },
+                    "last-skipped-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
                     "latest-failure": {
                       "type": "object",
                       "nullable": true,
@@ -34091,6 +34933,13 @@
                   },
                   "last-run-status": {
                     "type": "string"
+                  },
+                  "last-skip-reason": {
+                    "type": "string"
+                  },
+                  "last-skipped-at": {
+                    "type": "string",
+                    "format": "date-time"
                   },
                   "latest-failure": {
                     "type": "object",
@@ -37838,6 +38687,12 @@
                     "auto-apply-run-trigger": {
                       "type": "boolean"
                     },
+                    "auto-destroy-activity-duration": {
+                      "nullable": true
+                    },
+                    "auto-destroy-at": {
+                      "nullable": true
+                    },
                     "auto-queue-runs": {
                       "type": "boolean"
                     },
@@ -38218,6 +39073,12 @@
                   },
                   "auto-apply-run-trigger": {
                     "type": "boolean"
+                  },
+                  "auto-destroy-activity-duration": {
+                    "nullable": true
+                  },
+                  "auto-destroy-at": {
+                    "nullable": true
                   },
                   "auto-queue-runs": {
                     "type": "boolean"
@@ -41122,7 +41983,7 @@
         ]
       },
       "get": {
-        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory.",
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials.",
         "operationId": "get-api-v2-ansible-inventories-id",
         "parameters": [
           {
@@ -41199,7 +42060,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ansible-inventories-response"
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-inventories-id-200-response"
                 }
               }
             },
@@ -41273,6 +42134,18 @@
                       "errors": [
                         {
                           "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "credential-not-a-vcs-inventory": {
+                    "summary": "A credential was sent for an inventory that is not a VCS inventory.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Only an inventory of type vcs has a credential; a static inventory's cloud sources have their own",
                           "status": "422",
                           "title": "Unprocessable Entity"
                         }
@@ -42909,7 +43782,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/launch": {
       "post": {
-        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
+        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
         "operationId": "post-api-v2-ansible-job-templates-id-launch",
         "parameters": [
           {
@@ -43413,7 +44286,7 @@
     },
     "/api/v2/ansible/jobs/{id}/actions/relaunch": {
       "post": {
-        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. Neither refusal names a variable.",
+        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. Neither refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it.",
         "operationId": "post-api-v2-ansible-jobs-id-actions-relaunch",
         "parameters": [
           {
@@ -44354,7 +45227,7 @@
     },
     "/api/v2/ansible/schedules/{schedule_id}/actions/run-now": {
       "post": {
-        "description": "Takes no request body. Answers 409 when the job template no longer prompts for a launch value the schedule changes. The request holds no launch value, so the error has no `source.pointer`. ",
+        "description": "Takes no request body. Answers 409 when the job template no longer prompts for a launch value the schedule changes. The request holds no launch value, so the error has no `source.pointer`. A workflow schedule's run queues behind the workflow's runs as a launch does, and also answers 409 when 20 of them wait.",
         "operationId": "post-api-v2-ansible-schedules-schedule_id-actions-run-now",
         "parameters": [
           {
@@ -44515,6 +45388,210 @@
           "key": "get-api-v2-ansible-workflow-jobs-id",
           "pagination": []
         }
+      }
+    },
+    "/api/v2/ansible/workflow-jobs/{id}/actions/cancel": {
+      "post": {
+        "description": "Takes no request body. Cancels the run. Steps that have not started and waiting approvals are canceled, and running jobs are asked to stop. An inventory sync that a step requested is left to finish. The run stays `running` until its launchers have reported that the jobs stopped, and is then `canceled`; a queued run is `canceled` at once. The run waits at most ten minutes for that report. A step whose stop was not reported by then ends with the `status-reason` `stop not confirmed`, and its job may still be running. A cancel that cannot be processed, for example while the database is unavailable, is tried again until it is, which can take longer. Repeating the request changes nothing. A run that ended `successful` or `failed` answers 409, and a caller who may not run the workflow gets 403.",
+        "operationId": "post-api-v2-ansible-workflow-jobs-id-actions-cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-workflow-jobs-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not-permitted": {
+                    "summary": "The caller may not run the workflow.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "You do not have permission to run this workflow",
+                          "status": "403",
+                          "title": "Forbidden"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-cancel-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-cancel-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "run-ended": {
+                    "summary": "The run has already ended successful or failed.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The workflow run has already ended",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-cancel-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "POST /api/v2/ansible/workflow-jobs/:id/actions/cancel",
+        "tags": [
+          "ansible/workflow-jobs"
+        ]
+      }
+    },
+    "/api/v2/ansible/workflow-jobs/{id}/actions/relaunch": {
+      "post": {
+        "description": "Takes no request body. Launches the run's workflow as it is now, with the `extra-vars` that the run's own launch submitted. The new run queues, and is refused, as a launch is. A run that has not ended answers 409. It answers 400 when the original launch sent variables that differ from the workflow's own and the workflow no longer prompts for them, and for a caller who may not read the workflow when it sent any. It answers 403 when the caller may not run the workflow or the job template of a node, or when the run uses a variable that the caller cannot send. No refusal names a variable.",
+        "operationId": "post-api-v2-ansible-workflow-jobs-id-actions-relaunch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-workflow-jobs-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "value-not-prompted": {
+                    "summary": "The original launch sent variables that differ from the workflow's own, and the workflow no longer prompts for them.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the variables of the original launch need ask-variables-on-launch on the workflow",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "not-permitted": {
+                    "summary": "The caller may not run the workflow, or may not send a variable that the run uses.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "You do not have permission to run this workflow",
+                          "status": "403",
+                          "title": "Forbidden"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "run-not-ended": {
+                    "summary": "The run is still queued or running.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the workflow run has not ended; cancel it or wait for it to end",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflow-jobs-id-actions-relaunch-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "POST /api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+        "tags": [
+          "ansible/workflow-jobs"
+        ]
       }
     },
     "/api/v2/ansible/workflow-node-jobs/{id}/approve": {
@@ -45028,7 +46105,7 @@
     },
     "/api/v2/ansible/workflows/{id}/launch": {
       "post": {
-        "description": "Launches the workflow. The body is optional. `extra-vars` may change the workflow's variables only while its `ask-variables-on-launch` is on; a value equal to the workflow's own passes. Any other value answers 400 with a `source.pointer` to it. The variables of a launch reach the job template of every node, whatever that template prompts for. A caller who may launch the workflow and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the workflow's own. For a node whose job template is in another project, the caller needs the right to edit that template as well. ",
+        "description": "Launches the workflow. The body is optional. While a run of the workflow is queued or running, and the workflow does not have `allow-simultaneous`, the new run is `pending` and starts after the ones before it. At most 20 runs of a workflow wait this way; a launch beyond that answers 409. `extra-vars` may change the workflow's variables only while its `ask-variables-on-launch` is on; a value equal to the workflow's own passes, except for a caller who may not read the workflow. Any other value answers 400 with a `source.pointer` to it. The variables of a launch reach the job template of every node, whatever that template prompts for. A caller who may launch the workflow and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the workflow's own. For a node whose job template is in another project, the caller needs the right to edit that template as well. ",
         "operationId": "post-api-v2-ansible-workflows-id-launch",
         "parameters": [
           {
@@ -45157,7 +46234,7 @@
         }
       },
       "post": {
-        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship.",
+        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. A node of the `workflow` type answers 422: a workflow cannot run another one.",
         "operationId": "post-api-v2-ansible-workflows-id-nodes",
         "parameters": [
           {
@@ -47664,7 +48741,7 @@
     },
     "/api/v2/organizations/{name}/ansible/inventories": {
       "get": {
-        "description": "Holds the inventories the caller may read. synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory.",
+        "description": "Holds the inventories the caller may read. synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials.",
         "operationId": "get-api-v2-organizations-name-ansible-inventories",
         "parameters": [
           {
@@ -47771,7 +48848,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ansible-inventories-response"
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-inventories-201-response"
                 }
               }
             },
@@ -47797,6 +48874,18 @@
                       "errors": [
                         {
                           "detail": "update-cache-timeout must be between 0 and 2147483647 seconds",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "credential-not-a-vcs-inventory": {
+                    "summary": "A credential was sent for an inventory that is not a VCS inventory.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Only an inventory of type vcs has a credential; a static inventory's cloud sources have their own",
                           "status": "422",
                           "title": "Unprocessable Entity"
                         }
@@ -53636,7 +54725,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {
@@ -53819,7 +54908,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -55371,7 +56460,7 @@
     },
     "/api/v2/run-images/{id}": {
       "delete": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. An Ansible job that waits with the deleted run image fails when it starts, and runs in no other image.",
         "operationId": "delete-api-v2-run-images-id",
         "parameters": [
           {
@@ -55442,6 +56531,7 @@
         }
       },
       "patch": {
+        "description": "An Ansible job keeps the run image its launch resolved, by its id. An edit of the image, its reference or digest included, therefore also applies to jobs that are waiting with it.",
         "operationId": "patch-api-v2-run-images-id",
         "parameters": [
           {
@@ -62103,7 +63193,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflow-jobs/:id/actions/relaunch",
+  "case": "not-permitted",
+  "summary": "The caller may not run the workflow, or may not send a variable that the run uses.",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "You do not have permission to run this workflow",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

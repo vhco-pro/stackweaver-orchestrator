@@ -46,7 +46,7 @@ func setupHandWriteAnswers(t *testing.T) *handWriteAnswersFixture {
 	f.router.PATCH("/api/v2/ansible/hosts/:id", hosts.Update)
 	f.router.POST("/api/v2/ansible/inventories/:id/groups", groups.Create)
 	f.router.PATCH("/api/v2/ansible/groups/:id", groups.Update)
-	f.host = &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: uuid.MustParse(f.inventoryID), Name: "hwa-" + uuid.NewString()[:8], Hostname: "10.9.0.1", Port: 22, Enabled: true}
+	f.host = &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: uuid.MustParse(f.inventoryID), Name: "hwa-" + uuid.NewString()[:8], Hostname: "10.9.0.1", Enabled: true}
 	if err := f.db.Create(f.host).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestHandWriteAnswers_DuplicateNameIs409(t *testing.T) {
 // groups (#1165, AC-04, R-5 F-10).
 func TestHandWriteAnswers_DuplicateRenameIs409(t *testing.T) {
 	f := setupHandWriteAnswers(t)
-	other := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: f.host.InventoryID, Name: "hwa-other-" + uuid.NewString()[:8], Hostname: "10.9.0.3", Port: 22, Enabled: true}
+	other := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: f.host.InventoryID, Name: "hwa-other-" + uuid.NewString()[:8], Hostname: "10.9.0.3", Enabled: true}
 	if err := f.db.Create(other).Error; err != nil {
 		t.Fatal(err)
 	}

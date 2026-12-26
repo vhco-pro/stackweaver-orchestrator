@@ -11,6 +11,7 @@
         "constructed-cache-timeout": 0,
         "constructed-limit": "",
         "created-at": "\u003ctimestamp\u003e",
+        "credential-name": "",
         "description": "",
         "identity-binding-id": null,
         "inventory-type": "constructed",
@@ -33,6 +34,9 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "credential": {
+          "data": null
+        },
         "organization": {
           "data": {
             "id": "\u003cuuid\u003e",

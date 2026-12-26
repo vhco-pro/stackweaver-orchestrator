@@ -118,6 +118,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		phase, runType    string
 		mutationWorkspace string
 		recovery, active  bool
+		imageBound        bool // the job's launch kept its run image
 		pool              *uuid.UUID
 		target            any
 		placement         models.JobPlacement
@@ -225,6 +226,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		if limit := limits.Applied(job.TimeoutSeconds, settings.Level(job.TimeoutLevel)); limit.Value != job.TimeoutSeconds {
 			metadata["timeout_seconds"], metadata["timeout_level"] = limit.Value, string(limit.Level)
 		}
+		imageBound = job.RunImageBound
 		authorize = func() bool { return h.authorizeRunnerForAnsibleJob(c, job, true) }
 		*cacheHint = func(committed *RunnerAgentHandler) *runnercontract.CacheDescriptor {
 			// Token issuance can normalize a legacy attempt from zero to one.
@@ -315,12 +317,27 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	// records it, and a later token of the attempt returns the recorded image.
 	var image *runnercontract.JobImage
 	if placement.IdentityAttempt == attempt && placement.Identity != nil {
-		image, err = h.recordedJobImage(placement, pool)
+		image, err = h.recordedJobImage(placement, pool, orgID, imageBound)
+		if imageBound && (errors.Is(err, errImageNotAllowed) || errors.Is(err, errRunImageGone)) {
+			if placement.PlacementID == "" && !expected.Placed {
+				// The answer to the first token request was lost, and its image cannot be used any more. No
+				// executor has reported in and the launcher names no placement, so the attempt ends here with the reason. A plain refusal would
+				// leave it open: an admitted attempt can be reported failed only with a job token.
+				message := err.Error()
+				if err := h.settleRefusal(jobID, runner.ID, message); err != nil {
+					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+					return nil, false
+				}
+				*refusal = message
+				return nil, true
+			}
+			err = nil // its placement exists already, so the launcher only attaches to it again
+		}
 	} else {
 		image, err = h.jobImage(kind, jobID, pool)
 	}
 	if err != nil {
-		if errors.Is(err, errImageNotAllowed) {
+		if errors.Is(err, errImageNotAllowed) || errors.Is(err, errRunImageGone) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -344,6 +361,11 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return nil, false
 	}
+	isolated, err := h.requiresIsolation(kind, jobID)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return nil, false
+	}
 	expiresAt := time.Now().Add(time.Duration(timeout)*time.Second + apikey.JobTokenGrace)
 	principal := apikey.JobPrincipal{Kind: kind, JobID: jobID, RunnerID: runner.ID, Attempt: attempt}
 	_, raw, err := h.apiKeyService.CreateJobToken(orgID, runner.AgentPoolID, principal, expiresAt)
@@ -355,11 +377,12 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		Token: raw, JobID: jobID, Attempt: attempt, Phase: phase, RunType: runType,
 		ExpiresAt: expiresAt.UTC(), ContractVersion: runnercontract.Version,
 		TimeoutSeconds: timeout, Pool: placementSettings, Identity: identity, Image: image,
+		RequiresIsolation: isolated,
 	}, true
 }
 
 func validateJobTokenClaim(expected runnercontract.JobTokenRequest, actual runnercontract.JobStartResponse, kind models.JobType, recovery bool) error {
-	identity := expected.Attempt != 0 || expected.Phase != "" || expected.RunType != ""
+	identity := expected.Attempt != 0 || expected.Phase != "" || expected.RunType != "" || expected.Placed
 	if !identity {
 		if recovery {
 			return repository.ErrInvalidClaim

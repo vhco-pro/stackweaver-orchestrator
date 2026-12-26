@@ -17,6 +17,9 @@
         "phase": {
           "type": "string"
         },
+        "placed": {
+          "type": "boolean"
+        },
         "run_type": {
           "type": "string"
         }

@@ -200,6 +200,8 @@
           "last-run-at": "\u003ctimestamp\u003e",
           "last-run-followed": false,
           "last-run-status": "failed",
+          "last-skip-reason": "previous_occurrence_queued",
+          "last-skipped-at": "\u003ctimestamp\u003e",
           "latest-failure": {
             "created-at": "\u003ctimestamp\u003e",
             "id": "\u003cuuid\u003e",

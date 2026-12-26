@@ -508,3 +508,13 @@ func clearCredentialDefaults(db *gorm.DB) error {
 	}
 	return nil
 }
+
+// clearHostDefaultPort empties the port 22 that earlier releases stored by default on every
+// inventory host (#1661): a chosen 22 cannot be told from the default, while any other port was
+// chosen and stays. The step runs once, so a 22 saved after it survives later starts.
+func clearHostDefaultPort(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE ansible_inventory_hosts SET port = NULL WHERE port = 22`).Error; err != nil {
+		return fmt.Errorf("clearing the default port of inventory hosts: %w", err)
+	}
+	return nil
+}

@@ -441,7 +441,7 @@ func TestWorkflowReferents_EdgeAndNodeInputIsValidated(t *testing.T) {
 			assertBadRequest(t, code, body, conditionDetail)
 		})
 	}
-	const nodeTypeDetail = "node-type must be one of job_template, workflow, inventory_sync, approval"
+	const nodeTypeDetail = "node-type must be one of job_template, inventory_sync, approval"
 	for name, nodeType := range map[string]any{"an unknown node type": "banana", "a node type in another case": "Approval", "a node type of spaces": "  "} {
 		t.Run("a node with "+name, func(t *testing.T) {
 			code, body := postNode(t, map[string]any{"node-type": nodeType, "identifier": "step-" + uuid.NewString()[:8]})
@@ -480,7 +480,7 @@ func TestWorkflowReferents_EdgeAndNodeInputIsValidated(t *testing.T) {
 	// node without one was stored here once and failed when its workflow reached it.
 	// TestWorkflowNodeSource_CreateReadAndUpdate creates one with its source.
 	for _, nodeType := range []models.WorkflowNodeType{
-		models.WorkflowNodeTypeJobTemplate, models.WorkflowNodeTypeWorkflow, models.WorkflowNodeTypeApproval,
+		models.WorkflowNodeTypeJobTemplate, models.WorkflowNodeTypeApproval,
 	} {
 		t.Run("a node of type "+string(nodeType), func(t *testing.T) {
 			code, body := postNode(t, map[string]any{"node-type": string(nodeType), "identifier": "step-" + uuid.NewString()[:8]})

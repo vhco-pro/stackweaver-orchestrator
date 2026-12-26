@@ -31,13 +31,24 @@ func (h *RunnerAgentHandler) SetAllowedRegistries(allowed []string) { h.allowedR
 // list (#933, D6, AC29).
 var errImageNotAllowed = errors.New("not allowed")
 
+// errRunImageGone refuses a job whose launch bound it to a run image that was deleted since, or that is of
+// another organization or engine now: the job never runs in another image than its launch's.
+var errRunImageGone = errors.New("the run image this job was launched with no longer exists, or its project may no longer use it; launch the job template, or start a new job, to run with the current run image")
+
+// imageLevelLaunch is the level of a run image a job kept from its launch while the template, the
+// project and the organization select another one now.
+const imageLevelLaunch = "launch"
+
 // jobImage resolves the run image a job's level rule selects (#933, D0, D6) and records it on the
 // job's placement record with the level it came from; nil runs the platform image. A sync other
-// than a dynamic source's runs the platform image (D2). When the job's pool offers a pull Secret
+// than a dynamic source's runs the platform image (D2). An Ansible job whose launch recorded its run
+// image is placed with that one (#1616). When the job's pool offers a pull Secret
 // for the image's registry, the image names it (D8).
 func (h *RunnerAgentHandler) jobImage(kind models.JobType, jobID string, pool *uuid.UUID) (*runnercontract.JobImage, error) {
 	var resolved settings.Resolved[*uuid.UUID]
 	var table any
+	var org uuid.UUID
+	bound := false
 	switch kind {
 	case models.JobTypeTofuRun:
 		var run models.Run
@@ -60,6 +71,13 @@ func (h *RunnerAgentHandler) jobImage(kind models.JobType, jobID string, pool *u
 			}
 		}
 		resolved, table = settings.EffectiveTemplateRunImage(tmpl, &job.Project, &job.Project.Organization), &models.AnsibleJob{}
+		org = job.Project.OrganizationID
+		if bound = job.RunImageBound; bound {
+			if resolved.Value == nil || job.RunImageID == nil || *resolved.Value != *job.RunImageID {
+				resolved.Level = imageLevelLaunch
+			}
+			resolved.Value = job.RunImageID
+		}
 	case models.JobTypeWorkItem:
 		var item models.WorkItem
 		if err := h.db.First(&item, "id = ?", jobID).Error; err != nil {
@@ -72,24 +90,18 @@ func (h *RunnerAgentHandler) jobImage(kind models.JobType, jobID string, pool *u
 		if err := h.db.First(&src, "id = ?", *item.InventorySourceID).Error; err != nil {
 			return nil, err
 		}
-		project, org, err := ansible.SourceScope(h.db, &src)
+		project, owner, err := ansible.SourceScope(h.db, &src)
 		if err != nil {
 			return nil, err
 		}
-		resolved, table = settings.EffectiveSourceRunImage(&src, project, org), &models.WorkItem{}
+		resolved, table = settings.EffectiveSourceRunImage(&src, project, owner), &models.WorkItem{}
 	}
 	if resolved.Value == nil {
 		return nil, nil //nolint:nilnil // the platform image
 	}
-	var img models.RunImage
-	if err := h.db.First(&img, "id = ?", *resolved.Value).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil //nolint:nilnil // a deleted image defers to the platform image
-		}
+	img, err := h.usableRunImage(*resolved.Value, org, bound)
+	if err != nil || img == nil {
 		return nil, err
-	}
-	if !settings.RegistryAllowed(img.Image, h.allowedRegistries) {
-		return nil, fmt.Errorf("the run image %s (%s) comes from a registry images.allowed_registries does not list (%s): %w", img.Name, img.Image, strings.Join(h.allowedRegistries, ", "), errImageNotAllowed)
 	}
 	out := &runnercontract.JobImage{
 		ID: img.ID.String(), Ref: img.Reference(), Digest: img.Digest, Level: string(resolved.Level),
@@ -114,22 +126,40 @@ func (h *RunnerAgentHandler) jobImage(kind models.JobType, jobID string, pool *u
 	return out, nil
 }
 
-// recordedJobImage is the run image an admitted attempt's decision recorded, rebuilt from its
-// run_images row without resolving the level rule again or writing anything (#1276, D1): nil for the
-// platform image or an image deleted since. The level is the one the placement record kept.
-func (h *RunnerAgentHandler) recordedJobImage(placement models.JobPlacement, pool *uuid.UUID) (*runnercontract.JobImage, error) {
-	if placement.Identity == nil || placement.Identity.RunImageID == nil {
-		return nil, nil //nolint:nilnil // the platform image
+// usableRunImage reads a run image a job is placed with and checks its registry. A bound image is the one
+// an Ansible job's launch kept: it must still be an Ansible image of the job's organization org, or the
+// error is errRunImageGone. Any other image that was deleted reads as nil, the platform image.
+func (h *RunnerAgentHandler) usableRunImage(id, org uuid.UUID, bound bool) (*models.RunImage, error) {
+	query := h.db.Where("id = ?", id)
+	if bound {
+		query = query.Where("organization_id = ? AND kind = ?", org, models.RunImageKindAnsible)
 	}
 	var img models.RunImage
-	if err := h.db.First(&img, "id = ?", *placement.Identity.RunImageID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil //nolint:nilnil // a deleted image defers to the platform image
-		}
+	switch err := query.First(&img).Error; {
+	case errors.Is(err, gorm.ErrRecordNotFound) && bound:
+		return nil, errRunImageGone
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return nil, nil //nolint:nilnil // a deleted image defers to the platform image
+	case err != nil:
 		return nil, err
 	}
 	if !settings.RegistryAllowed(img.Image, h.allowedRegistries) {
 		return nil, fmt.Errorf("the run image %s (%s) comes from a registry images.allowed_registries does not list (%s): %w", img.Name, img.Image, strings.Join(h.allowedRegistries, ", "), errImageNotAllowed)
+	}
+	return &img, nil
+}
+
+// recordedJobImage is the run image an admitted attempt's decision recorded, rebuilt from its
+// run_images row without resolving the level rule again or writing anything (#1276, D1): nil for the
+// platform image, or for an image deleted since that the job's launch did not keep (usableRunImage). The
+// level is the one the placement record kept.
+func (h *RunnerAgentHandler) recordedJobImage(placement models.JobPlacement, pool *uuid.UUID, org uuid.UUID, bound bool) (*runnercontract.JobImage, error) {
+	if placement.Identity == nil || placement.Identity.RunImageID == nil {
+		return nil, nil //nolint:nilnil // the platform image
+	}
+	img, err := h.usableRunImage(*placement.Identity.RunImageID, org, bound)
+	if err != nil || img == nil {
+		return nil, err
 	}
 	out := &runnercontract.JobImage{
 		ID: img.ID.String(), Ref: img.Reference(), Digest: img.Digest, Level: placement.ImageLevel,

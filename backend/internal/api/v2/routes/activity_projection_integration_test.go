@@ -507,6 +507,20 @@ func testLegacyVisibility(t *testing.T) {
 		}
 	})
 
+	// A workspace filter alone reads as the combined one does: the workspace's organization narrows the
+	// query, so that its index serves it. No writer stores a workspace's event under another
+	// organization; one put there shows that the organization is part of the query.
+	t.Run("a workspace list is held to the workspace's organization", func(t *testing.T) {
+		stray := svcaudit.ResourceEvent("update", "stray", v.openWS.ID, v.openWS.Name, nil, svcaudit.Scope{OrganizationID: &v.org2.ID, WorkspaceID: &v.openWS.ID}, coreaudit.Meta{UserID: &v.owner.ID})
+		if err := svcaudit.New(v.db).RecordAll(t.Context(), []coreaudit.Event{stray}); err != nil {
+			t.Fatal(err)
+		}
+		code, rows := v.list(t, wsQ, v.ownerTok)
+		if code != http.StatusOK || hasType(rows, "stray") {
+			t.Errorf("status %d; the workspace list holds a row of another organization: %v", code, rows)
+		}
+	})
+
 	t.Run("the owner's workspace and combined lists hold the matching legacy row only", func(t *testing.T) {
 		for _, q := range []string{wsQ, bothQ} {
 			code, rows := v.list(t, q, v.ownerTok)

@@ -2,5 +2,5 @@
   "method": "GET",
   "path": "/api/v2/ansible/inventories/:id/ini",
   "status": 200,
-  "body": "[ungrouped]\nweb-01.demo.internal ansible_host=10.0.1.11\n\n[webservers]\n\n"
+  "body": "[ungrouped]\nweb-01.demo.internal ansible_host=10.0.1.11 ansible_port=22\n\n[webservers]\n\n"
 }

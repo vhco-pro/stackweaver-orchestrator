@@ -261,21 +261,22 @@ func TestJobArtifacts_DefaultsAreNotSent(t *testing.T) {
 	}
 }
 
-// A managed host's port field is 22 by default and by choice alike, so the inventory a job is served names
-// a port only for another value. A host that must keep 22 beside a credential with a port says so in its
-// variables. TestEngine_Port shows what Ansible makes of both.
+// A managed host without a port is served without ansible_port so the credential's port applies;
+// a host with any port (22 included) is served with ansible_port so it outranks the credential's
+// port (#1661). TestEngine_Port shows what Ansible makes of both.
 func TestAnsibleArtifacts_ManagedHostPorts(t *testing.T) {
 	f := setupMachineCredentials(t)
 	sfx := uuid.NewString()[:8]
+	intPtr := func(v int) *int { return &v }
 	hosts := map[string]struct {
-		port      int
+		port      *int
 		variables models.InventoryVariables
 		want      any
 	}{
-		"unset-" + sfx:    {0, nil, nil},
-		"chosen22-" + sfx: {22, nil, nil},
-		"other-" + sfx:    {2022, nil, float64(2022)},
-		"var22-" + sfx:    {22, models.InventoryVariables{"ansible_port": 22}, float64(22)},
+		"unset-" + sfx:    {nil, nil, nil},
+		"chosen22-" + sfx: {intPtr(22), nil, float64(22)},
+		"other-" + sfx:    {intPtr(2022), nil, float64(2022)},
+		"var22-" + sfx:    {intPtr(2022), models.InventoryVariables{"ansible_port": 22}, float64(22)},
 	}
 	for name, host := range hosts {
 		created, err := f.inventories.CreateHost(t.Context(), f.inventory, name, "", "10.0.0.1", host.port, host.variables, true)
@@ -309,12 +310,52 @@ func TestAnsibleArtifacts_ManagedHostPorts(t *testing.T) {
 				continue
 			}
 			found = true
-			if vars["ansible_port"] != host.want {
-				t.Errorf("host %s is served with ansible_port %v, want %v", name, vars["ansible_port"], host.want)
+			if host.want == nil {
+				if got, present := vars["ansible_port"]; present {
+					t.Errorf("host %s is served with ansible_port %v, want key absent", name, got)
+				}
+			} else if got, present := vars["ansible_port"]; !present || got != host.want {
+				t.Errorf("host %s is served with ansible_port %v (present=%v), want %v", name, got, present, host.want)
 			}
 		}
 		if !found {
 			t.Errorf("the served inventory has no host %s: %s", name, doc.Inventory)
+		}
+	}
+
+	renderedINI, err := f.inventories.GenerateInventoryINI(f.inventory)
+	if err != nil {
+		t.Fatalf("generating INI inventory: %v", err)
+	}
+	effectiveINIPort := func(hostName string) (string, bool) {
+		for _, line := range strings.Split(renderedINI, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 || fields[0] != hostName {
+				continue
+			}
+			var port string
+			var has bool
+			for _, tok := range fields[1:] {
+				if v, ok := strings.CutPrefix(tok, "ansible_port="); ok {
+					port, has = v, true
+				}
+			}
+			return port, has
+		}
+		t.Fatalf("the rendered INI has no host %s:\n%s", hostName, renderedINI)
+		return "", false
+	}
+	for name, host := range hosts {
+		got, has := effectiveINIPort(name)
+		if host.want == nil {
+			if has {
+				t.Errorf("INI host %s has ansible_port=%s, want none", name, got)
+			}
+		} else {
+			want := fmt.Sprintf("%.0f", host.want)
+			if !has || got != want {
+				t.Errorf("INI host %s effective ansible_port = %q (present=%v), want %q", name, got, has, want)
+			}
 		}
 	}
 }
@@ -453,7 +494,7 @@ func TestAnsibleArtifacts_CredentialByPath(t *testing.T) {
 
 	// Each slice needs a host of its own.
 	for _, name := range []string{"slice-a-" + sfx, "slice-b-" + sfx} {
-		host, err := f.inventories.CreateHost(t.Context(), f.inventory, name, "", "", 0, nil, true)
+		host, err := f.inventories.CreateHost(t.Context(), f.inventory, name, "", "", nil, nil, true)
 		if err != nil {
 			t.Fatal(err)
 		}

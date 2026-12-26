@@ -65,6 +65,14 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "auto-destroy-activity-duration": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
+                "auto-destroy-at": {
+                  "description": "Not supported; omitted or null is accepted, any other value is refused with 422.",
+                  "nullable": true
+                },
                 "auto-queue-runs": {
                   "type": "boolean",
                   "nullable": true
@@ -252,6 +260,8 @@
         "assessments-enabled": true,
         "auto-apply": true,
         "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
         "auto-queue-runs": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",

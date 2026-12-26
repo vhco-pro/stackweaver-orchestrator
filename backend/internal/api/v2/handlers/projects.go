@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	terraform "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
@@ -238,6 +239,7 @@ type CreateProjectRequestV2 struct {
 		Attributes struct {
 			Name        string `json:"name" binding:"required"`
 			Description string `json:"description"`
+			terraform.UnsupportedAutoDestroyOptions
 			// Stackweaver extension: the collections the project's jobs take from the job image.
 			AnsibleImageCollections []string `json:"ansible-image-collections" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. Omitted, null or an empty array names none."`
 		} `json:"attributes" binding:"required"`
@@ -252,6 +254,7 @@ type UpdateProjectRequestV2 struct {
 		Attributes struct {
 			Name        *string `json:"name,omitempty"`
 			Description *string `json:"description,omitempty"`
+			terraform.UnsupportedAutoDestroyOptions
 			// TFE tfe_project_settings: default workspace execution settings.
 			DefaultExecutionMode *string                  `json:"default-execution-mode,omitempty"`
 			DefaultAgentPoolID   jsonapi.Nullable[string] `json:"default-agent-pool-id,omitempty"`
@@ -579,6 +582,9 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Name must be between 1 and 200 characters")
 		return
 	}
+	if attrs.RefuseAutoDestroy(c) {
+		return
+	}
 
 	// Check for duplicate name in organization (race condition protection)
 	existing, _ := h.projectRepo.GetByOrganizationAndName(org.ID, attrs.Name)
@@ -697,6 +703,9 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	}
 
 	attrs := req.Data.Attributes
+	if attrs.RefuseAutoDestroy(c) {
+		return
+	}
 
 	if attrs.Name != nil && *attrs.Name != "" {
 		// Check if new name conflicts with existing project in organization
@@ -876,6 +885,9 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	attrs := req.Data.Attributes
+	if attrs.RefuseAutoDestroy(c) {
+		return
+	}
 	if attrs.Name != nil && *attrs.Name != "" && *attrs.Name != project.Name {
 		if existing, _ := h.projectRepo.GetByOrganizationAndName(org.ID, *attrs.Name); existing != nil {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Project with this name already exists in this organization")
