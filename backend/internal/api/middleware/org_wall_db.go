@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -59,14 +60,16 @@ type dbOrgResolver struct {
 	workItem         *repository.WorkItemRepository
 	identityBinding  *repository.IdentityBindingRepository
 	pullSecret       *repository.PullSecretRepository
+	rbac             *rbac.Service
 	db               *gorm.DB
 }
 
 // NewDBOrgResolver builds the production OrgResolver from a database handle.
 func NewDBOrgResolver(db *gorm.DB) OrgResolver {
+	org, team, project := repository.NewOrganizationRepository(db), repository.NewTeamRepository(db), repository.NewProjectRepository(db)
 	return &dbOrgResolver{
-		org:              repository.NewOrganizationRepository(db),
-		project:          repository.NewProjectRepository(db),
+		org:              org,
+		project:          project,
 		workspace:        repository.NewWorkspaceRepository(db),
 		run:              repository.NewRunRepository(db),
 		runTrigger:       repository.NewRunTriggerRepository(db),
@@ -76,7 +79,8 @@ func NewDBOrgResolver(db *gorm.DB) OrgResolver {
 		variable:         repository.NewVariableRepository(db),
 		variableSet:      repository.NewVariableSetRepository(db),
 		gitCredential:    repository.NewGitCredentialRepository(db),
-		team:             repository.NewTeamRepository(db),
+		team:             team,
+		rbac:             rbac.NewServiceWithTeams(org, team, project),
 		agentPool:        repository.NewAgentPoolRepository(db),
 		runner:           repository.NewRunnerRepository(db),
 		vcsConnection:    repository.NewVCSConnectionRepository(db),
@@ -729,4 +733,87 @@ func (r *dbOrgResolver) UserIsOrgOwner(userID, orgID uuid.UUID) (bool, error) {
 		return false, err
 	}
 	return slices.ContainsFunc(teams, func(t models.Team) bool { return t.Name == models.TeamNameOwners }), nil
+}
+
+func (r *dbOrgResolver) UserSeesTeamRecord(ctx context.Context, userID uuid.UUID, record teamRecord, id string) (bool, error) {
+	if record == recordNotificationConfig {
+		config, err := r.notificationCfg.GetByID(id)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case config.WorkspaceID != nil:
+			workspace, err := r.workspace.GetByID(*config.WorkspaceID)
+			if err != nil {
+				return false, err
+			}
+			return r.rbac.CheckWorkspacePermission(ctx, userID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+		case config.ProjectID != nil:
+			return r.rbac.CheckResourcePermission(ctx, userID, rbac.ResourceTypeProject, config.ProjectID.String(), rbac.PermissionProjectRead, config.ProjectID)
+		case config.TeamID != nil:
+			team, err := r.team.GetByID(*config.TeamID)
+			if err != nil {
+				return false, err
+			}
+			return r.rbac.SeesTeam(ctx, userID, team)
+		}
+		return false, nil
+	}
+	team, err := r.teamOfRecord(record, id)
+	if err != nil {
+		return false, err
+	}
+	return r.rbac.SeesTeam(ctx, userID, team)
+}
+
+func (r *dbOrgResolver) CheckTeamRecordReads(ctx context.Context, userID uuid.UUID, record teamRecord) error {
+	orgs, err := r.org.ListByUser(userID)
+	if err != nil {
+		return fmt.Errorf("listing the user's organizations: %w", err)
+	}
+	if len(orgs) == 0 {
+		return nil
+	}
+	secret := &models.Team{ID: uuid.New(), OrganizationID: orgs[0].ID, Visibility: "secret"}
+	if _, err := r.rbac.SeesTeam(ctx, userID, secret); err != nil {
+		return err
+	}
+	if record != recordNotificationConfig {
+		return nil
+	}
+	projects, _, err := r.project.ListByOrganization(orgs[0].ID, 1, 0)
+	if err != nil {
+		return fmt.Errorf("listing the organization's projects: %w", err)
+	}
+	if len(projects) == 0 {
+		return nil
+	}
+	_, err = r.rbac.CheckWorkspacePermission(ctx, userID, uuid.NewString(), rbac.PermissionWorkspaceRead, projects[0].ID)
+	return err
+}
+
+// teamOfRecord loads the team that the record is, or whose access it is.
+func (r *dbOrgResolver) teamOfRecord(record teamRecord, id string) (*models.Team, error) {
+	recordID, err := parseRecordID(id)
+	if err != nil {
+		return nil, err
+	}
+	switch record {
+	case recordTeam:
+		return r.team.GetByID(recordID)
+	case recordTeamWorkspaceAccess:
+		access, err := r.team.GetWorkspaceAccessByID(recordID)
+		if err != nil {
+			return nil, err
+		}
+		return &access.Team, nil
+	case recordTeamProjectAccess:
+		access, err := r.team.GetProjectAccessByID(recordID)
+		if err != nil {
+			return nil, err
+		}
+		return &access.Team, nil
+	case recordNotificationConfig:
+	}
+	return nil, fmt.Errorf("unknown team record %d", record)
 }

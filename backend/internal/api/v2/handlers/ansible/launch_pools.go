@@ -56,10 +56,10 @@ func NewLaunchPoolsHandler(db *gorm.DB, authService *auth.Service, rbacService *
 func (h *LaunchPoolsHandler) ForProject(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Project not found")
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 		return
 	}
-	h.answer(c, id)
+	h.answer(c, id, "Project not found")
 }
 
 // ForInventory is GET /api/v2/ansible/inventories/:id/launch-pools: the pools for the project a Run
@@ -67,12 +67,12 @@ func (h *LaunchPoolsHandler) ForProject(c *gin.Context) {
 func (h *LaunchPoolsHandler) ForInventory(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Inventory not found")
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return
 	}
 	inventory, err := repository.NewAnsibleInventoryRepository(h.db.WithContext(c.Request.Context())).GetByID(id)
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Inventory not found")
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return
 	}
 	projectID, err := adHocLaunchProject(repository.NewProjectRepository(h.db.WithContext(c.Request.Context())), inventory)
@@ -90,7 +90,7 @@ func (h *LaunchPoolsHandler) ForInventory(c *gin.Context) {
 			return
 		}
 		if !manages {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to launch Ansible jobs in this project")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You don't have permission to launch Ansible jobs in this project", "Inventory not found")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
@@ -100,11 +100,13 @@ func (h *LaunchPoolsHandler) ForInventory(c *gin.Context) {
 		apierror.Internal(c, "Failed to resolve the inventory's project", err)
 		return
 	}
-	h.answer(c, projectID)
+	h.answer(c, projectID, "Inventory not found")
 }
 
-// answer writes the launch pools of a project after checking the caller may launch in it.
-func (h *LaunchPoolsHandler) answer(c *gin.Context, projectID uuid.UUID) {
+// answer writes the launch pools of a project after checking the caller may launch in it. missing is the
+// answer to a caller outside the project's organization: what the route answers for an ID that names
+// nothing.
+func (h *LaunchPoolsHandler) answer(c *gin.Context, projectID uuid.UUID, missing string) {
 	ctx := c.Request.Context()
 	db := h.db.WithContext(ctx)
 	user, err := h.authService.GetUserFromContext(c)
@@ -114,7 +116,7 @@ func (h *LaunchPoolsHandler) answer(c *gin.Context, projectID uuid.UUID) {
 	}
 	var project models.Project
 	if err := db.Preload("Organization").First(&project, "id = ?", projectID).Error; err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Project not found")
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 		return
 	}
 	allowed := false
@@ -137,7 +139,7 @@ func (h *LaunchPoolsHandler) answer(c *gin.Context, projectID uuid.UUID) {
 		}
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You don't have permission to launch Ansible jobs in this project")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You don't have permission to launch Ansible jobs in this project", missing)
 		return
 	}
 

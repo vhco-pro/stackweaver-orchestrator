@@ -58,7 +58,7 @@ func TestProvisioningCallback_LaunchErrorIsNotEchoed(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: f.templateID}}
 	c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"host_config_key":"callback-key"}`))
 	c.Request.RemoteAddr = "10.0.0.1:4000" // the fixture's host
-	NewProvisioningCallbackHandler(templates, f.inventoryRepo, jobs).Handle(c)
+	NewProvisioningCallbackHandler(templates, jobs).Handle(c)
 
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500: %s", rec.Code, rec.Body)
@@ -104,7 +104,7 @@ func TestProvisioningCallback_NamesAPlaybookOfAnotherProject(t *testing.T) {
 	c.Params = gin.Params{{Key: "id", Value: f.templateID}}
 	c.Request = httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/", strings.NewReader(`{"host_config_key":"callback-key"}`))
 	c.Request.RemoteAddr = "10.0.0.1:4000" // the fixture's host
-	NewProvisioningCallbackHandler(templates, f.inventoryRepo, jobs).Handle(c)
+	NewProvisioningCallbackHandler(templates, jobs).Handle(c)
 
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), templatePlaybookProjectDetail) {
 		t.Fatalf("status = %d, want 409 with %q: %s", rec.Code, templatePlaybookProjectDetail, rec.Body)

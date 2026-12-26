@@ -146,12 +146,12 @@ func wsReadReq(t *testing.T, f *wsReadFixture, path string, asUser uuid.UUID) in
 
 // TestWorkspaceReadAuthz_CrossTenantDenied is the core AUD-046 assertion: an org-B
 // outsider must not read org-A workspace config by name or ID, and anonymous callers
-// get 401. By name the outsider is answered as for a workspace that does not exist.
+// get 401. The outsider is answered as for a workspace that does not exist.
 func TestWorkspaceReadAuthz_CrossTenantDenied(t *testing.T) {
 	f := setupWorkspaceReadAuthz(t)
 	paths := map[string]int{
 		"/organizations/" + f.orgName + "/workspaces/" + f.workspaceName: http.StatusNotFound,
-		"/workspaces/" + f.workspaceID:                                   http.StatusForbidden,
+		"/workspaces/" + f.workspaceID:                                   http.StatusNotFound,
 	}
 	for p, want := range paths {
 		t.Run("outsider "+p, func(t *testing.T) {

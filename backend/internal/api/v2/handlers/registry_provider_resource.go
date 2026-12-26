@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -51,7 +52,7 @@ func NewRegistryProviderResourceHandler(
 // requireManageProviders authorizes the caller to manage the org's provider
 // registry (create/delete providers, publish binaries). AUD-103. Returns false and
 // writes the error when unauthorized.
-func (h *RegistryProviderResourceHandler) requireManageProviders(c *gin.Context, orgID uuid.UUID) bool {
+func (h *RegistryProviderResourceHandler) requireManageProviders(c *gin.Context, orgID uuid.UUID, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		regProvErr(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -59,14 +60,14 @@ func (h *RegistryProviderResourceHandler) requireManageProviders(c *gin.Context,
 	}
 	ok, err := h.rbacService.CheckOrgManageProviders(c.Request.Context(), user.ID, orgID)
 	if err != nil || !ok {
-		regProvErr(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this organization's registry")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You do not have permission to manage this organization's registry", missing)
 		return false
 	}
 	return true
 }
 
 // requireMember authorizes the caller as a member of the org (provider reads). AUD-103.
-func (h *RegistryProviderResourceHandler) requireMember(c *gin.Context, orgID uuid.UUID) bool {
+func (h *RegistryProviderResourceHandler) requireMember(c *gin.Context, orgID uuid.UUID, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		regProvErr(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -74,7 +75,7 @@ func (h *RegistryProviderResourceHandler) requireMember(c *gin.Context, orgID uu
 	}
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, orgID)
 	if err != nil || !inOrg {
-		regProvErr(c, http.StatusForbidden, "Forbidden", "You are not a member of this organization")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You are not a member of this organization", missing)
 		return false
 	}
 	return true
@@ -120,7 +121,7 @@ func (h *RegistryProviderResourceHandler) CreateProvider(c *gin.Context) {
 		return
 	}
 
-	if !h.requireManageProviders(c, org.ID) {
+	if !h.requireManageProviders(c, org.ID, "Organization not found") {
 		return
 	}
 
@@ -200,7 +201,7 @@ func (h *RegistryProviderResourceHandler) ListProviders(c *gin.Context) {
 		return
 	}
 
-	if !h.requireMember(c, org.ID) {
+	if !h.requireMember(c, org.ID, "Organization not found") {
 		return
 	}
 
@@ -233,7 +234,7 @@ func (h *RegistryProviderResourceHandler) GetProvider(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireMember(c, provider.OrganizationID) {
+	if !h.requireMember(c, provider.OrganizationID, "Registry provider not found") {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, formatRegistryProviderResponse(provider))
@@ -245,7 +246,7 @@ func (h *RegistryProviderResourceHandler) DeleteProvider(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireManageProviders(c, provider.OrganizationID) {
+	if !h.requireManageProviders(c, provider.OrganizationID, "Registry provider not found") {
 		return
 	}
 	files, err := h.providerRepo.Remove(provider.ID)
@@ -263,7 +264,7 @@ func (h *RegistryProviderResourceHandler) GetProviderByID(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireMember(c, provider.OrganizationID) {
+	if !h.requireMember(c, provider.OrganizationID, "Registry provider not found") {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, formatRegistryProviderResponse(provider))
@@ -275,7 +276,7 @@ func (h *RegistryProviderResourceHandler) DeleteProviderByID(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireManageProviders(c, provider.OrganizationID) {
+	if !h.requireManageProviders(c, provider.OrganizationID, "Registry provider not found") {
 		return
 	}
 	files, err := h.providerRepo.Remove(provider.ID)

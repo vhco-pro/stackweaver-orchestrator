@@ -53,10 +53,10 @@
                     "type": "string"
                   }
                 },
-                "inventory-type": {
+                "inventory-path": {
                   "type": "string"
                 },
-                "inventory_path": {
+                "inventory-type": {
                   "type": "string"
                 },
                 "name": {
@@ -87,10 +87,10 @@
                   "type": "object",
                   "additionalProperties": true
                 },
-                "vcs_branch": {
+                "vcs-branch": {
                   "type": "string"
                 },
-                "vcs_repository": {
+                "vcs-repository": {
                   "type": "string"
                 }
               },
@@ -136,7 +136,7 @@
                     }
                   }
                 },
-                "vcs_connection": {
+                "vcs-connection": {
                   "type": "object",
                   "properties": {
                     "data": {
@@ -194,7 +194,7 @@
           "ansible_user": "deploy",
           "ntp_server": "time.example.com"
         },
-        "vcs_branch": "main"
+        "vcs-branch": "main"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
@@ -229,8 +229,8 @@
             "credential-name": "golden-write-aws",
             "description": "Recorded by the golden write harness",
             "identity-binding-id": null,
+            "inventory-path": "aws/fleet.aws_ec2.yml",
             "inventory-type": "vcs",
-            "inventory_path": "aws/fleet.aws_ec2.yml",
             "last-sync-at": null,
             "last-sync-error": "",
             "last-sync-hosts-discovered": 0,
@@ -246,8 +246,8 @@
             "update-on-launch": false,
             "updated-at": "\u003ctimestamp\u003e",
             "variables": {},
-            "vcs_branch": "main",
-            "vcs_repository": "stackweaver-demo/inventories"
+            "vcs-branch": "main",
+            "vcs-repository": "stackweaver-demo/inventories"
           },
           "id": "\u003cuuid\u003e",
           "relationships": {
@@ -285,8 +285,8 @@
             "credential-name": "",
             "description": "Recorded by the golden write harness",
             "identity-binding-id": null,
+            "inventory-path": "aws/fleet.aws_ec2.yml",
             "inventory-type": "vcs",
-            "inventory_path": "aws/fleet.aws_ec2.yml",
             "last-sync-at": null,
             "last-sync-error": "",
             "last-sync-hosts-discovered": 0,
@@ -302,9 +302,9 @@
             "update-on-launch": false,
             "updated-at": "\u003ctimestamp\u003e",
             "variables": {},
-            "vcs_branch": "main",
-            "vcs_connection_id": "\u003cuuid\u003e",
-            "vcs_repository": "stackweaver-demo/inventories"
+            "vcs-branch": "main",
+            "vcs-connection-id": "\u003cuuid\u003e",
+            "vcs-repository": "stackweaver-demo/inventories"
           },
           "id": "\u003cuuid\u003e",
           "relationships": {
@@ -323,7 +323,7 @@
                 "type": "projects"
               }
             },
-            "vcs_connection": {
+            "vcs-connection": {
               "data": {
                 "id": "\u003cuuid\u003e",
                 "type": "vcs-connections"

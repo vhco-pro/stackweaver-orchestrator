@@ -514,7 +514,8 @@ type VCSRepoRequest struct {
 	Branch            string `json:"branch,omitempty"`
 	OAuthTokenID      string `json:"oauth-token-id,omitempty"` //nolint:gosec // G117: reference ID, not a secret
 	GHAInstallationID string `json:"github-app-installation-id,omitempty"`
-	IngressSubmodules bool   `json:"ingress-submodules,omitempty"`
+	// IngressSubmodules is a pointer as in go-tfe: an update without it keeps the stored value.
+	IngressSubmodules *bool  `json:"ingress-submodules,omitempty"`
 	TagsRegex         string `json:"tags-regex,omitempty"`
 }
 
@@ -655,7 +656,7 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		return jsonapi.Document{}, false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view outputs")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view outputs", "Workspace not found")
 		return jsonapi.Document{}, false
 	}
 	var rows []models.StateVersionOutput
@@ -1514,6 +1515,10 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != "workspaces" {
+		jsonapi.WriteWrongType(c, "workspaces", req.Data.Type)
+		return
+	}
 
 	// Extract from JSON:API format (TFE-compatible)
 	if req.Data.Attributes.Name == "" {
@@ -1735,8 +1740,8 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Set VCS-specific fields from vcs-repo
-	if attrs.VCSRepo != nil {
-		workspace.VCSIngressSubmodules = attrs.VCSRepo.IngressSubmodules
+	if attrs.VCSRepo != nil && attrs.VCSRepo.IngressSubmodules != nil {
+		workspace.VCSIngressSubmodules = *attrs.VCSRepo.IngressSubmodules
 	}
 
 	// Set run timeout if provided (custom extension, not in TFE spec). Zero defers to the project,
@@ -1832,6 +1837,10 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	var req UpdateWorkspaceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != "workspaces" {
+		jsonapi.WriteWrongType(c, "workspaces", req.Data.Type)
 		return
 	}
 
@@ -2092,7 +2101,10 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 
 	// Update VCS sub-fields from vcs-repo
 	if attrs.VCSRepo != nil {
-		workspace.VCSIngressSubmodules = attrs.VCSRepo.IngressSubmodules
+		if include := attrs.VCSRepo.IngressSubmodules; include != nil && *include != workspace.VCSIngressSubmodules {
+			changes["vcs_ingress_submodules"] = *include
+			workspace.VCSIngressSubmodules = *include
+		}
 		// Only an empty tags-regex gets here; it clears one stored before the setting was refused.
 		workspace.VCSTagsRegex = ""
 	}
@@ -2177,7 +2189,8 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 // it, as Terraform Enterprise does: the owners team, "Manage all workspaces", admin or maintain
 // access on its project, or admin access on the workspace. Write access is not enough: it runs,
 // applies, and edits variables and state. It writes the JSON:API error and returns false when
-// unauthorized - 401 (no auth), 403 (no permission), 500 (lookup failure).
+// unauthorized - 401 (no auth), 403 (a member without the permission), 404 (outside the
+// organization), 500 (lookup failure).
 func (h *WorkspaceHandlerV2) authorizeWorkspaceAdmin(c *gin.Context, workspace *models.Workspace) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -2190,7 +2203,7 @@ func (h *WorkspaceHandlerV2) authorizeWorkspaceAdmin(c *gin.Context, workspace *
 		return false
 	}
 	if !isAdmin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Changing the settings of a workspace or deleting it requires admin access to the workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Changing the settings of a workspace or deleting it requires admin access to the workspace", "Workspace not found")
 		return false
 	}
 	return true
@@ -2210,12 +2223,12 @@ func (h *WorkspaceHandlerV2) knownToCaller(c *gin.Context, workspace *models.Wor
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve workspace organization")
 		return false
 	}
-	member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, project.OrganizationID)
+	inside, err := apierror.InsideOrganization(c, h.rbacService, user.ID, project.OrganizationID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false
 	}
-	if !member {
+	if !inside {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return false
 	}
@@ -2225,10 +2238,17 @@ func (h *WorkspaceHandlerV2) knownToCaller(c *gin.Context, workspace *models.Wor
 // authorizeWorkspaceRead gates a read of a workspace on read access to it, as Terraform
 // Enterprise does: a grant on the workspace or its project, "view all workspaces" or "manage all
 // workspaces", or the owners team. Membership of the organization alone reads nothing. It writes
-// the JSON:API error and returns false when unauthorized - 401 (no auth), 403 (no read access).
+// the JSON:API error and returns false when unauthorized - 401 (no auth), 403 (a member without read
+// access), 404 (outside the organization).
 // AUD-046: the read-by-name/ID endpoints returned workspace configuration (VCS repo, agent pool,
 // execution mode) to any authenticated user cross-tenant.
 func (h *WorkspaceHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspace *models.Workspace) bool {
+	return h.authorizeWorkspaceReadAs(c, workspace, "Workspace not found")
+}
+
+// authorizeWorkspaceReadAs is authorizeWorkspaceRead for a route that names an object of the workspace:
+// missing is what that route answers for an ID that names nothing.
+func (h *WorkspaceHandlerV2) authorizeWorkspaceReadAs(c *gin.Context, workspace *models.Workspace, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -2236,7 +2256,7 @@ func (h *WorkspaceHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspace *m
 	}
 	allowed, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
 	if err != nil || !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to read this workspace", missing)
 		return false
 	}
 	return true
@@ -2407,7 +2427,7 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to lock workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to lock workspace", "Workspace not found")
 		return
 	}
 
@@ -2475,7 +2495,7 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to unlock workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to unlock workspace", "Workspace not found")
 		return
 	}
 
@@ -2541,7 +2561,7 @@ func (h *WorkspaceHandlerV2) ForceUnlock(c *gin.Context) {
 		return
 	}
 	if !isAdmin {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force-unlocking a workspace requires admin access to the workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Force-unlocking a workspace requires admin access to the workspace", "Workspace not found")
 		return
 	}
 
@@ -2619,6 +2639,10 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	var req UpdateWorkspaceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != "workspaces" {
+		jsonapi.WriteWrongType(c, "workspaces", req.Data.Type)
 		return
 	}
 
@@ -2813,7 +2837,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 
 	// Update VCS sub-fields from vcs-repo
 	if attrs.VCSRepo != nil {
-		workspace.VCSIngressSubmodules = attrs.VCSRepo.IngressSubmodules
+		if attrs.VCSRepo.IngressSubmodules != nil {
+			workspace.VCSIngressSubmodules = *attrs.VCSRepo.IngressSubmodules
+		}
 		// Only an empty tags-regex gets here; it clears one stored before the setting was refused.
 		workspace.VCSTagsRegex = ""
 	}

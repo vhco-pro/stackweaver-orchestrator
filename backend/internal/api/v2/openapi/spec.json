@@ -1738,10 +1738,10 @@
                     "identity-binding-id": {
                       "nullable": true
                     },
-                    "inventory-type": {
+                    "inventory-path": {
                       "type": "string"
                     },
-                    "inventory_path": {
+                    "inventory-type": {
                       "type": "string"
                     },
                     "last-sync-at": {
@@ -1792,10 +1792,10 @@
                       "type": "object",
                       "additionalProperties": true
                     },
-                    "vcs_branch": {
+                    "vcs-branch": {
                       "type": "string"
                     },
-                    "vcs_repository": {
+                    "vcs-repository": {
                       "type": "string"
                     }
                   }
@@ -1929,10 +1929,10 @@
                   "identity-binding-id": {
                     "nullable": true
                   },
-                  "inventory-type": {
+                  "inventory-path": {
                     "type": "string"
                   },
-                  "inventory_path": {
+                  "inventory-type": {
                     "type": "string"
                   },
                   "last-sync-at": {
@@ -1983,10 +1983,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
-                  "vcs_branch": {
+                  "vcs-branch": {
                     "type": "string"
                   },
-                  "vcs_repository": {
+                  "vcs-repository": {
                     "type": "string"
                   }
                 }
@@ -2088,6 +2088,9 @@
                     "ask-skip-tags-on-launch": {
                       "type": "boolean"
                     },
+                    "ask-source-mode-on-launch": {
+                      "type": "boolean"
+                    },
                     "ask-tags-on-launch": {
                       "type": "boolean"
                     },
@@ -2139,6 +2142,9 @@
                     },
                     "name": {
                       "type": "string"
+                    },
+                    "playbook-source-mode": {
+                      "nullable": true
                     },
                     "recent-runs": {
                       "type": "array",
@@ -2337,6 +2343,9 @@
                   "ask-skip-tags-on-launch": {
                     "type": "boolean"
                   },
+                  "ask-source-mode-on-launch": {
+                    "type": "boolean"
+                  },
                   "ask-tags-on-launch": {
                     "type": "boolean"
                   },
@@ -2398,6 +2407,9 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "playbook-source-mode": {
+                    "nullable": true
                   },
                   "recent-runs": {
                     "type": "array",
@@ -2587,6 +2599,10 @@
                     "become-enabled": {
                       "type": "boolean"
                     },
+                    "callback-address": {
+                      "type": "string",
+                      "description": "The address of the host whose provisioning callback started the job. Empty for a job that no callback started."
+                    },
                     "check-mode": {
                       "type": "boolean",
                       "description": "The mode that was requested: true for a check job and for an ad hoc command launched in check mode, also while the job is pending and when it was refused. It does not say that no host was changed: a module that ignores check mode can change hosts."
@@ -2760,6 +2776,10 @@
                     "source-commit": {
                       "type": "string",
                       "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
+                    },
+                    "source-mode": {
+                      "type": "string",
+                      "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                     },
                     "source-repository": {
                       "type": "string"
@@ -2973,8 +2993,25 @@
                   "ansible-version": {
                     "type": "string"
                   },
+                  "artifacts": {
+                    "type": "object",
+                    "description": "What the job's play published with set_stats for the whole run, by name, with every number as the play wrote it. Empty while the job runs, when its play published nothing, when nothing of what it published was kept and when the kept part is hidden (artifacts-hidden). With artifacts-dropped it holds the entries that were kept, if any. The marker _ansible_no_log is never in it. Only the read of one job has it.",
+                    "additionalProperties": true
+                  },
+                  "artifacts-dropped": {
+                    "type": "boolean",
+                    "description": "Whether the play published data that was not kept, because it is over 64 KiB, nested deeper than 16 levels, not acceptable, holds a secret value of the job in a name, or could not be stored. For a name, only the top-level members that hold it are left out, and the others are kept. The job's output says so."
+                  },
+                  "artifacts-hidden": {
+                    "type": "boolean",
+                    "description": "Whether what the play published is not to be logged: the play marked it so with the key _ansible_no_log, or it holds a secret value the job was given. It is stored encrypted and not returned. In a workflow it can be passed to later nodes that may receive it."
+                  },
                   "become-enabled": {
                     "type": "boolean"
+                  },
+                  "callback-address": {
+                    "type": "string",
+                    "description": "The address of the host whose provisioning callback started the job. Empty for a job that no callback started."
                   },
                   "check-mode": {
                     "type": "boolean",
@@ -3159,6 +3196,10 @@
                   "source-commit": {
                     "type": "string",
                     "description": "The commit of the playbook snapshot the job is bound to: the one published when it was launched, or the one its own capture stored. Empty until the job is bound, for an ad hoc job, and for a job from before it was recorded. It says what the job was given, not that the job ran: a job that was canceled or refused before its play started still names it."
+                  },
+                  "source-mode": {
+                    "type": "string",
+                    "description": "The playbook source mode the job was launched with: the launch's own, or else the playbook's. cached runs the playbook's snapshot, or a capture of the branch when there was none; fresh runs a capture of the branch, requested with the job or already in progress then. Empty for a playbook that is not from a repository, for an ad hoc job, and for a job that a required inventory refresh stopped at launch."
                   },
                   "source-repository": {
                     "type": "string"
@@ -4310,11 +4351,26 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "hidden-artifact-count": {
+                      "type": "integer",
+                      "description": "How many more values, published as not to be logged, the node's job was given or not given. Their names are not returned."
+                    },
                     "identifier": {
                       "type": "string"
                     },
                     "node-type": {
                       "type": "string"
+                    },
+                    "omitted-artifact-count": {
+                      "type": "integer",
+                      "description": "How many plain values the node's job was not given that no entry of withheld-artifact-names stands for. An entry stands for the values with its name and its reason, so a listed name can have values counted here for another reason. A name that several other projects published counts once for each of them."
+                    },
+                    "received-artifact-names": {
+                      "type": "array",
+                      "description": "The names of the values the launch of the node's job accepted of what the jobs of earlier nodes published with set_stats. A priority variable set can still replace one. Never a value, nor the name of a value published as not to be logged.",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "started-at": {
                       "type": "string",
@@ -4325,6 +4381,21 @@
                     },
                     "status-reason": {
                       "type": "string"
+                    },
+                    "withheld-artifact-names": {
+                      "type": "array",
+                      "description": "The names of the values earlier nodes published that the node's job was not given, each with the reason: other-project (published by a job of another project), not-prompted (the job template does not prompt for variables), launch-rule (a launch may not set such a variable) or too-large (together the values are over 256 KiB). A client treats any other reason as unknown. At most 100 entries, sorted by name, and a name of more than 256 bytes is cut.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   }
                 },
@@ -6024,6 +6095,28 @@
         }
       },
       "delete-api-v2-ansible-jobs-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-ansible-jobs-id-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -8746,11 +8839,36 @@
                   "head-commit": {
                     "type": "string"
                   },
+                  "lfs-pointer-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
                   "snapshot-commit": {
                     "type": "string"
                   },
                   "state": {
                     "type": "string"
+                  },
+                  "submodules": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "repository": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -8926,6 +9044,99 @@
                 "title": {
                   "type": "string"
                 }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-configuration-versions-id-200": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "auto-queue-runs": {
+                    "type": "boolean"
+                  },
+                  "created-at": {
+                    "type": "string"
+                  },
+                  "lfs-pointer-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "speculative": {
+                    "type": "boolean"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "submodules": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "repository": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "updated-at": {
+                    "type": "string"
+                  },
+                  "upload-url": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {
+                "type": "object",
+                "properties": {
+                  "upload": {
+                    "type": "string"
+                  }
+                }
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "workspace": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
               }
             }
           }
@@ -13445,6 +13656,9 @@
                     "hosts-discovered": {
                       "type": "integer"
                     },
+                    "lfs-pointer-count": {
+                      "type": "integer"
+                    },
                     "source-name": {
                       "type": "string"
                     },
@@ -13454,6 +13668,23 @@
                     },
                     "status": {
                       "type": "string"
+                    },
+                    "submodules": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "commit": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "repository": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     },
                     "triggered-by": {
                       "type": "string"
@@ -13569,6 +13800,9 @@
                   "hosts-discovered": {
                     "type": "integer"
                   },
+                  "lfs-pointer-count": {
+                    "type": "integer"
+                  },
                   "output": {
                     "type": "string"
                   },
@@ -13581,6 +13815,23 @@
                   },
                   "status": {
                     "type": "string"
+                  },
+                  "submodules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "repository": {
+                          "type": "string"
+                        }
+                      }
+                    }
                   },
                   "triggered-by": {
                     "type": "string"
@@ -15490,10 +15741,10 @@
                   "identity-binding-id": {
                     "nullable": true
                   },
-                  "inventory-type": {
+                  "inventory-path": {
                     "type": "string"
                   },
-                  "inventory_path": {
+                  "inventory-type": {
                     "type": "string"
                   },
                   "last-sync-at": {
@@ -15551,14 +15802,14 @@
                       }
                     }
                   },
-                  "vcs_branch": {
+                  "vcs-branch": {
                     "type": "string"
                   },
-                  "vcs_connection_id": {
+                  "vcs-connection-id": {
                     "type": "string",
                     "format": "uuid"
                   },
-                  "vcs_repository": {
+                  "vcs-repository": {
                     "type": "string"
                   }
                 }
@@ -15622,7 +15873,7 @@
                       }
                     }
                   },
-                  "vcs_connection": {
+                  "vcs-connection": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -15703,6 +15954,14 @@
                 "detail": {
                   "type": "string"
                 },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
                 "status": {
                   "type": "string"
                 },
@@ -15745,7 +16004,7 @@
                       "type": "string"
                     }
                   },
-                  "inventory_path": {
+                  "inventory-path": {
                     "type": "string",
                     "nullable": true
                   },
@@ -15781,11 +16040,11 @@
                     "nullable": true,
                     "additionalProperties": true
                   },
-                  "vcs_branch": {
+                  "vcs-branch": {
                     "type": "string",
                     "nullable": true
                   },
-                  "vcs_repository": {
+                  "vcs-repository": {
                     "type": "string",
                     "nullable": true
                   }
@@ -15829,7 +16088,7 @@
                       }
                     }
                   },
-                  "vcs_connection": {
+                  "vcs-connection": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -16036,6 +16295,10 @@
                     "nullable": true
                   },
                   "ask-skip-tags-on-launch": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "ask-source-mode-on-launch": {
                     "type": "boolean",
                     "nullable": true
                   },
@@ -17956,7 +18219,8 @@
                         "type": "string"
                       },
                       "ingress-submodules": {
-                        "type": "boolean"
+                        "type": "boolean",
+                        "nullable": true
                       },
                       "oauth-token-id": {
                         "type": "string"
@@ -20073,7 +20337,8 @@
                         "type": "string"
                       },
                       "ingress-submodules": {
-                        "type": "boolean"
+                        "type": "boolean",
+                        "nullable": true
                       },
                       "oauth-token-id": {
                         "type": "string"
@@ -20971,6 +21236,13 @@
                           "rps": {
                             "type": "integer"
                           }
+                        }
+                      },
+                      "submodule-public-hosts": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
                         }
                       },
                       "sync-timeout": {
@@ -21947,6 +22219,62 @@
           }
         }
       },
+      "post-api-v2-ansible-job-templates-id-callback-200-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-job-templates-id-callback-201-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "limit": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-job-templates-id-callback-error-400": {
         "type": "object",
         "properties": {
@@ -21969,13 +22297,115 @@
           }
         }
       },
+      "post-api-v2-ansible-job-templates-id-callback-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-job-templates-id-callback-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-job-templates-id-callback-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-job-templates-id-callback-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-job-templates-id-callback-form-request": {
+        "type": "object",
+        "properties": {
+          "host_config_key": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host_config_key"
+        ]
+      },
       "post-api-v2-ansible-job-templates-id-callback-request": {
         "type": "object",
         "properties": {
           "host_config_key": {
             "type": "string"
           }
-        }
+        },
+        "required": [
+          "host_config_key"
+        ]
       },
       "post-api-v2-ansible-job-templates-id-credentials-error-404": {
         "type": "object",
@@ -22104,6 +22534,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "source-mode": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "tags": {
                     "type": "string",
                     "nullable": true
@@ -22202,6 +22636,28 @@
         }
       },
       "post-api-v2-ansible-jobs-id-actions-relaunch-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-jobs-id-actions-relaunch-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -23742,10 +24198,10 @@
                   "identity-binding-id": {
                     "nullable": true
                   },
-                  "inventory-type": {
+                  "inventory-path": {
                     "type": "string"
                   },
-                  "inventory_path": {
+                  "inventory-type": {
                     "type": "string"
                   },
                   "last-sync-at": {
@@ -23803,14 +24259,14 @@
                       }
                     }
                   },
-                  "vcs_branch": {
+                  "vcs-branch": {
                     "type": "string"
                   },
-                  "vcs_connection_id": {
+                  "vcs-connection-id": {
                     "type": "string",
                     "format": "uuid"
                   },
-                  "vcs_repository": {
+                  "vcs-repository": {
                     "type": "string"
                   }
                 }
@@ -23874,7 +24330,7 @@
                       }
                     }
                   },
-                  "vcs_connection": {
+                  "vcs-connection": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -23933,6 +24389,14 @@
                 "detail": {
                   "type": "string"
                 },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
                 "status": {
                   "type": "string"
                 },
@@ -23972,10 +24436,10 @@
                       "type": "string"
                     }
                   },
-                  "inventory-type": {
+                  "inventory-path": {
                     "type": "string"
                   },
-                  "inventory_path": {
+                  "inventory-type": {
                     "type": "string"
                   },
                   "name": {
@@ -24006,10 +24470,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
-                  "vcs_branch": {
+                  "vcs-branch": {
                     "type": "string"
                   },
-                  "vcs_repository": {
+                  "vcs-repository": {
                     "type": "string"
                   }
                 },
@@ -24055,7 +24519,7 @@
                       }
                     }
                   },
-                  "vcs_connection": {
+                  "vcs-connection": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -24125,6 +24589,9 @@
                     "type": "boolean"
                   },
                   "ask-skip-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-source-mode-on-launch": {
                     "type": "boolean"
                   },
                   "ask-tags-on-launch": {
@@ -24352,6 +24819,10 @@
                   },
                   "skip-tags": {
                     "type": "string"
+                  },
+                  "source-mode": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "tags": {
                     "type": "string"
@@ -27015,7 +27486,8 @@
                         "type": "string"
                       },
                       "ingress-submodules": {
-                        "type": "boolean"
+                        "type": "boolean",
+                        "nullable": true
                       },
                       "oauth-token-id": {
                         "type": "string"
@@ -28002,6 +28474,10 @@
       "post-api-v2-runner-jobs-id-complete-request": {
         "type": "object",
         "properties": {
+          "artifacts": {},
+          "artifacts_dropped": {
+            "type": "integer"
+          },
           "attempt": {
             "type": "integer"
           },
@@ -28105,6 +28581,32 @@
                 "type": "string"
               },
               "inventory": {},
+              "manifest": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "lfs_pointer_count": {
+                    "type": "integer"
+                  },
+                  "submodules": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "commit": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "repository": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
               "stderr": {
                 "type": "string"
               }
@@ -28491,7 +28993,73 @@
           }
         }
       },
+      "post-api-v2-runner-jobs-id-snapshot-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-runner-jobs-id-snapshot-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-snapshot-error-413": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-snapshot-error-503": {
         "type": "object",
         "properties": {
           "errors": {
@@ -28909,6 +29477,94 @@
         "required": [
           "name"
         ]
+      },
+      "post-api-v2-runner-work-items-id-submodule-tokens-200": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
+      "post-api-v2-runner-work-items-id-submodule-tokens-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-work-items-id-submodule-tokens-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-work-items-id-submodule-tokens-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-work-items-id-submodule-tokens-request": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          }
+        }
       },
       "post-api-v2-runners-id-actions-drain-error-404": {
         "type": "object",
@@ -41787,6 +42443,7 @@
         }
       },
       "patch": {
+        "description": "Group membership is not a host attribute: `group_ids` or `group-ids` answers 400 with a `source.pointer` to it, whatever its value, and nothing of the request is saved. A client that always sends an empty list or null leaves the attribute out. A host joins and leaves a group with POST and DELETE on `/api/v2/ansible/hosts/:id/groups/:group_id`.",
         "operationId": "patch-api-v2-ansible-hosts-id",
         "parameters": [
           {
@@ -42212,11 +42869,11 @@
                     }
                   },
                   "null-vcs-connection": {
-                    "summary": "The inventory is of type vcs, which needs its connection. On any other type a null vcs_connection clears it.",
+                    "summary": "The inventory is of type vcs, which needs its connection. On any other type a null vcs-connection clears it.",
                     "value": {
                       "errors": [
                         {
-                          "detail": "data.relationships.vcs_connection.data cannot be null: an inventory of type vcs reads its hosts through its connection",
+                          "detail": "data.relationships.vcs-connection.data cannot be null: an inventory of type vcs reads its hosts through its connection",
                           "status": "400",
                           "title": "Bad Request"
                         }
@@ -42275,6 +42932,21 @@
                       "errors": [
                         {
                           "detail": "update-on-launch and update-cache-timeout apply only to VCS inventories",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "unknown-member": {
+                    "summary": "The document holds an attribute or a relationship an inventory does not have. Each one is an error whose source points at it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "vcs_branch is not an attribute of an inventory. Use vcs-branch.",
+                          "source": {
+                            "pointer": "/data/attributes/vcs_branch"
+                          },
                           "status": "422",
                           "title": "Unprocessable Entity"
                         }
@@ -42696,6 +43368,7 @@
         }
       },
       "post": {
+        "description": "Group membership is not a host attribute: `group_ids` or `group-ids` answers 400 with a `source.pointer` to it, whatever its value, and nothing of the request is saved. A client that always sends an empty list or null leaves the attribute out. A host joins and leaves a group with POST and DELETE on `/api/v2/ansible/hosts/:id/groups/:group_id`.",
         "operationId": "post-api-v2-ansible-inventories-id-hosts",
         "parameters": [
           {
@@ -43626,6 +44299,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/callback": {
       "post": {
+        "description": "Launches the job template for the host that calls, which is recognised by its address. A new job answers 201. While the job of an earlier call from the same address is unfinished, that job answers 200 and none is created. `limit` names the host the job is meant for, also when the job failed before it started. It is empty while the job waits for the inventory to list the host, and stays empty when the host is never found. A call whose address is not that of exactly one enabled host answers 400, unless a refresh of the inventory can add the host. So does a template whose agent pool does not exist or does not let the project use it. A wrong key, and a template that takes no callbacks, answer 403. A template that is disabled, whose playbook belongs to another project, or whose variables set how its jobs connect answers 409. A template whose agent pool does not offer the job's identity binding answers 422.",
         "operationId": "post-api-v2-ansible-job-templates-id-callback",
         "parameters": [
           {
@@ -43639,6 +44313,14 @@
         ],
         "requestBody": {
           "content": {
+            "application/json": {
+              "example": {
+                "host_config_key": "\u003csecret\u003e"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-request"
+              }
+            },
             "application/vnd.api+json": {
               "example": {
                 "host_config_key": "\u003csecret\u003e"
@@ -43646,16 +44328,35 @@
               "schema": {
                 "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-request"
               }
+            },
+            "application/x-www-form-urlencoded": {
+              "example": {
+                "host_config_key": "\u003csecret\u003e"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-form-request"
+              }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders. The server also accepts application/x-www-form-urlencoded, described from one accepted request. The server also accepts application/json, with the same members.",
+          "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-200-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "201": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ansible-jobs-response"
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-201-response"
                 }
               }
             },
@@ -43664,12 +44365,146 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "no-single-host": {
+                    "summary": "The calling address is not the address of exactly one enabled host, and no refresh can add it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The calling address does not match exactly one host of the template's inventory",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  },
+                  "pool-not-usable": {
+                    "summary": "The agent pool of the job template, its project or its organization does not let the project use it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "agent pool \"build-agents\" does not let project \"platform\" use it; it is the job template's pool, so change the template's pool or the pool's allowed projects",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-error-400"
                 }
               }
             },
             "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "key-refused": {
+                    "summary": "The key is wrong, or the template takes no provisioning callbacks.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Provisioning callbacks are not enabled for this template or the key is wrong",
+                          "status": "403",
+                          "title": "Forbidden"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "template-not-found": {
+                    "summary": "The job template does not exist.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Job template not found",
+                          "status": "404",
+                          "title": "Not Found"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "connection-variables": {
+                    "summary": "A variable of the template, or of a variable set it uses, sets how its jobs connect.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The job template's variables set how its jobs connect, so it takes no provisioning callbacks",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "template-disabled": {
+                    "summary": "The job template is disabled.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Job template is disabled",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "identity-not-offered": {
+                    "summary": "The agent pool does not offer the identity binding of the job.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the job's identity binding is not offered by agent pool \"hosted\": identity binding not offered by the pool: identity binding \"deploy\" belongs to another pool than the one the job runs on; select a binding its pool offers, or none for the platform identity",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-callback-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/job-templates/:id/callback",
@@ -43899,7 +44734,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/launch": {
       "post": {
-        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
+        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. A `source-mode` other than the playbook's own needs `ask-source-mode-on-launch`. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Every `source-mode` such a caller sends needs `ask-source-mode-on-launch`, also the playbook's own. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch answers 409, and starts no job, when the template or its credentials were changed while it was launched; send it again. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
         "operationId": "post-api-v2-ansible-job-templates-id-launch",
         "parameters": [
           {
@@ -44313,6 +45148,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "step-not-settled": {
+                    "summary": "The job has ended, and the step of the workflow run that launched it has yet to take its result. Try again once the step has ended, usually after a few seconds.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The workflow step of this job has yet to take the job's result. Try again in a moment.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-jobs-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/ansible/jobs/:id",
@@ -44403,7 +45262,7 @@
     },
     "/api/v2/ansible/jobs/{id}/actions/relaunch": {
       "post": {
-        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. Neither refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it.",
+        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored, and with the source mode its launch set, if that was another than the playbook's at the time. A launch that set none, or the playbook's own, follows the playbook's mode now. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. It also answers 409, and starts no job, when the template was changed while the job was launched again; send it again. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. It also answers 403 when it would run a playbook kept cached fresh and the caller may not edit the playbook. No refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it. It also answers 409 for a job a provisioning callback started: the host calls again, or you launch the template.",
         "operationId": "post-api-v2-ansible-jobs-id-actions-relaunch",
         "parameters": [
           {
@@ -44435,6 +45294,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "callback-job": {
+                    "summary": "A provisioning callback started the job, so it belongs to the host that called.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "A provisioning callback's job cannot be relaunched. The host calls again, or launch the template.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-jobs-id-actions-relaunch-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/jobs/:id/actions/relaunch",
@@ -45816,7 +46699,7 @@
         ]
       },
       "patch": {
-        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. ",
+        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it.",
         "operationId": "patch-api-v2-ansible-workflow-nodes-id",
         "parameters": [
           {
@@ -46351,7 +47234,7 @@
         }
       },
       "post": {
-        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. A node of the `workflow` type answers 422: a workflow cannot run another one.",
+        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
         "operationId": "post-api-v2-ansible-workflows-id-nodes",
         "parameters": [
           {
@@ -46627,6 +47510,7 @@
     },
     "/api/v2/configuration-versions/{id}": {
       "get": {
+        "description": "A version that was captured from the workspace's repository has `lfs-pointer-count`, the number of Git LFS pointer files in it, and with `ingress-submodules` on also `submodules`, the path, repository and commit of each submodule it holds. An uploaded version has neither.",
         "operationId": "get-api-v2-configuration-versions-id",
         "parameters": [
           {
@@ -46639,6 +47523,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-configuration-versions-id-200"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -49020,6 +49914,21 @@
                         }
                       ]
                     }
+                  },
+                  "unknown-member": {
+                    "summary": "The document holds an attribute or a relationship an inventory does not have. Each one is an error whose source points at it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "vcs_branch is not an attribute of an inventory. Use vcs-branch.",
+                          "source": {
+                            "pointer": "/data/attributes/vcs_branch"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
                   }
                 },
                 "schema": {
@@ -49038,7 +49947,7 @@
     },
     "/api/v2/organizations/{name}/ansible/job-templates": {
       "get": {
-        "description": "`meta.supports` lists the features of this API that a client cannot tell from an empty list; `launch-prompts` says that job templates have the `ask-...-on-launch` attributes.",
+        "description": "`meta.supports` lists the features of this API that a client cannot tell from an empty list; `launch-prompts` says that job templates have the `ask-...-on-launch` attributes, and `launch-source-mode` that they have `ask-source-mode-on-launch` and that a launch takes `source-mode`. `playbook-source-mode` is the mode a launch runs when it names none, and null when the playbook is not from a repository, so that a launch takes no `source-mode`.",
         "operationId": "get-api-v2-organizations-name-ansible-job-templates",
         "parameters": [
           {
@@ -49292,7 +50201,7 @@
         }
       },
       "post": {
-        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. An agent pool that the project may not use answers 400, as a pool that does not exist does.",
+        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. An agent pool that the project may not use answers 400, as a pool that does not exist does. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. ",
         "operationId": "post-api-v2-organizations-name-ansible-jobs",
         "parameters": [
           {
@@ -50053,7 +50962,7 @@
         }
       },
       "post": {
-        "description": "The launch values of a job template schedule are in `config`, as `extra_vars`, `limit`, `tags` and `skip_tags`. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. ",
+        "description": "The launch values of a job template schedule are in `config`, as `extra_vars`, `limit`, `tags` and `skip_tags`. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. The job runs the playbook with the playbook's own source mode. ",
         "operationId": "post-api-v2-organizations-name-ansible-schedules",
         "parameters": [
           {
@@ -55623,7 +56532,7 @@
     },
     "/api/v2/projects/{id}/ansible/job-templates": {
       "get": {
-        "description": "`meta.supports` lists the features of this API that a client cannot tell from an empty list; `launch-prompts` says that job templates have the `ask-...-on-launch` attributes.",
+        "description": "`meta.supports` lists the features of this API that a client cannot tell from an empty list; `launch-prompts` says that job templates have the `ask-...-on-launch` attributes, and `launch-source-mode` that they have `ask-source-mode-on-launch` and that a launch takes `source-mode`. `playbook-source-mode` is the mode a launch runs when it names none, and null when the playbook is not from a repository, so that a launch takes no `source-mode`.",
         "operationId": "get-api-v2-projects-id-ansible-job-templates",
         "parameters": [
           {
@@ -57815,6 +58724,7 @@
     },
     "/api/v2/runner/jobs/{id}/snapshot": {
       "post": {
+        "description": "The body is the archive, followed by the capture's manifest when the header `X-Stackweaver-Snapshot-Manifest-Size` gives the manifest's size in bytes, at most 4 MiB. The manifest is JSON: `submodules`, each with `path`, `repository` and `commit`, and `lfs_pointer_count`. `X-Stackweaver-Snapshot-Commit` is the captured commit.",
         "operationId": "post-api-v2-runner-jobs-id-snapshot",
         "parameters": [
           {
@@ -57849,6 +58759,16 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-snapshot-error-400"
+                }
+              }
+            },
+            "description": "The archive is empty, or the manifest or its size is not valid."
+          },
           "403": {
             "content": {
               "application/json": {
@@ -57858,6 +58778,34 @@
               }
             },
             "description": "Forbidden"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-snapshot-error-413"
+                }
+              }
+            },
+            "description": "The archive is over its limit."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-snapshot-error-503"
+                }
+              }
+            },
+            "description": "The API is processing another playbook snapshot: send the upload again after the seconds in Retry-After. Without that header, the API has no object storage configured.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "POST /api/v2/runner/jobs/:id/snapshot",
@@ -58156,6 +59104,78 @@
           }
         },
         "summary": "POST /api/v2/runner/register",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
+    "/api/v2/runner/work-items/{id}/submodule-tokens": {
+      "post": {
+        "description": "Not recorded: a successful call needs a system outside the machine. The executor of a capture asks for the token of a submodule's repository, which the VCS provider of the capture's own connection issues. No request was sent: the request body and the answers are described from their types. The executor of a capture asks for the credential of one submodule's repository. `host` is the host it reads from, and `repository` the path on that host. The answer is a read-only token of that repository alone for a GitHub App connection, the connection's own credential for any other. 403 with the code `submodule-refused` means that this capture may not read the repository, which includes a source or connection that changed since the capture was handed out; it does not say which. 403 with the code `submodule-limit` means that the attempt was given its 32 tokens.",
+        "operationId": "post-api-v2-runner-work-items-id-submodule-tokens",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-runner-work-items-id-submodule-tokens-request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-work-items-id-submodule-tokens-200"
+                }
+              }
+            },
+            "description": "The credential that reads the repository."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-work-items-id-submodule-tokens-error-400"
+                }
+              }
+            },
+            "description": "The body is not a JSON object with text members."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-work-items-id-submodule-tokens-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-work-items-id-submodule-tokens-error-503"
+                }
+              }
+            },
+            "description": "The provider or the database did not answer. The request may be sent again."
+          }
+        },
+        "summary": "POST /api/v2/runner/work-items/:id/submodule-tokens",
         "tags": [
           "runner"
         ]
@@ -63703,6 +64723,7 @@
     },
     "/api/v2/workspaces/{id}/configuration-versions": {
       "get": {
+        "description": "A version that was captured from the workspace's repository has `lfs-pointer-count`, the number of Git LFS pointer files in it, and with `ingress-submodules` on also `submodules`, the path, repository and commit of each submodule it holds. An uploaded version has neither.",
         "operationId": "get-api-v2-workspaces-id-configuration-versions",
         "parameters": [
           {

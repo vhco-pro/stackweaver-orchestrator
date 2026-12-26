@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -404,7 +405,7 @@ func (h *CredentialHandler) Get(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this credential")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, credential.OrganizationID, "You do not have permission to view this credential", "Credential not found")
 		return
 	}
 
@@ -478,7 +479,7 @@ func (h *CredentialHandler) mayWrite(c *gin.Context, userID uuid.UUID, credentia
 		return false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to "+action+" this credential")
+		apierror.RefuseInOrganization(c, h.rbacService, userID, credential.OrganizationID, "You do not have permission to "+action+" this credential", "Credential not found")
 		return false
 	}
 	return true

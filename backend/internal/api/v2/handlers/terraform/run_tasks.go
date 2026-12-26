@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -143,7 +144,7 @@ func validTaskURL(raw string) bool {
 // authOrg resolves an organization by name and checks run-task access: write requires the
 // ManageRunTasks org bit or org:manage-workspaces (owners bypass via checkOrgPermission); read
 // requires org membership.
-func (h *RunTaskHandlerV2) authOrg(c *gin.Context, orgName string, write bool) (*models.Organization, bool) {
+func (h *RunTaskHandlerV2) authOrg(c *gin.Context, orgName string, write bool, missing string) (*models.Organization, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		taskError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -151,7 +152,7 @@ func (h *RunTaskHandlerV2) authOrg(c *gin.Context, orgName string, write bool) (
 	}
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
-		taskError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		taskError(c, http.StatusNotFound, "Not Found", missing)
 		return nil, false
 	}
 	if write {
@@ -161,12 +162,12 @@ func (h *RunTaskHandlerV2) authOrg(c *gin.Context, orgName string, write bool) (
 		if ok, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), user.ID, org.ID); err == nil && ok {
 			return org, true
 		}
-		taskError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this organization's run tasks")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, "You do not have permission to manage this organization's run tasks", missing)
 		return nil, false
 	}
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !inOrg {
-		taskError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		taskError(c, http.StatusNotFound, "Not Found", missing)
 		return nil, false
 	}
 	return org, true
@@ -184,7 +185,7 @@ func (h *RunTaskHandlerV2) loadForCaller(c *gin.Context, write bool) (*models.Ru
 		taskError(c, http.StatusNotFound, "Not Found", "Run task not found")
 		return nil, nil, false
 	}
-	authedOrg, ok := h.authOrg(c, org.Name, write)
+	authedOrg, ok := h.authOrg(c, org.Name, write, "Run task not found")
 	if !ok {
 		return nil, nil, false
 	}
@@ -193,7 +194,7 @@ func (h *RunTaskHandlerV2) loadForCaller(c *gin.Context, write bool) (*models.Ru
 
 // Create handles POST /organizations/:name/tasks.
 func (h *RunTaskHandlerV2) Create(c *gin.Context) {
-	org, ok := h.authOrg(c, c.Param("name"), true)
+	org, ok := h.authOrg(c, c.Param("name"), true, "Organization not found")
 	if !ok {
 		return
 	}
@@ -283,7 +284,7 @@ func (h *RunTaskHandlerV2) Create(c *gin.Context) {
 
 // List handles GET /organizations/:name/tasks.
 func (h *RunTaskHandlerV2) List(c *gin.Context) {
-	org, ok := h.authOrg(c, c.Param("name"), false)
+	org, ok := h.authOrg(c, c.Param("name"), false, "Organization not found")
 	if !ok {
 		return
 	}

@@ -12,6 +12,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	ansiblehandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -32,6 +34,7 @@ func TestAnsibleArtifacts_ProvisioningCallback(t *testing.T) {
 	sfx := uuid.NewString()[:8]
 	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: f.projectA, Name: "callback-" + sfx, PlaybookPath: "site.yml", SourceMode: models.PlaybookSourceModeCached}
 	host := &models.AnsibleInventoryHost{InventoryID: f.inventory, Name: "web-" + sfx, Hostname: address, Enabled: true}
+	other := &models.AnsibleInventoryHost{InventoryID: f.inventory, Name: "db-" + sfx, Hostname: "10.87.3.6", Enabled: true}
 	template := &models.AnsibleJobTemplate{
 		ID: uuid.New(), ProjectID: f.projectA, Name: "callback-" + sfx, PlaybookID: playbook.ID, InventoryID: f.inventory,
 		AllowCallbacks: true, HostConfigKey: "callback-key", AllowSimultaneous: true,
@@ -39,10 +42,10 @@ func TestAnsibleArtifacts_ProvisioningCallback(t *testing.T) {
 	t.Cleanup(func() {
 		f.db.Where("template_id = ?", template.ID).Delete(&models.AnsibleJob{})
 		f.db.Unscoped().Where("id = ?", template.ID).Delete(&models.AnsibleJobTemplate{})
-		f.db.Where("inventory_id = ? AND name = ?", f.inventory, host.Name).Delete(&models.AnsibleInventoryHost{})
+		f.db.Where("inventory_id = ? AND name IN ?", f.inventory, []string{host.Name, other.Name}).Delete(&models.AnsibleInventoryHost{})
 		f.db.Unscoped().Where("id = ?", playbook.ID).Delete(&models.AnsiblePlaybook{})
 	})
-	for _, row := range []any{playbook, host, template} {
+	for _, row := range []any{playbook, host, other, template} {
 		if err := f.db.Create(row).Error; err != nil {
 			t.Fatalf("seeding %T: %v", row, err)
 		}
@@ -51,9 +54,16 @@ func TestAnsibleArtifacts_ProvisioningCallback(t *testing.T) {
 	jobs := ansible.NewJobService(repository.NewAnsibleJobRepository(f.db), repository.NewAnsiblePlaybookRepository(f.db),
 		inventories, templates, repository.NewProjectRepository(f.db), nil)
 
-	// handedOut is the job's configuration as the launcher that runs it receives it.
-	r, svc := f.jobTokenRouter()
-	handedOut := func(t *testing.T, id uuid.UUID) runnercontract.AnsibleJobConfig {
+	// handedOut is what the launcher that runs the job receives.
+	mint, svc := f.jobTokenRouter()
+	h := &RunnerAgentHandler{
+		db: f.db, ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
+		inventoryService: ansible.NewInventoryService(inventories, repository.NewOrganizationRepository(f.db)),
+	}
+	r := f.router(func(authed *gin.RouterGroup) {
+		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
+	})
+	handedOut := func(t *testing.T, id uuid.UUID) runnercontract.AnsibleArtifacts {
 		t.Helper()
 		// The job as a launcher of pool A runs it; without its playbook, whose snapshot is not the matter here.
 		if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", id).Updates(map[string]any{
@@ -61,7 +71,7 @@ func TestAnsibleArtifacts_ProvisioningCallback(t *testing.T) {
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
-		if code, _ := f.mintJobToken(t, r, svc, "a1", id.String(), "job"); code != http.StatusOK {
+		if code, _ := f.mintJobToken(t, mint, svc, "a1", id.String(), "job"); code != http.StatusOK {
 			t.Fatalf("mint: %d", code)
 		}
 		rec := runnerDo(t, r, "job", http.MethodGet, "/api/v2/runner/jobs/"+id.String()+"/artifacts", nil)
@@ -69,20 +79,20 @@ func TestAnsibleArtifacts_ProvisioningCallback(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &arts); rec.Code != http.StatusOK || err != nil || arts.JobConfig == nil {
 			t.Fatalf("artifacts: status %d, %v (%s)", rec.Code, err, rec.Body.String())
 		}
-		return *arts.JobConfig
+		return arts
 	}
 
 	launched, err := jobs.LaunchFromTemplate(t.Context(), template.ID, nil, nil)
 	if err != nil {
 		t.Fatalf("launching the template: %v", err)
 	}
-	if handedOut(t, launched.ID).ProvisioningCallback {
-		t.Error("an ordinary launch is handed out as a callback's job")
+	if arts := handedOut(t, launched.ID); arts.JobConfig.ProvisioningCallback || !strings.Contains(arts.InventoryContent, other.Name) {
+		t.Errorf("an ordinary launch is handed out as a callback's job, or without a host of its inventory: %+v, %s", arts.JobConfig, arts.InventoryContent)
 	}
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.POST("/api/v2/ansible/job-templates/:id/callback", ansiblehandlers.NewProvisioningCallbackHandler(templates, inventories, jobs).Handle)
+	router.POST("/api/v2/ansible/job-templates/:id/callback", ansiblehandlers.NewProvisioningCallbackHandler(templates, jobs).Handle)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/ansible/job-templates/"+template.ID.String()+"/callback", strings.NewReader(`{"host_config_key":"callback-key"}`))
 	req.RemoteAddr = address + ":4000"
 	rec := httptest.NewRecorder()
@@ -95,8 +105,23 @@ func TestAnsibleArtifacts_ProvisioningCallback(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &doc); rec.Code != http.StatusCreated || err != nil {
 		t.Fatalf("callback: status %d, %v (%s)", rec.Code, err, rec.Body.String())
 	}
-	if cfg := handedOut(t, doc.Data.ID); !cfg.ProvisioningCallback || cfg.Limit != host.Name {
-		t.Errorf("the callback's job is handed out as %+v, want a callback's job limited to %s", cfg, host.Name)
+	// The inventory names the host, so no limit does: Ansible would read one as a pattern.
+	arts := handedOut(t, doc.Data.ID)
+	if !arts.JobConfig.ProvisioningCallback || arts.JobConfig.Limit != "" {
+		t.Errorf("the callback's job is handed out as %+v, want a callback's job without a limit", arts.JobConfig)
+	}
+	var groups map[string]struct {
+		Hosts map[string]map[string]any `json:"hosts"`
+	}
+	if err := json.Unmarshal([]byte(arts.InventoryContent), &groups); err != nil {
+		t.Fatalf("decoding the inventory %s: %v", arts.InventoryContent, err)
+	}
+	hosts := map[string]map[string]any{}
+	for _, group := range groups {
+		maps.Copy(hosts, group.Hosts)
+	}
+	if len(hosts) != 1 || hosts[host.Name]["ansible_host"] != address {
+		t.Errorf("the callback's job gets the hosts %v, want only %s at %s", hosts, host.Name, address)
 	}
 
 	var stored models.AnsibleJob

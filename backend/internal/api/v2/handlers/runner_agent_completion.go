@@ -272,6 +272,7 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		return err
 	}
 	now := time.Now()
+	columns := []string{"finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "hosts_failed", "has_warnings", "warnings_count"}
 	if effect.cancelMarker {
 		if err := h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: jobCancelMarker}); err != nil {
 			return err
@@ -310,8 +311,31 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		if warnings > 0 {
 			job.HasWarnings, job.WarningsCount = true, warnings
 		}
+		// A play that was stopped has published nothing.
+		if job.Status != models.AnsibleJobStatusCanceled && !job.TimedOut {
+			if err := h.keepArtifacts(&job, req); err != nil {
+				return err
+			}
+			columns = append(columns, "artifacts", "secret_artifacts", "artifacts_dropped")
+		}
 	}
-	return h.ansibleJobRepo.UpdateColumns(&job, "finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "hosts_failed", "has_warnings", "warnings_count")
+	return h.ansibleJobRepo.UpdateColumns(&job, columns...)
+}
+
+// keepArtifacts puts what the job's play published into the job, or says in its output that it was not
+// kept.
+func (h *RunnerAgentHandler) keepArtifacts(job *models.AnsibleJob, req JobCompleteRequest) error {
+	encrypt := func(value string) (string, error) {
+		if h.cryptoService == nil {
+			return "", errors.New("no encryption key")
+		}
+		return h.cryptoService.Encrypt(value)
+	}
+	notice, err := ansible.SetJobArtifacts(job, req.Artifacts, req.ArtifactsDropped, encrypt)
+	if err != nil || notice == "" {
+		return err
+	}
+	return h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: notice + "\n"})
 }
 
 // failRunningAnsibleJob finishes a running job that its artifacts request found unable to run, with

@@ -78,6 +78,9 @@
                 "ask-skip-tags-on-launch": {
                   "type": "boolean"
                 },
+                "ask-source-mode-on-launch": {
+                  "type": "boolean"
+                },
                 "ask-tags-on-launch": {
                   "type": "boolean"
                 },
@@ -258,6 +261,7 @@
         "ask-job-type-on-launch": false,
         "ask-limit-on-launch": false,
         "ask-skip-tags-on-launch": false,
+        "ask-source-mode-on-launch": false,
         "ask-tags-on-launch": false,
         "ask-variables-on-launch": false,
         "become-enabled": true,
@@ -277,6 +281,7 @@
         "launch-on-webhook": false,
         "limit": "webservers",
         "name": "golden-write-template",
+        "playbook-source-mode": null,
         "recent-runs": [],
         "retention-days": 30,
         "run-image-id": null,

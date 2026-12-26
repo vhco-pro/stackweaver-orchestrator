@@ -184,6 +184,7 @@ const (
 	docFromExample = "Described from one accepted request rather than from a type"
 	docBinary      = "A binary body."
 	docNotRecorded = "Not recorded: a successful call "
+	docFromTypes   = "No request was sent: the request body and the answers are described from their types."
 )
 
 // TestOpenAPIRequestBodies holds the published document to what was recorded about every write
@@ -273,8 +274,8 @@ func TestOpenAPIRequestBodies(t *testing.T) {
 			if !matched {
 				say(route, "is named instead of recorded, and its description does not say so with one of the four reasons: %q", description)
 			}
-			if body != nil {
-				say(route, "is named instead of recorded and documents a request body that was never sent")
+			if described := strings.Contains(description, docFromTypes); described != (body != nil) {
+				say(route, "is named instead of recorded: its description says %t that the request body is described from its type, and it has one: %t", described, body != nil)
 			}
 			continue
 		}
@@ -332,6 +333,20 @@ func TestOpenAPIRequestBodies(t *testing.T) {
 		}
 		if req["takes_none"] != true && strings.Contains(description, docNoBody) {
 			say(route, "says it takes no body and was recorded sending one")
+		}
+
+		variants, _ := fx["request_variants"].([]any)
+		for _, v := range variants {
+			variant := asObject(v)
+			format, _ := variant["content_type"].(string)
+			other := asObject(asObject(body["content"])[format])
+			sent := variant["form"]
+			if sent == nil {
+				sent = variant["body"]
+			}
+			if other == nil || sent == nil || !reflect.DeepEqual(other["example"], sent) {
+				say(route, "was also recorded with a %s body and does not document it as recorded", format)
+			}
 		}
 
 		// The success response.

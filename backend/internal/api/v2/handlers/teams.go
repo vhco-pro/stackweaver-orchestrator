@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -346,7 +347,7 @@ func (h *TeamHandlerV2) calculateTeamPermissions(ctx context.Context, userID, or
 // this per-handler check is the only tenant-isolation defense for them - the team read
 // endpoints otherwise leak member usernames/emails and team topology cross-tenant
 // (AUD-153/154).
-func (h *TeamHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID) (uuid.UUID, bool) {
+func (h *TeamHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID, missing string) (uuid.UUID, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -354,7 +355,7 @@ func (h *TeamHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID) (u
 	}
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, orgID)
 	if err != nil || !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You must be a member of this organization", missing)
 		return uuid.Nil, false
 	}
 	return user.ID, true
@@ -401,7 +402,7 @@ func (h *TeamHandlerV2) List(c *gin.Context) {
 		return
 	}
 
-	userID, ok := h.requireOrgMembership(c, org.ID)
+	userID, ok := h.requireOrgMembership(c, org.ID, "Organization not found")
 	if !ok {
 		return
 	}
@@ -454,7 +455,7 @@ func (h *TeamHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	userID, ok := h.requireOrgMembership(c, org.ID)
+	userID, ok := h.requireOrgMembership(c, org.ID, "Organization not found")
 	if !ok {
 		return
 	}
@@ -726,7 +727,7 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 	// Check if user has permission to manage teams
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can update teams")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, "Only organization admins can update teams", "Team not found")
 		return
 	}
 
@@ -855,14 +856,14 @@ func (h *TeamHandlerV2) Delete(c *gin.Context) {
 
 	// Prevent deletion of "owners" and "viewers" teams - they are required system teams
 	if models.IsSystemTeamName(team.Name) {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", fmt.Sprintf("The '%s' team is a required system team and cannot be deleted.", team.Name))
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, fmt.Sprintf("The '%s' team is a required system team and cannot be deleted.", team.Name), "Team not found")
 		return
 	}
 
 	// Check if user has permission to manage teams
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can delete teams")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, "Only organization admins can delete teams", "Team not found")
 		return
 	}
 
@@ -1065,7 +1066,7 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 	// Check if user has permission to manage teams
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can update teams")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, "Only organization admins can update teams", "Team not found")
 		return
 	}
 
@@ -1199,14 +1200,14 @@ func (h *TeamHandlerV2) DeleteByID(c *gin.Context) {
 
 	// Prevent deletion of "owners" and "viewers" teams - they are required system teams
 	if models.IsSystemTeamName(team.Name) {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", fmt.Sprintf("The '%s' team is a required system team and cannot be deleted.", team.Name))
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, fmt.Sprintf("The '%s' team is a required system team and cannot be deleted.", team.Name), "Team not found")
 		return
 	}
 
 	// Check if user has permission to manage teams
 	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can delete teams")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, "Only organization admins can delete teams", "Team not found")
 		return
 	}
 

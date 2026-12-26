@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -115,6 +116,16 @@ func (h *WorkspaceHandlerV2) authorizeStateRecoveryOperator(c *gin.Context, work
 			return false
 		}
 		if !ok {
+			// To a caller outside the organization the workspace does not exist.
+			inside, err := apierror.InsideProjectOrganization(c, h.rbacService, user.ID, workspace.ProjectID)
+			if err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Failed to verify recovery permissions")
+				return false
+			}
+			if !inside {
+				jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Workspace not found")
+				return false
+			}
 			jsonapi.WriteErrorNoDetail(c, http.StatusForbidden, "Workspace lock and full-state write access are required")
 			return false
 		}

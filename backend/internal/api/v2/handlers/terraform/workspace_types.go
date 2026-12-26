@@ -3,6 +3,7 @@
 package terraform
 
 import (
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 )
@@ -364,6 +365,9 @@ type ConfigurationVersionAttributes struct {
 	Speculative   bool                              `json:"speculative"`
 	CreatedAt     string                            `json:"created-at"`
 	UpdatedAt     string                            `json:"updated-at"`
+	// The submodules and Git LFS pointers of the capture that filled the version (#1628, D7). TFE has
+	// no such attributes, and its clients ignore them.
+	capturemanifest.Members
 }
 
 // StateVersionAttributes are TFE's state-versions attributes, spelled as go-tfe decodes them into

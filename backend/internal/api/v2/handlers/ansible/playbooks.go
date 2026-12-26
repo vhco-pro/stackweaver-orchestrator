@@ -296,12 +296,14 @@ type CreateJobTemplateRequest struct {
 			AskJobTypeOnLaunch  bool   `json:"ask-job-type-on-launch"`
 			AskDiffModeOnLaunch bool   `json:"ask-diff-mode-on-launch"`
 			// The four flags that let a launch set its own value, off when not sent (#1118).
-			AskVariablesOnLaunch bool   `json:"ask-variables-on-launch"`
-			AskLimitOnLaunch     bool   `json:"ask-limit-on-launch"`
-			AskTagsOnLaunch      bool   `json:"ask-tags-on-launch"`
-			AskSkipTagsOnLaunch  bool   `json:"ask-skip-tags-on-launch"`
-			ScheduleEnabled      bool   `json:"schedule-enabled"`
-			ScheduleCron         string `json:"schedule-cron"`
+			AskVariablesOnLaunch bool `json:"ask-variables-on-launch"`
+			AskLimitOnLaunch     bool `json:"ask-limit-on-launch"`
+			AskTagsOnLaunch      bool `json:"ask-tags-on-launch"`
+			AskSkipTagsOnLaunch  bool `json:"ask-skip-tags-on-launch"`
+			// AskSourceModeOnLaunch lets a launch set the playbook source mode of its job (#725).
+			AskSourceModeOnLaunch bool   `json:"ask-source-mode-on-launch"`
+			ScheduleEnabled       bool   `json:"schedule-enabled"`
+			ScheduleCron          string `json:"schedule-cron"`
 			// Lifecycle controls; Enabled is a pointer so an omitted field keeps
 			// the default (enabled) without a zero-value footgun.
 			Enabled           *bool `json:"enabled"`
@@ -369,20 +371,21 @@ type UpdateJobTemplateRequest struct {
 			BecomeEnabled *bool                      `json:"become-enabled,omitempty"`
 			DiffMode      *bool                      `json:"diff-mode,omitempty"`
 			// JobType and the two ask-on-launch flags (#1376).
-			JobType              *string                  `json:"job-type,omitempty"`
-			AskJobTypeOnLaunch   *bool                    `json:"ask-job-type-on-launch,omitempty"`
-			AskDiffModeOnLaunch  *bool                    `json:"ask-diff-mode-on-launch,omitempty"`
-			AskVariablesOnLaunch *bool                    `json:"ask-variables-on-launch,omitempty"`
-			AskLimitOnLaunch     *bool                    `json:"ask-limit-on-launch,omitempty"`
-			AskTagsOnLaunch      *bool                    `json:"ask-tags-on-launch,omitempty"`
-			AskSkipTagsOnLaunch  *bool                    `json:"ask-skip-tags-on-launch,omitempty"`
-			ScheduleEnabled      *bool                    `json:"schedule-enabled,omitempty"`
-			ScheduleCron         *string                  `json:"schedule-cron,omitempty"`
-			Enabled              *bool                    `json:"enabled,omitempty"`
-			TimeoutSeconds       *int                     `json:"timeout-seconds,omitempty"`
-			RunImageID           jsonapi.Nullable[string] `json:"run-image-id,omitempty"`
-			IdentityBindingID    jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
-			AllowSimultaneous    *bool                    `json:"allow-simultaneous,omitempty"`
+			JobType               *string                  `json:"job-type,omitempty"`
+			AskJobTypeOnLaunch    *bool                    `json:"ask-job-type-on-launch,omitempty"`
+			AskDiffModeOnLaunch   *bool                    `json:"ask-diff-mode-on-launch,omitempty"`
+			AskVariablesOnLaunch  *bool                    `json:"ask-variables-on-launch,omitempty"`
+			AskLimitOnLaunch      *bool                    `json:"ask-limit-on-launch,omitempty"`
+			AskTagsOnLaunch       *bool                    `json:"ask-tags-on-launch,omitempty"`
+			AskSkipTagsOnLaunch   *bool                    `json:"ask-skip-tags-on-launch,omitempty"`
+			AskSourceModeOnLaunch *bool                    `json:"ask-source-mode-on-launch,omitempty"`
+			ScheduleEnabled       *bool                    `json:"schedule-enabled,omitempty"`
+			ScheduleCron          *string                  `json:"schedule-cron,omitempty"`
+			Enabled               *bool                    `json:"enabled,omitempty"`
+			TimeoutSeconds        *int                     `json:"timeout-seconds,omitempty"`
+			RunImageID            jsonapi.Nullable[string] `json:"run-image-id,omitempty"`
+			IdentityBindingID     jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
+			AllowSimultaneous     *bool                    `json:"allow-simultaneous,omitempty"`
 			// A negative value clears the override (inherit the org setting).
 			RetentionDays   *int  `json:"retention-days,omitempty"`
 			JobSliceCount   *int  `json:"job-slice-count,omitempty"`
@@ -428,12 +431,16 @@ func (h *PlaybookHandler) ListPlaybooks(c *gin.Context) {
 		rbac.PermissionAnsiblePlaybookRead,
 		&projectID,
 	)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to list playbooks in this project")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, projectID, "You do not have permission to list playbooks in this project", "Project not found")
 		return
 	}
 
@@ -522,7 +529,7 @@ func (h *PlaybookHandler) GetPlaybook(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this playbook")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, playbook.ProjectID, "You do not have permission to view this playbook", "Playbook not found")
 		return
 	}
 
@@ -682,7 +689,7 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this playbook")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, current.ProjectID, "You do not have permission to update this playbook", "Playbook not found")
 		return
 	}
 
@@ -822,7 +829,7 @@ func (h *PlaybookHandler) DeletePlaybook(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this playbook")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, playbook.ProjectID, "You do not have permission to delete this playbook", "Playbook not found")
 		return
 	}
 
@@ -843,7 +850,7 @@ func (h *PlaybookHandler) DeletePlaybook(c *gin.Context) {
 			return
 		}
 		if !canManage {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force delete requires organization-level Ansible management permission")
+			apierror.RefuseInProject(c, h.rbacService, user.ID, playbook.ProjectID, "Force delete requires organization-level Ansible management permission", "Playbook not found")
 			return
 		}
 		if err := h.playbookRepo.ForceDelete(id); err != nil {
@@ -922,7 +929,7 @@ func (h *PlaybookHandler) SyncPlaybook(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this playbook")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, playbook.ProjectID, "You do not have permission to sync this playbook", "Playbook not found")
 		return
 	}
 
@@ -977,12 +984,16 @@ func (h *PlaybookHandler) ListTemplates(c *gin.Context) {
 		rbac.PermissionAnsibleJobTemplateRead,
 		&projectID,
 	)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to list job templates in this project")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, projectID, "You do not have permission to list job templates in this project", "Project not found")
 		return
 	}
 
@@ -1007,6 +1018,10 @@ func (h *PlaybookHandler) ListTemplates(c *gin.Context) {
 // flags of its launch values (#1118), also when the list holds no template to read them from.
 const supportsLaunchPrompts = "launch-prompts"
 
+// supportsLaunchSourceMode tells the same client that a template has ask-source-mode-on-launch and a
+// launch takes source-mode (#725).
+const supportsLaunchSourceMode = "launch-source-mode"
+
 // JobTemplateListMeta is the meta of a job template list. Supports names what the API can do that an
 // earlier one could not.
 type JobTemplateListMeta struct {
@@ -1016,7 +1031,7 @@ type JobTemplateListMeta struct {
 
 func jobTemplateListMeta(page, perPage int, total int64) JobTemplateListMeta {
 	return JobTemplateListMeta{
-		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total), Supports: []string{supportsLaunchPrompts},
+		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total), Supports: []string{supportsLaunchPrompts, supportsLaunchSourceMode},
 	}
 }
 
@@ -1109,7 +1124,7 @@ func (h *PlaybookHandler) GetTemplate(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this job template")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, template.ProjectID, "You do not have permission to view this job template", "Job template not found")
 		return
 	}
 
@@ -1263,6 +1278,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	template.AskLimitOnLaunch = req.Data.Attributes.AskLimitOnLaunch
 	template.AskTagsOnLaunch = req.Data.Attributes.AskTagsOnLaunch
 	template.AskSkipTagsOnLaunch = req.Data.Attributes.AskSkipTagsOnLaunch
+	template.AskSourceModeOnLaunch = req.Data.Attributes.AskSourceModeOnLaunch
 
 	if template.Forks == 0 {
 		template.Forks = 5
@@ -1285,6 +1301,12 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		return
 	}
 
+	// The template is saved: a playbook that cannot be read back only leaves playbook-source-mode null.
+	if playbook, err := h.playbookRepo.GetByID(playbookID); err != nil {
+		logger.Warnf("job template %s saved; reading its playbook for the response: %v", template.ID, err)
+	} else {
+		template.Playbook = *playbook
+	}
 	h.writeSavedTemplate(c, user.ID, http.StatusCreated, template)
 }
 
@@ -1500,7 +1522,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this job template")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, current.ProjectID, "You do not have permission to update this job template", "Job template not found")
 		return
 	}
 
@@ -1679,6 +1701,10 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		if attrs.AskSkipTagsOnLaunch != nil {
 			template.AskSkipTagsOnLaunch = *attrs.AskSkipTagsOnLaunch
 			set("ask_skip_tags_on_launch", template.AskSkipTagsOnLaunch)
+		}
+		if attrs.AskSourceModeOnLaunch != nil {
+			template.AskSourceModeOnLaunch = *attrs.AskSourceModeOnLaunch
+			set("ask_source_mode_on_launch", template.AskSourceModeOnLaunch)
 		}
 		if attrs.ScheduleEnabled != nil {
 			template.ScheduleEnabled = *attrs.ScheduleEnabled
@@ -1905,24 +1931,12 @@ func (h *PlaybookHandler) DeleteTemplate(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this job template")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, template.ProjectID, "You do not have permission to delete this job template", "Job template not found")
 		return
 	}
 
-	// Cascade delete: first delete all schedules that reference this template
-	if err := h.scheduleRepo.DeleteByJobTemplate(id); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete associated schedules")
-		return
-	}
-
-	// Then delete all jobs that were created from this template
-	if err := h.jobRepo.DeleteByTemplateID(id); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete associated jobs")
-		return
-	}
-
-	// Finally delete the template itself
-	if err := h.templateRepo.Delete(id); err != nil {
+	// Its schedules and jobs go with it.
+	if err := h.templateRepo.DeleteWithJobs(id); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete job template")
 		return
 	}
@@ -2033,7 +2047,20 @@ func (h *PlaybookHandler) templateReferentsAccepted(c *gin.Context, projectID uu
 	return referentsAccepted(c, err, failure)
 }
 
-// formatJobTemplateResponse formats a job template for JSON:API response
+// launchableSourceMode is the source mode a launch of playbook runs when it names none, or nil when the
+// playbook has no repository to choose a mode for.
+func launchableSourceMode(playbook *models.AnsiblePlaybook) *string {
+	if playbook.SnapshotSource() == "" {
+		return nil
+	}
+	mode := models.PlaybookSourceModeCached
+	if playbook.SourceMode == models.PlaybookSourceModeFresh {
+		mode = models.PlaybookSourceModeFresh
+	}
+	return &mode
+}
+
+// formatJobTemplateResponse formats a job template, loaded with its playbook, for JSON:API response
 func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Resource[JobTemplateAttributes] {
 	relationships := JobTemplateRelationships{
 		Project:   jsonapi.ToOne(template.ProjectID.String(), "projects"),
@@ -2056,37 +2083,39 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 		ID:   template.ID.String(),
 		Type: "ansible-job-templates",
 		Attributes: JobTemplateAttributes{
-			Name:                 template.Name,
-			Description:          template.Description,
-			ExtraVars:            template.ExtraVars,
-			Limit:                template.Limit,
-			Tags:                 template.Tags,
-			SkipTags:             template.SkipTags,
-			Verbosity:            template.Verbosity,
-			Forks:                template.Forks,
-			BecomeEnabled:        template.BecomeEnabled,
-			DiffMode:             template.DiffMode,
-			JobType:              ansible.TemplateJobType(template),
-			AskJobTypeOnLaunch:   template.AskJobTypeOnLaunch,
-			AskDiffModeOnLaunch:  template.AskDiffModeOnLaunch,
-			AskVariablesOnLaunch: template.AskVariablesOnLaunch,
-			AskLimitOnLaunch:     template.AskLimitOnLaunch,
-			AskTagsOnLaunch:      template.AskTagsOnLaunch,
-			AskSkipTagsOnLaunch:  template.AskSkipTagsOnLaunch,
-			ScheduleEnabled:      template.ScheduleEnabled,
-			ScheduleCron:         template.ScheduleCron,
-			Enabled:              !template.Disabled,
-			TimeoutSeconds:       template.TimeoutSeconds,
-			RunImageID:           levelrefs.UUIDString(template.RunImageID),
-			IdentityBindingID:    levelrefs.UUIDString(template.IdentityBindingID),
-			AllowSimultaneous:    template.AllowSimultaneous,
-			RetentionDays:        template.RetentionDays,
-			JobSliceCount:        template.JobSliceCount,
-			AllowCallbacks:       template.AllowCallbacks,
-			LaunchOnWebhook:      template.LaunchOnWebhook,
-			HostConfigKey:        template.HostConfigKey,
-			CreatedAt:            jsonapi.FormatTime(template.CreatedAt),
-			UpdatedAt:            jsonapi.FormatTime(template.UpdatedAt),
+			Name:                  template.Name,
+			Description:           template.Description,
+			ExtraVars:             template.ExtraVars,
+			Limit:                 template.Limit,
+			Tags:                  template.Tags,
+			SkipTags:              template.SkipTags,
+			Verbosity:             template.Verbosity,
+			Forks:                 template.Forks,
+			BecomeEnabled:         template.BecomeEnabled,
+			DiffMode:              template.DiffMode,
+			JobType:               ansible.TemplateJobType(template),
+			AskJobTypeOnLaunch:    template.AskJobTypeOnLaunch,
+			AskDiffModeOnLaunch:   template.AskDiffModeOnLaunch,
+			AskVariablesOnLaunch:  template.AskVariablesOnLaunch,
+			AskLimitOnLaunch:      template.AskLimitOnLaunch,
+			AskTagsOnLaunch:       template.AskTagsOnLaunch,
+			AskSkipTagsOnLaunch:   template.AskSkipTagsOnLaunch,
+			AskSourceModeOnLaunch: template.AskSourceModeOnLaunch,
+			PlaybookSourceMode:    launchableSourceMode(&template.Playbook),
+			ScheduleEnabled:       template.ScheduleEnabled,
+			ScheduleCron:          template.ScheduleCron,
+			Enabled:               !template.Disabled,
+			TimeoutSeconds:        template.TimeoutSeconds,
+			RunImageID:            levelrefs.UUIDString(template.RunImageID),
+			IdentityBindingID:     levelrefs.UUIDString(template.IdentityBindingID),
+			AllowSimultaneous:     template.AllowSimultaneous,
+			RetentionDays:         template.RetentionDays,
+			JobSliceCount:         template.JobSliceCount,
+			AllowCallbacks:        template.AllowCallbacks,
+			LaunchOnWebhook:       template.LaunchOnWebhook,
+			HostConfigKey:         template.HostConfigKey,
+			CreatedAt:             jsonapi.FormatTime(template.CreatedAt),
+			UpdatedAt:             jsonapi.FormatTime(template.UpdatedAt),
 		},
 		Relationships: relationships,
 	}

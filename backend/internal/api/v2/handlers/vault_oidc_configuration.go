@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -256,7 +257,7 @@ func (h *VaultOIDCConfigurationHandlerV2) loadAuthorized(c *gin.Context) (*model
 	}
 	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage OIDC configurations")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to manage OIDC configurations", "OIDC configuration not found")
 		return nil, false
 	}
 	return config, true

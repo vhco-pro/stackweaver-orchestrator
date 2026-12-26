@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -216,7 +217,7 @@ func (h *VariableHandlerV2) ListByWorkspace(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view variables", "Workspace not found")
 		return
 	}
 
@@ -264,7 +265,7 @@ func (h *VariableHandlerV2) Get(c *gin.Context) {
 	}
 	hasPermission, err := h.rbacService.CheckVariablePermission(c.Request.Context(), user.ID, workspaceID, workspace.ProjectID, "read")
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view variables", "Workspace not found")
 		return
 	}
 
@@ -310,7 +311,7 @@ func (h *VariableHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to create variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to create variables", "Workspace not found")
 		return
 	}
 
@@ -433,7 +434,7 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to update variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to update variables", "Workspace not found")
 		return
 	}
 
@@ -628,7 +629,7 @@ func (h *VariableHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to delete variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to delete variables", "Workspace not found")
 		return
 	}
 
@@ -682,7 +683,7 @@ func (h *VariableHandlerV2) GetPlatformVariableKeys(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view platform variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view platform variables", "Workspace not found")
 		return
 	}
 

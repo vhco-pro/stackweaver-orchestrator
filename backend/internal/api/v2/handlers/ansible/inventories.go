@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -45,11 +46,15 @@ func (h *InventoryHandler) SetLevelRefs(c *levelrefs.Checker) { h.levelRefs = c 
 
 // identityBinding checks the identity-binding-id a create or update sends for an inventory of
 // typ in org (#1113, D1): absent leaves the selection, null or empty inherits, an id must name a
-// binding of the organization or the hosted binding. Only an inventory of type vcs selects one;
+// binding of the organization or the hosted binding. Only an inventory of type vcs selects one, and null
+// for another type, which is what its GET answers, does nothing;
 // the file sync of a static or dynamic inventory with a VCS source inherits the binding of its
 // project or organization. It writes the error and returns false when the request must stop.
 func (h *InventoryHandler) identityBinding(c *gin.Context, typ models.InventoryType, org uuid.UUID, attr jsonapi.Nullable[string]) (id *uuid.UUID, set, ok bool) {
 	if !attr.Present {
+		return nil, false, true
+	}
+	if typ != models.InventoryTypeVCS && attr.Null {
 		return nil, false, true
 	}
 	if typ != models.InventoryTypeVCS {
@@ -294,9 +299,9 @@ type CreateInventoryRequest struct {
 			Type          string                    `json:"inventory-type"`
 			Source        string                    `json:"source"`
 			Variables     models.InventoryVariables `json:"variables"`
-			VCSRepository string                    `json:"vcs_repository"`
-			VCSBranch     string                    `json:"vcs_branch"`
-			InventoryPath string                    `json:"inventory_path"`
+			VCSRepository string                    `json:"vcs-repository"`
+			VCSBranch     string                    `json:"vcs-branch"`
+			InventoryPath string                    `json:"inventory-path"`
 			// Constructed inventory fields
 			SourceVars              string   `json:"source-vars"`
 			ConstructedLimit        string   `json:"constructed-limit"`
@@ -317,7 +322,7 @@ type CreateInventoryRequest struct {
 					ID   string `json:"id"`
 					Type string `json:"type"`
 				} `json:"data"`
-			} `json:"vcs_connection"`
+			} `json:"vcs-connection"`
 			Project struct {
 				Data *struct {
 					ID   string `json:"id"`
@@ -339,9 +344,9 @@ type UpdateInventoryRequest struct {
 			Description   *string                    `json:"description"`
 			Source        *string                    `json:"source"`
 			Variables     *models.InventoryVariables `json:"variables"`
-			VCSRepository *string                    `json:"vcs_repository"`
-			VCSBranch     *string                    `json:"vcs_branch"`
-			InventoryPath *string                    `json:"inventory_path"`
+			VCSRepository *string                    `json:"vcs-repository"`
+			VCSBranch     *string                    `json:"vcs-branch"`
+			InventoryPath *string                    `json:"inventory-path"`
 			// Constructed inventory fields
 			SourceVars              *string                   `json:"source-vars"`
 			ConstructedLimit        *string                   `json:"constructed-limit"`
@@ -359,7 +364,7 @@ type UpdateInventoryRequest struct {
 			RequireRefresh *bool `json:"require-refresh" doc:"Whether a job on the inventory fails instead of running on the hosts it holds when a refresh before the job fails, is canceled, does not finish or cannot be requested. Absent or null leaves the stored value; false turns it off. Every inventory type accepts it."`
 		} `json:"attributes"`
 		Relationships struct {
-			VCSConnection jsonapi.RelationshipUpdate `json:"vcs_connection"`
+			VCSConnection jsonapi.RelationshipUpdate `json:"vcs-connection"`
 			Project       jsonapi.RelationshipUpdate `json:"project"`
 			// Credential is the cloud credential a VCS inventory's file sync uses: null data removes it,
 			// and an absent one is left as it is (#1320).
@@ -378,19 +383,9 @@ func (h *InventoryHandler) List(c *gin.Context) {
 		return
 	}
 
-	// RBAC: check org-level read permission
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	hasPermission, err := h.rbacService.CheckOrgReadAnsible(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to list inventories in this organization")
 		return
 	}
 
@@ -401,8 +396,13 @@ func (h *InventoryHandler) List(c *gin.Context) {
 		return
 	}
 
+	if !orgInventories && !projects.All && len(projects.ProjectIDs) == 0 {
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, "You do not have permission to list inventories in this organization", "Organization not found")
+		return
+	}
+
 	page, perPage := jsonapi.PageParams(c, 20, 100)
-	offset := (page - 1) * perPage
+	offset := jsonapi.Offset(page, perPage)
 
 	inventories, total, err := h.inventoryService.ListInventories(org.ID, projects, orgInventories, perPage, offset)
 	if err != nil {
@@ -464,8 +464,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	}
 
 	var req CreateInventoryRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !bindInventory(c, &req) {
 		return
 	}
 
@@ -562,7 +561,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		if !ok {
 			return
 		}
-		branch, ok := defaultBranchForWrite(c, h.providers, conn, req.Data.Attributes.VCSRepository, "vcs_branch")
+		branch, ok := defaultBranchForWrite(c, h.providers, conn, req.Data.Attributes.VCSRepository, "vcs-branch")
 		if !ok {
 			return
 		}
@@ -704,7 +703,7 @@ func (h *InventoryHandler) Get(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You do not have permission to access this inventory", "Inventory not found")
 		return
 	}
 
@@ -747,7 +746,7 @@ func (h *InventoryHandler) mayEdit(c *gin.Context, userID uuid.UUID, inventory *
 		return false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, userID, inventory.OrganizationID, "You do not have permission to update this inventory", "Inventory not found")
 		return false
 	}
 	return true
@@ -799,8 +798,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	}
 
 	var req UpdateInventoryRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !bindInventory(c, &req) {
 		return
 	}
 	identityID, identitySet, ok := h.identityBinding(c, rbacInventory.Type, rbacInventory.OrganizationID, req.Data.Attributes.IdentityBindingID)
@@ -818,7 +816,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	var vcsConnectionID *uuid.UUID
 	connection := req.Data.Relationships.VCSConnection
 	if connection.Clears() && rbacInventory.Type == models.InventoryTypeVCS {
-		jsonapi.WriteNullRefused(c, "data.relationships.vcs_connection.data", "an inventory of type vcs reads its hosts through its connection")
+		jsonapi.WriteNullRefused(c, "data.relationships.vcs-connection.data", "an inventory of type vcs reads its hosts through its connection")
 		return
 	}
 	if connection.Names() {
@@ -871,7 +869,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 				}
 				conn = named
 			}
-			branch, ok := defaultBranchForWrite(c, h.providers, conn, repo, "vcs_branch")
+			branch, ok := defaultBranchForWrite(c, h.providers, conn, repo, "vcs-branch")
 			if !ok {
 				return
 			}
@@ -1035,7 +1033,7 @@ func (h *InventoryHandler) Delete(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventoryForRBAC.OrganizationID, "You do not have permission to delete this inventory", "Inventory not found")
 		return
 	}
 
@@ -1049,7 +1047,7 @@ func (h *InventoryHandler) Delete(c *gin.Context) {
 			return
 		}
 		if !canManage {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force delete requires organization-level Ansible management permission")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventoryForRBAC.OrganizationID, "Force delete requires organization-level Ansible management permission", "Inventory not found")
 			return
 		}
 		if err := h.inventoryService.ForceDeleteInventory(id); err != nil {
@@ -1061,6 +1059,16 @@ func (h *InventoryHandler) Delete(c *gin.Context) {
 	}
 
 	if err := h.inventoryService.DeleteInventory(id); err != nil {
+		if inUse, ok := errors.AsType[*ansible.InventoryIsInputError](err); ok {
+			detail, err := h.isInputDetail(c, user.ID, inUse.ConstructedBy)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+				return
+			}
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", detail)
+			return
+		}
+
 		// Check if it's a dependency error (contains "cannot delete" or "referenced")
 		errStr := err.Error()
 		if strings.Contains(errStr, "cannot delete") || strings.Contains(errStr, "referenced") {
@@ -1079,6 +1087,32 @@ func (h *InventoryHandler) Delete(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// isInputDetail is the refusal to delete an inventory that constructedBy use: it names those the caller
+// may read, and says when there are others.
+func (h *InventoryHandler) isInputDetail(c *gin.Context, userID uuid.UUID, constructedBy []models.AnsibleInventory) (string, error) {
+	var users []string
+	hidden := false
+	for i := range constructedBy {
+		readable, err := inventoryPermission(c, h.rbacService, userID, &constructedBy[i], false)
+		if err != nil {
+			return "", err
+		}
+		if readable {
+			users = append(users, constructedBy[i].Name)
+		} else {
+			hidden = true
+		}
+	}
+	switch {
+	case hidden && len(users) == 0:
+		return "cannot delete inventory: it is an input of constructed inventories that you may not read. Someone who may edit them has to remove it from them first", nil
+	case hidden:
+		return "cannot delete inventory: it is an input of constructed inventory " + strings.Join(users, ", ") + ", and of others that you may not read. Remove it from those inventories first", nil
+	default:
+		return "cannot delete inventory: it is an input of constructed inventory " + strings.Join(users, ", ") + ". Remove it from those inventories first", nil
+	}
 }
 
 // GetInventoryINI returns the inventory in INI format
@@ -1120,7 +1154,7 @@ func (h *InventoryHandler) GetInventoryINI(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You do not have permission to access this inventory", "Inventory not found")
 		return
 	}
 
@@ -1177,7 +1211,7 @@ func (h *InventoryHandler) GetInventoryJSON(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You do not have permission to access this inventory", "Inventory not found")
 		return
 	}
 
@@ -1231,7 +1265,7 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You do not have permission to sync this inventory", "Inventory not found")
 		return
 	}
 

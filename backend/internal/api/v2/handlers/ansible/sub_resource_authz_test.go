@@ -252,8 +252,8 @@ func TestAnsibleSubResourceAuthz_CrossTenantDenied(t *testing.T) {
 	}
 	for _, e := range cases {
 		t.Run("outsider "+e.m+" "+e.p, func(t *testing.T) {
-			if code := ansAuthzReq(t, f, e.m, e.p, f.outsider.ID); code != http.StatusForbidden {
-				t.Fatalf("outsider %s %s = %d, want 403", e.m, e.p, code)
+			if code := ansAuthzReq(t, f, e.m, e.p, f.outsider.ID); code != http.StatusNotFound {
+				t.Fatalf("outsider %s %s = %d, want 404", e.m, e.p, code)
 			}
 		})
 		t.Run("anon "+e.m+" "+e.p, func(t *testing.T) {

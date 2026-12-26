@@ -179,8 +179,8 @@ func TestPlaybookDetailSourceStatus(t *testing.T) {
 		}
 	})
 
-	if code, _ := f.get(t, path, f.stranger(t)); code != http.StatusForbidden {
-		t.Errorf("a caller without read access got %d, want 403", code)
+	if code, _ := f.get(t, path, f.stranger(t)); code != http.StatusNotFound {
+		t.Errorf("a caller of another organization got %d, want 404", code)
 	}
 }
 
@@ -209,7 +209,7 @@ func snapshotArchive(t *testing.T, files map[string]string) []byte {
 
 // TestPlaybookDetailSnapshotFile (AC-22): the snapshot-file route returns the playbook file from
 // the published snapshot through JSON:API meta, with 404, 422 and 500 for no snapshot, a file over
-// 1 MiB and a tampered archive, never calls the provider, and answers 403 to a stranger.
+// 1 MiB and a tampered archive, never calls the provider, and answers 404 to a stranger.
 func TestPlaybookDetailSnapshotFile(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	store := storagetest.NewMemory()
@@ -303,8 +303,8 @@ func TestPlaybookDetailSnapshotFile(t *testing.T) {
 	if len(fake.calls) != 0 {
 		t.Errorf("the snapshot file reached the VCS provider: %v", fake.calls)
 	}
-	if code, _ := f.get(t, path, f.stranger(t)); code != http.StatusForbidden {
-		t.Errorf("a caller without read access got %d, want 403", code)
+	if code, _ := f.get(t, path, f.stranger(t)); code != http.StatusNotFound {
+		t.Errorf("a caller of another organization got %d, want 404", code)
 	}
 }
 

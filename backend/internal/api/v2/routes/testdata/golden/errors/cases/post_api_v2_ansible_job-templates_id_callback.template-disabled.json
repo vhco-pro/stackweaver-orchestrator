@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "template-disabled",
+  "summary": "The job template is disabled.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Job template is disabled",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

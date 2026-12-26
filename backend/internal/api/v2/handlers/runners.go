@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -53,7 +54,7 @@ func NewRunnerHandlerV2(
 }
 
 // requireManageAgentPools checks org:manage-agent-pools permission
-func (h *RunnerHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUID) bool {
+func (h *RunnerHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUID, missing string) bool {
 	userID, exists := c.Get("user_id")
 	if !exists {
 		jsonapi.WriteErrorNoDetail(c, http.StatusUnauthorized, "Unauthorized")
@@ -66,7 +67,7 @@ func (h *RunnerHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUI
 		return false
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage agent pools and launchers for this organization")
+		apierror.RefuseInOrganization(c, h.rbacService, uid, orgID, "You do not have permission to manage agent pools and launchers for this organization", missing)
 		return false
 	}
 	return true
@@ -79,14 +80,14 @@ func (h *RunnerHandlerV2) List(c *gin.Context) {
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Organization not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return
 	}
 
-	if !h.requireManageAgentPools(c, org.ID) {
+	if !h.requireManageAgentPools(c, org.ID, "Organization not found") {
 		return
 	}
 
@@ -155,14 +156,14 @@ func (h *RunnerHandlerV2) GetByID(c *gin.Context) {
 	runner, err := h.runnerRepo.GetByID(id)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Launcher not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return
 	}
 
-	if !h.requireManageAgentPools(c, runner.OrgID()) {
+	if !h.requireManageAgentPools(c, runner.OrgID(), "Launcher not found") {
 		return
 	}
 
@@ -206,14 +207,14 @@ func (h *RunnerHandlerV2) Update(c *gin.Context) {
 	runner, err := h.runnerRepo.GetByID(id)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Launcher not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return
 	}
 
-	if !h.requireManageAgentPools(c, runner.OrgID()) {
+	if !h.requireManageAgentPools(c, runner.OrgID(), "Launcher not found") {
 		return
 	}
 
@@ -260,17 +261,17 @@ func (h *RunnerHandlerV2) Drain(c *gin.Context) {
 	runner, err := h.runnerRepo.GetByID(id)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Launcher not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return
 	}
 	if runner.IsHosted() {
-		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Launcher not found")
 		return
 	}
-	if !h.requireManageAgentPools(c, runner.OrgID()) {
+	if !h.requireManageAgentPools(c, runner.OrgID(), "Launcher not found") {
 		return
 	}
 	if err := h.runnerRepo.RequestDrain(runner.ID); err != nil {
@@ -297,14 +298,14 @@ func (h *RunnerHandlerV2) Delete(c *gin.Context) {
 	runner, err := h.runnerRepo.GetByID(id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Launcher not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return
 	}
 
-	if !h.requireManageAgentPools(c, runner.OrgID()) {
+	if !h.requireManageAgentPools(c, runner.OrgID(), "Launcher not found") {
 		return
 	}
 
@@ -313,7 +314,7 @@ func (h *RunnerHandlerV2) Delete(c *gin.Context) {
 	// either way, so answer as the lookup would have.
 	if err := h.runnerRepo.Delete(id); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Launcher not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Launcher not found")
 			return
 		}
 		if errors.Is(err, repository.ErrRunnerBusy) {
@@ -350,14 +351,14 @@ func (h *RunnerHandlerV2) GetStats(c *gin.Context) {
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Organization not found")
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		} else {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		}
 		return
 	}
 
-	if !h.requireManageAgentPools(c, org.ID) {
+	if !h.requireManageAgentPools(c, org.ID, "Organization not found") {
 		return
 	}
 

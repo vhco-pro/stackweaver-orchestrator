@@ -21,13 +21,16 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -582,7 +585,7 @@ func TestGitHubPush_WebhookLaunchRunsThePushedCommit(t *testing.T) {
 			wantLaunched(t, f, playbook, on, off)
 
 			// Without a capture, a launch would run the code the push replaced.
-			if n := f.handler.launchWebhookTemplates(playbook.ID, playbook.Name, repo, "main", nil); n != 0 {
+			if n := f.handler.launchWebhookTemplates(playbook, repo, coreansible.PushLaunch{Ref: "main", Commit: captureNext}, nil); n != 0 {
 				t.Errorf("%d job(s) launched without a capture, want none", n)
 			}
 			wantPushedCommit(t, f, playbook, on)
@@ -609,6 +612,80 @@ func TestAzureDevOpsPush_WebhookLaunchRunsThePushedCommit(t *testing.T) {
 			wantPushedCommit(t, f, playbook, on)
 		})
 	}
+}
+
+// A push launches a template once, however often it is delivered. A delivery that a later push has passed
+// launches nothing, and one after which the branch is at its commit again does.
+func TestPush_LaunchesATemplateOncePerPush(t *testing.T) {
+	const first, second = pushedCommit, captureNext
+	run := func(t *testing.T, f *installationWebhookFixture, q *syncRecorder, org *models.Organization, conn *models.VCSConnection, repo string, push func(commit string) *httptest.ResponseRecorder) {
+		t.Helper()
+		playbook, _ := ansibleOnlyRepo(t, f, q, org, conn, repo)
+		on, off := seedPushLaunch(t, f, org, playbook, models.PlaybookSourceModeCached)
+		if err := f.db.Model(on).Update("job_slice_count", 2).Error; err != nil {
+			t.Fatal(err)
+		}
+		head, headErr := second, error(nil)
+		f.handler.playbookHead = func(context.Context, *models.AnsiblePlaybook) (string, error) { return head, headErr }
+		deliver := func(what, commit string, want ...string) {
+			t.Helper()
+			wantDelivered(t, push(commit))
+			var got []string
+			if err := f.db.Model(&models.AnsibleJob{}).Where("template_id IN ? AND slice_number = 1", []uuid.UUID{on.ID, off.ID}).
+				Order("created_at").Pluck("push_commit", &got).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s: the launches are of %q, want %q", what, got, want)
+			}
+		}
+		deliver("a push", first, first)
+		deliver("its replay", first, first)
+		deliver("the next push", second, first, second)
+		deliver("a replay of the first", first, first, second)
+		headErr = errors.New("no answer")
+		deliver("a replay of the first while the branch cannot be read", first, first, second)
+		head, headErr = first, nil
+		deliver("the branch set back to the first commit", first, first, second, first)
+		deliver("a replay of that", first, first, second, first)
+
+		// Two deliveries of one push at once.
+		const third = "9876987698769876987698769876987698769876"
+		var both sync.WaitGroup
+		for range 2 {
+			both.Go(func() { push(third) })
+		}
+		both.Wait()
+		deliver("two deliveries at once", third, first, second, first, third)
+	}
+	t.Run("GitHub", func(t *testing.T) {
+		f := setupInstallationWebhook(t)
+		q := pushHandler(f)
+		org, installation := f.organization(t), f.installation(t)
+		conn := &models.VCSConnection{
+			ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub,
+			InstallationID: strconv.FormatInt(installation, 10), AccountName: "acme",
+		}
+		repo := "acme/push-once-" + uuid.NewString()[:8]
+		run(t, f, q, org, conn, repo, func(commit string) *httptest.ResponseRecorder {
+			return githubPushOf(t, f, repo, installation, commit, []map[string]any{{"id": commit, "modified": []string{"site.yml"}}})
+		})
+	})
+	t.Run("Azure DevOps", func(t *testing.T) {
+		f := setupInstallationWebhook(t)
+		q := pushHandler(f)
+		acceptAzureDevOpsPushes(t, f)
+		org, verified := f.organization(t), time.Now()
+		adoOrg := "ado-once-" + uuid.NewString()[:8]
+		conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderAzureDevOps, AccountName: adoOrg, AccountVerifiedAt: &verified}
+		repo := "infra/push-once-" + uuid.NewString()[:8]
+		// The push updates a tag and another branch as well, neither of which the playbook follows.
+		run(t, f, q, org, conn, repo, func(commit string) *httptest.ResponseRecorder {
+			return azureDevOpsPushOf(t, f, repo, adoOrg, []map[string]any{
+				{"name": "refs/tags/v1", "newObjectId": commit}, {"name": "refs/heads/release", "newObjectId": captureHead}, {"name": "refs/heads/main", "newObjectId": commit},
+			}, "/site.yml")
+		})
+	})
 }
 
 // A delivery is for the source it matched a playbook by. A playbook pointed at another branch before

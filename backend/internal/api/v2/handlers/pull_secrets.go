@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -87,7 +88,7 @@ func pullSecretResource(p *models.PullSecret) jsonapi.Resource[PullSecretAttribu
 }
 
 // access checks the caller's right on the organization: manage for writes, membership for reads.
-func (h *PullSecretHandler) access(c *gin.Context, orgID uuid.UUID, write bool) bool {
+func (h *PullSecretHandler) access(c *gin.Context, orgID uuid.UUID, write bool, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -104,7 +105,7 @@ func (h *PullSecretHandler) access(c *gin.Context, orgID uuid.UUID, write bool) 
 		return false
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this pool's pull Secrets")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You do not have permission to manage this pool's pull Secrets", missing)
 		return false
 	}
 	return true
@@ -218,7 +219,7 @@ func applyPullSecretAttributes(p *models.PullSecret, req *pullSecretRequest) str
 // POST /api/v2/agent-pools/:id/pull-secrets
 func (h *PullSecretHandler) Create(c *gin.Context) {
 	pool, ok := h.pool(c)
-	if !ok || !h.access(c, pool.OrganizationID, true) {
+	if !ok || !h.access(c, pool.OrganizationID, true, "Agent pool not found") {
 		return
 	}
 	var req pullSecretRequest
@@ -257,7 +258,7 @@ func (h *PullSecretHandler) Create(c *gin.Context) {
 // GET /api/v2/agent-pools/:id/pull-secrets
 func (h *PullSecretHandler) List(c *gin.Context) {
 	pool, ok := h.pool(c)
-	if !ok || !h.access(c, pool.OrganizationID, false) {
+	if !ok || !h.access(c, pool.OrganizationID, false, "Agent pool not found") {
 		return
 	}
 	list, err := h.pulls.ListByPool(pool.ID)
@@ -277,7 +278,7 @@ func (h *PullSecretHandler) List(c *gin.Context) {
 // GET /api/v2/pull-secrets/:id
 func (h *PullSecretHandler) Get(c *gin.Context) {
 	p, ok := h.pullSecret(c)
-	if !ok || !h.access(c, p.OrganizationID, false) {
+	if !ok || !h.access(c, p.OrganizationID, false, "Pull Secret not found") {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, pullSecretResource(p))
@@ -289,7 +290,7 @@ func (h *PullSecretHandler) Get(c *gin.Context) {
 // PATCH /api/v2/pull-secrets/:id
 func (h *PullSecretHandler) Update(c *gin.Context) {
 	p, ok := h.pullSecret(c)
-	if !ok || !h.access(c, p.OrganizationID, true) {
+	if !ok || !h.access(c, p.OrganizationID, true, "Pull Secret not found") {
 		return
 	}
 	var req pullSecretRequest
@@ -342,7 +343,7 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 // DELETE /api/v2/pull-secrets/:id
 func (h *PullSecretHandler) Delete(c *gin.Context) {
 	p, ok := h.pullSecret(c)
-	if !ok || !h.access(c, p.OrganizationID, true) {
+	if !ok || !h.access(c, p.OrganizationID, true, "Pull Secret not found") {
 		return
 	}
 	if p.DeclaredExternally && !p.Reference {

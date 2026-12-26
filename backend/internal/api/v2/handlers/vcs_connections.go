@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/ansiblefiles"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -138,7 +139,7 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 	}
 
 	// AUD-138: gate the connection roster on org membership (JWT callers bypass the wall).
-	if !h.requireOrgMembership(c, org.ID) {
+	if !h.requireOrgMembership(c, org.ID, "Organization not found") {
 		return
 	}
 
@@ -167,7 +168,7 @@ func (h *VCSConnectionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 
@@ -337,7 +338,7 @@ func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "VCS connection not found") {
 		return
 	}
 
@@ -382,7 +383,7 @@ func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
 // question, and the wall asks it before any of these handlers runs (wallRegistry in
 // middleware/org_wall_registry.go). A token the wall refused never reaches this, so the check
 // only ever narrows what a token may do and is never a second way in for one.
-func authorizeManageVCSSettings(c *gin.Context, authService *auth.Service, rbacService *rbac.Service, orgID uuid.UUID) bool {
+func authorizeManageVCSSettings(c *gin.Context, authService *auth.Service, rbacService *rbac.Service, orgID uuid.UUID, missing string) bool {
 	user, err := authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -395,7 +396,7 @@ func authorizeManageVCSSettings(c *gin.Context, authService *auth.Service, rbacS
 	}
 	hasPermission, err := rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, orgID)
 	if err != nil || !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", manageVCSSettingsRefusal)
+		apierror.RefuseInOrganization(c, rbacService, user.ID, orgID, manageVCSSettingsRefusal, missing)
 		return false
 	}
 	return true
@@ -409,7 +410,7 @@ const manageVCSSettingsRefusal = "You do not have permission to manage VCS conne
 // Writes the JSON:API error and returns false when unauthorized - 401 (no auth),
 // 403 (not a member). JWT/browser identities bypass the org-resolution wall, so
 // this per-handler check is the only defense for them.
-func (h *VCSConnectionHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID) bool {
+func (h *VCSConnectionHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -417,7 +418,7 @@ func (h *VCSConnectionHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid
 	}
 	inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, orgID)
 	if err != nil || !inOrg {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization (via team membership)")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You must be a member of this organization (via team membership)", missing)
 		return false
 	}
 	return true
@@ -429,7 +430,7 @@ func (h *VCSConnectionHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid
 // caller could exfiltrate another tenant's private source. It writes the JSON:API
 // error and returns false when unauthorized.
 func (h *VCSConnectionHandlerV2) authorizeVCSConnectionRead(c *gin.Context, connection *models.VCSConnection) bool {
-	return h.requireOrgMembership(c, connection.OrganizationID)
+	return h.requireOrgMembership(c, connection.OrganizationID, "VCS connection not found")
 }
 
 // getProvider resolves the ProviderService for a connection and handles error responses.

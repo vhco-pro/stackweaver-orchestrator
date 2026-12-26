@@ -20,12 +20,13 @@ import (
 )
 
 // admissionRefusal checks an unadmitted attempt against its customer pool's policy (#1276, D1) and
-// returns the refusal message, or "" when the pool allows the attempt. Runs, file syncs and dynamic
-// source syncs on a customer pool are checked; every other kind, and the hosted pool, are not. The
+// returns the refusal message, or "" when the pool allows the attempt. Runs, Ansible jobs (#1377),
+// file syncs and dynamic source syncs on a customer pool are checked; every other kind, and the hosted
+// pool, are not. The
 // pool's policy is read with PolicyFor, whose share lock the caller's transaction holds until it
 // commits, so a concurrent revocation is ordered before or after the admission.
 func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string, orgID uuid.UUID, pool *uuid.UUID) (string, error) {
-	if pool == nil || (kind != models.JobTypeTofuRun && kind != models.JobTypeWorkItem) {
+	if pool == nil {
 		return "", nil
 	}
 	// A pool's kind never changes, so it is read without a lock to skip hosted capacity.
@@ -35,6 +36,9 @@ func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string,
 	}
 	if poolKind.Kind != models.AgentPoolKindCustomer {
 		return "", nil
+	}
+	if kind == models.JobTypeAnsibleJob {
+		return h.jobAdmissionRefusal(jobID, orgID, *pool)
 	}
 	if kind == models.JobTypeWorkItem {
 		var item models.WorkItem
@@ -82,6 +86,38 @@ func (h *RunnerAgentHandler) admissionRefusal(kind models.JobType, jobID string,
 		return "", err
 	}
 	return runRefusal(policy.Name, ws.Name, project, deref(run.AgentPoolSource), excluded), nil
+}
+
+// jobAdmissionRefusal is admissionRefusal for an Ansible job on a customer pool (#1377): the pool must
+// let the job's project use it, the rule the launch checked.
+func (h *RunnerAgentHandler) jobAdmissionRefusal(jobID string, orgID, pool uuid.UUID) (string, error) {
+	var job models.AnsibleJob
+	if err := h.db.Select("id", "project_id", "template_id", "agent_pool_source").First(&job, "id = ?", jobID).Error; err != nil {
+		return "", fmt.Errorf("reading Ansible job %s: %w", jobID, err)
+	}
+	policy, err := repository.NewAgentPoolRepository(h.db).PolicyFor(orgID, pool, true)
+	if err != nil {
+		return "", fmt.Errorf("loading the policy of the pool of %s: %w", jobID, err)
+	}
+	if policy.AllowsInventory(&job.ProjectID) {
+		return "", nil
+	}
+	project, err := h.projectName(&job.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	// The template may have been deleted since the launch.
+	var templates []models.AnsibleJobTemplate
+	if job.AgentPoolSource == models.AgentPoolSourceTemplate && job.TemplateID != nil {
+		if err := h.db.Select("id", "name").Where("id = ?", *job.TemplateID).Limit(1).Find(&templates).Error; err != nil {
+			return "", fmt.Errorf("reading the job template of %s: %w", jobID, err)
+		}
+	}
+	template := ""
+	if len(templates) > 0 {
+		template = templates[0].Name
+	}
+	return jobRefusal(policy.Name, project, template, job.AgentPoolSource), nil
 }
 
 func (h *RunnerAgentHandler) projectName(id *uuid.UUID) (string, error) {
@@ -153,6 +189,32 @@ func syncRefusal(pool string, inv *models.AnsibleInventory, project, source stri
 		return fmt.Sprintf("Agent pool %q no longer allows %s. Allow it on the pool, or change %s.", pool, subject, unknownSetting)
 	}
 	return fmt.Sprintf("Agent pool %q no longer allows %s. Allow the project on the pool, or change %s.", pool, subject, setting)
+}
+
+// jobRefusal is the refusal message for an Ansible job (#1377). template is empty when the job has
+// none or it was deleted.
+func jobRefusal(pool, project, template string, source models.AgentPoolSource) string {
+	remedy := "Allow the project on the pool, or "
+	switch source {
+	case models.AgentPoolSourceJob:
+		remedy += "launch the job on another pool."
+	case models.AgentPoolSourceTemplate:
+		if template == "" {
+			remedy += "launch the job on another pool."
+		} else {
+			remedy += fmt.Sprintf("change the agent pool of job template %q.", template)
+		}
+	case models.AgentPoolSourceProject:
+		remedy += fmt.Sprintf("change the default agent pool of project %q.", project)
+	case models.AgentPoolSourceOrganization:
+		remedy += "change the default agent pool of the organization."
+	case models.AgentPoolSourceHosted:
+		fallthrough
+	default:
+		// A job from before the source was stored (#1376).
+		remedy = "Allow it on the pool, or change " + unknownSetting + "."
+	}
+	return fmt.Sprintf("Agent pool %q no longer allows project %q. %s", pool, project, remedy)
 }
 
 // settleRefusal ends a refused attempt in the token request's transaction, which h is bound to
@@ -282,10 +344,10 @@ func (h *RunnerAgentHandler) startupFailureRefusal(id string, attempt int) (stri
 			return "", errInvalidRunnerJobID
 		}
 		var job models.AnsibleJob
-		if err := h.db.Select("id", "placement_identity_attempt", "placement_identity").First(&job, "id = ?", jobID).Error; err != nil {
+		if err := h.db.Select("id", "agent_pool_id", "placement_identity_attempt", "placement_identity").First(&job, "id = ?", jobID).Error; err != nil {
 			return "", err
 		}
-		kind, placement = models.JobTypeAnsibleJob, job.Placement
+		kind, pool, placement = models.JobTypeAnsibleJob, job.AgentPoolID, job.Placement
 	}
 	admitted, err := h.attemptAdmitted(kind, id, attempt, placement)
 	if err != nil {

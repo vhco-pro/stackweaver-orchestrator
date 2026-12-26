@@ -3,10 +3,12 @@
 package ansible
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -55,7 +57,7 @@ func (h *HostHandler) authorizeHost(c *gin.Context, hostID uuid.UUID, write bool
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return nil, false
 	}
-	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write) {
+	if !authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write, "Host not found") {
 		return nil, false
 	}
 	return host, true
@@ -69,7 +71,7 @@ func (h *HostHandler) authorizeInventoryByID(c *gin.Context, inventoryID uuid.UU
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return false
 	}
-	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write)
+	return authorizeInventoryResource(c, h.authService, h.rbacService, inventory, write, "Inventory not found")
 }
 
 // hostPortMember is the port attribute of a write. A value that is neither an integer nor null
@@ -124,6 +126,48 @@ type UpdateHostRequest struct {
 	} `json:"data"`
 }
 
+// hostMembershipProbe reads group membership sent as a host attribute. A host is not a member of a
+// group through its own attributes: membership has its own route, so a host write naming groups is
+// refused rather than saved without them (#346). It is read apart from the request structs so the
+// API reference does not list group_ids as a host attribute.
+type hostMembershipProbe struct {
+	Data struct {
+		Attributes struct {
+			GroupIDs     json.RawMessage `json:"group_ids"`
+			GroupIDsDash json.RawMessage `json:"group-ids"`
+		} `json:"attributes"`
+	} `json:"data"`
+}
+
+const hostMembershipDetail = "group membership is not a host attribute; add a host to a group with " +
+	"POST /api/v2/ansible/hosts/:id/groups/:group_id and remove it with DELETE on the same path"
+
+// bindHostWrite binds a host create or update document into req. On a body that cannot be bound, or
+// one that names groups, it writes the 400 itself and returns false.
+func bindHostWrite(c *gin.Context, req any) bool {
+	if err := c.ShouldBindBodyWith(req, binding.JSON); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return false
+	}
+	var probe hostMembershipProbe
+	if err := c.ShouldBindBodyWith(&probe, binding.JSON); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return false
+	}
+	sent := ""
+	switch attrs := probe.Data.Attributes; {
+	case attrs.GroupIDs != nil:
+		sent = "group_ids"
+	case attrs.GroupIDsDash != nil:
+		sent = "group-ids"
+	default:
+		return true
+	}
+	jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
+		jsonapi.PointedDetail{Pointer: attributePointer(sent), Detail: hostMembershipDetail})
+	return false
+}
+
 // List lists all hosts in an inventory
 // GET /api/v2/ansible/inventories/:id/hosts
 func (h *HostHandler) List(c *gin.Context) {
@@ -165,8 +209,7 @@ func (h *HostHandler) Create(c *gin.Context) {
 	}
 
 	var req CreateHostRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !bindHostWrite(c, &req) {
 		return
 	}
 	if !req.Data.Attributes.Port.accepted(c) {
@@ -234,8 +277,7 @@ func (h *HostHandler) Update(c *gin.Context) {
 	}
 
 	var req UpdateHostRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !bindHostWrite(c, &req) {
 		return
 	}
 	if !req.Data.Attributes.Port.accepted(c) {

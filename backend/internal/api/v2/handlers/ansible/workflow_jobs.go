@@ -30,15 +30,15 @@ func (h *WorkflowHandler) resolveWorkflowForRun(c *gin.Context, permission rbac.
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workflow ID")
 		return nil
 	}
-	return h.resolveWorkflowByID(c, id, permission)
+	return h.resolveWorkflowByID(c, id, permission, "Workflow not found")
 }
 
 // resolveWorkflowByID is resolveWorkflowForRun for callers that already know
 // the workflow ID (run/node-run endpoints whose :id is a different resource).
-func (h *WorkflowHandler) resolveWorkflowByID(c *gin.Context, id uuid.UUID, permission rbac.Permission) *models.AnsibleWorkflow {
+func (h *WorkflowHandler) resolveWorkflowByID(c *gin.Context, id uuid.UUID, permission rbac.Permission, missing string) *models.AnsibleWorkflow {
 	workflow, err := h.workflowRepo.GetByID(id)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workflow not found")
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", missing)
 		return nil
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -52,7 +52,7 @@ func (h *WorkflowHandler) resolveWorkflowByID(c *gin.Context, id uuid.UUID, perm
 		return nil
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to run this workflow")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, workflow.OrganizationID, "You do not have permission to run this workflow", missing)
 		return nil
 	}
 	return workflow
@@ -221,6 +221,11 @@ func formatWorkflowNodeJob(nodeJob *models.AnsibleWorkflowNodeJob) jsonapi.Resou
 			FinishedAt:   jsonapi.FormatTimePtr(nodeJob.FinishedAt),
 			Denied:       nodeJob.Denied,
 			StatusReason: nodeJob.StatusReason,
+
+			ReceivedArtifactNames: append([]string{}, nodeJob.ReceivedArtifactNames.Names...),
+			WithheldArtifactNames: append([]models.WithheldArtifactName{}, nodeJob.WithheldArtifactNames.Names...),
+			OmittedArtifactCount:  nodeJob.WithheldArtifactNames.Omitted,
+			HiddenArtifactCount:   nodeJob.ReceivedArtifactNames.Hidden + nodeJob.WithheldArtifactNames.Hidden,
 		},
 		Relationships: rels,
 	}
@@ -349,6 +354,14 @@ func (h *WorkflowHandler) launchRun(
 				return nil, err
 			}
 		}
+		// vars is what the run will hold: the workflow's stored variables under the ones this launch sends.
+		stored := vars
+		if !mayRead { // a sent variable would hide a stored one, and the answer would tell that it is there
+			var err error
+			if stored, err = ansible.DecodeVariables(workflow.ExtraVars); err != nil {
+				return nil, err
+			}
+		}
 		onTx, withoutCredentials := h.on(tx), map[uuid.UUID]bool{}
 		for i := range nodes {
 			if nodes[i].NodeType != models.WorkflowNodeTypeJobTemplate {
@@ -368,10 +381,9 @@ func (h *WorkflowHandler) launchRun(
 			if err != nil {
 				return nil, fmt.Errorf("node %q: %w", nodes[i].Identifier, err)
 			}
-			// vars is what the run will hold: the workflow's stored variables under the ones this
-			// launch sends. Only the sent ones are new to the templates' credentials.
+			// Only the sent variables are new to the templates' credentials.
 			if !onTx.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], []map[string]any{extraVars}, pointer("extra-vars"), nil, check) ||
-				!onTx.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], nil, "", []map[string]any{vars, nodeVars}, checkStored) {
+				!onTx.authorizeNodeTemplates(c, user.ID, workflow, nodes[i:i+1], nil, "", []map[string]any{stored, nodeVars}, checkStored) {
 				return nil, errLaunchAnswered
 			}
 			if nodes[i].JobTemplate == nil {
@@ -450,7 +462,7 @@ func (h *WorkflowHandler) GetWorkflowJob(c *gin.Context) {
 		return
 	}
 	// Permission via the parent workflow.
-	workflow := h.resolveWorkflowByID(c, wfJob.WorkflowID, rbac.PermissionAnsibleJobTemplateRead)
+	workflow := h.resolveWorkflowByID(c, wfJob.WorkflowID, rbac.PermissionAnsibleJobTemplateRead, "Workflow run not found")
 	if workflow == nil {
 		return
 	}
@@ -510,7 +522,7 @@ func (h *WorkflowHandler) resolveRunToControl(c *gin.Context) (*models.AnsibleWo
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workflow run not found")
 		return nil, nil
 	}
-	workflow := h.resolveWorkflowByID(c, run.WorkflowID, rbac.PermissionAnsibleJobExecute)
+	workflow := h.resolveWorkflowByID(c, run.WorkflowID, rbac.PermissionAnsibleJobExecute, "Workflow run not found")
 	if workflow == nil {
 		return nil, nil
 	}
@@ -550,7 +562,7 @@ func (h *WorkflowHandler) decideWorkflowNode(c *gin.Context, approve bool) {
 		return
 	}
 	// Approving runs jobs, so it requires execute permission on the workflow.
-	if h.resolveWorkflowByID(c, wfJob.WorkflowID, rbac.PermissionAnsibleJobExecute) == nil {
+	if h.resolveWorkflowByID(c, wfJob.WorkflowID, rbac.PermissionAnsibleJobExecute, "Workflow node run not found") == nil {
 		return
 	}
 	user, _ := h.authService.GetUserFromContext(c)

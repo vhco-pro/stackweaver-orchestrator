@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/work-items/:id/submodule-tokens",
+  "named": {
+    "reason": "needs a system outside the machine",
+    "detail": "The executor of a capture asks for the token of a submodule's repository, which the VCS provider of the capture's own connection issues."
+  }
+}

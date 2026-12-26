@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -30,6 +31,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/services/wakeup"
 	"github.com/michielvha/stackweaver/core/settings"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -147,6 +149,13 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 				refusal = gate.storedRefusal
 			}
 		}
+		if refusal == "" && prepErr == nil && gate.submoduleSource != "" {
+			if err := recordSubmoduleSource(tx, item, gate.submoduleSource); errors.Is(err, ansible.ErrInvalidInput) {
+				refusal = err.Error()
+			} else if err != nil {
+				return err
+			}
+		}
 		if refusal == "" {
 			return nil
 		}
@@ -192,6 +201,9 @@ type handoutGate struct {
 	// fileSyncSource is the inventory row a file sync's clone inputs were built from, which the final
 	// authorization confirms is still the inventory's source.
 	fileSyncSource *models.AnsibleInventory
+	// submoduleSource is what WorkItem.SubmoduleSource must be for this handout, or becomes with the
+	// attempt's first one. It is empty for a kind that never clones submodules.
+	submoduleSource string
 }
 
 // lockHeldWorkItem locks the work item FOR UPDATE in tx and refuses with the coded terminal answer
@@ -279,12 +291,12 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if item.PlaybookSnapshotSource != playbook.SnapshotSource() {
 			return nil, fmt.Errorf("the playbook source changed after the capture was requested: %w", ansible.ErrInvalidInput)
 		}
-		clone, err := h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
-			return ansible.PlaybookVCSConnection(scope, playbook.ProjectID, *playbook.VCSConnectionID)
-		}, playbook.VCSRepository, playbook.VCSBranch)
+		source := playbookSource(playbook)
+		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch)
 		if err != nil {
 			return nil, fmt.Errorf("preparing the clone of the playbook's repository: %w", err)
 		}
+		withSubmodules(clone, item, gate, source, true)
 		art.Clone, art.PlaybookPath = clone, playbook.PlaybookPath
 	case models.WorkItemInventoryFileSync:
 		// One statement: the scope check and the clone inputs come from the same row, so a move
@@ -332,6 +344,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err != nil {
 			return nil, err
 		}
+		withSubmodules(clone, item, gate, inventorySource(&inventory), true)
 		art.Clone, art.InventoryPath = clone, inventory.InventoryPath
 		// A sync with a credential is given no subscription but the one its credential names.
 		if credential == nil {
@@ -358,9 +371,8 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if ws.VCSConnectionID == nil || ws.VCSRepository == "" {
 			return nil, fmt.Errorf("the run's workspace has no VCS connection configured: %w", ansible.ErrInvalidInput)
 		}
-		clone, err := h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
-			return scope.VCSConnectionForProject(*ws.VCSConnectionID, ws.ProjectID)
-		}, ws.VCSRepository, ws.VCSBranch)
+		source := workspaceSource(&ws)
+		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch)
 		if err != nil {
 			return nil, fmt.Errorf("preparing the clone of the workspace's repository: %w", err)
 		}
@@ -375,6 +387,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			}
 			clone.Commit, clone.FetchRef = cv.CommitHash, cv.FetchRef
 		}
+		withSubmodules(clone, item, gate, source, ws.VCSIngressSubmodules)
 		art.Clone = clone
 	case models.WorkItemModuleTagSnapshot:
 		if item.ModuleID == nil || item.RequestedRef == "" {
@@ -571,24 +584,8 @@ func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.Wo
 // inside it, so the executor can hand it to git without putting it in an argument or a file
 // (decision 18).
 func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkItem, gate *handoutGate, conn *models.VCSConnection, repo, branch string) (*runnercontract.CloneSource, error) {
-	if !conn.Narrowable() && item.AgentPoolID != nil {
-		var pool models.AgentPool
-		if err := h.db.WithContext(ctx).Select("id", "name", "kind").First(&pool, "id = ?", *item.AgentPoolID).Error; err != nil {
-			return nil, fmt.Errorf("loading the pool of %s: %w", item.ID, err)
-		}
-		if !pool.IsHosted() {
-			var org models.Organization
-			if err := h.db.WithContext(ctx).Select("id", "allow_stored_vcs_credentials_on_agent_pools").First(&org, "id = ?", item.OrganizationID).Error; err != nil {
-				return nil, fmt.Errorf("loading organization %s: %w", item.OrganizationID, err)
-			}
-			if !org.AllowStoredVCSCredentialsOnAgentPools {
-				return nil, fmt.Errorf("%s: %w", ansible.StoredCredentialRefusal(conn, pool.Name), ansible.ErrInvalidInput)
-			}
-			// A stored credential bound for a customer pool: the final authorization reads the
-			// setting again (#1262, D3). A narrowable GitHub App connection yields only a
-			// repository-scoped token or an error, never a stored credential.
-			gate.storedRefusal = ansible.StoredCredentialRefusal(conn, pool.Name)
-		}
+	if err := h.checkStoredCredential(ctx, item, gate, conn); err != nil {
+		return nil, err
 	}
 	provider, err := h.vcsRegistry.GetProvider(conn)
 	if err != nil {
@@ -621,6 +618,34 @@ func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkI
 		return nil, fmt.Errorf("the repository clone URL is invalid: %w", ansible.ErrInvalidInput)
 	}
 	return clone, nil
+}
+
+// checkStoredCredential refuses, with ansible.ErrInvalidInput, to hand a stored credential of conn to a
+// work item on an agent pool while the organization does not allow that (#1113, D2). When it does, gate
+// makes the final authorization read the setting again.
+func (h *RunnerAgentHandler) checkStoredCredential(ctx context.Context, item *models.WorkItem, gate *handoutGate, conn *models.VCSConnection) error {
+	if conn.Narrowable() || item.AgentPoolID == nil {
+		return nil
+	}
+	var pool models.AgentPool
+	if err := h.db.WithContext(ctx).Select("id", "name", "kind").First(&pool, "id = ?", *item.AgentPoolID).Error; err != nil {
+		return fmt.Errorf("loading the pool of %s: %w", item.ID, err)
+	}
+	if pool.IsHosted() {
+		return nil
+	}
+	var org models.Organization
+	if err := h.db.WithContext(ctx).Select("id", "allow_stored_vcs_credentials_on_agent_pools").First(&org, "id = ?", item.OrganizationID).Error; err != nil {
+		return fmt.Errorf("loading organization %s: %w", item.OrganizationID, err)
+	}
+	if !org.AllowStoredVCSCredentialsOnAgentPools {
+		return fmt.Errorf("%s: %w", ansible.StoredCredentialRefusal(conn, pool.Name), ansible.ErrInvalidInput)
+	}
+	// A stored credential bound for a customer pool: the final authorization reads the setting again
+	// (#1262, D3). A narrowable GitHub App connection yields only a repository-scoped token or an error,
+	// never a stored credential.
+	gate.storedRefusal = ansible.StoredCredentialRefusal(conn, pool.Name)
+	return nil
 }
 
 // githubRepositoryName is a GitHub repository's full name: an owner and a name, of the characters
@@ -759,9 +784,13 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Object storage is not configured")
 		return
 	}
-	limit := int64(maxSnapshotBytes)
+	manifestSize, ok := uploadedManifestSize(c)
+	if !ok {
+		return
+	}
+	limit := maxSnapshotBytes + manifestSize
 	if snapshotOfPlaybook {
-		limit = maxPlaybookSnapshotBytes
+		limit = maxPlaybookSnapshotBytes + manifestSize
 		if c.Request.ContentLength > limit {
 			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", oversizedPlaybookSnapshot)
 			return
@@ -778,7 +807,21 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 		// The publisher unpacks a module on disk, so its archive goes there too.
 		file, size, err := spoolSnapshot(body)
 		defer closeSpool(file)
-		if !acceptSnapshotBody(c, size, err, "the snapshot exceeds the size limit") {
+		if !acceptSnapshotBody(c, size-manifestSize, err, "the snapshot exceeds the size limit") {
+			return
+		}
+		// A module version records nothing of its capture, so the manifest is checked and dropped.
+		archiveSize, raw := size-manifestSize, make([]byte, manifestSize)
+		_, err = file.ReadAt(raw, archiveSize)
+		if err == nil {
+			if _, ok := uploadedManifest(c, raw); !ok {
+				return
+			}
+			err = file.Truncate(archiveSize)
+		}
+		if err != nil {
+			logger.Errorf("storing a snapshot upload: %v", err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "storing the snapshot failed")
 			return
 		}
 		h.publishModuleSnapshot(c, item, commit, file)
@@ -789,19 +832,59 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	if snapshotOfPlaybook {
 		oversized = oversizedPlaybookSnapshot
 	}
-	if !acceptSnapshotBody(c, int64(len(data)), err, oversized) {
+	archiveSize := int64(len(data)) - manifestSize
+	if !acceptSnapshotBody(c, archiveSize, err, oversized) {
 		return
 	}
+	manifest, ok := uploadedManifest(c, data[archiveSize:])
+	if !ok {
+		return
+	}
+	data = data[:archiveSize]
 	if snapshotOfRun {
 		// The commit is recorded with the accepted upload, never by a refused one.
-		h.storeRunConfiguration(c, item, commit, data)
+		h.storeRunConfiguration(c, item, commit, manifest, data)
 		return
 	}
-	if err := h.storePlaybookSnapshot(c.Request.Context(), item, commit, data); err != nil {
+	if err := h.storePlaybookSnapshot(c.Request.Context(), item, commit, manifest, data); err != nil {
 		writePlaybookUploadError(c, item.ID, err)
 		return
 	}
 	response.Status(c, http.StatusOK, "stored")
+}
+
+// uploadedManifestSize is how much of the body the capture's manifest takes, 0 when there is none, or
+// answers a size no manifest has and returns false.
+func uploadedManifestSize(c *gin.Context) (int64, bool) {
+	header := c.GetHeader(runnercontract.HeaderSnapshotManifestSize)
+	if header == "" {
+		return 0, true
+	}
+	size, err := strconv.ParseInt(header, 10, 64)
+	if err != nil || size < 1 || size > runnercontract.MaxManifestBytes {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the size of the snapshot's manifest is not valid")
+		return 0, false
+	}
+	return size, true
+}
+
+// uploadedManifest returns what the capture recorded, as it is stored with the upload, or answers a
+// manifest no capture makes and returns false.
+func uploadedManifest(c *gin.Context, raw []byte) (datatypes.JSON, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	manifest, err := runnercontract.DecodeCaptureManifest(raw)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the snapshot's manifest is not valid")
+		return nil, false
+	}
+	stored, err := manifest.Stored()
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return nil, false
+	}
+	return stored, true
 }
 
 // acceptSnapshotBody answers a snapshot body that could not be read whole, or is empty, and returns
@@ -818,7 +901,7 @@ func acceptSnapshotBody(c *gin.Context, size int64, err error, oversized string)
 	case err != nil:
 		logger.Warnf("reading a snapshot upload: %v", err)
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "reading the snapshot failed")
-	case size == 0:
+	case size <= 0:
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the snapshot is empty")
 	default:
 		return true
@@ -925,7 +1008,7 @@ func heldConflict(locked, authorized *models.WorkItem) string {
 // that still has none, a new version created and attached here. An uploaded version never changes
 // again, and a capture canceled or reclaimed meanwhile changes nothing. The run's pool is woken
 // once its configuration is uploaded.
-func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.WorkItem, commit string, data []byte) {
+func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.WorkItem, commit string, manifest datatypes.JSON, data []byte) {
 	var run models.Run
 	conflict, notFound := "", false
 	// The transaction, its row-lock waits included, follows the request: an upload whose request
@@ -988,7 +1071,7 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		if err := h.storageClient.Put(c.Request.Context(), key, data); err != nil {
 			return fmt.Errorf("storing the configuration of run %s: %w", run.ID, err)
 		}
-		updates := map[string]any{"status": models.ConfigurationVersionStatusUploaded, "archive_key": key}
+		updates := map[string]any{"status": models.ConfigurationVersionStatusUploaded, "archive_key": key, "capture_manifest": manifest}
 		if cv.CommitHash == "" && commit != "" {
 			updates["commit_hash"] = commit
 		}

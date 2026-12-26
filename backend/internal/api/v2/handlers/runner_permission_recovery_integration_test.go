@@ -165,8 +165,8 @@ func TestRunnerManagementPermissionReadRecovery(t *testing.T) {
 		router.ServeHTTP(response, request)
 		return response.Code
 	}
-	if got := list(); got != http.StatusForbidden {
-		t.Fatalf("nonmember received HTTP %d, want 403", got)
+	if got := list(); got != http.StatusNotFound {
+		t.Fatalf("nonmember received HTTP %d, want 404", got)
 	}
 
 	callback := fixture.db.Callback().Query()

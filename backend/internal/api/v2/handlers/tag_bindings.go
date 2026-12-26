@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -141,14 +142,14 @@ func (h *TagBindingHandlerV2) authProject(c *gin.Context, write bool) (*models.P
 			return nil, false
 		}
 		if !ok {
-			tagErr(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this project's tags")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to manage this project's tags", "Project not found")
 			return nil, false
 		}
 	} else {
 		ok, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID,
 			rbac.ResourceTypeProject, project.ID.String(), rbac.PermissionProjectRead, &project.ID)
 		if err != nil || !ok {
-			tagErr(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to read this project", "Project not found")
 			return nil, false
 		}
 	}
@@ -181,7 +182,7 @@ func (h *TagBindingHandlerV2) authWorkspace(c *gin.Context, write bool) (*models
 		return nil, false
 	}
 	if !ok {
-		tagErr(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this workspace's tags")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to access this workspace's tags", "Workspace not found")
 		return nil, false
 	}
 	return ws, true

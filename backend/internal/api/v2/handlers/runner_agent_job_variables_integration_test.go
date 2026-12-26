@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/audit/audittest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -59,7 +60,14 @@ type jobVariablesRun struct {
 
 func setupJobVariablesRun(t *testing.T) *jobVariablesRun {
 	t.Helper()
-	f := &jobVariablesRun{agentPrepFixture: setupAgentPrepFixture(t)}
+	// Some of its tests run the workflow engine's pass, which advances every running workflow of its
+	// database, so each gets a database of its own.
+	af := audittest.New(t)
+	db, err := af.Open(af.CloneTemplate(), audittest.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &jobVariablesRun{agentPrepFixture: setupAgentPrepFixtureWith(t, db)}
 	f.ada = f.operatorOwner(t)
 	f.email = "ada+" + uuid.NewString()[:8] + "@example.test"
 	f.set(t, &models.User{}, f.ada, map[string]any{"username": "ada", "email": f.email})
@@ -93,6 +101,7 @@ func setupJobVariablesRun(t *testing.T) *jobVariablesRun {
 	f.api.Use(testUserAuth())
 	f.api.POST("/ansible/job-templates/:id/launch", h.LaunchFromTemplate)
 	f.api.GET("/ansible/jobs/:id", h.Get)
+	f.api.DELETE("/ansible/jobs/:id", h.Delete)
 	f.api.GET("/ansible/jobs/:id/events", h.GetEvents)
 	f.api.GET("/ansible/jobs/:id/output", h.GetOutput)
 	f.api.GET("/organizations/:name/ansible/jobs", h.ListByOrganization)
@@ -548,6 +557,13 @@ func TestJobVariables_NotInResponses(t *testing.T) {
 // notificationOf ends the job and returns the message its template's webhook receives for it.
 func (f *jobVariablesRun) notificationOf(t *testing.T, id uuid.UUID) string {
 	t.Helper()
+	f.set(t, &models.AnsibleJob{}, id, map[string]any{"status": models.AnsibleJobStatusSuccessful, "finished_at": time.Now()})
+	return f.endMessageOf(t, id)
+}
+
+// endMessageOf returns the message the webhook of an ended job's template receives for it.
+func (f *jobVariablesRun) endMessageOf(t *testing.T, id uuid.UUID) string {
+	t.Helper()
 	received := make(chan string, 1)
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -560,9 +576,8 @@ func (f *jobVariablesRun) notificationOf(t *testing.T, id uuid.UUID) string {
 		Config: datatypes.JSON(`{"url":"` + receiver.URL + `"}`),
 	}
 	f.create(t, channel, func() { f.db.Delete(&models.AnsibleNotificationTemplate{}, "id = ?", channel.ID) })
-	attachment := &models.AnsibleNotificationAttachment{ID: uuid.New(), NotificationTemplateID: channel.ID, JobTemplateID: &f.template.ID, OnSuccess: true}
+	attachment := &models.AnsibleNotificationAttachment{ID: uuid.New(), NotificationTemplateID: channel.ID, JobTemplateID: &f.template.ID, OnSuccess: true, OnFailure: true}
 	f.create(t, attachment, func() { f.db.Delete(&models.AnsibleNotificationAttachment{}, "id = ?", attachment.ID) })
-	f.set(t, &models.AnsibleJob{}, id, map[string]any{"status": models.AnsibleJobStatusSuccessful, "finished_at": time.Now()})
 
 	// The pass takes every job of the database that has a message to send; here it sees this one alone.
 	only := f.db.Session(&gorm.Session{NewDB: true})

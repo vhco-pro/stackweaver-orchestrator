@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -159,7 +160,7 @@ func (h *CollectionsHandler) ListJobCollections(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, jsonapi.TitleForbidden, "You don't have permission to view this job")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, job.ProjectID, "You don't have permission to view this job", "Job not found")
 		return
 	}
 

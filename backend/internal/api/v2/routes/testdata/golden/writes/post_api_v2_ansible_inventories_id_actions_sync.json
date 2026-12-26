@@ -30,7 +30,7 @@
         "update-on-launch": false,
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {},
-        "vcs_branch": "main"
+        "vcs-branch": "main"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -57,7 +58,7 @@ type agentTokenCreateRequest struct {
 
 // requireManageAgentPools verifies the caller may manage the org's agent pools (the same permission
 // that gates agent-pool CRUD). On failure it writes the JSON:API error and returns false.
-func (h *AgentTokenHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUID) bool {
+func (h *AgentTokenHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid.UUID, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonAPIError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -69,7 +70,7 @@ func (h *AgentTokenHandlerV2) requireManageAgentPools(c *gin.Context, orgID uuid
 		return false
 	}
 	if !ok {
-		jsonAPIError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage agent pools")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, "You do not have permission to manage agent pools", missing)
 		return false
 	}
 	return true
@@ -116,7 +117,7 @@ func (h *AgentTokenHandlerV2) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireManageAgentPools(c, pool.OrganizationID) {
+	if !h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found") {
 		return
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -152,7 +153,7 @@ func (h *AgentTokenHandlerV2) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.requireManageAgentPools(c, pool.OrganizationID) {
+	if !h.requireManageAgentPools(c, pool.OrganizationID, "Agent pool not found") {
 		return
 	}
 
@@ -300,7 +301,7 @@ func (h *AgentTokenHandlerV2) resolveTokenByID(c *gin.Context) (*models.APIKey, 
 		jsonAPIError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read agent token")
 		return nil, false
 	}
-	if key.OrganizationID == nil || !h.requireManageAgentPools(c, *key.OrganizationID) {
+	if key.OrganizationID == nil || !h.requireManageAgentPools(c, *key.OrganizationID, "Agent token not found") {
 		return nil, false
 	}
 	return key, true

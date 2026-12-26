@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -121,8 +122,9 @@ func formatNotificationConfig(nc *models.NotificationConfiguration) jsonapi.Reso
 }
 
 // authWorkspace loads a workspace and checks the caller's permission: read access to see its
-// configurations, and admin access to manage them, as for the workspace's other settings.
-func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool) (*models.Workspace, bool) {
+// configurations, and admin access to manage them, as for the workspace's other settings. notFound is
+// the answer for one that does not exist to the caller, as in authTeamAs.
+func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool, notFound string) (*models.Workspace, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		ncError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -130,7 +132,7 @@ func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, works
 	}
 	ws, err := h.workspaceRepo.GetByID(workspaceID)
 	if err != nil {
-		ncError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		ncError(c, http.StatusNotFound, "Not Found", notFound)
 		return nil, false
 	}
 	var ok bool
@@ -140,7 +142,7 @@ func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, works
 		ok, err = h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, rbac.PermissionWorkspaceRead, ws.ProjectID)
 	}
 	if err != nil || !ok {
-		ncError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this workspace's notifications")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to manage this workspace's notifications", notFound)
 		return nil, false
 	}
 	return ws, true
@@ -186,7 +188,7 @@ func (h *NotificationConfigurationHandlerV2) applyAttributes(nc *models.Notifica
 
 // Create handles POST /workspaces/:id/notification-configurations
 func (h *NotificationConfigurationHandlerV2) Create(c *gin.Context) {
-	ws, ok := h.authWorkspace(c, c.Param("id"), true)
+	ws, ok := h.authWorkspace(c, c.Param("id"), true, "Workspace not found")
 	if !ok {
 		return
 	}
@@ -260,7 +262,7 @@ func (h *NotificationConfigurationHandlerV2) createAndRespond(c *gin.Context, nc
 
 // List handles GET /workspaces/:id/notification-configurations
 func (h *NotificationConfigurationHandlerV2) List(c *gin.Context) {
-	ws, ok := h.authWorkspace(c, c.Param("id"), false)
+	ws, ok := h.authWorkspace(c, c.Param("id"), false, "Workspace not found")
 	if !ok {
 		return
 	}
@@ -308,10 +310,10 @@ func (h *NotificationConfigurationHandlerV2) authProject(c *gin.Context, write b
 		ncError(c, http.StatusBadRequest, "Bad Request", "Invalid project ID")
 		return nil, false
 	}
-	return h.authProjectByID(c, projectID, write)
+	return h.authProjectByID(c, projectID, write, "Project not found")
 }
 
-func (h *NotificationConfigurationHandlerV2) authProjectByID(c *gin.Context, projectID uuid.UUID, write bool) (*models.Project, bool) {
+func (h *NotificationConfigurationHandlerV2) authProjectByID(c *gin.Context, projectID uuid.UUID, write bool, notFound string) (*models.Project, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		ncError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -319,20 +321,20 @@ func (h *NotificationConfigurationHandlerV2) authProjectByID(c *gin.Context, pro
 	}
 	project, err := h.projectRepo.GetByID(projectID)
 	if err != nil {
-		ncError(c, http.StatusNotFound, "Not Found", "Project not found")
+		ncError(c, http.StatusNotFound, "Not Found", notFound)
 		return nil, false
 	}
 	if write {
 		ok, err := h.rbacService.CheckOrgManageProjects(c.Request.Context(), user.ID, project.OrganizationID)
 		if err != nil || !ok {
-			ncError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this project's notifications")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to manage this project's notifications", notFound)
 			return nil, false
 		}
 	} else {
 		ok, err := h.rbacService.CheckResourcePermission(c.Request.Context(), user.ID,
 			rbac.ResourceTypeProject, project.ID.String(), rbac.PermissionProjectRead, &project.ID)
 		if err != nil || !ok {
-			ncError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this project")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "You do not have permission to read this project", notFound)
 			return nil, false
 		}
 	}
@@ -389,13 +391,13 @@ func (h *NotificationConfigurationHandlerV2) authTeamAs(c *gin.Context, teamID u
 	if write {
 		ok, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, team.OrganizationID)
 		if err != nil || !ok {
-			ncError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this team's notifications")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, "You do not have permission to manage this team's notifications", notFound)
 			return nil, false
 		}
 	} else {
 		inOrg, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, team.OrganizationID)
 		if err != nil || !inOrg {
-			ncError(c, http.StatusForbidden, "Forbidden", "You must be a member of this organization")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, team.OrganizationID, "You must be a member of this organization", notFound)
 			return nil, false
 		}
 	}
@@ -412,11 +414,11 @@ func (h *NotificationConfigurationHandlerV2) loadForCaller(c *gin.Context, write
 	}
 	switch {
 	case nc.WorkspaceID != nil:
-		if _, ok := h.authWorkspace(c, *nc.WorkspaceID, write); !ok {
+		if _, ok := h.authWorkspace(c, *nc.WorkspaceID, write, "Notification configuration not found"); !ok {
 			return nil, false
 		}
 	case nc.ProjectID != nil:
-		if _, ok := h.authProjectByID(c, *nc.ProjectID, write); !ok {
+		if _, ok := h.authProjectByID(c, *nc.ProjectID, write, "Notification configuration not found"); !ok {
 			return nil, false
 		}
 	case nc.TeamID != nil:

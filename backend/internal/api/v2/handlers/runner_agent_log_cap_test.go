@@ -179,7 +179,7 @@ func TestLogCap_AnsibleEventsKeepHeadAndTail(t *testing.T) {
 	if marker == nil {
 		t.Fatal("no log_truncated event")
 	}
-	if dropped, _ := marker.EventData["dropped_bytes"].(float64); dropped <= 0 {
+	if dropped, _ := strconv.Atoi(fmt.Sprint(marker.EventData["dropped_bytes"])); dropped <= 0 {
 		t.Errorf("log_truncated dropped_bytes = %v, want positive", marker.EventData["dropped_bytes"])
 	}
 	if stored > 2200 {

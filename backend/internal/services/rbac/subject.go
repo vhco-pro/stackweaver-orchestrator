@@ -202,6 +202,15 @@ func (s *Service) UserInOrg(ctx context.Context, userID, orgID uuid.UUID) (bool,
 	return s.inOrg(ctx, userID, orgID)
 }
 
+// OrgOfProject returns the organization the project is in.
+func (s *Service) OrgOfProject(ctx context.Context, projectID uuid.UUID) (uuid.UUID, error) {
+	project, err := s.projectByID(ctx, projectID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("reading the project: %w", err)
+	}
+	return project.OrganizationID, nil
+}
+
 // TeamsInOrg is the package TeamsInOrg on this service's repositories.
 func (s *Service) TeamsInOrg(ctx context.Context, userID, orgID uuid.UUID) ([]models.Team, error) {
 	return TeamsInOrg(ctx, s.orgRepo, s.teamRepo, userID, orgID)

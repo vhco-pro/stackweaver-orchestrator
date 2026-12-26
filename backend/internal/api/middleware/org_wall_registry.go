@@ -74,15 +74,15 @@ func resource(p string, f resolverFunc) routeEntry {
 // missing one by the handler, so the wall answers a missing team the same way, and gives that
 // answer for every refusal of its own on a team that exists.
 func team() routeEntry {
-	return routeEntry{param: "id", resolve: rTeam, missing: "Team not found", concealed: true}
+	return routeEntry{param: "id", resolve: rTeam, missing: "Team not found", concealed: true, record: recordTeam}
 }
 
 // teamRow is a route that names something of a team by its own id: the team's access to a workspace
 // or a project, or a notification configuration, which may be a team's. The handler answers one
 // whose team the caller does not see as missing, so the wall answers a missing one the same way,
 // and gives that answer for every refusal of its own on one that exists.
-func teamRow(param string, resolve resolverFunc, missing string) routeEntry {
-	return routeEntry{param: param, resolve: resolve, missing: missing, concealed: true}
+func teamRow(param string, resolve resolverFunc, record teamRecord, missing string) routeEntry {
+	return routeEntry{param: param, resolve: resolve, missing: missing, concealed: true, record: record}
 }
 
 func varset() routeEntry {
@@ -177,7 +177,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/projects/:id/effective-tag-bindings":               resource("id", rProject),
 	"/api/v2/projects/:id/ansible-config":                       resource("id", rProject),
 	"/api/v2/projects/:id/relationships/team-access":            resource("id", rProject),
-	"/api/v2/projects/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamProjectAccess, "Team project access not found"),
+	"/api/v2/projects/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamProjectAccess, recordTeamProjectAccess, "Team project access not found"),
 
 	// --- agent pools ---
 	"/api/v2/organizations/:name/agent-pools": orgByName(),
@@ -221,8 +221,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/workspaces/:id/relationships/ssh-key":                               resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/tag-bindings":                                        resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/notification-configurations":                         resource("id", rWorkspace),
-	"/api/v2/notification-configurations/:id":                                    teamRow("id", rNotificationConfig, "Notification configuration not found"),
-	"/api/v2/notification-configurations/:id/actions/verify":                     teamRow("id", rNotificationConfig, "Notification configuration not found"),
+	"/api/v2/notification-configurations/:id":                                    teamRow("id", rNotificationConfig, recordNotificationConfig, "Notification configuration not found"),
+	"/api/v2/notification-configurations/:id/actions/verify":                     teamRow("id", rNotificationConfig, recordNotificationConfig, "Notification configuration not found"),
 	"/api/v2/teams/:id/notification-configurations":                              team(),
 	"/api/v2/workspaces/:id/change-requests":                                     resource("id", rWorkspace),
 	"/api/v2/workspaces/change-requests/:id":                                     resource("id", rChangeRequest),
@@ -271,13 +271,13 @@ var wallRegistry = map[string]routeEntry{
 	// Target arrives in the body (POST) or filter[workspace][id] (GET); both handlers
 	// call AuthorizeBodyResolvedOrg themselves (#806).
 	"/api/v2/team-workspaces":                                     agnostic(),
-	"/api/v2/team-workspaces/:id":                                 teamRow("id", rTeamWorkspaceAccess, "Team workspace access not found"),
+	"/api/v2/team-workspaces/:id":                                 teamRow("id", rTeamWorkspaceAccess, recordTeamWorkspaceAccess, "Team workspace access not found"),
 	"/api/v2/workspaces/:id/relationships/team-access":            resource("id", rWorkspace),
-	"/api/v2/workspaces/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamWorkspaceAccess, "Team workspace access not found"),
+	"/api/v2/workspaces/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamWorkspaceAccess, recordTeamWorkspaceAccess, "Team workspace access not found"),
 	// Target arrives in the body (POST) or filter[project][id] (GET); both handlers
 	// call AuthorizeBodyResolvedOrg themselves (#806).
 	"/api/v2/team-projects":     agnostic(),
-	"/api/v2/team-projects/:id": teamRow("id", rTeamProjectAccess, "Team project access not found"),
+	"/api/v2/team-projects/:id": teamRow("id", rTeamProjectAccess, recordTeamProjectAccess, "Team project access not found"),
 
 	// --- runs ---
 	// POST /runs carries the workspace in the body, which the wall cannot read, so the
@@ -383,26 +383,27 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/agent-pools/:id/queue-depth": handlerScopedRoute(),
 	// The pool's operator credential mints its JIT token; the handler binds it to the pool, never
 	// falling back to the key owner's RBAC (#933, D11).
-	"/api/v2/agent-pools/:id/jit-token":      handlerScopedRoute(),
-	"/api/v2/runner/register":                agnostic(),
-	"/api/v2/runner/heartbeat":               agnostic(),
-	"/api/v2/runner/deregister":              agnostic(),
-	"/api/v2/runner/jobs/:id/start":          agnostic(),
-	"/api/v2/runner/jobs/:id/token":          agnostic(),
-	"/api/v2/runner/jobs/:id/plan":           agnostic(),
-	"/api/v2/runner/jobs/:id/plan-modules":   agnostic(),
-	"/api/v2/runner/jobs/:id/blob/*name":     agnostic(),
-	"/api/v2/runner/jobs/:id/output":         agnostic(),
-	"/api/v2/runner/jobs/:id/complete":       agnostic(),
-	"/api/v2/runner/jobs/:id/state":          agnostic(),
-	"/api/v2/runner/jobs/:id/admit-mutation": agnostic(),
-	"/api/v2/runner/jobs/:id/git-credential": agnostic(),
-	"/api/v2/runner/jobs/:id/reattach":       agnostic(),
-	"/api/v2/runner/jobs/:id/settle-failure": agnostic(),
-	"/api/v2/runner/jobs/:id/artifacts":      agnostic(),
-	"/api/v2/runner/jobs/:id/status":         agnostic(),
-	"/api/v2/runner/queue-depth":             agnostic(),
-	"/api/v2/runner/drain":                   agnostic(),
+	"/api/v2/agent-pools/:id/jit-token":              handlerScopedRoute(),
+	"/api/v2/runner/register":                        agnostic(),
+	"/api/v2/runner/heartbeat":                       agnostic(),
+	"/api/v2/runner/deregister":                      agnostic(),
+	"/api/v2/runner/jobs/:id/start":                  agnostic(),
+	"/api/v2/runner/jobs/:id/token":                  agnostic(),
+	"/api/v2/runner/jobs/:id/plan":                   agnostic(),
+	"/api/v2/runner/jobs/:id/plan-modules":           agnostic(),
+	"/api/v2/runner/jobs/:id/blob/*name":             agnostic(),
+	"/api/v2/runner/jobs/:id/output":                 agnostic(),
+	"/api/v2/runner/jobs/:id/complete":               agnostic(),
+	"/api/v2/runner/jobs/:id/state":                  agnostic(),
+	"/api/v2/runner/jobs/:id/admit-mutation":         agnostic(),
+	"/api/v2/runner/jobs/:id/git-credential":         agnostic(),
+	"/api/v2/runner/jobs/:id/reattach":               agnostic(),
+	"/api/v2/runner/jobs/:id/settle-failure":         agnostic(),
+	"/api/v2/runner/jobs/:id/artifacts":              agnostic(),
+	"/api/v2/runner/jobs/:id/status":                 agnostic(),
+	"/api/v2/runner/queue-depth":                     agnostic(),
+	"/api/v2/runner/work-items/:id/submodule-tokens": agnostic(),
+	"/api/v2/runner/drain":                           agnostic(),
 	// The cache routes bind the organization themselves: a customer launcher's own, or one whose
 	// work a hosted launcher holds (#933, D7).
 	"/api/v2/runner/cache/:kind/:sha256": agnostic(),

@@ -34,7 +34,7 @@ func NewWebhookEventHandlerV2(eventRepo *repository.WebhookEventRepository, orgR
 // GET /api/v2/organizations/:name/webhook-events
 func (h *WebhookEventHandlerV2) List(c *gin.Context) {
 	org, ok := memberOrganization(c, h.orgRepo, h.authService, h.rbacService)
-	if !ok || !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !ok || !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 

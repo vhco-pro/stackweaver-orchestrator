@@ -99,7 +99,7 @@ func (h *WorkspaceHandlerV2) GetAssessmentResult(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Assessment result not found")
 		return
 	}
-	if !h.authorizeWorkspaceRead(c, workspace) {
+	if !h.authorizeWorkspaceReadAs(c, workspace, "Assessment result not found") {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, assessmentResource(a))

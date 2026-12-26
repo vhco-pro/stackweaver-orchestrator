@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -105,9 +106,9 @@ func ansibleVCSInventoryDocument(t *testing.T, w *writeRun) map[string]any {
 			"name":           "golden-write-aws-fleet",
 			"description":    "Recorded by the golden write harness",
 			"inventory-type": "vcs",
-			"vcs_repository": "stackweaver-demo/inventories",
-			"vcs_branch":     "main",
-			"inventory_path": "aws/fleet.aws_ec2.yml",
+			"vcs-repository": "stackweaver-demo/inventories",
+			"vcs-branch":     "main",
+			"inventory-path": "aws/fleet.aws_ec2.yml",
 		}),
 		"project", "projects", ansibleProject(t, w))
 }
@@ -167,7 +168,7 @@ func init() {
 					// A VCS inventory that reads its file through a connection.
 					prepare: func(t *testing.T, w *writeRun) *http.Request {
 						return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/inventories"),
-							related(ansibleVCSInventoryDocument(t, w), "vcs_connection", "vcs-connections", ansibleVCSConnection(t, w)))
+							related(ansibleVCSInventoryDocument(t, w), "vcs-connection", "vcs-connections", ansibleVCSConnection(t, w)))
 					},
 				},
 			},
@@ -195,7 +196,7 @@ func init() {
 					prepare: func(t *testing.T, w *writeRun) *http.Request {
 						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"), ansibleVCSInventoryDocument(t, w))
 						return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/inventories/"+id,
-							related(document("inventories", map[string]any{}), "vcs_connection", "vcs-connections", ansibleVCSConnection(t, w)))
+							related(document("inventories", map[string]any{}), "vcs-connection", "vcs-connections", ansibleVCSConnection(t, w)))
 					},
 				},
 			},
@@ -640,24 +641,25 @@ func init() {
 			// seeded host's address and carries no token.
 			route: "POST /api/v2/ansible/job-templates/:id/callback",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				enabled := w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/job-templates/:id"),
-					document("ansible-job-templates", map[string]any{"allow-callbacks": true})))
-				data, _ := enabled["data"].(map[string]any)
-				attrs, _ := data["attributes"].(map[string]any)
-				key, _ := attrs["host-config-key"].(string)
-				if key == "" {
-					t.Fatalf("enabling callbacks returned no host-config-key: %v", enabled)
-				}
-				var address string
-				if err := w.db.Raw("SELECT hostname FROM ansible_inventory_hosts WHERE id = ?", w.id("hosts")).Scan(&address).Error; err != nil || address == "" {
-					t.Fatalf("read the seeded host's address: %v", err)
-				}
-				req := w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/job-templates/:id/callback"),
-					map[string]any{"host_config_key": key})
-				req.Header.Del("Authorization")
-				req.RemoteAddr = address + ":49152"
-				return req
+				return ansibleCallback(t, w).json(t)
 			},
+			// The same host calling again while its job is unfinished, now with a form body and with
+			// a body it calls plain JSON.
+			responseVariants: []writeResponseVariant{{
+				prepare: func(t *testing.T, w *writeRun) *http.Request {
+					callback := ansibleCallback(t, w)
+					w.mustSend(t, callback.json(t))
+					return callback.form()
+				},
+			}, {
+				prepare: func(t *testing.T, w *writeRun) *http.Request {
+					callback := ansibleCallback(t, w)
+					w.mustSend(t, callback.json(t))
+					req := callback.json(t)
+					req.Header.Set("Content-Type", "application/json")
+					return req
+				},
+			}},
 			requestSecrets: []string{"host_config_key"},
 		},
 		writeCase{
@@ -1271,4 +1273,49 @@ func init() {
 			},
 		},
 	)
+}
+
+// ansibleCallbackCaller is the seeded host calling the seeded template, which takes callbacks.
+type ansibleCallbackCaller struct {
+	w            *writeRun
+	key, address string
+}
+
+// ansibleCallback turns the template's callbacks on and reads its key and the seeded host's address.
+func ansibleCallback(t *testing.T, w *writeRun) ansibleCallbackCaller {
+	t.Helper()
+	enabled := w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/job-templates/:id"),
+		document("ansible-job-templates", map[string]any{"allow-callbacks": true})))
+	data, _ := enabled["data"].(map[string]any)
+	attrs, _ := data["attributes"].(map[string]any)
+	key, _ := attrs["host-config-key"].(string)
+	if key == "" {
+		t.Fatalf("enabling callbacks returned no host-config-key: %v", enabled)
+	}
+	var address string
+	if err := w.db.Raw("SELECT hostname FROM ansible_inventory_hosts WHERE id = ?", w.id("hosts")).Scan(&address).Error; err != nil || address == "" {
+		t.Fatalf("read the seeded host's address: %v", err)
+	}
+	return ansibleCallbackCaller{w: w, key: key, address: address}
+}
+
+func (c ansibleCallbackCaller) json(t *testing.T) *http.Request {
+	t.Helper()
+	return c.unsigned(c.w.jsonRequest(t, http.MethodPost, c.target(), map[string]any{"host_config_key": c.key}))
+}
+
+func (c ansibleCallbackCaller) form() *http.Request {
+	body := url.Values{"host_config_key": {c.key}}.Encode()
+	return c.unsigned(c.w.rawRequest(http.MethodPost, c.target(), "application/x-www-form-urlencoded", []byte(body)))
+}
+
+func (c ansibleCallbackCaller) target() string {
+	return c.w.path("/api/v2/ansible/job-templates/:id/callback")
+}
+
+// unsigned sends the request from the host's address and without a token.
+func (c ansibleCallbackCaller) unsigned(req *http.Request) *http.Request {
+	req.Header.Del("Authorization")
+	req.RemoteAddr = c.address + ":49152"
+	return req
 }

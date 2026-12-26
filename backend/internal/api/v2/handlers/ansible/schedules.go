@@ -542,7 +542,7 @@ func (h *ScheduleHandler) Get(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this schedule")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, schedule.OrganizationID, "You do not have permission to view this schedule", "Schedule not found")
 		return
 	}
 
@@ -574,7 +574,7 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to update this schedule")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, existingSchedule.OrganizationID, "You do not have permission to update this schedule", "Schedule not found")
 		return
 	}
 
@@ -654,7 +654,7 @@ func (h *ScheduleHandler) Delete(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete this schedule")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, schedule.OrganizationID, "You do not have permission to delete this schedule", "Schedule not found")
 		return
 	}
 
@@ -691,7 +691,7 @@ func (h *ScheduleHandler) Enable(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to enable this schedule")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, schedule.OrganizationID, "You do not have permission to enable this schedule", "Schedule not found")
 		return
 	}
 
@@ -737,7 +737,7 @@ func (h *ScheduleHandler) Disable(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to disable this schedule")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, schedule.OrganizationID, "You do not have permission to disable this schedule", "Schedule not found")
 		return
 	}
 
@@ -845,7 +845,7 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to run this schedule")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, schedule.OrganizationID, "You do not have permission to run this schedule", "Schedule not found")
 		return
 	}
 
@@ -864,6 +864,10 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	}
 	if errors.Is(err, ansible.ErrTemplatePlaybookProject) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
+		return
+	}
+	if errors.Is(err, ansible.ErrScheduleDeleted) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Schedule not found")
 		return
 	}
 	// The template stopped prompting for a value the schedule stores (#1118). The caller sent nothing,

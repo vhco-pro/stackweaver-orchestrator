@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -100,7 +101,7 @@ func formatChangeRequest(cr *models.ChangeRequest) jsonapi.Resource[ChangeReques
 }
 
 // authWorkspace loads a workspace and checks the caller can read (or write) its change requests.
-func (h *ChangeRequestHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool) (*models.Workspace, bool) {
+func (h *ChangeRequestHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool, missing string) (*models.Workspace, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		crError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -108,7 +109,7 @@ func (h *ChangeRequestHandlerV2) authWorkspace(c *gin.Context, workspaceID strin
 	}
 	ws, err := h.workspaceRepo.GetByID(workspaceID)
 	if err != nil {
-		crError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		crError(c, http.StatusNotFound, "Not Found", missing)
 		return nil, false
 	}
 	perm := rbac.PermissionWorkspaceRead
@@ -125,7 +126,7 @@ func (h *ChangeRequestHandlerV2) authWorkspace(c *gin.Context, workspaceID strin
 	if owner, oerr := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, ws.Project.OrganizationID); oerr == nil && owner {
 		return ws, true
 	}
-	crError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this workspace's change requests")
+	apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to access this workspace's change requests", missing)
 	return nil, false
 }
 
@@ -206,12 +207,9 @@ func (h *ChangeRequestHandlerV2) BulkActions(c *gin.Context) {
 	crs := make([]*models.ChangeRequest, 0, len(a.TargetIDs))
 	for _, wsID := range a.TargetIDs {
 		ws, err := h.workspaceRepo.GetByID(wsID)
-		if err != nil {
+		// A workspace of another organization is not found here, as one that does not exist.
+		if err != nil || ws.Project.OrganizationID != org.ID {
 			crError(c, http.StatusNotFound, "Not Found", "Workspace "+wsID+" not found")
-			return
-		}
-		if ws.Project.OrganizationID != org.ID {
-			crError(c, http.StatusForbidden, "Forbidden", "Workspace "+wsID+" is not in organization "+org.Name)
 			return
 		}
 		crs = append(crs, &models.ChangeRequest{
@@ -241,7 +239,7 @@ func (h *ChangeRequestHandlerV2) BulkActions(c *gin.Context) {
 // ListByWorkspace handles GET /workspaces/:id/change-requests. Archived requests are excluded unless
 // filter[archived]=true, matching TFE's separate sorting of archived requests.
 func (h *ChangeRequestHandlerV2) ListByWorkspace(c *gin.Context) {
-	ws, ok := h.authWorkspace(c, c.Param("id"), false)
+	ws, ok := h.authWorkspace(c, c.Param("id"), false, "Workspace not found")
 	if !ok {
 		return
 	}
@@ -288,7 +286,7 @@ func (h *ChangeRequestHandlerV2) loadForCaller(c *gin.Context, write bool) (*mod
 		crError(c, http.StatusNotFound, "Not Found", "Change request not found")
 		return nil, false
 	}
-	if _, ok := h.authWorkspace(c, cr.WorkspaceID, write); !ok {
+	if _, ok := h.authWorkspace(c, cr.WorkspaceID, write, "Change request not found"); !ok {
 		return nil, false
 	}
 	return cr, true
@@ -354,7 +352,7 @@ func (h *ChangeRequestHandlerV2) Delete(c *gin.Context) {
 	}
 	ok, err := h.rbacService.CheckOrgManageWorkspaces(c.Request.Context(), user.ID, ws.Project.OrganizationID)
 	if err != nil || !ok {
-		crError(c, http.StatusForbidden, "Forbidden", "You do not have permission to delete change requests")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, ws.Project.OrganizationID, "You do not have permission to delete change requests", "Change request not found")
 		return
 	}
 	if err := h.repo.Delete(cr.ID); err != nil {

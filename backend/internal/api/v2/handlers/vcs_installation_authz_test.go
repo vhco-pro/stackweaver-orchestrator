@@ -102,7 +102,7 @@ func TestVCSInstallationAuthz_SessionCallers(t *testing.T) {
 			user uuid.UUID
 			want int
 		}{
-			{"someone who belongs to no team of the organization", outsider.ID, http.StatusForbidden},
+			{"someone who belongs to no team of the organization", outsider.ID, http.StatusNotFound},
 			{"nobody", uuid.Nil, http.StatusUnauthorized},
 			{"an owner", owner.ID, route.owner},
 		}

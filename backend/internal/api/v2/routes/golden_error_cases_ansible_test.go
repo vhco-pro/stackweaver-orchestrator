@@ -174,6 +174,24 @@ func init() {
 			},
 		},
 		errorCase{
+			route: "DELETE /api/v2/ansible/jobs/:id", name: "step-not-settled",
+			summary: "The job has ended, and the step of the workflow run that launched it has yet to take its result. Try again once the step has ended, usually after a few seconds.",
+			status:  http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				job, run := ansibleLaunched(t, w), ansibleGatedRun(t, w)
+				for _, change := range []string{
+					"UPDATE ansible_workflow_jobs SET status = 'running' WHERE id = @run",
+					"UPDATE ansible_workflow_node_jobs SET status = 'running', launched_job_ids = jsonb_build_array(CAST(@job AS text)) WHERE workflow_job_id = @run",
+					"UPDATE ansible_jobs SET status = 'successful', workflow_job_id = @run WHERE id = @job",
+				} {
+					if err := w.db.Exec(change, map[string]any{"job": job, "run": run}).Error; err != nil {
+						t.Fatalf("leave the job's step unsettled: %v", err)
+					}
+				}
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/jobs/"+job, nil)
+			},
+		},
+		errorCase{
 			route: "POST /api/v2/ansible/workflow-jobs/:id/actions/relaunch", name: "run-not-ended",
 			summary: "The run is still queued or running.", status: http.StatusConflict,
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
@@ -216,4 +234,97 @@ func init() {
 			},
 		},
 	)
+}
+
+// The refusals of a provisioning callback, and of a relaunch of the job one started (#1647).
+func init() {
+	const callback, relaunch = "POST /api/v2/ansible/job-templates/:id/callback", "POST /api/v2/ansible/jobs/:id/actions/relaunch"
+	registerErrorCases(
+		errorCase{
+			route: callback, name: "no-single-host",
+			summary: "The calling address is not the address of exactly one enabled host, and no refresh can add it.", status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				// The seeded inventory can refresh, so an unknown host would wait. Two hosts at one address never match.
+				w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/inventories/:id/hosts"),
+					document("ansible-hosts", map[string]any{"name": "golden-same-address", "hostname": caller.address})))
+				return caller.json(t)
+			},
+		},
+		errorCase{
+			route: callback, name: "key-refused",
+			summary: "The key is wrong, or the template takes no provisioning callbacks.", status: http.StatusForbidden,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				caller.key = "golden-refused"
+				return caller.json(t)
+			},
+		},
+		errorCase{
+			route: callback, name: "template-not-found", summary: "The job template does not exist.", status: http.StatusNotFound,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				req := caller.json(t)
+				req.URL.Path = "/api/v2/ansible/job-templates/00000000-0000-4000-8000-000000000000/callback"
+				return req
+			},
+		},
+		errorCase{
+			route: callback, name: "connection-variables",
+			summary: "A variable of the template, or of a variable set it uses, sets how its jobs connect.", status: http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/job-templates/:id"),
+					document("ansible-job-templates", map[string]any{"extra-vars": map[string]any{"ansible_port": 2222}})))
+				return caller.json(t)
+			},
+		},
+		errorCase{
+			route: callback, name: "template-disabled", summary: "The job template is disabled.", status: http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				ansibleStored(t, w, "UPDATE ansible_job_templates SET disabled = true WHERE id = ?", w.id("job-templates"))
+				return caller.json(t)
+			},
+		},
+		errorCase{
+			route: callback, name: "pool-not-usable",
+			summary: "The agent pool of the job template, its project or its organization does not let the project use it.", status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				// As after an edit of the pool: the template cannot be given a pool its project may not use.
+				ansibleStored(t, w, "DELETE FROM agent_pool_allowed_projects WHERE agent_pool_id = ?", w.id("agent-pools"))
+				ansibleStored(t, w, "UPDATE agent_pools SET organization_scoped = false WHERE id = ?", w.id("agent-pools"))
+				ansibleStored(t, w, "UPDATE ansible_job_templates SET agent_pool_id = ?, identity_binding_id = NULL WHERE id = ?", w.id("agent-pools"), w.id("job-templates"))
+				return caller.json(t)
+			},
+		},
+		errorCase{
+			route: callback, name: "identity-not-offered",
+			summary: "The agent pool does not offer the identity binding of the job.", status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				caller := ansibleCallback(t, w)
+				// As after an edit of the project's pool: the template cannot be given a binding its pool does not offer.
+				ansibleStored(t, w, "UPDATE ansible_job_templates SET agent_pool_id = (SELECT id FROM agent_pools WHERE kind = 'hosted' AND organization_id = (SELECT organization_id FROM agent_pools WHERE id = ?)), identity_binding_id = ? WHERE id = ?",
+					w.id("agent-pools"), w.id("identity-bindings"), w.id("job-templates"))
+				return caller.json(t)
+			},
+		},
+		errorCase{
+			route: relaunch, name: "callback-job",
+			summary: "A provisioning callback started the job, so it belongs to the host that called.", status: http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				job := dataID(t, w.mustSend(t, ansibleCallback(t, w).json(t)))
+				return w.jsonRequest(t, http.MethodPost, "/api/v2/ansible/jobs/"+job+"/actions/relaunch", nil)
+			},
+		},
+	)
+}
+
+// ansibleStored puts a row in a state that a request reaches only through a later edit of something else.
+func ansibleStored(t *testing.T, w *writeRun, statement string, values ...any) {
+	t.Helper()
+	if err := w.db.Exec(statement, values...).Error; err != nil {
+		t.Fatalf("preparing the refusal: %v", err)
+	}
 }

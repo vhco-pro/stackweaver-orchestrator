@@ -93,7 +93,7 @@ func TestWorkspaceAdminActions_Authz(t *testing.T) {
 					path = "/api/v2/organizations/" + f.org.Name + "/workspaces/" + ws.Name + route.suffix
 				}
 				want := http.StatusForbidden
-				if caller.name == "outsider" && route.byName {
+				if caller.name == "outsider" {
 					want = http.StatusNotFound
 				}
 				if caller.admin {

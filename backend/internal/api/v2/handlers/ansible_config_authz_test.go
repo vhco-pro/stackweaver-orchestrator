@@ -98,7 +98,7 @@ func TestAuthzAnsibleConfig_SessionReads(t *testing.T) {
 		name   string
 		want   int
 	}{
-		{users["outsider"].ID, "a member of another organization", http.StatusForbidden},
+		{users["outsider"].ID, "a member of another organization", http.StatusNotFound},
 		{users["member"].ID, "a member without Ansible access", http.StatusForbidden},
 		{uuid.Nil, "anonymous", http.StatusUnauthorized},
 		{users["reader"].ID, "a member with Ansible read", http.StatusOK},

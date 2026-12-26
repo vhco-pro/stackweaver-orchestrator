@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -80,7 +81,7 @@ func (h *JobTemplateVariableHandlerV2) authorizeTemplate(c *gin.Context, templat
 		return nil, false
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this job template's variables")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, template.ProjectID, "You do not have permission to manage this job template's variables", "Job template not found")
 		return nil, false
 	}
 	return template, true

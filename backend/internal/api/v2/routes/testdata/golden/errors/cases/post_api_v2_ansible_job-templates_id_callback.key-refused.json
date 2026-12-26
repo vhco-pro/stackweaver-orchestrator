@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "key-refused",
+  "summary": "The key is wrong, or the template takes no provisioning callbacks.",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "Provisioning callbacks are not enabled for this template or the key is wrong",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

@@ -81,7 +81,10 @@ func (h *RunnerAgentHandler) runCacheDescriptor(run *models.Run, version string,
 		dir := strings.Trim(run.Workspace.WorkingDirectory, "/")
 		lockPath := path.Join(dir, cachedesc.LockFileName)
 		files, err := cachedesc.ReadFromTarGz(bytes.NewReader(tarball), []string{lockPath}, maxDescriptorFileBytes)
-		if data, ok := files[lockPath]; err == nil && ok {
+		if err != nil {
+			logger.Warnf("Reading the lock file of run %s for its cache entries: %v", run.ID, err)
+		}
+		if data, ok := files[lockPath]; ok {
 			providers, err := cachedesc.ParseLockFile(data)
 			if err != nil {
 				logger.Warnf("Run %s: %v", run.ID, err)

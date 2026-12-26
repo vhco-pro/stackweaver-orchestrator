@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/ansible/jobs/:id",
+  "case": "step-not-settled",
+  "summary": "The job has ended, and the step of the workflow run that launched it has yet to take its result. Try again once the step has ended, usually after a few seconds.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The workflow step of this job has yet to take the job's result. Try again in a moment.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

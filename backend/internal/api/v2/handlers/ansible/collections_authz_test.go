@@ -114,8 +114,8 @@ func TestJobCollectionsAuthz(t *testing.T) {
 		return rec.Code
 	}
 
-	if code := do(outsider.ID); code != http.StatusForbidden {
-		t.Fatalf("outsider GET job collections = %d, want 403", code)
+	if code := do(outsider.ID); code != http.StatusNotFound {
+		t.Fatalf("outsider GET job collections = %d, want 404", code)
 	}
 	if code := do(uuid.Nil); code != http.StatusUnauthorized {
 		t.Fatalf("anon GET job collections = %d, want 401", code)

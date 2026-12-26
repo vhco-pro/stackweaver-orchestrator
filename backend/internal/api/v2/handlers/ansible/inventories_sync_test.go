@@ -90,6 +90,8 @@ func setupSyncEntry(t *testing.T) *syncEntryFixture {
 	h.SetLevelRefs(levelrefs.New(db))
 	f.router.POST("/api/v2/organizations/:name/ansible/inventories", h.Create)
 	f.router.POST("/api/v2/ansible/inventories/:id/actions/sync", h.SyncInventory)
+	f.router.GET("/api/v2/ansible/inventories/:id", h.Get)
+	f.router.PATCH("/api/v2/ansible/inventories/:id", h.Update)
 	return f
 }
 
@@ -173,9 +175,9 @@ func TestInventorySyncEntry_ManualSyncDatabaseError(t *testing.T) {
 func TestInventorySyncEntry_CreateRecordsARefusedFirstSync(t *testing.T) {
 	f := setupSyncEntry(t)
 	body := neighbourDocument(t, "ansible-inventories", map[string]any{
-		"name": "syncentry-create-" + uuid.NewString()[:6], "inventory-type": "vcs", "vcs_repository": "acme/inventory", "vcs_branch": "main",
-		"inventory_path": "hosts.yml", "identity-binding-id": f.onOpen.ID.String(),
-	}, map[string]string{"vcs_connection": f.gitlab.ID.String(), "project": f.projectID.String()}, nil)
+		"name": "syncentry-create-" + uuid.NewString()[:6], "inventory-type": "vcs", "vcs-repository": "acme/inventory", "vcs-branch": "main",
+		"inventory-path": "hosts.yml", "identity-binding-id": f.onOpen.ID.String(),
+	}, map[string]string{"vcs-connection": f.gitlab.ID.String(), "project": f.projectID.String()}, nil)
 	code, resp := f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/inventories", body)
 	if code != http.StatusCreated {
 		t.Fatalf("create = %d %s, want 201", code, resp)
@@ -279,11 +281,11 @@ func inventoryID(t *testing.T, body []byte) string {
 // identity-binding-id only when binding is set.
 func (f *syncEntryFixture) createVCS(t *testing.T, name string, conn uuid.UUID, binding *uuid.UUID) (int, []byte) {
 	t.Helper()
-	attrs := map[string]any{"name": name, "inventory-type": "vcs", "vcs_repository": "acme/inventory", "vcs_branch": "main", "inventory_path": "hosts.yml"}
+	attrs := map[string]any{"name": name, "inventory-type": "vcs", "vcs-repository": "acme/inventory", "vcs-branch": "main", "inventory-path": "hosts.yml"}
 	if binding != nil {
 		attrs["identity-binding-id"] = binding.String()
 	}
-	body := neighbourDocument(t, "ansible-inventories", attrs, map[string]string{"vcs_connection": conn.String(), "project": f.projectID.String()}, nil)
+	body := neighbourDocument(t, "ansible-inventories", attrs, map[string]string{"vcs-connection": conn.String(), "project": f.projectID.String()}, nil)
 	return f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/inventories", body)
 }
 
@@ -600,9 +602,9 @@ func TestInventorySyncEntry_OtherTypesInheritTheBindingAtCreate(t *testing.T) {
 			f.allowStored(t, true)
 			f.selectOnProject(t, &f.onOpen.ID)
 			body := neighbourDocument(t, "ansible-inventories", map[string]any{
-				"name": "syncentry-" + typ + "-" + uuid.NewString()[:6], "inventory-type": typ, "vcs_repository": "acme/inventory", "vcs_branch": "main",
-				"inventory_path": "hosts.yml",
-			}, map[string]string{"vcs_connection": f.gitlab.ID.String(), "project": f.projectID.String()}, nil)
+				"name": "syncentry-" + typ + "-" + uuid.NewString()[:6], "inventory-type": typ, "vcs-repository": "acme/inventory", "vcs-branch": "main",
+				"inventory-path": "hosts.yml",
+			}, map[string]string{"vcs-connection": f.gitlab.ID.String(), "project": f.projectID.String()}, nil)
 			code, resp := f.call(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/inventories", body)
 			if code != http.StatusCreated {
 				t.Fatalf("create = %d %s, want 201", code, resp)

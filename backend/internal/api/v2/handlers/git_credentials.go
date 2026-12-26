@@ -119,8 +119,9 @@ type gitCredentialScope struct {
 }
 
 // scope resolves the caller's access to the organization. It writes the answer and returns false
-// for an unauthenticated caller, an unknown organization or a non-member (both 404).
-func (h *GitCredentialHandler) scope(c *gin.Context, org *models.Organization) (*gitCredentialScope, bool) {
+// for an unauthenticated caller and for a non-member, who gets missing: what the route answers for a name
+// or an ID that names nothing.
+func (h *GitCredentialHandler) scope(c *gin.Context, org *models.Organization, missing string) (*gitCredentialScope, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, jsonapi.TitleUnauthorized, "Authentication required")
@@ -137,7 +138,7 @@ func (h *GitCredentialHandler) scope(c *gin.Context, org *models.Organization) (
 		return nil, false
 	}
 	if !access.Member {
-		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Organization not found")
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, missing)
 		return nil, false
 	}
 	return &gitCredentialScope{org: org, access: access, userID: user.ID}, true
@@ -159,7 +160,7 @@ func (h *GitCredentialHandler) orgScope(c *gin.Context, write bool) (*gitCredent
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Organization not found")
 		return nil, false
 	}
-	s, ok := h.scope(c, org)
+	s, ok := h.scope(c, org, "Organization not found")
 	if !ok || !s.allow(c, write) {
 		return nil, false
 	}
@@ -179,7 +180,7 @@ func (h *GitCredentialHandler) credentialScope(c *gin.Context, write bool, kinds
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Git credential not found")
 		return nil, nil, false
 	}
-	s, ok := h.scope(c, org)
+	s, ok := h.scope(c, org, "Git credential not found")
 	if !ok {
 		return nil, nil, false
 	}

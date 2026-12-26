@@ -197,7 +197,7 @@ func (h *VCSAppInstallationHandlerV2) AuthorizeInstallation(c *gin.Context) {
 	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
 		return
 	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -255,7 +255,7 @@ func (h *VCSAppInstallationHandlerV2) InitiateInstallation(c *gin.Context) {
 	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
 		return
 	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -312,7 +312,7 @@ func (h *VCSAppInstallationHandlerV2) InitiateAzureDevOpsInstallation(c *gin.Con
 	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
 		return
 	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 
@@ -364,7 +364,7 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 	// This creates the organization's GitHub connection or points the existing one at another
 	// installation, so it takes the permission that creating and deleting a connection take.
 	// Checked before the installation is looked up at GitHub and before anything is written.
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID) {
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 

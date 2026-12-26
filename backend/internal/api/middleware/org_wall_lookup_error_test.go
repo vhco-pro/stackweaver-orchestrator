@@ -66,8 +66,8 @@ func TestOrgWall_LookupErrorIsNotAbsence(t *testing.T) {
 }
 
 // The variable set and team routes answer a resource outside the token's organizations as a missing one.
-// While memberships cannot be read, nobody knows which of the two an existing resource is, so it has the
-// answer of a missing one too.
+// While memberships cannot be read, nobody knows which of the two a resource is, so an existing and an
+// absent one have the same answer, and it is one to try again after: a 404 would read as a deletion.
 func TestOrgWall_ConcealedMembershipLookupError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	down := errors.New("connection refused")
@@ -77,31 +77,33 @@ func TestOrgWall_ConcealedMembershipLookupError(t *testing.T) {
 	} {
 		for _, method := range []string{http.MethodGet, http.MethodPatch, http.MethodDelete} {
 			t.Run(method+" "+route, func(t *testing.T) {
-				answer := func(resolver *fakeResolver) string {
-					engine := gin.New()
-					engine.Handle(method, route, func(c *gin.Context) {
-						c.Set("token_kind", models.APIKeyKindUser)
-						c.Set("user_id", uuid.New())
-					}, OrgResolutionWall(resolver), func(c *gin.Context) { c.Status(http.StatusOK) })
-					w := httptest.NewRecorder()
-					engine.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody))
-					return fmt.Sprintf("%d %s", w.Code, w.Body)
+				answer := func(resolver *fakeResolver) string { return concealedAnswer(t, method, route, path, resolver) }
+				absent, unknown := answer(&fakeResolver{err: gorm.ErrRecordNotFound}), answer(&fakeResolver{err: gorm.ErrRecordNotFound, memberErr: down})
+				if !strings.HasPrefix(absent, "404 ") || !strings.HasPrefix(unknown, "503 ") {
+					t.Fatalf("an absent resource = %s, and %s while memberships cannot be read; want 404 and 503", absent, unknown)
 				}
-				absent := answer(&fakeResolver{err: gorm.ErrRecordNotFound, memberErr: down})
-				if !strings.HasPrefix(absent, "404 ") {
-					t.Fatalf("an absent resource = %s, want 404", absent)
+				if got := answer(&fakeResolver{org: uuid.New()}); got != absent {
+					t.Errorf("a resource of another organization = %s, an absent one = %s", got, absent)
 				}
-				for name, resolver := range map[string]*fakeResolver{
-					"membership unknown": {org: uuid.New(), memberErr: down},
-					"no member":          {org: uuid.New()},
-				} {
-					if got := answer(resolver); got != absent {
-						t.Errorf("%s: an existing resource = %s, an absent one = %s", name, got, absent)
-					}
+				if got := answer(&fakeResolver{org: uuid.New(), memberErr: down}); got != unknown {
+					t.Errorf("an existing resource = %s, an absent one = %s, while memberships cannot be read", got, unknown)
 				}
 			})
 		}
 	}
+}
+
+// concealedAnswer is the status and body of a user token's request to route through the wall.
+func concealedAnswer(t *testing.T, method, route, path string, resolver *fakeResolver) string {
+	t.Helper()
+	engine := gin.New()
+	engine.Handle(method, route, func(c *gin.Context) {
+		c.Set("token_kind", models.APIKeyKindUser)
+		c.Set("user_id", uuid.New())
+	}, OrgResolutionWall(resolver), func(c *gin.Context) { c.Status(http.StatusOK) })
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody))
+	return fmt.Sprintf("%d %s", w.Code, w.Body)
 }
 
 // A token whose scope does not allow the method is refused for that, also while the lookup fails.
@@ -117,21 +119,47 @@ func TestOrgWall_VarsetScopeBeforeLookupError(t *testing.T) {
 }
 
 // The team routes answer every refusal as a missing team. A policy or owner read that failed refuses
-// nothing, so it must not read as a deleted team either.
+// nothing, so a caller who sees the team gets a 503 and not the answer of a deleted team, and one who does
+// not see it gets that of a missing one. When it cannot be told whether the caller sees the team, an
+// existing and an absent one have the same 503.
 func TestOrgWall_ConcealedPolicyLookupError(t *testing.T) {
-	org, user := uuid.New(), uuid.New()
-	down := errors.New("connection refused")
-	for name, tc := range map[string]struct {
-		resolver *fakeResolver
-		want     int
-	}{
-		"user tokens off": {&fakeResolver{org: org, member: true, userTokensOff: true}, http.StatusNotFound},
-		"policy failed":   {&fakeResolver{org: org, member: true, policyErr: down}, http.StatusServiceUnavailable},
-		"owner failed":    {&fakeResolver{org: org, member: true, userTokensOff: true, ownerErr: down}, http.StatusServiceUnavailable},
+	gin.SetMode(gin.TestMode)
+	org, down := uuid.New(), errors.New("connection refused")
+	for route, path := range map[string]string{
+		"/api/v2/teams/:id":                       "/api/v2/teams/" + uuid.NewString(),
+		"/api/v2/team-workspaces/:id":             "/api/v2/team-workspaces/" + uuid.NewString(),
+		"/api/v2/team-projects/:id":               "/api/v2/team-projects/" + uuid.NewString(),
+		"/api/v2/notification-configurations/:id": "/api/v2/notification-configurations/nc-1",
 	} {
-		code := runWall(t, wallTestCase{route: "/api/v2/teams/:id", reqPath: "/api/v2/teams/" + uuid.NewString(), tokenKind: models.APIKeyKindUser, userID: &user, resolver: tc.resolver})
-		if code != tc.want {
-			t.Errorf("%s = %d, want %d", name, code, tc.want)
+		answer := func(resolver *fakeResolver) string { return concealedAnswer(t, http.MethodGet, route, path, resolver) }
+		absent := answer(&fakeResolver{err: gorm.ErrRecordNotFound, policyErr: down, ownerErr: down})
+		undecidable := answer(&fakeResolver{err: gorm.ErrRecordNotFound, seesErr: down})
+		if !strings.HasPrefix(absent, "404 ") || !strings.HasPrefix(undecidable, "503 ") {
+			t.Fatalf("%s: an absent resource = %s, and %s when visibility cannot be read; want 404 and 503", route, absent, undecidable)
+		}
+		for name, tc := range map[string]struct {
+			resolver fakeResolver
+			outsider bool
+			want     string
+		}{
+			"user tokens off":                  {resolver: fakeResolver{userTokensOff: true, seesTeam: true}, want: absent},
+			"policy failed, team seen":         {resolver: fakeResolver{policyErr: down, seesTeam: true}, want: undecidable},
+			"owner failed, team seen":          {resolver: fakeResolver{userTokensOff: true, ownerErr: down, seesTeam: true}, want: undecidable},
+			"policy failed, team not seen":     {resolver: fakeResolver{policyErr: down}, want: absent},
+			"owner failed, team not seen":      {resolver: fakeResolver{userTokensOff: true, ownerErr: down}, want: absent},
+			"policy and team lookup failed":    {resolver: fakeResolver{policyErr: down, seesErr: down}, want: undecidable},
+			"team lookup failed":               {resolver: fakeResolver{seesErr: down}, want: undecidable},
+			"outsider":                         {outsider: true, want: absent},
+			"outsider while team lookups fail": {resolver: fakeResolver{seesErr: down}, outsider: true, want: undecidable},
+			"the record went after its lookup": {resolver: fakeResolver{policyErr: down, seesErr: gorm.ErrRecordNotFound}, want: absent},
+		} {
+			tc.resolver.org, tc.resolver.member = org, !tc.outsider
+			if name == "the record went after its lookup" {
+				tc.resolver.readsOK = true
+			}
+			if got := answer(&tc.resolver); got != tc.want {
+				t.Errorf("%s, %s = %s, want %s", route, name, got, tc.want)
+			}
 		}
 	}
 }
@@ -152,6 +180,11 @@ func TestDBOrgResolver_LookupErrors(t *testing.T) {
 	db, err := dbtest.OpenDialector(t, postgres.New(postgres.Config{Conn: conn}), &gorm.Config{DisableAutomaticPing: true, Logger: logger.Discard})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for record := recordTeam; record <= recordNotificationConfig; record++ {
+		if err := NewDBOrgResolver(db).CheckTeamRecordReads(t.Context(), uuid.New(), record); !errors.Is(err, errDatabaseDown) {
+			t.Errorf("the reads for record %d with the database down = %v, want the database's error", record, err)
+		}
 	}
 	resolver := reflect.ValueOf(NewDBOrgResolver(db))
 	lookup := func(method int, id string) error {

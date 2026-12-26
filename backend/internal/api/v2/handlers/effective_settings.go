@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -186,7 +187,7 @@ func (h *EffectiveSettingsHandlerV2) GetWorkspace(c *gin.Context) {
 		return
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this workspace")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to read this workspace", "Workspace not found")
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(ws.ID, workspaceEffectiveSettings(ws, h.runLimits, repository.InstallationTofuVersion(h.workspaceRepo.DB()))))
@@ -215,7 +216,7 @@ func (h *EffectiveSettingsHandlerV2) GetJobTemplate(c *gin.Context) {
 		return
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read this job template")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, tpl.ProjectID, "You do not have permission to read this job template", "Job template not found")
 		return
 	}
 	project, err := h.projectRepo.GetByID(tpl.ProjectID)
@@ -261,7 +262,7 @@ func (h *EffectiveSettingsHandlerV2) GetInventorySource(c *gin.Context) {
 		return
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You do not have permission to access this inventory", "Inventory source not found")
 		return
 	}
 
@@ -309,7 +310,7 @@ func (h *EffectiveSettingsHandlerV2) GetInventory(c *gin.Context) {
 		return
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to access this inventory")
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventory.OrganizationID, "You do not have permission to access this inventory", "Inventory not found")
 		return
 	}
 	var project *models.Project

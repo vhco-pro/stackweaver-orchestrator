@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -92,7 +93,7 @@ func formatWorkspaceTask(wt *models.WorkspaceTask) jsonapi.Resource[WorkspaceTas
 // (granted by workspace admin access, project maintain or admin access, the project WorkspaceRunTasks
 // bit, or the workspace RunTasks bit), read requires workspace read. Org owners pass via the IsOrgOwner fallback
 // (CheckWorkspacePermission has no owners bypass).
-func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool) (*models.Workspace, bool) {
+func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool, missing string) (*models.Workspace, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		taskError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -100,7 +101,7 @@ func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID st
 	}
 	ws, err := h.workspaceRepo.GetByID(workspaceID)
 	if err != nil {
-		taskError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		taskError(c, http.StatusNotFound, "Not Found", missing)
 		return nil, false
 	}
 	perm := rbac.PermissionWorkspaceRead
@@ -114,7 +115,7 @@ func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID st
 	if owner, oerr := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, ws.Project.OrganizationID); oerr == nil && owner {
 		return ws, true
 	}
-	taskError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage this workspace's run tasks")
+	apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to manage this workspace's run tasks", missing)
 	return nil, false
 }
 
@@ -126,7 +127,7 @@ func (h *WorkspaceRunTaskHandlerV2) loadForCaller(c *gin.Context, write bool) (*
 		taskError(c, http.StatusNotFound, "Not Found", "Workspace run task not found")
 		return nil, false
 	}
-	if _, ok := h.authWorkspace(c, wt.WorkspaceID, write); !ok {
+	if _, ok := h.authWorkspace(c, wt.WorkspaceID, write, "Workspace run task not found"); !ok {
 		return nil, false
 	}
 	return wt, true
@@ -154,7 +155,7 @@ func normalizeStages(a workspaceTaskAttributes, fallback []string) []string {
 
 // Create handles POST /workspaces/:id/tasks.
 func (h *WorkspaceRunTaskHandlerV2) Create(c *gin.Context) {
-	ws, ok := h.authWorkspace(c, c.Param("id"), true)
+	ws, ok := h.authWorkspace(c, c.Param("id"), true, "Workspace not found")
 	if !ok {
 		return
 	}
@@ -204,7 +205,7 @@ func (h *WorkspaceRunTaskHandlerV2) Create(c *gin.Context) {
 
 // List handles GET /workspaces/:id/tasks.
 func (h *WorkspaceRunTaskHandlerV2) List(c *gin.Context) {
-	ws, ok := h.authWorkspace(c, c.Param("id"), false)
+	ws, ok := h.authWorkspace(c, c.Param("id"), false, "Workspace not found")
 	if !ok {
 		return
 	}

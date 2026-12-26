@@ -62,6 +62,9 @@ type writeFixture struct {
 	// ResponseVariants holds other accepted status/response pairs, redacted and normalized
 	// by the same policy as the primary response.
 	ResponseVariants []writeFixtureResponse `json:"response_variants,omitempty"`
+	// RequestVariants holds the accepted requests of those variants that sent another media type
+	// than Request did: the other body formats the route takes.
+	RequestVariants []writeFixtureRequest `json:"request_variants,omitempty"`
 	// Named is set, and nothing else is, for a route that is not recorded.
 	Named *writeFixtureNamed `json:"named,omitempty"`
 }

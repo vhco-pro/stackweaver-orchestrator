@@ -140,11 +140,12 @@ func TestRegistryTrustAuthz_MutationsDenied(t *testing.T) {
 
 	muts := []struct {
 		name, method, path, body string
+		outsider                 int
 	}{
-		{"CreateGPGKey", http.MethodPost, "/api/registry/private/v2/gpg-keys", gpgBody},
-		{"DeleteGPGKey", http.MethodDelete, delKey, ""},
-		{"CreateProvider", http.MethodPost, "/api/v2/organizations/" + f.orgAName + "/registry-providers", provBody},
-		{"PublishProvider", http.MethodPost, pubPath, ""},
+		{"CreateGPGKey", http.MethodPost, "/api/registry/private/v2/gpg-keys", gpgBody, http.StatusForbidden},
+		{"DeleteGPGKey", http.MethodDelete, delKey, "", http.StatusForbidden},
+		{"CreateProvider", http.MethodPost, "/api/v2/organizations/" + f.orgAName + "/registry-providers", provBody, http.StatusNotFound},
+		{"PublishProvider", http.MethodPost, pubPath, "", http.StatusForbidden},
 	}
 	for _, m := range muts {
 		t.Run("anon "+m.name, func(t *testing.T) {
@@ -153,8 +154,8 @@ func TestRegistryTrustAuthz_MutationsDenied(t *testing.T) {
 			}
 		})
 		t.Run("outsider "+m.name, func(t *testing.T) {
-			if code := rtReq(t, f, m.method, m.path, m.body, f.outsider.ID); code != http.StatusForbidden {
-				t.Fatalf("outsider %s = %d, want 403", m.name, code)
+			if code := rtReq(t, f, m.method, m.path, m.body, f.outsider.ID); code != m.outsider {
+				t.Fatalf("outsider %s = %d, want %d", m.name, code, m.outsider)
 			}
 		})
 		t.Run("member "+m.name, func(t *testing.T) {
@@ -176,8 +177,8 @@ func TestRegistryTrustAuthz_ReadsRequireMembership(t *testing.T) {
 	if code := rtReq(t, f, http.MethodGet, listProviders, "", uuid.Nil); code != http.StatusUnauthorized {
 		t.Fatalf("anon ListProviders = %d, want 401", code)
 	}
-	if code := rtReq(t, f, http.MethodGet, listProviders, "", f.outsider.ID); code != http.StatusForbidden {
-		t.Fatalf("outsider ListProviders = %d, want 403", code)
+	if code := rtReq(t, f, http.MethodGet, listProviders, "", f.outsider.ID); code != http.StatusNotFound {
+		t.Fatalf("outsider ListProviders = %d, want 404", code)
 	}
 	if code := rtReq(t, f, http.MethodGet, listProviders, "", f.member.ID); code != http.StatusOK {
 		t.Fatalf("member ListProviders = %d, want 200", code)

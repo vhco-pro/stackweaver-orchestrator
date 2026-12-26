@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/job-templates/:id/callback",
+  "case": "template-not-found",
+  "summary": "The job template does not exist.",
+  "status": 404,
+  "body": {
+    "errors": [
+      {
+        "detail": "Job template not found",
+        "status": "404",
+        "title": "Not Found"
+      }
+    ]
+  }
+}

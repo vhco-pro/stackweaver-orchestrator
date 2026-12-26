@@ -85,6 +85,12 @@ func setupReferentScope(t *testing.T) *referentScopeFixture {
 	if err := testschema.Ensure(db); err != nil {
 		t.Fatalf("migrating the tables: %v", err)
 	}
+	return seedReferentScope(t, db)
+}
+
+// seedReferentScope is setupReferentScope on db, for a test that needs a database of its own.
+func seedReferentScope(t *testing.T, db *gorm.DB) *referentScopeFixture {
+	t.Helper()
 	sfx := uuid.NewString()[:8]
 
 	orgA := &models.Organization{ID: uuid.New(), Name: "wfref-a-" + sfx}

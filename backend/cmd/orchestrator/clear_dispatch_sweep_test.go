@@ -12,30 +12,16 @@
 package main
 
 import (
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
-	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"gorm.io/gorm"
 )
 
 func TestClearDispatchSweep(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
-	}
-	db, err := dbtest.Open(t, dsn, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := setupSweepDB(t)
 	sfx := uuid.NewString()[:8]
 	org := &models.Organization{ID: uuid.New(), Name: "sweep-" + sfx}
 	proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "sweep-" + sfx}

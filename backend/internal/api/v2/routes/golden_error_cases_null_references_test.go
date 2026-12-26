@@ -17,7 +17,7 @@ import (
 // says when the answer applies.
 
 const (
-	nullInventoryConnectionSummary = "The inventory is of type vcs, which needs its connection. On any other type a null vcs_connection clears it."
+	nullInventoryConnectionSummary = "The inventory is of type vcs, which needs its connection. On any other type a null vcs-connection clears it."
 	nullInventoryProjectSummary    = "The inventory belongs to a project, which cannot change. A null project is accepted on an inventory outside a project."
 	nullInventoryInputsSummary     = "A null input-inventory-ids is refused on every type of inventory. Leave the member out to keep the inputs."
 	nullWorkspaceConnectionSummary = "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection."
@@ -61,7 +61,7 @@ func init() {
 	}
 	registerErrorCases(
 		inventory("null-vcs-connection", nullInventoryConnectionSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
-			return newVCSInventory(t, w).id, nullData(document("inventories", map[string]any{}), "vcs_connection")
+			return newVCSInventory(t, w).id, nullData(document("inventories", map[string]any{}), "vcs-connection")
 		}),
 		inventory("null-project", nullInventoryProjectSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
 			return newHandWriteInventory(t, w).id, nullData(document("inventories", map[string]any{}), "project")

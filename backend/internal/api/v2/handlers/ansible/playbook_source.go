@@ -16,6 +16,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/executor/cachedesc"
@@ -24,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/storage"
+	"gorm.io/gorm"
 )
 
 // The source-status states (docs/internal/plans/features/ansible/playbook-detail-redesign.md, P2).
@@ -56,6 +59,8 @@ type SourceStatus struct {
 	State          string `json:"state"`
 	Reason         string `json:"reason,omitempty"`
 	CheckedAt      string `json:"checked-at"`
+	// The submodules and Git LFS pointers of the published snapshot (#1628, D7).
+	capturemanifest.Members
 }
 
 // SourceStatusMeta is the source-status response's meta member.
@@ -106,7 +111,7 @@ func (h *PlaybookHandler) readablePlaybook(c *gin.Context) (*models.AnsiblePlayb
 		return nil, false
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to view this playbook")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, playbook.ProjectID, "You do not have permission to view this playbook", "Playbook not found")
 		return nil, false
 	}
 	return playbook, true
@@ -126,6 +131,16 @@ func (h *PlaybookHandler) GetPlaybookSourceStatus(c *gin.Context) {
 	status := SourceStatus{
 		Branch: branch, SnapshotCommit: playbook.CachedCommit, State: sourceNotApplicable,
 		CheckedAt: jsonapi.FormatTime(time.Now()),
+	}
+	// A snapshot of another source says nothing about the repository the playbook has now.
+	if playbook.SnapshotCurrent() {
+		upload, err := h.playbookRepo.PublishedUpload(playbook)
+		switch {
+		case err == nil:
+			status.Members = capturemanifest.Of(upload.CaptureManifest)
+		case !errors.Is(err, gorm.ErrRecordNotFound):
+			logger.Errorf("reading what the snapshot of playbook %s recorded: %v", playbook.ID, err)
+		}
 	}
 	if playbook.VCSConnectionID != nil && playbook.VCSRepository != "" &&
 		playbook.SourceMode != models.PlaybookSourceModeFresh && playbook.PublishedSnapshotID != nil {

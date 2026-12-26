@@ -19,10 +19,12 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -808,4 +810,130 @@ func TestWebhookCapture_ATokenlessConnectionServesNoClone(t *testing.T) {
 	if art, err := h.workItemArtifacts(context.Background(), item, &handoutGate{}); err == nil {
 		t.Errorf("a connection that cannot mint a token served clone %+v, want the capture refused", art.Clone)
 	}
+}
+
+// One Azure DevOps push can update several branches. The workspaces of each live one get a run at the
+// commit it was left at when the push changed a path of theirs on that branch, whatever it changed on the
+// others. A deleted branch and a tag start none, and a second delivery starts nothing again.
+func TestWebhookCapture_AzureDevOpsPushOfSeveralBranches(t *testing.T) {
+	f := setupCapture(t)
+	const (
+		releaseHead = "00aa00aa00aa00aa00aa00aa00aa00aa00aa00aa"
+		mainBefore  = "11bb11bb11bb11bb11bb11bb11bb11bb11bb11bb"
+		oldRelease  = "22cc22cc22cc22cc22cc22cc22cc22cc22cc22cc"
+	)
+	seeded := map[string]*models.Workspace{}
+	for _, branch := range []string{"main", "release"} {
+		for _, dir := range []string{"a", "b"} {
+			ws := *f.wsADO
+			ws.ID, ws.Name, ws.VCSBranch, ws.FileTriggersEnabled, ws.WorkingDirectory = "", branch+"-"+dir+"-"+f.wsADO.Name, branch, true, dir
+			if err := f.db.Create(&ws).Error; err != nil {
+				t.Fatal(err)
+			}
+			seeded[branch+"/"+dir] = &ws
+			t.Cleanup(func() {
+				f.db.Where("workspace_id = ?", ws.ID).Delete(&models.Run{})
+				f.db.Where("workspace_id = ?", ws.ID).Delete(&models.ConfigurationVersion{})
+				f.db.Delete(&models.Workspace{}, "id = ?", ws.ID)
+			})
+		}
+	}
+	reset := func(t *testing.T) {
+		t.Helper()
+		f.reset(t)
+		for _, ws := range seeded {
+			f.db.Where("workspace_id = ?", ws.ID).Delete(&models.Run{})
+			f.db.Where("workspace_id = ?", ws.ID).Delete(&models.ConfigurationVersion{})
+		}
+	}
+	type ref struct{ name, before, after string }
+	main, release := ref{"refs/heads/main", mainBefore, captureHead}, ref{"refs/heads/release", oldRelease, releaseHead}
+	push := func(t *testing.T, refs ...ref) models.WebhookEvent {
+		t.Helper()
+		body := f.adoPush(captureHead) // lists /main.tf, which is in no directory of the workspaces
+		updates := make([]map[string]any, len(refs))
+		for i, r := range refs {
+			updates[i] = map[string]any{"name": r.name, "oldObjectId": r.before, "newObjectId": r.after}
+		}
+		body["resource"].(map[string]any)["refUpdates"] = updates
+		f.azure(t, body)
+		return lastEvent(t, f.installationWebhookFixture, f.wsADO.VCSRepository)
+	}
+	// wantRuns asserts that exactly these workspaces have a run, one each, at their branch's commit.
+	wantRuns := func(t *testing.T, want ...string) {
+		t.Helper()
+		commits := map[string]string{"main": captureHead, "release": releaseHead}
+		for name, ws := range seeded {
+			got := f.pairs(t, ws)
+			if !slices.Contains(want, name) {
+				if len(got) != 0 {
+					t.Errorf("workspace %s has the runs %+v, want none", name, got)
+				}
+				continue
+			}
+			if len(got) != 1 || got[0].cv.CommitHash != commits[ws.VCSBranch] {
+				t.Errorf("workspace %s has the runs %+v, want one at %s", name, got, commits[ws.VCSBranch])
+			}
+		}
+	}
+	// main changed a, release changed b.
+	asked := 0
+	f.handler.changedPaths = func(_ context.Context, _ *models.Workspace, update vcs.BranchUpdate) ([]string, error) {
+		asked++
+		switch update.OldCommit + ".." + update.Commit {
+		case mainBefore + ".." + captureHead:
+			return []string{"/a/main.tf"}, nil
+		case oldRelease + ".." + releaseHead:
+			return []string{"/b/main.tf"}, nil
+		}
+		return nil, errors.New("no such commits")
+	}
+
+	t.Run("a deleted branch alone", func(t *testing.T) {
+		push(t, ref{"refs/heads/main", mainBefore, deletedBranch})
+		wantRuns(t)
+	})
+	t.Run("each branch by its own changes, behind a deleted one", func(t *testing.T) {
+		reset(t)
+		asked = 0
+		refs := []ref{{"refs/heads/old", mainBefore, deletedBranch}, main, release}
+		event := push(t, refs...)
+		wantRuns(t, "main/a", "release/b")
+		if asked != 2 {
+			t.Errorf("the changes were read %d times, want once for each branch", asked)
+		}
+		// The workspace without file triggers follows main.
+		if event.Branch != "main" || event.Commit != captureHead || !strings.Contains(event.Message, "3 workspace(s)") {
+			t.Errorf("the delivery is recorded as %s at %s, %q; want main, its commit and three workspaces", event.Branch, event.Commit, event.Message)
+		}
+		push(t, refs...)
+		wantRuns(t, "main/a", "release/b")
+	})
+	t.Run("behind a tag", func(t *testing.T) {
+		reset(t)
+		event := push(t, ref{"refs/tags/v1", deletedBranch, releaseHead}, release)
+		wantRuns(t, "release/b")
+		if event.Branch != "release" || event.Commit != releaseHead {
+			t.Errorf("the delivery is recorded as %s at %s, want the branch it started runs of", event.Branch, event.Commit)
+		}
+	})
+	t.Run("a new branch, whose changes are not known", func(t *testing.T) {
+		reset(t)
+		push(t, main, ref{release.name, deletedBranch, releaseHead})
+		wantRuns(t, "main/a", "release/a", "release/b")
+	})
+	t.Run("changes the provider does not tell", func(t *testing.T) {
+		reset(t)
+		push(t, ref{main.name, oldRelease, captureHead}, release)
+		wantRuns(t, "main/a", "main/b", "release/b")
+	})
+	t.Run("one branch, with another file in the delivery", func(t *testing.T) {
+		reset(t)
+		asked = 0
+		push(t, main)
+		wantRuns(t, "main/a")
+		if asked != 1 {
+			t.Errorf("the changes were read %d times, want once", asked)
+		}
+	})
 }

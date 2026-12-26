@@ -74,7 +74,7 @@ func TestWorkflowWithoutProject_AnswersByOrganizationAccess(t *testing.T) {
 		user                uuid.UUID
 		read, write, remove int
 	}{
-		{"no membership", outsider.ID, http.StatusForbidden, http.StatusForbidden, http.StatusForbidden},
+		{"no membership", outsider.ID, http.StatusNotFound, http.StatusNotFound, http.StatusNotFound},
 		{"credentials only", member("creds", models.TeamOrganizationAccess{ManageAnsibleCredentials: true}), http.StatusForbidden, http.StatusForbidden, http.StatusForbidden},
 		{"reads job templates", member("read", models.TeamOrganizationAccess{ReadAnsibleJobTemplates: true}), http.StatusOK, http.StatusForbidden, http.StatusForbidden},
 		{"organization owner", f.owner, http.StatusOK, http.StatusOK, 0},

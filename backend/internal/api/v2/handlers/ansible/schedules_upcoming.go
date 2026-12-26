@@ -156,7 +156,7 @@ func (h *ScheduleHandler) UpcomingRuns(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Schedule not found")
 		return
 	}
-	if !h.canReadOrg(c, schedule.OrganizationID, "You do not have permission to view this schedule") {
+	if !h.canReadOrg(c, schedule.OrganizationID, "You do not have permission to view this schedule", "Schedule not found") {
 		return
 	}
 	in := storedUpcomingInput(schedule, upcomingNow())
@@ -277,15 +277,15 @@ func (h *ScheduleHandler) readableOrg(c *gin.Context, forbidden string) (*models
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return nil, false
 	}
-	if !h.canReadOrg(c, org.ID, forbidden) {
+	if !h.canReadOrg(c, org.ID, forbidden, "Organization not found") {
 		return nil, false
 	}
 	return org, true
 }
 
 // canReadOrg checks CheckOrgReadAnsible for the caller, the check the schedule reads apply,
-// answering 401, 403 or 500 itself.
-func (h *ScheduleHandler) canReadOrg(c *gin.Context, orgID uuid.UUID, forbidden string) bool {
+// answering 401, 403 or 500 itself, and 404 with missing to a caller outside the organization.
+func (h *ScheduleHandler) canReadOrg(c *gin.Context, orgID uuid.UUID, forbidden, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -297,7 +297,7 @@ func (h *ScheduleHandler) canReadOrg(c *gin.Context, orgID uuid.UUID, forbidden 
 		return false
 	}
 	if !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", forbidden)
+		apierror.RefuseInOrganization(c, h.rbacService, user.ID, orgID, forbidden, missing)
 		return false
 	}
 	return true

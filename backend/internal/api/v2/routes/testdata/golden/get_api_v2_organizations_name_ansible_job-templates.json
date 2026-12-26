@@ -12,6 +12,7 @@
           "ask-job-type-on-launch": false,
           "ask-limit-on-launch": false,
           "ask-skip-tags-on-launch": false,
+          "ask-source-mode-on-launch": false,
           "ask-tags-on-launch": false,
           "ask-variables-on-launch": false,
           "become-enabled": false,
@@ -28,6 +29,7 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "baseline-compliance",
+          "playbook-source-mode": null,
           "recent-runs": [
             {
               "created-at": "\u003ctimestamp\u003e",
@@ -103,6 +105,7 @@
           "ask-job-type-on-launch": false,
           "ask-limit-on-launch": false,
           "ask-skip-tags-on-launch": false,
+          "ask-source-mode-on-launch": false,
           "ask-tags-on-launch": false,
           "ask-variables-on-launch": false,
           "become-enabled": false,
@@ -119,6 +122,7 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "deploy-web-tier",
+          "playbook-source-mode": null,
           "recent-runs": [
             {
               "created-at": "\u003ctimestamp\u003e",
@@ -218,6 +222,7 @@
           "ask-job-type-on-launch": false,
           "ask-limit-on-launch": false,
           "ask-skip-tags-on-launch": false,
+          "ask-source-mode-on-launch": false,
           "ask-tags-on-launch": false,
           "ask-variables-on-launch": false,
           "become-enabled": false,
@@ -234,6 +239,7 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "patch-linux-fleet",
+          "playbook-source-mode": null,
           "recent-runs": [
             {
               "created-at": "\u003ctimestamp\u003e",
@@ -341,6 +347,7 @@
           "ask-job-type-on-launch": false,
           "ask-limit-on-launch": false,
           "ask-skip-tags-on-launch": false,
+          "ask-source-mode-on-launch": false,
           "ask-tags-on-launch": false,
           "ask-variables-on-launch": false,
           "become-enabled": false,
@@ -357,6 +364,7 @@
           "launch-on-webhook": false,
           "limit": "",
           "name": "rotate-certificates",
+          "playbook-source-mode": null,
           "recent-runs": [
             {
               "created-at": "\u003ctimestamp\u003e",
@@ -443,7 +451,8 @@
         "total-pages": 1
       },
       "supports": [
-        "launch-prompts"
+        "launch-prompts",
+        "launch-source-mode"
       ]
     }
   }

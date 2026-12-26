@@ -222,12 +222,12 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
-	member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, project.OrganizationID)
+	inside, err := apierror.InsideOrganization(c, h.rbacService, user.ID, project.OrganizationID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
 	}
-	if !member {
+	if !inside {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
@@ -238,7 +238,7 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view state versions")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view state versions", "Workspace not found")
 		return
 	}
 
@@ -290,7 +290,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
 
 	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspaceID, rbac.PermissionFullStateRead, workspace.ProjectID)
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view state version")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view state version", "Workspace not found")
 		return
 	}
 
@@ -347,7 +347,7 @@ func (h *StateVersionHandlerV2) Get(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view state version")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view state version", "State version not found")
 		return
 	}
 
@@ -388,7 +388,7 @@ func (h *StateVersionHandlerV2) Download(c *gin.Context) {
 
 	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, version.WorkspaceID, rbac.PermissionFullStateRead, workspace.ProjectID)
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to download state")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to download state", "State version not found")
 		return
 	}
 
@@ -487,7 +487,7 @@ func (h *StateVersionHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view state version outputs")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view state version outputs", "State version not found")
 		return
 	}
 
@@ -519,7 +519,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersionOutputs(c *gin.Context) {
 	}
 	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view outputs")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view outputs", "Workspace not found")
 		return
 	}
 	version, err := h.stateVersionRepo.GetLatest(workspace.ID)
@@ -552,7 +552,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersionResources(c *gin.Context) {
 	}
 	ok, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read")
 	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view resources")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view resources", "Workspace not found")
 		return
 	}
 	version, err := h.stateVersionRepo.GetLatest(workspace.ID)
@@ -745,7 +745,7 @@ func (h *StateVersionHandlerV2) GetOutput(c *gin.Context) {
 		return
 	}
 	if !allowed {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to view this output")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view this output", "State version output not found")
 		return
 	}
 	if err := decryptOutput(output, h.outputCrypto()); err != nil {
@@ -795,7 +795,7 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 			return
 		}
 		if !hasPermission {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to create state versions")
+			apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to create state versions", "Workspace not found")
 			return
 		}
 	}
@@ -963,7 +963,7 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to modify state")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to modify state", "Workspace not found")
 		return
 	}
 
@@ -1045,7 +1045,7 @@ func (h *StateVersionHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 	if !hasPermission {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Insufficient permissions to delete state version")
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to delete state version", "State version not found")
 		return
 	}
 

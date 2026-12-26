@@ -49,10 +49,10 @@ func (f *workItemRunnerFixture) deliveryProviders(t *testing.T, h *VCSAppInstall
 	}
 	return []deliveryProvider{
 		{"GitHub", github, func(repo string) int {
-			return h.syncAnsibleOnGitHubPush(repo, "main", github.InstallationID, deliveryAttribution{}, tallies{}).inventories
+			return h.syncAnsibleOnGitHubPush(repo, "main", pushedCommit, github.InstallationID, deliveryAttribution{}, tallies{}).inventories
 		}},
 		{"Azure DevOps", ado, func(repo string) int {
-			return h.syncAnsibleOnADOPush(repo, "main", ado.AccountName, deliveryAttribution{}, tallies{}).inventories
+			return h.syncAnsibleOnADOPush(repo, "main", pushedCommit, ado.AccountName, deliveryAttribution{}, tallies{}).inventories
 		}},
 	}
 }

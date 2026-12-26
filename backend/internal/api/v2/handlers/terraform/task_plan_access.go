@@ -74,7 +74,7 @@ type workspaceTaskPlanAttributes struct {
 
 func (h *WorkspaceRunTaskHandlerV2) PlanAccess(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	workspace, ok := h.authWorkspace(c, c.Param("id"), true)
+	workspace, ok := h.authWorkspace(c, c.Param("id"), true, "Workspace not found")
 	if !ok {
 		return
 	}

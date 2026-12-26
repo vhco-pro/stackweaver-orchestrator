@@ -44,6 +44,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "source-mode": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "tags": {
                   "type": "string",
                   "nullable": true
@@ -67,6 +71,7 @@
         "agent-pool-source": "hosted",
         "ansible-version": "",
         "become-enabled": false,
+        "callback-address": "",
         "check-mode": false,
         "created-at": "\u003ctimestamp\u003e",
         "diff-mode": false,
@@ -113,6 +118,7 @@
         "slice-group-id": null,
         "slice-number": 0,
         "source-commit": "",
+        "source-mode": "",
         "source-repository": "",
         "source-vcs-account": "",
         "source-vcs-provider": "",

@@ -466,6 +466,16 @@ func seedImageCollections(t *testing.T, db *gorm.DB) {
 	}
 }
 
+// seedCaptureManifests gives the seeded inventory syncs what a file sync's clone records (#1628), so
+// their recordings show both members.
+func seedCaptureManifests(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.Exec(`UPDATE ansible_inventory_syncs SET capture_manifest = ?`,
+		`{"submodules":[{"path":"group_vars","repository":"github.com/acme/vars","commit":"4f2c9e1a7b3d5e8f0a1b2c3d4e5f6a7b8c9d0e1f"}],"lfs_pointer_count":1}`).Error; err != nil {
+		t.Fatalf("seed the inventory syncs' manifests: %v", err)
+	}
+}
+
 // credentialInventory is the VCS inventory seedInventoryCredential adds.
 const credentialInventory = "zz-vcs-with-credential"
 
@@ -1009,6 +1019,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	seedUpcomingRecording(t, db)
 	seedScheduleStates(t, db)
 	seedImageCollections(t, db)
+	seedCaptureManifests(t, db)
 	seedInventoryCredential(t, db)
 	seedPlanAndAssessment(t, db)
 

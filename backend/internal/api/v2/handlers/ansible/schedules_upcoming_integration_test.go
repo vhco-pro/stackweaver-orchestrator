@@ -256,7 +256,8 @@ func TestScheduleUpcoming_Preview(t *testing.T) {
 	}
 }
 
-// A user with no Ansible read on the organization is refused every read with 403.
+// A user of no organization is answered every read as if the schedule or organization did not exist, and a
+// member who may not read schedules is refused.
 func TestScheduleUpcoming_NeedsAnsibleRead(t *testing.T) {
 	f := setupErrorEnvelope(t)
 	stranger := &models.User{ID: uuid.New(), ZitadelSubject: "upcoming-" + uuid.NewString()[:8], Email: uuid.NewString()[:8] + "@upcoming.test"}
@@ -264,13 +265,31 @@ func TestScheduleUpcoming_NeedsAnsibleRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", stranger.ID).Delete(&models.User{}) })
+	var org models.Organization
+	if err := f.db.First(&org, "name = ?", f.orgName).Error; err != nil {
+		t.Fatal(err)
+	}
+	member := &models.User{ID: uuid.New(), ZitadelSubject: "upcoming-" + uuid.NewString()[:8], Email: uuid.NewString()[:8] + "@upcoming.test"}
+	if err := f.db.Create(member).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Where("user_id = ?", member.ID).Delete(&models.OrganizationMember{})
+		f.db.Where("id = ?", member.ID).Delete(&models.User{})
+	})
+	if err := f.db.Create(&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: member.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []string{
 		"/ansible/schedules/" + f.scheduleID + "/upcoming-runs",
 		"/organizations/" + f.orgName + "/ansible/schedules/upcoming-runs?filter[schedule-id]=" + f.scheduleID,
 		"/organizations/" + f.orgName + "/ansible/schedules/preview?cron-expression=" + url.QueryEscape("0 * * * *") + "&timezone=UTC",
 	} {
-		if rec := f.get(t, p, stranger.ID); rec.Code != http.StatusForbidden {
-			t.Errorf("%s: status %d, want 403", p, rec.Code)
+		if rec := f.get(t, p, stranger.ID); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", p, rec.Code)
+		}
+		if rec := f.get(t, p, member.ID); rec.Code != http.StatusForbidden {
+			t.Errorf("%s to a member without the permission: status %d, want 403", p, rec.Code)
 		}
 	}
 }

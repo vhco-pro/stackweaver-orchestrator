@@ -153,7 +153,7 @@ func TestPlaybookAssignment_FirstVerifiedUploadWinsConcurrentReceipts(t *testing
 	slow.storageClient = pausedPlaybookPut{Client: f.store, started: started, resume: resume}
 	result := make(chan error, 1)
 	go func() {
-		result <- slow.storePlaybookSnapshot(t.Context(), &active, "delayed", []byte("delayed archive"))
+		result <- slow.storePlaybookSnapshot(t.Context(), &active, "delayed", nil, []byte("delayed archive"))
 		close(result)
 	}()
 	release := sync.OnceFunc(func() { close(resume) })
@@ -172,7 +172,7 @@ func TestPlaybookAssignment_FirstVerifiedUploadWinsConcurrentReceipts(t *testing
 
 	// Each API process gets its own transport admission slot. Call the storage paths
 	// separately here to test their shared SQL claim and allocation state.
-	if err := f.h.storePlaybookSnapshot(t.Context(), &active, "winner", []byte("winner archive")); err != nil {
+	if err := f.h.storePlaybookSnapshot(t.Context(), &active, "winner", nil, []byte("winner archive")); err != nil {
 		t.Fatal(err)
 	}
 	chosen := f.reload(t, item.ID)
