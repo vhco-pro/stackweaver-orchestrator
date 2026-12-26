@@ -45,14 +45,16 @@ func TestLaunchFromTemplate_OverridesReachTheJob(t *testing.T) {
 	}
 	templateID := uuid.MustParse(f.templateID)
 
-	// The template's own values, which a launch without overrides must carry. Simultaneous runs
+	// The template's own values, which a launch without overrides must carry, and its
+	// prompts, which let a launch override each of them. Simultaneous runs
 	// are allowed so that one case's pending job does not hold the next one's.
 	if err := db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", templateID).Updates(map[string]any{
-		"limit":              "template-limit",
-		"tags":               "template-tag",
-		"skip_tags":          "template-skip",
-		"extra_vars":         models.InventoryVariables{"from_template": "yes", "shared": "template"},
-		"allow_simultaneous": true,
+		"limit":                   "template-limit",
+		"tags":                    "template-tag",
+		"skip_tags":               "template-skip",
+		"extra_vars":              models.InventoryVariables{"from_template": "yes", "shared": "template"},
+		"allow_simultaneous":      true,
+		"ask_variables_on_launch": true, "ask_limit_on_launch": true, "ask_tags_on_launch": true, "ask_skip_tags_on_launch": true,
 	}).Error; err != nil {
 		t.Fatalf("setting the template's values: %v", err)
 	}

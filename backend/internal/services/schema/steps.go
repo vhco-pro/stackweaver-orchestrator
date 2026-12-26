@@ -319,6 +319,20 @@ func resetCloudSourceOptions(db *gorm.DB) error {
 		WHERE type IN ('aws', 'azure', 'gcp')`).Error
 }
 
+// enableExistingLaunchPrompts turns prompt on launch on for every job template and workflow that
+// exists, whatever a workflow stored, because launches could change these values before the flags
+// were enforced. It runs once, so a flag turned off afterwards stays off.
+func enableExistingLaunchPrompts(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE ansible_job_templates
+		SET ask_variables_on_launch = true, ask_limit_on_launch = true, ask_tags_on_launch = true, ask_skip_tags_on_launch = true`).Error; err != nil {
+		return fmt.Errorf("enabling launch prompts on job templates: %w", err)
+	}
+	if err := db.Exec(`UPDATE ansible_workflows SET ask_variables_on_launch = true`).Error; err != nil {
+		return fmt.Errorf("enabling the variables prompt on workflows: %w", err)
+	}
+	return nil
+}
+
 // consolidateTemplateSchedules turns the embedded per-template cron fields, which nothing executed,
 // into real schedules and switches the embedded flag off. After the first run no template has the flag.
 func consolidateTemplateSchedules(db *gorm.DB) error {

@@ -180,8 +180,16 @@ func TestAdHocInput(t *testing.T) {
 	assertStatus(t, "an ordinary command", code, body, http.StatusCreated)
 }
 
+// promptForEverything lets a launch override any value of the fixture's template.
+func (f *credentialUseFixture) promptForEverything(t *testing.T) {
+	t.Helper()
+	f.exec(t, `UPDATE ansible_job_templates SET ask_variables_on_launch = true, ask_limit_on_launch = true,
+		ask_tags_on_launch = true, ask_skip_tags_on_launch = true WHERE id = ?`, f.template)
+}
+
 func TestLaunchLimit(t *testing.T) {
 	f := setupCredentialUse(t)
+	f.promptForEverything(t)
 	f.grant(t, nil, map[uuid.UUID]string{f.projectID: "write"})
 	launch := "/api/v2/ansible/job-templates/" + f.template.String() + "/launch"
 	code, body := f.call(t, http.MethodPost, launch, `{"data":{"type":"ansible-jobs","attributes":{"limit":"@hosts.txt"}}}`)
@@ -192,8 +200,9 @@ func TestLaunchLimit(t *testing.T) {
 
 func TestLaunchVariables(t *testing.T) {
 	f := setupCredentialUse(t)
+	f.promptForEverything(t)
 	workflow := &models.AnsibleWorkflow{
-		ID: uuid.New(), OrganizationID: f.org, ProjectID: f.projectID, Name: "launchvars-" + uuid.NewString()[:8], AllowSimultaneous: true,
+		ID: uuid.New(), OrganizationID: f.org, ProjectID: f.projectID, Name: "launchvars-" + uuid.NewString()[:8], AllowSimultaneous: true, AskVariablesOnLaunch: true,
 	}
 	// The one node is an approval gate, so a run waits there and dispatches no job.
 	node := &models.AnsibleWorkflowNode{ID: uuid.New(), WorkflowID: workflow.ID, NodeType: models.WorkflowNodeTypeApproval, Identifier: "gate"}

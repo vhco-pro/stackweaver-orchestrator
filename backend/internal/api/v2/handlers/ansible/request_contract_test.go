@@ -113,7 +113,7 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	credential := &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, Name: "reqc-cred-" + sfx, Type: models.CredentialTypeSSH}
 	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: project.ID, Name: "reqc-pb-" + sfx, PlaybookPath: "site.yml", SourceMode: "cached"}
 	template := &models.AnsibleJobTemplate{ID: uuid.New(), ProjectID: project.ID, PlaybookID: playbook.ID, InventoryID: inventory.ID, Name: "reqc-tmpl-" + sfx}
-	workflow := &models.AnsibleWorkflow{ID: uuid.New(), OrganizationID: org.ID, ProjectID: project.ID, Name: "reqc-wf-" + sfx, AllowSimultaneous: true}
+	workflow := &models.AnsibleWorkflow{ID: uuid.New(), OrganizationID: org.ID, ProjectID: project.ID, Name: "reqc-wf-" + sfx, AllowSimultaneous: true, AskVariablesOnLaunch: true}
 	gate := &models.AnsibleWorkflowNode{ID: uuid.New(), WorkflowID: workflow.ID, NodeType: models.WorkflowNodeTypeApproval, Identifier: "gate"}
 	channel := &models.AnsibleNotificationTemplate{ID: uuid.New(), OrganizationID: org.ID, Name: "reqc-chan-" + sfx, Type: models.NotificationTypeWebhook, Config: datatypes.JSON(`{"url":"https://example.test/hook"}`)}
 	connection := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub, AccountName: "reqc-" + sfx, AccountType: "organization", InstallationID: "1"}

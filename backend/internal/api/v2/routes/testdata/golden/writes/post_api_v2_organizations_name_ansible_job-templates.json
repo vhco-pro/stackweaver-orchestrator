@@ -72,6 +72,18 @@
                 "ask-job-type-on-launch": {
                   "type": "boolean"
                 },
+                "ask-limit-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-skip-tags-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-tags-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-variables-on-launch": {
+                  "type": "boolean"
+                },
                 "become-enabled": {
                   "type": "boolean"
                 },
@@ -244,6 +256,10 @@
         "allow-simultaneous": false,
         "ask-diff-mode-on-launch": false,
         "ask-job-type-on-launch": false,
+        "ask-limit-on-launch": false,
+        "ask-skip-tags-on-launch": false,
+        "ask-tags-on-launch": false,
+        "ask-variables-on-launch": false,
         "become-enabled": true,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Recorded by the golden write harness",

@@ -228,12 +228,18 @@ func extraVarsColumn(attr string) (datatypes.JSON, error) {
 	return datatypes.JSON(attr), nil
 }
 
+// refuseExtraVars answers a request whose `extra-vars` attribute extraVarsColumn refused.
+func refuseExtraVars(c *gin.Context, err error) {
+	jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
+		jsonapi.PointedDetail{Pointer: attributePointer("extra-vars"), Detail: err.Error()})
+}
+
 // referentsAccepted answers the request when err, the result of checking what a row names, is
 // not nil, and reports whether the handler may go on.
 //
 // The checks are the services' (for a workflow, a node or an edge the engine's
-// CheckWorkflowReferents, CheckNodeReferents, CheckNodeOverrides and CreateEdge; for a job the job service's
-// launch): the service is what later acts on a stored reference with no caller to authorize, so
+// CheckWorkflowReferents, CheckNodeReferents, CheckNodeOverrides and CreateEdge;
+// for a job the job service's launch): the service is what later acts on a stored reference with no caller to authorize, so
 // it owns the rule and applies the same one again at the point of use. A row the caller may not
 // name is their input and answers 400 with the service's sentence, which is the same for a row
 // of another organization and for one that does not exist. Anything else is the database's and
@@ -248,6 +254,12 @@ func referentsAccepted(c *gin.Context, err error, failure string) bool {
 		apierror.Internal(c, failure, err)
 	}
 	return false
+}
+
+// promptsAccepted is referentsAccepted for the engine's checks of what a job template prompts for,
+// which refuse values the request holds where pointer says.
+func promptsAccepted(c *gin.Context, err error, pointer func(field string) string, failure string) bool {
+	return !answeredRefusedFields(c, err, pointer) && referentsAccepted(c, err, failure)
 }
 
 type CreateEdgeRequest struct {
@@ -360,7 +372,7 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 	}
 	extraVars, err := extraVarsColumn(req.Data.Attributes.ExtraVars)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		refuseExtraVars(c, err)
 		return
 	}
 
@@ -521,7 +533,7 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	if attrs.ExtraVars != nil {
 		extraVars, err := extraVarsColumn(*attrs.ExtraVars)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+			refuseExtraVars(c, err)
 			return
 		}
 		columns["extra_vars"] = extraVars
@@ -552,7 +564,10 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	}
 
 	// The workflow's variables and limit reach every template its nodes run.
-	reachesTemplates := attrs.ExtraVars != nil || attrs.Limit != nil
+	// A limit that is sent as it is stored changes nothing, so a workflow whose template stopped
+	// prompting can still be edited otherwise (#1118).
+	limitChanges := attrs.Limit != nil && *attrs.Limit != workflow.Limit
+	reachesTemplates := attrs.ExtraVars != nil || limitChanges
 	checked := map[uuid.UUID]bool{}
 	if reachesTemplates {
 		var vars map[string]any
@@ -567,8 +582,14 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to load workflow nodes")
 			return
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{vars}, nil) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{vars}, attributePointer("extra-vars"), nil) {
 			return
+		}
+		if limitChanges {
+			// After the permission checks: what the caller may not do is said first (#1118).
+			if !promptsAccepted(c, h.engine.CheckWorkflowLimit(*attrs.Limit, nodes), attributePointer, "Failed to update workflow") {
+				return
+			}
 		}
 		for i := range nodes {
 			checked[nodes[i].ID] = true
@@ -578,6 +599,9 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	// The workflow is written under its row lock with only the named columns, so a link a delete
 	// cleared while this request was in flight stays cleared (#1330).
 	updated, err := h.workflowRepo.UpdateLocked(c.Request.Context(), id, func(_ *gorm.DB, locked *models.AnsibleWorkflow) (map[string]any, error) {
+		if attrs.Limit != nil && !limitChanges && locked.Limit != workflow.Limit {
+			return nil, errWorkflowChanged // the unchecked limit would be a change by now
+		}
 		for i := range locked.Nodes {
 			if reachesTemplates && !checked[locked.Nodes[i].ID] {
 				return nil, errWorkflowChanged
@@ -684,7 +708,7 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 
 	extraVars, err := extraVarsColumn(req.Data.Attributes.ExtraVars)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		refuseExtraVars(c, err)
 		return
 	}
 	// A node of a type the engine does not know is never started and never finished, so the
@@ -781,22 +805,33 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		// A copy carries the template, so that creating the node writes the node alone.
 		candidate := *node
 		candidate.JobTemplate = template
-		var variables []map[string]any
-		for _, column := range []datatypes.JSON{workflow.ExtraVars, node.ExtraVars} {
-			vars, err := ansible.DecodeVariables(column)
+		// Both reach the template through this request, which sent only the node's own.
+		for _, reaching := range []struct {
+			column  datatypes.JSON
+			pointer string
+		}{{workflow.ExtraVars, ""}, {node.ExtraVars, attributePointer("extra-vars")}} {
+			vars, err := ansible.DecodeVariables(reaching.column)
 			if err != nil {
 				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 				return
 			}
-			variables = append(variables, vars)
+			if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, []map[string]any{vars}, reaching.pointer, nil) {
+				return
+			}
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{candidate}, variables, nil) {
+		// After the permission checks: what the caller may not do is said first (#1118).
+		if !promptsAccepted(c, h.engine.CheckNodePrompts(node, workflow.Limit), attributePointer, "Failed to create node") {
+			return
+		}
+		// The workflow's limit reaches the node as well. The request names the template it is refused for.
+		templatePointer := func(string) string { return "/data/relationships/job-template" }
+		if !promptsAccepted(c, h.engine.CheckWorkflowLimit(workflow.Limit, []models.AnsibleWorkflowNode{*node}), templatePointer, "Failed to create node") {
 			return
 		}
 	}
 
 	err = h.workflowRepo.CreateNodeLocked(c.Request.Context(), node, func(locked *models.AnsibleWorkflow) error {
-		if !bytes.Equal(locked.ExtraVars, workflow.ExtraVars) {
+		if !bytes.Equal(locked.ExtraVars, workflow.ExtraVars) || locked.Limit != workflow.Limit {
 			return errWorkflowChanged
 		}
 		return nil
@@ -912,7 +947,7 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 	if attrs.ExtraVars != nil {
 		extraVars, err := extraVarsColumn(*attrs.ExtraVars)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+			refuseExtraVars(c, err)
 			return
 		}
 		columns["extra_vars"] = extraVars
@@ -951,7 +986,17 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 				return
 			}
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sent}, nil) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sent}, attributePointer("extra-vars"), nil) {
+			return
+		}
+		// Only values this request sends are held to the template's flags, so a node whose template
+		// stopped prompting can still be edited otherwise (#1118).
+		candidate := models.AnsibleWorkflowNode{NodeType: node.NodeType, JobTemplateID: node.JobTemplateID, Identifier: node.Identifier}
+		if attrs.ExtraVars != nil {
+			candidate.ExtraVars = datatypes.JSON(*attrs.ExtraVars)
+		}
+		candidate.Limit, candidate.Tags, candidate.SkipTags = deref(attrs.Limit), deref(attrs.Tags), deref(attrs.SkipTags)
+		if !promptsAccepted(c, h.engine.CheckNodePrompts(&candidate, workflow.Limit), attributePointer, "Failed to update node") {
 			return
 		}
 	}

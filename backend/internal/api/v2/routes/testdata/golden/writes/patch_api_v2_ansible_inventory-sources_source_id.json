@@ -13,6 +13,8 @@
             ]
           },
           "description": "Updated by the golden write harness",
+          "enabled-value": "running",
+          "enabled-var": "state.name",
           "group-by-availability-zone": true,
           "overwrite-vars": true,
           "run-image-id": "\u003cuuid\u003e",
@@ -46,6 +48,14 @@
                 },
                 "enabled": {
                   "type": "boolean",
+                  "nullable": true
+                },
+                "enabled-value": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "enabled-var": {
+                  "type": "string",
                   "nullable": true
                 },
                 "group-by-availability-zone": {
@@ -137,6 +147,8 @@
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
         "enabled": true,
+        "enabled-value": "running",
+        "enabled-var": "state.name",
         "group-by-availability-zone": true,
         "group-by-instance-id": false,
         "group-by-region": true,

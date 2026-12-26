@@ -26,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
@@ -1776,11 +1777,11 @@ func (h *RunnerAgentHandler) GetPlaybookSnapshot(c *gin.Context) {
 			return
 		}
 	}
-	if !tryPlaybookSnapshotSlot() {
-		writePlaybookSnapshotBusy(c)
+	if !snapshotbudget.TryAcquire() {
+		snapshotbudget.WriteBusy(c)
 		return
 	}
-	defer releasePlaybookSnapshotSlot()
+	defer snapshotbudget.Release()
 	data, err := h.readAssignedPlaybookSnapshot(ctx, job, upload)
 	if err != nil {
 		writeAssignedSnapshotError(c, err)

@@ -757,9 +757,27 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 		}
 	}
 
+	// A relaunch sends the variables of the original launch again, so its caller is held to what a
+	// launch of the template lets them send (#1118). The job's record says what that launch sent: the
+	// values it runs with can be those of a variable set the caller may not read.
+	if existingJob.TemplateID != nil && existingJob.LaunchOverrides != nil {
+		template, err := h.templateRepo.GetByID(*existingJob.TemplateID)
+		if err != nil {
+			apierror.Internal(c, "Failed to relaunch job", err)
+			return
+		}
+		if !authorizeStoredTemplateVariables(c, h.rbacService, user.ID, template, ansible.CheckLaunchedVariables(existingJob), "") {
+			return
+		}
+	}
+
 	createdBy := &user.ID
 
 	job, err := h.jobService.RelaunchJob(context.Background(), id, createdBy)
+	if errors.Is(err, ansible.ErrNotPrompted) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
+	}
 	if !launchAccepted(c, err, "Failed to relaunch job") {
 		return
 	}
@@ -1030,7 +1048,7 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !authorizeStoredTemplateVariables(c, h.rbacService, user.ID, template, overrides.ExtraVars) {
+	if !authorizeStoredTemplateVariables(c, h.rbacService, user.ID, template, ansible.CheckLaunchVariables(overrides.ExtraVars), attributePointer("extra-vars")) {
 		return
 	}
 	// Such variables for a template that holds credentials take credential read too. The launch
@@ -1043,10 +1061,16 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 
 	job, err := h.jobService.LaunchFromTemplateWithOverrides(context.Background(), id, overrides, createdBy)
 	if errors.Is(err, ansible.ErrLaunchCredentialUse) {
-		refuseCredentialVariables(c, ansible.CheckLaunchVariables(overrides.ExtraVars))
+		refuseCredentialVariables(c, ansible.CheckLaunchVariables(overrides.ExtraVars), attributePointer("extra-vars"))
 		return
 	}
-	if !launchAccepted(c, err, "Failed to launch job from template") {
+	sentPointer := func(field string) string {
+		if field == "limit" && overrides.Limit == nil {
+			return "" // the template's own limit was refused
+		}
+		return attributePointer(field)
+	}
+	if answeredRefusedFields(c, err, sentPointer) || !launchAccepted(c, err, "Failed to launch job from template") {
 		return
 	}
 

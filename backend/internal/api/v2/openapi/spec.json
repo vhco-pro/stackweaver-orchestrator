@@ -1513,6 +1513,14 @@
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "enabled-by-source": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "nullable": true
+                        }
+                      }
+                    },
                     "groups": {
                       "type": "object",
                       "properties": {
@@ -1636,6 +1644,14 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "enabled-by-source": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
                   "groups": {
                     "type": "object",
                     "properties": {
@@ -1998,6 +2014,18 @@
                     "ask-job-type-on-launch": {
                       "type": "boolean"
                     },
+                    "ask-limit-on-launch": {
+                      "type": "boolean"
+                    },
+                    "ask-skip-tags-on-launch": {
+                      "type": "boolean"
+                    },
+                    "ask-tags-on-launch": {
+                      "type": "boolean"
+                    },
+                    "ask-variables-on-launch": {
+                      "type": "boolean"
+                    },
                     "become-enabled": {
                       "type": "boolean"
                     },
@@ -2203,6 +2231,12 @@
                     "nullable": true
                   }
                 }
+              },
+              "supports": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -2227,6 +2261,18 @@
                     "type": "boolean"
                   },
                   "ask-job-type-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-limit-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-skip-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-variables-on-launch": {
                     "type": "boolean"
                   },
                   "become-enabled": {
@@ -8280,6 +8326,50 @@
           }
         }
       },
+      "get-api-v2-ansible-playbooks-id-snapshot-file-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-ansible-playbooks-id-snapshot-file-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-ansible-playbooks-id-source-status-meta": {
         "type": "object",
         "properties": {
@@ -9302,6 +9392,12 @@
                     "type": "integer",
                     "nullable": true
                   }
+                }
+              },
+              "supports": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }
@@ -12661,6 +12757,12 @@
                     "enabled": {
                       "type": "boolean"
                     },
+                    "enabled-value": {
+                      "type": "string"
+                    },
+                    "enabled-var": {
+                      "type": "string"
+                    },
                     "group-by-availability-zone": {
                       "type": "boolean"
                     },
@@ -12793,6 +12895,12 @@
                     "nullable": true
                   }
                 }
+              },
+              "supports": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -12830,6 +12938,12 @@
                   },
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "enabled-value": {
+                    "type": "string"
+                  },
+                  "enabled-var": {
+                    "type": "string"
                   },
                   "group-by-availability-zone": {
                     "type": "boolean"
@@ -15229,6 +15343,14 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "enabled-value": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "enabled-var": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "group-by-availability-zone": {
                     "type": "boolean",
                     "nullable": true
@@ -15346,6 +15468,22 @@
                     "nullable": true
                   },
                   "ask-job-type-on-launch": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "ask-limit-on-launch": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "ask-skip-tags-on-launch": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "ask-tags-on-launch": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "ask-variables-on-launch": {
                     "type": "boolean",
                     "nullable": true
                   },
@@ -15845,6 +15983,36 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-ansible-workflow-nodes-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-ansible-workflow-nodes-id-error-404": {
         "type": "object",
@@ -21056,6 +21224,14 @@
                     "type": "boolean",
                     "nullable": true
                   },
+                  "enabled-value": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "enabled-var": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "group-by-availability-zone": {
                     "type": "boolean",
                     "nullable": true
@@ -21224,6 +21400,36 @@
         "required": [
           "data"
         ]
+      },
+      "post-api-v2-ansible-job-templates-id-launch-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "post-api-v2-ansible-job-templates-id-launch-error-404": {
         "type": "object",
@@ -21839,6 +22045,36 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflows-id-launch-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -22846,6 +23082,18 @@
                   "ask-job-type-on-launch": {
                     "type": "boolean"
                   },
+                  "ask-limit-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-skip-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-variables-on-launch": {
+                    "type": "boolean"
+                  },
                   "become-enabled": {
                     "type": "boolean"
                   },
@@ -23803,6 +24051,14 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -41499,6 +41755,7 @@
     },
     "/api/v2/ansible/inventories/{id}/sources": {
       "get": {
+        "description": "supports in meta names the optional settings the sources have: enabled-variable stands for enabled-var and enabled-value.",
         "operationId": "get-api-v2-ansible-inventories-id-sources",
         "parameters": [
           {
@@ -41557,6 +41814,7 @@
         }
       },
       "post": {
+        "description": "enabled-var is the host variable by which a sync enables and disables the source's hosts: names separated by single dots, such as state.name, without white space. With enabled-value a host is enabled when the text of the variable equals it, in any case, and disabled otherwise; without one it is enabled when the variable is neither false, zero, empty nor null. A host without the variable stays as it is. Each of the two is text of at most 255 characters. Null or an empty string clears an attribute, clearing enabled-var clears both, and enabled-value needs an enabled-var. A custom source takes neither, because it cannot sync. A refused value answers 422 with a source.pointer to its attribute.",
         "operationId": "post-api-v2-ansible-inventories-id-sources",
         "parameters": [
           {
@@ -41581,6 +41839,8 @@
                     },
                     "credential-id": "\u003cuuid\u003e",
                     "description": "Recorded by the golden write harness",
+                    "enabled-value": "running",
+                    "enabled-var": "state.name",
                     "group-by-region": true,
                     "group-by-tag": "Environment",
                     "hostname-var": "private_ip",
@@ -41785,6 +42045,7 @@
         }
       },
       "patch": {
+        "description": "enabled-var is the host variable by which a sync enables and disables the source's hosts: names separated by single dots, such as state.name, without white space. With enabled-value a host is enabled when the text of the variable equals it, in any case, and disabled otherwise; without one it is enabled when the variable is neither false, zero, empty nor null. A host without the variable stays as it is. Each of the two is text of at most 255 characters. Null or an empty string clears an attribute, clearing enabled-var clears both, and enabled-value needs an enabled-var. A custom source takes neither, because it cannot sync. A refused value answers 422 with a source.pointer to its attribute. A changed or cleared rule does not change any host by itself: the next sync applies it. It cancels the source's unfinished syncs, and a waiting job starts after a new sync when the source updates on launch, and with a warning otherwise.",
         "operationId": "patch-api-v2-ansible-inventory-sources-source_id",
         "parameters": [
           {
@@ -41809,6 +42070,8 @@
                       ]
                     },
                     "description": "Updated by the golden write harness",
+                    "enabled-value": "running",
+                    "enabled-var": "state.name",
                     "group-by-availability-zone": true,
                     "overwrite-vars": true,
                     "run-image-id": "\u003cuuid\u003e",
@@ -42446,6 +42709,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/launch": {
       "post": {
+        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
         "operationId": "post-api-v2-ansible-job-templates-id-launch",
         "parameters": [
           {
@@ -42488,6 +42752,41 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "value-not-prompted": {
+                    "summary": "The job template does not prompt for a value the request changes; each error's source names the value.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "extra-vars (\"golden_refused\") needs ask-variables-on-launch on the job template",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        },
+                        {
+                          "detail": "limit needs ask-limit-on-launch on the job template",
+                          "source": {
+                            "pointer": "/data/attributes/limit"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-launch-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -42914,7 +43213,7 @@
     },
     "/api/v2/ansible/jobs/{id}/actions/relaunch": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. Neither refusal names a variable.",
         "operationId": "post-api-v2-ansible-jobs-id-actions-relaunch",
         "parameters": [
           {
@@ -43533,6 +43832,54 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "file-too-large": {
+                    "summary": "The playbook file is larger than 1 MiB, or the snapshot holds too much before it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the playbook file is larger than 1 MiB",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-ansible-playbooks-id-snapshot-file-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "snapshot-busy": {
+                    "summary": "The API is processing another playbook snapshot. Retry after the seconds in Retry-After.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Another playbook snapshot is being processed. Retry shortly.",
+                          "status": "503",
+                          "title": "Service Unavailable"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-ansible-playbooks-id-snapshot-file-error-503"
+                }
+              }
+            },
+            "description": "Server Error"
           }
         },
         "summary": "GET /api/v2/ansible/playbooks/:id/snapshot-file",
@@ -43654,6 +44001,7 @@
         }
       },
       "patch": {
+        "description": "The launch values that a sent `config` holds are held to the job template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. ",
         "operationId": "patch-api-v2-ansible-schedules-schedule_id",
         "parameters": [
           {
@@ -43806,7 +44154,7 @@
     },
     "/api/v2/ansible/schedules/{schedule_id}/actions/run-now": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Answers 409 when the job template no longer prompts for a launch value the schedule changes. The request holds no launch value, so the error has no `source.pointer`. ",
         "operationId": "post-api-v2-ansible-schedules-schedule_id-actions-run-now",
         "parameters": [
           {
@@ -44074,6 +44422,7 @@
         ]
       },
       "patch": {
+        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. ",
         "operationId": "patch-api-v2-ansible-workflow-nodes-id",
         "parameters": [
           {
@@ -44118,6 +44467,41 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "value-not-prompted": {
+                    "summary": "The job template does not prompt for a value the request changes; each error's source names the value.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "limit needs ask-limit-on-launch on the job template",
+                          "source": {
+                            "pointer": "/data/attributes/limit"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        },
+                        {
+                          "detail": "tags needs ask-tags-on-launch on the job template",
+                          "source": {
+                            "pointer": "/data/attributes/tags"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-workflow-nodes-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -44209,6 +44593,7 @@
         }
       },
       "patch": {
+        "description": "A `limit` that is not empty replaces the limit of every node, so a new one answers 400 when the job template of a node does not prompt for a limit and has another one. A `limit` equal to the workflow's stored one is not checked.",
         "operationId": "patch-api-v2-ansible-workflows-id",
         "parameters": [
           {
@@ -44443,6 +44828,7 @@
     },
     "/api/v2/ansible/workflows/{id}/launch": {
       "post": {
+        "description": "Launches the workflow. The body is optional. `extra-vars` may change the workflow's variables only while its `ask-variables-on-launch` is on; a value equal to the workflow's own passes. Any other value answers 400 with a `source.pointer` to it. The variables of a launch reach the job template of every node, whatever that template prompts for. A caller who may launch the workflow and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the workflow's own. For a node whose job template is in another project, the caller needs the right to edit that template as well. ",
         "operationId": "post-api-v2-ansible-workflows-id-launch",
         "parameters": [
           {
@@ -44486,6 +44872,33 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "value-not-prompted": {
+                    "summary": "The workflow does not prompt for the variables the request changes; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "extra-vars (\"golden_refused\") needs ask-variables-on-launch on the workflow",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflows-id-launch-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -44544,6 +44957,7 @@
         }
       },
       "post": {
+        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship.",
         "operationId": "post-api-v2-ansible-workflows-id-nodes",
         "parameters": [
           {
@@ -47218,6 +47632,7 @@
     },
     "/api/v2/organizations/{name}/ansible/job-templates": {
       "get": {
+        "description": "`meta.supports` lists the features of this API that a client cannot tell from an empty list; `launch-prompts` says that job templates have the `ask-...-on-launch` attributes.",
         "operationId": "get-api-v2-organizations-name-ansible-job-templates",
         "parameters": [
           {
@@ -48232,6 +48647,7 @@
         }
       },
       "post": {
+        "description": "The launch values of a job template schedule are in `config`, as `extra_vars`, `limit`, `tags` and `skip_tags`. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. ",
         "operationId": "post-api-v2-organizations-name-ansible-schedules",
         "parameters": [
           {
@@ -48289,6 +48705,23 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "value-not-prompted": {
+                    "summary": "The job template does not prompt for a value the request changes; each error's source names the value.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "limit needs ask-limit-on-launch on the job template",
+                          "source": {
+                            "pointer": "/data/attributes/config/limit"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-schedules-error-400"
                 }
@@ -53784,6 +54217,7 @@
     },
     "/api/v2/projects/{id}/ansible/job-templates": {
       "get": {
+        "description": "`meta.supports` lists the features of this API that a client cannot tell from an empty list; `launch-prompts` says that job templates have the `ask-...-on-launch` attributes.",
         "operationId": "get-api-v2-projects-id-ansible-job-templates",
         "parameters": [
           {

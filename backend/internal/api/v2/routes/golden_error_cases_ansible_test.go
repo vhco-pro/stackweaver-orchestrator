@@ -104,3 +104,44 @@ func init() {
 		},
 	)
 }
+
+// The refusals of launch prompts (#1118): the seeded template and workflow prompt for nothing, so a
+// value that changes one of theirs is refused where the request holds it.
+func init() {
+	const name = "value-not-prompted"
+	const summary = "The job template does not prompt for a value the request changes; each error's source names the value."
+	registerErrorCases(
+		errorCase{
+			route: "POST /api/v2/ansible/job-templates/:id/launch", name: name, summary: summary, status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/job-templates/:id/launch"),
+					document("ansible-jobs", map[string]any{"limit": "golden-refused", "extra-vars": map[string]any{"golden_refused": "1.4.2"}}))
+			},
+		},
+		errorCase{
+			route: "POST /api/v2/ansible/workflows/:id/launch", name: name,
+			summary: "The workflow does not prompt for the variables the request changes; the source names the attribute.", status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/workflows/:id/launch"),
+					document("ansible-workflow-jobs", map[string]any{"extra-vars": map[string]any{"golden_refused": "1.4.2"}}))
+			},
+		},
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/schedules", name: name, summary: summary, status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/schedules"),
+					document("schedules", map[string]any{
+						"name": "golden-refused", "schedule-type": "job_template", "job-template-id": w.id("job-templates"),
+						"cron-expression": "30 3 * * 1-5", "timezone": "Europe/Brussels", "config": map[string]any{"limit": "golden-refused"},
+					}))
+			},
+		},
+		errorCase{
+			route: "PATCH /api/v2/ansible/workflow-nodes/:id", name: name, summary: summary, status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+ansibleSeededNode(t, w),
+					document("ansible-workflow-nodes", map[string]any{"limit": "golden-refused", "tags": "golden-refused"}))
+			},
+		},
+	)
+}

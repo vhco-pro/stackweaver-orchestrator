@@ -79,7 +79,7 @@
         "allow-simultaneous": true,
         "ask-inventory-on-launch": true,
         "ask-limit-on-launch": false,
-        "ask-variables-on-launch": false,
+        "ask-variables-on-launch": true,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
         "extra-vars": "{\"canary\": true, \"environment\": \"production\"}",

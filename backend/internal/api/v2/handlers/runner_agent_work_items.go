@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/models"
@@ -654,11 +655,11 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", oversizedPlaybookSnapshot)
 			return
 		}
-		if !tryPlaybookSnapshotSlot() {
-			writePlaybookSnapshotBusy(c)
+		if !snapshotbudget.TryAcquire() {
+			snapshotbudget.WriteBusy(c)
 			return
 		}
-		defer releasePlaybookSnapshotSlot()
+		defer snapshotbudget.Release()
 	}
 	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)

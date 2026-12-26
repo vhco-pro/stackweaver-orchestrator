@@ -87,6 +87,25 @@ func WriteCodedError(c *gin.Context, status int, code, title, detail string) {
 	}}})
 }
 
+// PointedDetail is one error about one member of the request, which Pointer names as a JSON pointer.
+type PointedDetail struct {
+	Pointer string
+	Detail  string
+}
+
+// WritePointedErrors sends one error for each member of the request that was refused, all with the
+// same status and title. An empty pointer leaves the source out.
+func WritePointedErrors(c *gin.Context, code int, title string, details ...PointedDetail) {
+	doc := ErrorDocument{Errors: make([]Error, len(details))}
+	for i := range details {
+		doc.Errors[i] = Error{Status: strconv.Itoa(code), Title: title, Detail: &details[i].Detail}
+		if details[i].Pointer != "" {
+			doc.Errors[i].Source = &ErrorSource{Pointer: details[i].Pointer}
+		}
+	}
+	c.JSON(code, doc)
+}
+
 // WriteErrorNoDetail sends a single-error document with no `detail` member, for the handful of
 // errors that carry only a status and a title.
 func WriteErrorNoDetail(c *gin.Context, code int, title string) {

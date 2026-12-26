@@ -1,0 +1,19 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/workflows/:id/launch",
+  "case": "value-not-prompted",
+  "summary": "The workflow does not prompt for the variables the request changes; the source names the attribute.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "extra-vars (\"golden_refused\") needs ask-variables-on-launch on the workflow",
+        "source": {
+          "pointer": "/data/attributes/extra-vars"
+        },
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

@@ -294,8 +294,13 @@ type CreateJobTemplateRequest struct {
 			JobType             string `json:"job-type"`
 			AskJobTypeOnLaunch  bool   `json:"ask-job-type-on-launch"`
 			AskDiffModeOnLaunch bool   `json:"ask-diff-mode-on-launch"`
-			ScheduleEnabled     bool   `json:"schedule-enabled"`
-			ScheduleCron        string `json:"schedule-cron"`
+			// The four flags that let a launch set its own value, off when not sent (#1118).
+			AskVariablesOnLaunch bool   `json:"ask-variables-on-launch"`
+			AskLimitOnLaunch     bool   `json:"ask-limit-on-launch"`
+			AskTagsOnLaunch      bool   `json:"ask-tags-on-launch"`
+			AskSkipTagsOnLaunch  bool   `json:"ask-skip-tags-on-launch"`
+			ScheduleEnabled      bool   `json:"schedule-enabled"`
+			ScheduleCron         string `json:"schedule-cron"`
 			// Lifecycle controls; Enabled is a pointer so an omitted field keeps
 			// the default (enabled) without a zero-value footgun.
 			Enabled           *bool `json:"enabled"`
@@ -363,16 +368,20 @@ type UpdateJobTemplateRequest struct {
 			BecomeEnabled *bool                      `json:"become-enabled,omitempty"`
 			DiffMode      *bool                      `json:"diff-mode,omitempty"`
 			// JobType and the two ask-on-launch flags (#1376).
-			JobType             *string                  `json:"job-type,omitempty"`
-			AskJobTypeOnLaunch  *bool                    `json:"ask-job-type-on-launch,omitempty"`
-			AskDiffModeOnLaunch *bool                    `json:"ask-diff-mode-on-launch,omitempty"`
-			ScheduleEnabled     *bool                    `json:"schedule-enabled,omitempty"`
-			ScheduleCron        *string                  `json:"schedule-cron,omitempty"`
-			Enabled             *bool                    `json:"enabled,omitempty"`
-			TimeoutSeconds      *int                     `json:"timeout-seconds,omitempty"`
-			RunImageID          jsonapi.Nullable[string] `json:"run-image-id,omitempty"`
-			IdentityBindingID   jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
-			AllowSimultaneous   *bool                    `json:"allow-simultaneous,omitempty"`
+			JobType              *string                  `json:"job-type,omitempty"`
+			AskJobTypeOnLaunch   *bool                    `json:"ask-job-type-on-launch,omitempty"`
+			AskDiffModeOnLaunch  *bool                    `json:"ask-diff-mode-on-launch,omitempty"`
+			AskVariablesOnLaunch *bool                    `json:"ask-variables-on-launch,omitempty"`
+			AskLimitOnLaunch     *bool                    `json:"ask-limit-on-launch,omitempty"`
+			AskTagsOnLaunch      *bool                    `json:"ask-tags-on-launch,omitempty"`
+			AskSkipTagsOnLaunch  *bool                    `json:"ask-skip-tags-on-launch,omitempty"`
+			ScheduleEnabled      *bool                    `json:"schedule-enabled,omitempty"`
+			ScheduleCron         *string                  `json:"schedule-cron,omitempty"`
+			Enabled              *bool                    `json:"enabled,omitempty"`
+			TimeoutSeconds       *int                     `json:"timeout-seconds,omitempty"`
+			RunImageID           jsonapi.Nullable[string] `json:"run-image-id,omitempty"`
+			IdentityBindingID    jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
+			AllowSimultaneous    *bool                    `json:"allow-simultaneous,omitempty"`
 			// A negative value clears the override (inherit the org setting).
 			RetentionDays   *int  `json:"retention-days,omitempty"`
 			JobSliceCount   *int  `json:"job-slice-count,omitempty"`
@@ -990,7 +999,24 @@ func (h *PlaybookHandler) ListTemplates(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job templates' runs")
 		return
 	}
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jobTemplateListMeta(page, perPage, total))
+}
+
+// supportsLaunchPrompts tells a client of the job template lists that a template has the four prompt
+// flags of its launch values (#1118), also when the list holds no template to read them from.
+const supportsLaunchPrompts = "launch-prompts"
+
+// JobTemplateListMeta is the meta of a job template list. Supports names what the API can do that an
+// earlier one could not.
+type JobTemplateListMeta struct {
+	jsonapi.PaginationMeta
+	Supports []string `json:"supports"`
+}
+
+func jobTemplateListMeta(page, perPage int, total int64) JobTemplateListMeta {
+	return JobTemplateListMeta{
+		PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total), Supports: []string{supportsLaunchPrompts},
+	}
 }
 
 // ListTemplatesByOrganization lists all job templates for an organization
@@ -1044,7 +1070,7 @@ func (h *PlaybookHandler) ListTemplatesByOrganization(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the job templates' runs")
 		return
 	}
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, jobTemplateListMeta(page, perPage, total))
 }
 
 // GetTemplate retrieves a job template by ID
@@ -1232,6 +1258,10 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	}
 	template.AskJobTypeOnLaunch = req.Data.Attributes.AskJobTypeOnLaunch
 	template.AskDiffModeOnLaunch = req.Data.Attributes.AskDiffModeOnLaunch
+	template.AskVariablesOnLaunch = req.Data.Attributes.AskVariablesOnLaunch
+	template.AskLimitOnLaunch = req.Data.Attributes.AskLimitOnLaunch
+	template.AskTagsOnLaunch = req.Data.Attributes.AskTagsOnLaunch
+	template.AskSkipTagsOnLaunch = req.Data.Attributes.AskSkipTagsOnLaunch
 
 	if template.Forks == 0 {
 		template.Forks = 5
@@ -1633,6 +1663,22 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			template.AskDiffModeOnLaunch = *attrs.AskDiffModeOnLaunch
 			set("ask_diff_mode_on_launch", template.AskDiffModeOnLaunch)
 		}
+		if attrs.AskVariablesOnLaunch != nil {
+			template.AskVariablesOnLaunch = *attrs.AskVariablesOnLaunch
+			set("ask_variables_on_launch", template.AskVariablesOnLaunch)
+		}
+		if attrs.AskLimitOnLaunch != nil {
+			template.AskLimitOnLaunch = *attrs.AskLimitOnLaunch
+			set("ask_limit_on_launch", template.AskLimitOnLaunch)
+		}
+		if attrs.AskTagsOnLaunch != nil {
+			template.AskTagsOnLaunch = *attrs.AskTagsOnLaunch
+			set("ask_tags_on_launch", template.AskTagsOnLaunch)
+		}
+		if attrs.AskSkipTagsOnLaunch != nil {
+			template.AskSkipTagsOnLaunch = *attrs.AskSkipTagsOnLaunch
+			set("ask_skip_tags_on_launch", template.AskSkipTagsOnLaunch)
+		}
 		if attrs.ScheduleEnabled != nil {
 			template.ScheduleEnabled = *attrs.ScheduleEnabled
 			set("schedule_enabled", template.ScheduleEnabled)
@@ -2009,33 +2055,37 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 		ID:   template.ID.String(),
 		Type: "ansible-job-templates",
 		Attributes: JobTemplateAttributes{
-			Name:                template.Name,
-			Description:         template.Description,
-			ExtraVars:           template.ExtraVars,
-			Limit:               template.Limit,
-			Tags:                template.Tags,
-			SkipTags:            template.SkipTags,
-			Verbosity:           template.Verbosity,
-			Forks:               template.Forks,
-			BecomeEnabled:       template.BecomeEnabled,
-			DiffMode:            template.DiffMode,
-			JobType:             ansible.TemplateJobType(template),
-			AskJobTypeOnLaunch:  template.AskJobTypeOnLaunch,
-			AskDiffModeOnLaunch: template.AskDiffModeOnLaunch,
-			ScheduleEnabled:     template.ScheduleEnabled,
-			ScheduleCron:        template.ScheduleCron,
-			Enabled:             !template.Disabled,
-			TimeoutSeconds:      template.TimeoutSeconds,
-			RunImageID:          levelrefs.UUIDString(template.RunImageID),
-			IdentityBindingID:   levelrefs.UUIDString(template.IdentityBindingID),
-			AllowSimultaneous:   template.AllowSimultaneous,
-			RetentionDays:       template.RetentionDays,
-			JobSliceCount:       template.JobSliceCount,
-			AllowCallbacks:      template.AllowCallbacks,
-			LaunchOnWebhook:     template.LaunchOnWebhook,
-			HostConfigKey:       template.HostConfigKey,
-			CreatedAt:           jsonapi.FormatTime(template.CreatedAt),
-			UpdatedAt:           jsonapi.FormatTime(template.UpdatedAt),
+			Name:                 template.Name,
+			Description:          template.Description,
+			ExtraVars:            template.ExtraVars,
+			Limit:                template.Limit,
+			Tags:                 template.Tags,
+			SkipTags:             template.SkipTags,
+			Verbosity:            template.Verbosity,
+			Forks:                template.Forks,
+			BecomeEnabled:        template.BecomeEnabled,
+			DiffMode:             template.DiffMode,
+			JobType:              ansible.TemplateJobType(template),
+			AskJobTypeOnLaunch:   template.AskJobTypeOnLaunch,
+			AskDiffModeOnLaunch:  template.AskDiffModeOnLaunch,
+			AskVariablesOnLaunch: template.AskVariablesOnLaunch,
+			AskLimitOnLaunch:     template.AskLimitOnLaunch,
+			AskTagsOnLaunch:      template.AskTagsOnLaunch,
+			AskSkipTagsOnLaunch:  template.AskSkipTagsOnLaunch,
+			ScheduleEnabled:      template.ScheduleEnabled,
+			ScheduleCron:         template.ScheduleCron,
+			Enabled:              !template.Disabled,
+			TimeoutSeconds:       template.TimeoutSeconds,
+			RunImageID:           levelrefs.UUIDString(template.RunImageID),
+			IdentityBindingID:    levelrefs.UUIDString(template.IdentityBindingID),
+			AllowSimultaneous:    template.AllowSimultaneous,
+			RetentionDays:        template.RetentionDays,
+			JobSliceCount:        template.JobSliceCount,
+			AllowCallbacks:       template.AllowCallbacks,
+			LaunchOnWebhook:      template.LaunchOnWebhook,
+			HostConfigKey:        template.HostConfigKey,
+			CreatedAt:            jsonapi.FormatTime(template.CreatedAt),
+			UpdatedAt:            jsonapi.FormatTime(template.UpdatedAt),
 		},
 		Relationships: relationships,
 	}

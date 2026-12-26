@@ -17,6 +17,9 @@
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
+          "enabled-by-source": {
+            "data": null
+          },
           "groups": {
             "data": []
           },

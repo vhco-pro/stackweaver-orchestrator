@@ -281,6 +281,8 @@ func init() {
 						"group-by-region":      true,
 						"group-by-tag":         "Environment",
 						"hostname-var":         "private_ip",
+						"enabled-var":          "state.name",
+						"enabled-value":        "running",
 					}))
 			},
 		},
@@ -296,6 +298,8 @@ func init() {
 						"overwrite-vars":             true,
 						"group-by-availability-zone": true,
 						"verbosity":                  1,
+						"enabled-var":                "state.name",
+						"enabled-value":              "running",
 					}))
 			},
 		},
@@ -482,6 +486,20 @@ func ansibleProject(t *testing.T, w *writeRun) string {
 	return id
 }
 
+// ansiblePrompts lets a launch set its own values on every job template and workflow of the case's
+// copy of the database, so the case can send them.
+func ansiblePrompts(t *testing.T, w *writeRun) {
+	t.Helper()
+	for _, statement := range []string{
+		"UPDATE ansible_job_templates SET ask_variables_on_launch = true, ask_limit_on_launch = true, ask_tags_on_launch = true, ask_skip_tags_on_launch = true",
+		"UPDATE ansible_workflows SET ask_variables_on_launch = true",
+	} {
+		if err := w.db.Exec(statement).Error; err != nil {
+			t.Fatalf("turning the launch prompts on: %v", err)
+		}
+	}
+}
+
 // ansibleLaunched launches the seeded job template and returns the job, which stays pending:
 // the recorder has a queue and no runner.
 func ansibleLaunched(t *testing.T, w *writeRun) string {
@@ -555,6 +573,7 @@ func init() {
 			// launch may override.
 			route: "POST /api/v2/ansible/job-templates/:id/launch",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/job-templates/:id/launch"),
 					document("ansible-jobs", map[string]any{"limit": "web", "extra-vars": map[string]any{"release": "1.4.2"}}))
 			},
@@ -693,6 +712,7 @@ func init() {
 			// job-template-id, inventory-source-id, playbook-id and workflow-id it needs.
 			route: "POST /api/v2/organizations/:name/ansible/schedules",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/schedules"),
 					document("schedules", map[string]any{
 						"name":            "golden-write-schedule",
@@ -729,6 +749,7 @@ func init() {
 			// Like the create, an update is a schedules document; an omitted attribute is left as it is.
 			route: "PATCH /api/v2/ansible/schedules/:schedule_id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/schedules/:schedule_id"),
 					document("schedules", map[string]any{
 						"name":            "nightly-patch-baseline",
@@ -864,6 +885,7 @@ func init() {
 		writeCase{
 			route: "PATCH /api/v2/ansible/workflows/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/workflows/:id"),
 					document("ansible-workflows", map[string]any{
 						"description":             "Updated by the golden write harness",
@@ -885,6 +907,7 @@ func init() {
 			// job template. The body is optional.
 			route: "POST /api/v2/ansible/workflows/:id/launch",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/workflows/:id/launch"),
 					document("ansible-workflow-jobs", map[string]any{"extra-vars": map[string]any{"release": "1.4.2", "canary": true}}))
 			},
@@ -894,6 +917,7 @@ func init() {
 			// job template, an approval node names nothing and carries the approval members.
 			route: "POST /api/v2/ansible/workflows/:id/nodes",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/workflows/:id/nodes"), related(related(
 					document("ansible-workflow-nodes", map[string]any{
 						"node-type":                 "job_template",
@@ -913,6 +937,7 @@ func init() {
 		writeCase{
 			route: "PATCH /api/v2/ansible/workflow-nodes/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansiblePrompts(t, w)
 				return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+ansibleSeededNode(t, w),
 					document("ansible-workflow-nodes", map[string]any{
 						"position-x": 80,

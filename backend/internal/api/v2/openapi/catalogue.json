@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "824973d00c4da138f9f357520b2254661c68fa3d5c3dbbf2780a2df6b6c03930",
+  "fingerprint": "2e22221b121e36203fc37eff7a16d7f8bd6d01a22a3e9058a088941dad7cb76f",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -9327,6 +9327,14 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "enabled-by-source": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
                   "groups": {
                     "type": "object",
                     "properties": {
@@ -9450,6 +9458,14 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "enabled-by-source": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "nullable": true
+                    }
+                  }
+                },
                 "groups": {
                   "type": "object",
                   "properties": {
@@ -9812,6 +9828,18 @@
                   "ask-job-type-on-launch": {
                     "type": "boolean"
                   },
+                  "ask-limit-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-skip-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-tags-on-launch": {
+                    "type": "boolean"
+                  },
+                  "ask-variables-on-launch": {
+                    "type": "boolean"
+                  },
                   "become-enabled": {
                     "type": "boolean"
                   },
@@ -10017,6 +10045,12 @@
                   "nullable": true
                 }
               }
+            },
+            "supports": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         }
@@ -10041,6 +10075,18 @@
                   "type": "boolean"
                 },
                 "ask-job-type-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-limit-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-skip-tags-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-tags-on-launch": {
+                  "type": "boolean"
+                },
+                "ask-variables-on-launch": {
                   "type": "boolean"
                 },
                 "become-enabled": {
@@ -13893,6 +13939,12 @@
                   "nullable": true
                 }
               }
+            },
+            "supports": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         }
@@ -15273,6 +15325,12 @@
                   "enabled": {
                     "type": "boolean"
                   },
+                  "enabled-value": {
+                    "type": "string"
+                  },
+                  "enabled-var": {
+                    "type": "string"
+                  },
                   "group-by-availability-zone": {
                     "type": "boolean"
                   },
@@ -15405,6 +15463,12 @@
                   "nullable": true
                 }
               }
+            },
+            "supports": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         }
@@ -15442,6 +15506,12 @@
                 },
                 "enabled": {
                   "type": "boolean"
+                },
+                "enabled-value": {
+                  "type": "string"
+                },
+                "enabled-var": {
+                  "type": "string"
                 },
                 "group-by-availability-zone": {
                   "type": "boolean"

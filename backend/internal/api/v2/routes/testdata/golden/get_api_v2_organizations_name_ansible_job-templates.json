@@ -10,6 +10,10 @@
           "allow-simultaneous": false,
           "ask-diff-mode-on-launch": false,
           "ask-job-type-on-launch": false,
+          "ask-limit-on-launch": false,
+          "ask-skip-tags-on-launch": false,
+          "ask-tags-on-launch": false,
+          "ask-variables-on-launch": false,
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
           "description": "",
@@ -97,6 +101,10 @@
           "allow-simultaneous": false,
           "ask-diff-mode-on-launch": false,
           "ask-job-type-on-launch": false,
+          "ask-limit-on-launch": false,
+          "ask-skip-tags-on-launch": false,
+          "ask-tags-on-launch": false,
+          "ask-variables-on-launch": false,
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
           "description": "",
@@ -208,6 +216,10 @@
           "allow-simultaneous": false,
           "ask-diff-mode-on-launch": false,
           "ask-job-type-on-launch": false,
+          "ask-limit-on-launch": false,
+          "ask-skip-tags-on-launch": false,
+          "ask-tags-on-launch": false,
+          "ask-variables-on-launch": false,
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
           "description": "",
@@ -319,6 +331,10 @@
           "allow-simultaneous": false,
           "ask-diff-mode-on-launch": false,
           "ask-job-type-on-launch": false,
+          "ask-limit-on-launch": false,
+          "ask-skip-tags-on-launch": false,
+          "ask-tags-on-launch": false,
+          "ask-variables-on-launch": false,
           "become-enabled": false,
           "created-at": "\u003ctimestamp\u003e",
           "description": "",
@@ -417,7 +433,10 @@
         "prev-page": null,
         "total-count": 4,
         "total-pages": 1
-      }
+      },
+      "supports": [
+        "launch-prompts"
+      ]
     }
   }
 }

@@ -28,6 +28,8 @@ type workflowTemplateFixture struct {
 func setupWorkflowTemplate(t *testing.T) *workflowTemplateFixture {
 	t.Helper()
 	f := &workflowTemplateFixture{credentialUseFixture: setupCredentialUse(t), workflow: uuid.New(), template: uuid.New()}
+	// Both templates prompt for variables, so a refused one is refused for its permission.
+	f.promptForEverything(t)
 	sfx := uuid.NewString()[:8]
 	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: f.sibling, Name: "wftmpl-" + sfx, PlaybookPath: "site.yml", SourceMode: "cached"}
 	t.Cleanup(func() {
@@ -42,8 +44,8 @@ func setupWorkflowTemplate(t *testing.T) *workflowTemplateFixture {
 	})
 	for _, row := range []any{
 		playbook,
-		&models.AnsibleJobTemplate{ID: f.template, ProjectID: f.sibling, PlaybookID: playbook.ID, InventoryID: f.sibInventory, Name: "wftmpl-" + sfx},
-		&models.AnsibleWorkflow{ID: f.workflow, OrganizationID: f.org, ProjectID: f.projectID, Name: "wftmpl-" + sfx, AllowSimultaneous: true},
+		&models.AnsibleJobTemplate{ID: f.template, ProjectID: f.sibling, PlaybookID: playbook.ID, InventoryID: f.sibInventory, Name: "wftmpl-" + sfx, AskVariablesOnLaunch: true},
+		&models.AnsibleWorkflow{ID: f.workflow, OrganizationID: f.org, ProjectID: f.projectID, Name: "wftmpl-" + sfx, AllowSimultaneous: true, AskVariablesOnLaunch: true},
 		&models.AnsibleWorkflowNode{ID: uuid.New(), WorkflowID: f.workflow, NodeType: models.WorkflowNodeTypeApproval, Identifier: "gate"},
 	} {
 		if err := f.db.Create(row).Error; err != nil {

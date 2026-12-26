@@ -53,7 +53,7 @@ func TestLaunchWorkflow_UnreadableBodyIsRefused(t *testing.T) {
 	// approval gate: a run reaches it and waits, so no job is ever dispatched.
 	workflow := &models.AnsibleWorkflow{
 		ID: uuid.New(), OrganizationID: project.OrganizationID, ProjectID: project.ID,
-		Name: "wflaunch-" + uuid.NewString()[:8], AllowSimultaneous: true,
+		Name: "wflaunch-" + uuid.NewString()[:8], AllowSimultaneous: true, AskVariablesOnLaunch: true,
 		ExtraVars: datatypes.JSON(`{"from_workflow":"yes","shared":"workflow"}`),
 	}
 	if err := db.Create(workflow).Error; err != nil {

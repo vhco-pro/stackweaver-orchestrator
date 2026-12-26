@@ -1,0 +1,19 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/ansible/schedules",
+  "case": "value-not-prompted",
+  "summary": "The job template does not prompt for a value the request changes; each error's source names the value.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "limit needs ask-limit-on-launch on the job template",
+        "source": {
+          "pointer": "/data/attributes/config/limit"
+        },
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

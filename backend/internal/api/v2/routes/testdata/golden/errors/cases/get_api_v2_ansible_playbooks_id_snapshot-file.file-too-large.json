@@ -1,0 +1,16 @@
+{
+  "method": "GET",
+  "path": "/api/v2/ansible/playbooks/:id/snapshot-file",
+  "case": "file-too-large",
+  "summary": "The playbook file is larger than 1 MiB, or the snapshot holds too much before it.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "the playbook file is larger than 1 MiB",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}
