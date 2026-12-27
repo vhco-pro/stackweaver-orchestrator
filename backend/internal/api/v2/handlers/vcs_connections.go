@@ -16,12 +16,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/keyqueue"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/ansiblefiles"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -29,8 +32,6 @@ import (
 )
 
 type VCSConnectionHandlerV2 struct {
-	// gitCredentialRepo finds the Git credentials that mint from a connection, which block its delete.
-	gitCredentialRepo *repository.GitCredentialRepository
 	vcsConnectionRepo *repository.VCSConnectionRepository
 	orgRepo           *repository.OrganizationRepository
 	authService       *auth.Service
@@ -39,7 +40,18 @@ type VCSConnectionHandlerV2 struct {
 	// providers resolves a connection's VCS provider for the listings. It is the registry in
 	// production; a test serves fixed listings through it.
 	providers vcsProviderSource
+	// removals queues the removals of a connection by its ID (SetRemovalQueue).
+	removals *keyqueue.Queue
+
+	git            *gitConnectionAPI
+	health         *repository.VCSConnectionHealthRepository
+	polls          *repository.VCSPollRepository
+	pollingEnabled bool
 }
+
+// SetRemovalQueue makes the removals of one connection wait for each other in q, so that they hold one
+// pooled connection between them. The queue's timeout bounds the wait, not the removal.
+func (h *VCSConnectionHandlerV2) SetRemovalQueue(q *keyqueue.Queue) { h.removals = q }
 
 // vcsProviderSource is the one method of vcs.ProviderRegistry the listings call, declared where
 // it is used so a test can stand in for the provider.
@@ -82,12 +94,13 @@ type CreateVCSConnectionRequestV2 struct {
 
 // CreateVCSConnectionAttributes are the credentials a connection is created from.
 type CreateVCSConnectionAttributes struct {
-	Provider       string `json:"provider" binding:"required"`     // "github" or "azure_devops"
-	AccessToken    string `json:"access_token" binding:"required"` //nolint:gosec // G117: token field, encrypted before storage
-	RefreshToken   string `json:"refresh_token,omitempty"`         //nolint:gosec // G117: token field
-	TokenExpiresAt string `json:"token_expires_at,omitempty"`      // ISO 8601 format
+	Provider       string `json:"provider" binding:"required"`                         // "github", "azure_devops" or "git"
+	AccessToken    string `json:"access_token" binding:"required_unless=Provider git"` //nolint:gosec // G117: token field, encrypted before storage
+	RefreshToken   string `json:"refresh_token,omitempty"`                             //nolint:gosec // G117: token field
+	TokenExpiresAt string `json:"token_expires_at,omitempty"`                          // ISO 8601 format
 	AccountName    string `json:"account_name" binding:"required"`
-	AccountType    string `json:"account_type" binding:"required"` // "organization" or "user"
+	AccountType    string `json:"account_type" binding:"required_unless=Provider git"` // "organization" or "user"
+	GitConnectionCreateAttributes
 }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
@@ -108,23 +121,25 @@ const installationIDRefusal = "installation_id is not accepted here: a GitHub Ap
 // its data.attributes. A body that is not such a document is left to the binding that follows,
 // which refuses it.
 func namesInstallation(raw []byte) bool {
+	value := vcsCreateAttribute(raw, "installation_id")
+	switch strings.TrimSpace(string(value)) {
+	case "", "null", `""`:
+		return false
+	default:
+		return true
+	}
+}
+
+func vcsCreateAttribute(raw []byte, name string) json.RawMessage {
 	var doc struct {
 		Data struct {
 			Attributes map[string]json.RawMessage `json:"attributes"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return false
+		return nil
 	}
-	v, ok := doc.Data.Attributes["installation_id"]
-	if !ok {
-		return false
-	}
-	switch strings.TrimSpace(string(v)) {
-	case "null", `""`:
-		return false
-	}
-	return true
+	return doc.Data.Attributes[name]
 }
 
 // List lists all VCS connections for an organization
@@ -143,7 +158,7 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 		return
 	}
 
-	connections, err := h.vcsConnectionRepo.ListByOrganization(org.ID)
+	connections, err := h.vcsConnectionRepo.ListWithHealth(c.Request.Context(), org.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list VCS connections")
 		return
@@ -151,10 +166,21 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 
 	responseData := make([]jsonapi.Resource[VCSConnectionAttributes], 0, len(connections))
 	for i := range connections {
-		responseData = append(responseData, vcsConnectionResource(&connections[i], org.ID))
+		resource, ok := h.readVCSConnectionResource(c, &connections[i])
+		if !ok {
+			return
+		}
+		responseData = append(responseData, resource)
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, responseData, jsonapi.NewFullPageMeta(len(responseData)))
+	providers := []models.VCSProvider{models.VCSProviderGitHub, models.VCSProviderAzureDevOps}
+	if h.git != nil && h.git.repo.CanStoreCredentials() {
+		providers = append(providers, models.VCSProviderGit)
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, responseData, struct {
+		jsonapi.PaginationMeta
+		SupportedProviders []models.VCSProvider `json:"supported-providers"`
+	}{jsonapi.NewFullPageMeta(len(responseData)), providers})
 }
 
 // Create creates a new VCS connection
@@ -168,16 +194,21 @@ func (h *VCSConnectionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
-		return
-	}
-
 	// An installation is connected only through the GitHub App installation flow, which confirms
 	// the person can access it. A request that names one is refused rather than answered with a
 	// connection that is not the one it asked for.
 	raw, err := c.GetRawData()
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Failed to read the request body")
+		return
+	}
+	var providerName string
+	_ = json.Unmarshal(vcsCreateAttribute(raw, "provider"), &providerName)
+	genericGit := providerName == string(models.VCSProviderGit)
+	if genericGit && !h.authorizeGitAdminKey(c, org.ID) {
+		return
+	}
+	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
 		return
 	}
 	if namesInstallation(raw) {
@@ -187,6 +218,17 @@ func (h *VCSConnectionHandlerV2) Create(c *gin.Context) {
 	c.Request.Body = io.NopCloser(bytes.NewReader(raw))
 
 	var body CreateVCSConnectionRequestV2
+	if genericGit {
+		if !bindGitSecretDocument(c, &body) {
+			return
+		}
+		if vcsCreateAttribute(raw, "organization_scoped") != nil || vcsCreateAttribute(raw, "allowed_projects") != nil {
+			gitValidationError(c, "Project limits are unavailable for Git connections.")
+			return
+		}
+		h.createGenericGit(c, org.ID, body.Data.Attributes)
+		return
+	}
 	if !jsonapi.BindDocument(c, &body, vcsConnectionsType) {
 		return
 	}
@@ -303,7 +345,7 @@ func (h *VCSConnectionHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	connection, err := h.vcsConnectionRepo.GetByID(id)
+	connection, err := h.vcsConnectionRepo.GetWithHealth(c.Request.Context(), id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
 		return
@@ -314,8 +356,13 @@ func (h *VCSConnectionHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, vcsConnectionResource(connection, connection.OrganizationID))
+	if resource, ok := h.readVCSConnectionResource(c, connection); ok {
+		jsonapi.WriteDocument(c, http.StatusOK, resource)
+	}
 }
+
+// errNoLongerAllowed ends a delete whose caller lost the permission for it while it waited.
+var errNoLongerAllowed = errors.New("the caller lost the permission while the request waited")
 
 // Delete deletes a VCS connection
 // DELETE /api/v2/vcs-connections/:id
@@ -342,25 +389,46 @@ func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// A github-app Git credential mints its tokens from this connection (#1384): refuse rather than
-	// leave it pointing at nothing.
-	if h.gitCredentialRepo == nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check the connection's Git credentials")
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if users, err := h.gitCredentialRepo.ReferencingConnection(c.Request.Context(), id); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check the connection's Git credentials")
-		return
-	} else if len(users) > 0 {
-		names := make([]string, len(users))
-		for i := range users {
-			names[i] = users[i].Name
+	ctx := coreaudit.ContextWithMeta(c.Request.Context(), audit.RequestMeta(c))
+	// The caller may lose the permission while the removal waits.
+	stillAllowed := func(tx *gorm.DB) error {
+		allowed, err := h.rbacService.On(tx).CheckOrgManageVCSSettings(ctx, user.ID, org.ID)
+		if err == nil && !allowed {
+			err = errNoLongerAllowed
 		}
-		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict,
-			"Git credentials mint tokens from this connection: "+strings.Join(names, ", ")+". Delete them or point them at another connection first.")
+		return err
+	}
+	var removeErr error
+	if err := h.removals.DoInTime(ctx, id.String(), func() {
+		removeErr = h.vcsConnectionRepo.WithContext(ctx).Delete(id, stillAllowed)
+	}); err != nil {
+		apierror.QueueRefused(c, http.StatusServiceUnavailable, "earlier removals of this VCS connection are still running")
 		return
 	}
-	if err := h.vcsConnectionRepo.Delete(id); err != nil {
+	if removeErr != nil {
+		if ctx.Err() != nil { // the client has gone, and the removal ended with it
+			c.Abort()
+			return
+		}
+		if errors.Is(removeErr, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+			return
+		}
+		if errors.Is(removeErr, errNoLongerAllowed) {
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, manageVCSSettingsRefusal, "VCS connection not found")
+			return
+		}
+		// A github-app Git credential mints its tokens from this connection (#1384): refuse rather than
+		// leave it pointing at nothing.
+		if inUse, ok := errors.AsType[*repository.ConnectionInUseError](removeErr); ok {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, inUse.Error()+". Delete them or point them at another connection first.")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete VCS connection")
 		return
 	}
@@ -596,6 +664,12 @@ func (h *VCSConnectionHandlerV2) ListBranches(c *gin.Context) {
 
 	owner := c.Param("owner")
 	repo := c.Param("repo")
+	if connection.Provider == models.VCSProviderGit {
+		if h.authorizeVCSConnectionRead(c, connection) {
+			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", "Use the branch route with a repository query for Generic Git.")
+		}
+		return
+	}
 
 	page, perPage := pagination.Parse(c, 30)
 	if perPage > 100 {
@@ -617,6 +691,10 @@ func (h *VCSConnectionHandlerV2) ListBranches(c *gin.Context) {
 		return
 	}
 
+	writeVCSBranches(c, page, perPage, branches)
+}
+
+func writeVCSBranches(c *gin.Context, page, perPage int, branches []vcs.Branch) {
 	data := make([]jsonapi.Resource[VCSBranchAttributes], 0, len(branches))
 	for _, b := range branches {
 		data = append(data, jsonapi.Resource[VCSBranchAttributes]{
@@ -784,10 +862,4 @@ func writeVCSFiles(c *gin.Context, files []string) {
 		data = append(data, jsonapi.Resource[VCSFileAttributes]{ID: f, Type: "vcs-files"})
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewProviderListMeta(len(files)))
-}
-
-// SetGitCredentialRepository sets the repository Delete checks for Git credentials that mint from a
-// connection (#1384).
-func (h *VCSConnectionHandlerV2) SetGitCredentialRepository(r *repository.GitCredentialRepository) {
-	h.gitCredentialRepo = r
 }

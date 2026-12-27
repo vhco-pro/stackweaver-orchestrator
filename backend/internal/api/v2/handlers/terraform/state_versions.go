@@ -3,13 +3,17 @@
 package terraform
 
 import (
+	"bytes"
 	"crypto/md5" //nolint:gosec // TFE's integrity check of a pushed state is an MD5, not a security boundary
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -125,28 +129,24 @@ func (r *RemoveResourceRequest) PrimaryType() (string, bool) {
 
 const stateVersionsType = "state-versions"
 
-// stateVersionResource is the one projection of a state version every endpoint answers with
-// (#858, D7): TFE's attributes, which go-tfe decodes into a StateVersion, plus the committer
-// Stackweaver records beside them, and the workspace, run and outputs relationships.
-func (h *StateVersionHandlerV2) stateVersionResource(c *gin.Context, v *models.StateVersion) jsonapi.Resource[StateVersionAttributes] {
-	return h.stateVersionResourceWithOutputs(c, v, h.stateOutputRepo)
-}
-
-func (h *StateVersionHandlerV2) stateVersionResourceWithOutputs(c *gin.Context, v *models.StateVersion, outputs *repository.StateVersionOutputRepository) jsonapi.Resource[StateVersionAttributes] {
+// stateVersionResourceWithRows projects the TFE attributes, committer and relationships.
+// A nil rows slice means the outputs query did not succeed.
+func (h *StateVersionHandlerV2) stateVersionResourceWithRows(c *gin.Context, v *models.StateVersion, rows []jsonapi.Resource[StateVersionOutputAttributes]) jsonapi.Resource[StateVersionAttributes] {
 	status := v.Status
 	if status == "" {
 		status = "finalized"
 	}
-	rels := StateVersionRelationships{
-		Workspace: jsonapi.ToOne(v.WorkspaceID, "workspaces"),
-		Outputs:   jsonapi.ManyRelationship{Data: []jsonapi.ResourceID{}},
-	}
+	rels := StateVersionRelationships{Workspace: jsonapi.ToOne(v.WorkspaceID, "workspaces")}
 	if v.RunID != nil && *v.RunID != "" {
 		r := jsonapi.ToOne(*v.RunID, "runs")
 		rels.Run = &r
 	}
-	for _, o := range materializedOutputs(outputs, v, false) {
-		rels.Outputs.Data = append(rels.Outputs.Data, jsonapi.ResourceID{ID: o.ID, Type: o.Type})
+	if rows != nil {
+		linkage := make([]jsonapi.ResourceID, 0, len(rows))
+		for _, o := range rows {
+			linkage = append(linkage, jsonapi.ResourceID{ID: o.ID, Type: o.Type})
+		}
+		rels.Outputs = &jsonapi.ManyRelationship{Data: linkage}
 	}
 	return jsonapi.Resource[StateVersionAttributes]{
 		ID:   v.ID,
@@ -256,7 +256,13 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 
 	data := make([]jsonapi.Resource[StateVersionAttributes], 0, len(versions))
 	for i := range versions {
-		data = append(data, h.stateVersionResource(c, &versions[i]))
+		version := &versions[i]
+		rows, err := materializedOutputs(h.stateOutputRepo, version, false)
+		if err != nil {
+			apierror.Internal(c, "Reading state outputs", err)
+			return
+		}
+		data = append(data, h.stateVersionResourceWithRows(c, version, rows))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -308,7 +314,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
 		if h.stateOutputRepo != nil {
 			outputs = repository.NewStateVersionOutputRepository(tx)
 		}
-		jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithOutputs(c, version, outputs))
+		h.writeCurrentVersion(c, version, outputs, tx)
 	})
 }
 
@@ -351,7 +357,10 @@ func (h *StateVersionHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResource(c, version))
+	if !processVersion(c, h.stateService, version, nil) {
+		return
+	}
+	h.writeVersion(c, version, h.stateOutputRepo)
 }
 
 // Download streams the raw state JSON for a state version (TFE hosted-state-download-url target).
@@ -492,7 +501,14 @@ func (h *StateVersionHandlerV2) GetOutputs(c *gin.Context) {
 	}
 
 	// TFE-compatible: mask sensitive values (return nil); see current-state-version-outputs.
-	outputs := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
+	if !processVersion(c, h.stateService, version, nil) {
+		return
+	}
+	outputs, err := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
+	if err != nil {
+		apierror.Internal(c, "Reading state outputs", err)
+		return
+	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, outputs)
 }
@@ -523,11 +539,23 @@ func (h *StateVersionHandlerV2) CurrentStateVersionOutputs(c *gin.Context) {
 		return
 	}
 	version, err := h.stateVersionRepo.GetLatest(workspace.ID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		apierror.Internal(c, "Reading current state version", err)
+		return
+	}
 	if err != nil || version == nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace)))
+	if !processVersion(c, h.stateService, version, nil) {
+		return
+	}
+	outputs, err := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
+	if err != nil {
+		apierror.Internal(c, "Reading state outputs", err)
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, outputs)
 }
 
 // CurrentStateVersionResources serves the resources of a workspace's current (latest) state
@@ -556,8 +584,15 @@ func (h *StateVersionHandlerV2) CurrentStateVersionResources(c *gin.Context) {
 		return
 	}
 	version, err := h.stateVersionRepo.GetLatest(workspace.ID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		apierror.Internal(c, "Reading current state version", err)
+		return
+	}
 	if err != nil || version == nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
+		return
+	}
+	if !processVersion(c, h.stateService, version, nil) {
 		return
 	}
 	mode := c.Query("mode")
@@ -598,20 +633,20 @@ func buildMaterializedResources(rows []models.StateVersionResource) []jsonapi.Re
 // materialized state_version_outputs table (State Storage Rework - the single source of truth).
 // Sensitive values are null; fullState says whether the caller may read the state, and so the full
 // type of a sensitive output.
-func materializedOutputs(repo *repository.StateVersionOutputRepository, version *models.StateVersion, fullState bool) []jsonapi.Resource[StateVersionOutputAttributes] {
+func materializedOutputs(repo *repository.StateVersionOutputRepository, version *models.StateVersion, fullState bool) ([]jsonapi.Resource[StateVersionOutputAttributes], error) {
 	if repo == nil || version == nil {
-		return []jsonapi.Resource[StateVersionOutputAttributes]{}
+		return nil, errors.New("state outputs unavailable")
 	}
 	outs, err := repo.ListByStateVersion(version.ID)
 	if err != nil {
-		return []jsonapi.Resource[StateVersionOutputAttributes]{}
+		return nil, err
 	}
 	// Masked, so the encryption key a sensitive value needs is not passed.
 	outputs := buildMaterializedOutputs(outs, true, nil)
 	if !fullState {
 		withholdSensitiveTypes(outputs)
 	}
-	return outputs
+	return outputs, nil
 }
 
 // buildMaterializedOutputs renders TFE state-version-outputs JSON:API objects from the
@@ -755,7 +790,9 @@ func (h *StateVersionHandlerV2) GetOutput(c *gin.Context) {
 	jsonapi.WriteDocument(c, http.StatusOK, buildMaterializedOutputs([]models.StateVersionOutput{*output}, false, nil)[0])
 }
 
-// Create creates a new state version for a workspace (TFE-compatible)
+// Create creates a new state version for a workspace (TFE-compatible). As in TFE the caller must hold
+// the workspace's lock. While a run holds the state lock nobody creates one here, also not in the
+// run's name: the state of a run comes from its runner (RunnerAgentHandler.UploadState).
 // POST /api/v2/workspaces/:id/state-versions
 func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	workspaceID := c.Param("id")
@@ -773,12 +810,14 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 
 	_, _, recovering := stateRecoveryIdentity(c)
 	var user *models.User
+	var releaseRecovery func()
 	var recoveryProfile runnercontract.PublicationProfile
 	if recovering {
 		profile, release, ok := h.preflightRecoveryStateUpload(c, workspace)
 		if !ok {
 			return
 		}
+		releaseRecovery = release
 		recoveryProfile = profile
 		defer release()
 	} else {
@@ -837,13 +876,19 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 	var stateData map[string]interface{}
-	if err := json.Unmarshal(raw, &stateData); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber() // Compare serials as integers without rounding through float64.
+	if err := decoder.Decode(&stateData); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state is not a JSON state document: "+err.Error())
+		return
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state must contain one JSON state document")
 		return
 	}
 
 	serial := int(*attrs.Serial)
-	processed := true
+	processed := false
 	stateVersion := &models.StateVersion{
 		WorkspaceID:        workspaceID,
 		Serial:             &serial,
@@ -852,19 +897,42 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		Status:             "finalized",
 		ResourcesProcessed: &processed,
 	}
-	if attrs.Lineage != nil {
-		stateVersion.Lineage = *attrs.Lineage
+	lineage, valid := stateData["lineage"].(string)
+	if !valid && stateData["lineage"] != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state lineage must be a string")
+		return
 	}
+	if attrs.Lineage != nil && *attrs.Lineage != "" {
+		if lineage != "" && lineage != *attrs.Lineage {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "lineage does not match the state")
+			return
+		}
+		lineage = *attrs.Lineage
+	}
+	stateVersion.Lineage = lineage
 	if runID != "" {
 		stateVersion.RunID = &runID
 	}
 	if recovering {
-		h.publishRecoveryState(c, stateVersion, raw, stateData, recoveryProfile)
+		h.publishRecoveryState(c, stateVersion, raw, recoveryProfile, releaseRecovery)
 		return
 	}
+	if stateData["serial"] != nil {
+		number, _ := stateData["serial"].(json.Number)
+		stateSerial, err := number.Int64()
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state serial must be an integer")
+			return
+		}
+		if stateSerial != *attrs.Serial {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "serial does not match the state")
+			return
+		}
+	}
 	ctx := c.Request.Context()
+	holder := lockHolder(c, user)
 	var lockConflict string
-	var storeErr error
+	var compareErr, storeErr error
 	err = h.stateVersionRepo.WithOrdinaryStateWrite(ctx, workspaceID, func(tx *gorm.DB) error {
 		fresh, err := repository.NewWorkspaceRepository(tx).GetByID(workspaceID)
 		if err != nil {
@@ -874,18 +942,29 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		lockedByRun := runID != "" && lock != nil && lock.LockedBy != nil && *lock.LockedBy == runID
-		lockedByCaller := fresh.Locked && fresh.LockedBy != nil && *fresh.LockedBy == user.ID
 		switch {
-		case lock != nil && !lockedByRun:
-			lockConflict = fmt.Sprintf("The state is locked by run %s; a state version is created only by the run that holds the lock", derefString(lock.LockedBy))
+		case lock != nil:
+			lockConflict = fmt.Sprintf("The state is locked by run %s; until it ends, only its runner stores a state", derefString(lock.LockedBy))
 			return nil
-		case !lockedByCaller && !lockedByRun:
-			lockConflict = "Creating a state version requires the workspace to be locked by you, or its state to be locked by the run the document names. Lock the workspace first."
+		case !holder.Holds(fresh):
+			lockConflict = "Creating a state version requires the workspace to be locked by you, with the same user, team or project token. Lock the workspace first."
 			return nil
 		}
 		versions := repository.NewStateVersionRepository(tx)
-		next, err := versions.CreateNextVersion(stateVersion)
+		matchesCurrent := func(current *models.StateVersion) (bool, error) {
+			if len(current.ObjectDigest) != 0 {
+				digest := sha256.Sum256(raw)
+				return bytes.Equal(digest[:], current.ObjectDigest), nil
+			}
+			if h.stateService == nil {
+				compareErr = errors.New("state storage unavailable")
+				return false, compareErr
+			}
+			stored, err := h.stateService.ReadAdmittedVersionObject(ctx, tx, current.ID)
+			compareErr = err
+			return bytes.Equal(stored, raw), err
+		}
+		next, err := versions.CreateNextVersionWithForce(stateVersion, attrs.Force != nil && *attrs.Force, matchesCurrent)
 		if err != nil {
 			return err
 		}
@@ -903,6 +982,9 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	case errors.Is(err, repository.ErrStateSerialRegression):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "incoming state serial is older than the current state version")
 		return
+	case compareErr != nil:
+		apierror.Internal(c, "Could not read the current state for comparison. Use force only to replace it intentionally.", err)
+		return
 	case err != nil || storeErr != nil:
 		apierror.Internal(c, "Failed to create state version", errors.Join(err, storeErr))
 		return
@@ -910,19 +992,12 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", lockConflict)
 		return
 	}
-	if h.stateService != nil {
-		if err := h.stateService.Materialize(stateVersion.ID, stateData); err != nil {
-			logger.Warnf("Failed to materialize outputs/resources for state version %s: %v", stateVersion.ID, err)
-			processed = false
-			_ = h.stateVersionRepo.SetResourcesProcessed(stateVersion.ID, false)
-		}
-	}
-
+	h.stateService.ProcessStoredState(ctx, stateVersion.ID)
 	stored, err := h.stateVersionRepo.GetByID(stateVersion.ID)
 	if err != nil {
 		stored = stateVersion
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResource(c, stored))
+	h.writeCreatedVersion(c, stored)
 }
 
 // derefString reads an optional identifier for a message.
@@ -1006,7 +1081,7 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 		apierror.Internal(c, "Failed to read the state version the removal wrote", err)
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResource(c, latest))
+	h.writeCreatedVersion(c, latest)
 }
 
 // Delete deletes a state version (StackWeaver-specific feature)
@@ -1032,14 +1107,15 @@ func (h *StateVersionHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// Check permission: state versions write
+	// Deleting a version removes history that nobody can upload again, so it takes workspace write and
+	// not the state-versions level of custom access.
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
 
-	hasPermission, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, version.WorkspaceID, workspace.ProjectID, "write")
+	hasPermission, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, version.WorkspaceID, rbac.PermissionWorkspaceWrite, workspace.ProjectID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return
@@ -1071,4 +1147,78 @@ func (h *StateVersionHandlerV2) Delete(c *gin.Context) {
 
 	// Return success (204 No Content)
 	c.Status(http.StatusNoContent)
+}
+
+func (h *StateVersionHandlerV2) writeVersion(c *gin.Context, v *models.StateVersion, repo *repository.StateVersionOutputRepository) {
+	rows, err := materializedOutputs(repo, v, false)
+	if err != nil {
+		apierror.Internal(c, "Reading state outputs", err)
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithRows(c, v, rows))
+}
+
+func (h *StateVersionHandlerV2) writeCreatedVersion(c *gin.Context, v *models.StateVersion) {
+	rows, err := materializedOutputs(h.stateOutputRepo, v, false)
+	if err != nil {
+		logger.Warnf("Reading outputs for stored state version %s: %v", v.ID, err)
+	}
+	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResourceWithRows(c, v, rows))
+}
+
+// writeCurrentVersion answers the read an OpenTofu client starts from to find the state. A state that
+// is stored but cannot be indexed, or that exceeds the workspace's publication profile, keeps this
+// answer: without it the client could not reach the state again. The version then says that it is not
+// processed and names no outputs. A caller that asked for the outputs is refused instead.
+func (h *StateVersionHandlerV2) writeCurrentVersion(c *gin.Context, v *models.StateVersion, repo *repository.StateVersionOutputRepository, tx *gorm.DB) {
+	err := ensureProcessed(c, h.stateService, v, tx)
+	unindexed := errors.Is(err, state.ErrNotIndexable) || errors.Is(err, state.ErrPublicationSize)
+	if unindexed && !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {
+		logger.Warnf("Serving state version %s without its outputs: %v", v.ID, err)
+		jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithRows(c, v, nil))
+		return
+	}
+	if !answeredProcessing(c, v, err) {
+		h.writeVersion(c, v, repo)
+	}
+}
+
+func processVersion(c *gin.Context, svc *state.Service, v *models.StateVersion, tx *gorm.DB) bool {
+	return !answeredProcessing(c, v, ensureProcessed(c, svc, v, tx))
+}
+
+// ensureProcessed processes v when it is not, on tx when the caller holds one, and marks it.
+func ensureProcessed(c *gin.Context, svc *state.Service, v *models.StateVersion, tx *gorm.DB) error {
+	if v.ResourcesProcessed == nil || *v.ResourcesProcessed {
+		return nil
+	}
+	if svc == nil {
+		return errors.New("state processing unavailable")
+	}
+	var err error
+	if tx == nil {
+		err = svc.EnsureProcessed(c.Request.Context(), v.ID)
+	} else {
+		err = svc.EnsureProcessedWithDB(c.Request.Context(), tx, v.ID)
+	}
+	if err != nil {
+		return err
+	}
+	v.ResourcesProcessed = new(bool)
+	*v.ResourcesProcessed = true
+	return nil
+}
+
+// answeredProcessing answers 503 for a version that could not be processed. It reports false, and
+// writes nothing, when err is nil.
+func answeredProcessing(c *gin.Context, v *models.StateVersion, err error) bool {
+	if err == nil {
+		return false
+	}
+	logger.Warnf("Processing state version %s: %v", v.ID, err)
+	if errors.Is(err, state.ErrPublicationCapacity) {
+		c.Header("Retry-After", "1")
+	}
+	jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "State processing unavailable")
+	return true
 }

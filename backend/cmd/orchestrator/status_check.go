@@ -29,19 +29,27 @@ func updatePRStatusCheck(
 	adoStatusService *vcs.AzureDevOpsStatusService,
 	vcsRegistry *vcs.ProviderRegistry,
 ) error {
-	run := &statusRun.Run
+	// The orchestrator is the sole writer for queued runs. A poll candidate may have
+	// changed since it was listed, so read the current state before posting.
+	current, err := runRepo.GetPRStatusRun(ctx, statusRun.ID)
+	if err != nil || current == nil {
+		return err
+	}
+	run := &current.Run
 	// Determine the target status check state first, and skip entirely if it has not changed
 	// since we last posted it (AUD-111). Without this the orchestrator re-POSTed the same commit
 	// status every 10s forever - GitHub creates a new status object per POST and hard-caps 1000
 	// per SHA. Doing the check up front also stops the per-run log spam and DB lookups for the
 	// (overwhelmingly common) unchanged case (part of AUD-132).
-	state, description, ok := mapRunStatusToCheckState(run)
+	state, description, ok := prStatusCheckState(current)
 	if !ok {
 		return nil
 	}
 	dedupState := string(state)
-	if statusRun.PlanUnavailable {
-		state, description = vcs.StatusStateError, "Unable to check Terraform plan"
+	if obsoletePullRequestPlan(run) {
+		dedupState = "plan-not-required"
+	}
+	if current.PlanUnavailable {
 		dedupState = "plan-unavailable"
 	}
 	if dedupState == run.LastCommitStatusState {
@@ -69,8 +77,8 @@ func updatePRStatusCheck(
 		logger.Infof("[STATUS_CHECK] Run %s config version is not speculative, skipping (speculative=%v)", run.ID, configVersion.Speculative)
 		return nil
 	}
-	if configVersion.CommitHash == "" {
-		logger.Infof("[STATUS_CHECK] Run %s config version has no commit hash, skipping", run.ID)
+	if configVersion.CommitHash == "" || configVersion.VCSRepository == "" || configVersion.VCSConnectionID == nil {
+		logger.Infof("[STATUS_CHECK] Run %s config version has no recorded commit or repository connection, skipping", run.ID)
 		return nil
 	}
 
@@ -82,32 +90,23 @@ func updatePRStatusCheck(
 		logger.Warnf("[STATUS_CHECK] Failed to get workspace %s for run %s: %v", run.WorkspaceID, run.ID, err)
 		return nil
 	}
-	if workspace.VCSConnectionID == nil {
-		logger.Infof("[STATUS_CHECK] Workspace %s has no VCS connection, skipping status check update", workspace.ID)
-		return nil
-	}
-
 	// Get the VCS connection, within the workspace's organization: the status is posted with the
 	// connection's installation or token, and the orchestrator has no caller to authorize. A
 	// workspace row that names another organization's connection finds none.
-	vcsConn, err := vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(*workspace.VCSConnectionID, workspace.ProjectID)
+	vcsConn, err := vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(*configVersion.VCSConnectionID, workspace.ProjectID)
 	if err != nil || vcsConn == nil {
-		logger.Warnf("[STATUS_CHECK] Failed to get VCS connection %s for workspace %s: %v", *workspace.VCSConnectionID, workspace.ID, err)
+		logger.Infof("[STATUS_CHECK] Reading recorded VCS connection %s for workspace %s: %v", *configVersion.VCSConnectionID, workspace.ID, err)
 		return nil
 	}
 
-	// Extract owner and repo from workspace VCS repository
-	if workspace.VCSRepository == "" {
-		logger.Infof("[STATUS_CHECK] Workspace %s has no VCS repository set, skipping", workspace.ID)
+	if vcsConn.Provider == models.VCSProviderGit {
 		return nil
 	}
-	parts := strings.SplitN(workspace.VCSRepository, "/", 2)
-	if len(parts) != 2 {
-		logger.Warnf("[STATUS_CHECK] Invalid VCS repository format '%s' for workspace %s, skipping", workspace.VCSRepository, workspace.ID)
+	owner, repo, ok := vcs.RepositoryParts(vcsConn.Provider, configVersion.VCSRepository)
+	if !ok {
+		logger.Warnf("[STATUS_CHECK] Invalid VCS repository format '%s' for workspace %s, skipping", configVersion.VCSRepository, workspace.ID)
 		return nil
 	}
-	owner := parts[0]
-	repo := parts[1]
 
 	// Generate target URL
 	targetURL := buildTargetURL(workspace, run.ID)
@@ -119,16 +118,30 @@ func updatePRStatusCheck(
 	// the org instead of one per workspace. The per-run dedup gate above still decides WHEN a post
 	// happens (this run's own state changed - and LastCommitStatusState keeps recording the run's
 	// own state, not the aggregate, so the gate stays stable); the posted payload is recomputed
-	// across all of the commit's speculative runs in the org.
+	// across the speculative runs for the commit in this repository.
 	postState, postDescription := state, description
 	if workspace.Project.Organization.AggregatedCommitStatusEnabled {
 		statusContext = "terraform-plan"
-		aggState, aggDescription, ok, err := aggregateCommitStatus(ctx, runRepo, configVersion.CommitHash, workspace.Project.OrganizationID)
+		aggState, aggDescription, ok, err := aggregateCommitStatus(ctx, runRepo, configVersion, vcsConn, workspace.Project.OrganizationID)
 		if err != nil {
 			return err
 		}
 		if ok {
 			postState, postDescription = aggState, aggDescription
+		}
+	} else if obsoletePullRequestPlan(run) {
+		replacement, err := runRepo.FindReplacementPRStatusRun(ctx, configVersion, vcsConn.Provider)
+		if err != nil {
+			return fmt.Errorf("checking for a replacement plan for run %s: %w", run.ID, err)
+		}
+		if replacement != nil {
+			replacementState, replacementDescription, ok := prStatusCheckState(replacement)
+			if vcsConn.Provider != models.VCSProviderGitHub || !ok {
+				return runRepo.SetLastCommitStatusState(run.ID, dedupState)
+			}
+			// The obsolete plan's queued status may have overwritten the shared check.
+			postState, postDescription = replacementState, replacementDescription
+			targetURL = buildTargetURL(workspace, replacement.ID)
 		}
 	}
 
@@ -140,7 +153,7 @@ func updatePRStatusCheck(
 		posted = updateGitHubStatusCheck(ctx, run, vcsConn, owner, repo, configVersion.CommitHash, statusContext, postState, postDescription, targetURL, statusService)
 	case models.VCSProviderAzureDevOps:
 		posted = updateADOStatusCheck(ctx, run, vcsConn, configVersion, owner, repo, statusContext, postState, postDescription, targetURL, adoStatusService, vcsRegistry)
-	case models.VCSProviderGitLab, models.VCSProviderBitbucket:
+	case models.VCSProviderGitLab, models.VCSProviderBitbucket, models.VCSProviderGit:
 		logger.Infof("[STATUS_CHECK] Provider %s does not support PR status checks yet, skipping for run %s", vcsConn.Provider, run.ID)
 	default:
 		logger.Infof("[STATUS_CHECK] Provider %s does not support PR status checks, skipping for run %s", vcsConn.Provider, run.ID)
@@ -159,13 +172,16 @@ func updatePRStatusCheck(
 // status (tfe_organization aggregated_commit_status_enabled): worst state wins, with a
 // passed/total description. Returns ok=false when nothing aggregatable was found (the caller then
 // falls back to the per-run state).
-func aggregateCommitStatus(ctx context.Context, runRepo *repository.RunRepository, commitHash string, orgID uuid.UUID) (vcs.StatusState, string, bool, error) {
-	runs, err := runRepo.ListPRStatusRunsByCommitInOrg(ctx, commitHash, orgID)
+func aggregateCommitStatus(ctx context.Context, runRepo *repository.RunRepository, version *models.ConfigurationVersion, connection *models.VCSConnection, orgID uuid.UUID) (vcs.StatusState, string, bool, error) {
+	runs, err := runRepo.ListPRStatusRunsByRepositoryCommit(ctx, version, connection, orgID)
 	if err != nil {
 		return "", "", false, fmt.Errorf("listing runs for aggregate commit status: %w", err)
 	}
 	var pending, passed, failed, cancelled, unavailable int
 	for i := range runs {
+		if obsoletePullRequestPlan(&runs[i].Run) {
+			continue
+		}
 		if runs[i].PlanUnavailable {
 			unavailable++
 			continue
@@ -284,7 +300,7 @@ func updateADOStatusCheck(
 	logger.Infof("[STATUS_CHECK] Updating ADO PR status for run %s: state=%s, context=%s, PR=#%d, repo=%s/%s/%s",
 		run.ID, state, statusContext, prNumber, vcsConn.AccountName, project, repo)
 
-	err := adoStatusService.CreateOrUpdatePRStatus(ctx, token, vcsConn.AccountName, project, repo, prNumber, state, statusContext, description, targetURL)
+	err := adoStatusService.ForConnection(vcsConn).CreateOrUpdatePRStatus(ctx, token, vcsConn.AccountName, project, repo, prNumber, state, statusContext, description, targetURL)
 	if err != nil {
 		logger.Warnf("[STATUS_CHECK] ERROR - Failed to update ADO PR status for run %s: %v", run.ID, err)
 		return false
@@ -306,9 +322,23 @@ func extractPRNumber(committer string) int {
 	return n
 }
 
+func obsoletePullRequestPlan(run *models.Run) bool {
+	return run.Status == models.RunStatusCancelled && run.ErrorMessage == models.PullRequestPlanObsolete
+}
+
+func prStatusCheckState(statusRun *repository.PRStatusRun) (vcs.StatusState, string, bool) {
+	if statusRun.PlanUnavailable {
+		return vcs.StatusStateError, "Unable to check Terraform plan", true
+	}
+	return mapRunStatusToCheckState(&statusRun.Run)
+}
+
 // mapRunStatusToCheckState maps a run status to a VCS status check state and description.
 // Returns false if the status should not trigger a status check update.
 func mapRunStatusToCheckState(run *models.Run) (vcs.StatusState, string, bool) {
+	if obsoletePullRequestPlan(run) {
+		return vcs.StatusStateSuccess, "Plan not required", true
+	}
 	//nolint:exhaustive // Only plan-only run statuses are valid for PR status checks (speculative runs)
 	switch run.Status {
 	case models.RunStatusPending:

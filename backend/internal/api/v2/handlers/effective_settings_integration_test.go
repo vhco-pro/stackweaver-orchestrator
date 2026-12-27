@@ -171,3 +171,77 @@ func TestEffectiveSettings_InventorySourceSyncTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestEffectiveSettings_JobTemplatePoolName(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	db := f.db
+	project := &models.Project{ID: uuid.New(), OrganizationID: f.orgA.ID, Name: "pool-name"}
+	inventory := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: f.orgA.ID, ProjectID: &project.ID, Name: "pool-name"}
+	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: project.ID, Name: "pool-name"}
+	pool := &models.AgentPool{ID: uuid.New(), OrganizationID: f.orgA.ID, Name: "restricted-agents"}
+	foreign := &models.AgentPool{ID: uuid.New(), OrganizationID: f.orgB.ID, Name: "other-org-agents"}
+	template := &models.AnsibleJobTemplate{
+		ID: uuid.New(), ProjectID: project.ID, PlaybookID: playbook.ID, InventoryID: inventory.ID,
+		Name: "stored-pool", AgentPoolID: &pool.ID,
+	}
+	for _, row := range []any{project, inventory, playbook, pool, foreign, template} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("creating %T: %v", row, err)
+		}
+		t.Cleanup(func() {
+			if err := db.Delete(row).Error; err != nil {
+				t.Errorf("deleting %T: %v", row, err)
+			}
+		})
+	}
+
+	orgs := repository.NewOrganizationRepository(db)
+	projects := repository.NewProjectRepository(db)
+	h := NewEffectiveSettingsHandlerV2(
+		repository.NewWorkspaceRepository(db), repository.NewAnsibleJobTemplateRepository(db),
+		repository.NewAnsibleInventorySourceRepository(db), repository.NewAnsibleInventoryRepository(db),
+		projects, orgs, f.authSvc, rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(db), projects),
+	)
+	r := platformAdminRouter()
+	r.GET("/api/v2/ansible/job-templates/:id/effective-settings", h.GetJobTemplate)
+
+	for _, tc := range []struct {
+		label string
+		pool  *models.AgentPool
+		name  *string
+	}{
+		{"restricted pool in the same organization", pool, &pool.Name},
+		{"pool from another organization", foreign, nil},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			if err := db.Model(template).Update("agent_pool_id", tc.pool.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			rec := platformAdminCall(t, r, http.MethodGet, "/api/v2/ansible/job-templates/"+template.ID.String()+"/effective-settings", browserAs(f.owner), "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("effective settings = %d %s", rec.Code, rec.Body.String())
+			}
+			var doc struct {
+				Data struct {
+					Attributes struct {
+						AgentPoolID   EffectiveSetting[string] `json:"agent-pool-id"`
+						AgentPoolName *string                  `json:"agent-pool-name"`
+					} `json:"attributes"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			attrs := doc.Data.Attributes
+			if attrs.AgentPoolID.Value != tc.pool.ID.String() || attrs.AgentPoolID.Level == nil || *attrs.AgentPoolID.Level != "job-template" {
+				t.Errorf("effective pool settings = %s, want pool %s at the job-template level", rec.Body.String(), tc.pool.ID)
+			}
+			if tc.name == nil && attrs.AgentPoolName != nil {
+				t.Errorf("agent-pool-name = %q for a pool from another organization", *attrs.AgentPoolName)
+			}
+			if tc.name != nil && (attrs.AgentPoolName == nil || *attrs.AgentPoolName != *tc.name) {
+				t.Errorf("agent-pool-name missing or wrong in %s, want %q", rec.Body.String(), *tc.name)
+			}
+		})
+	}
+}

@@ -108,6 +108,13 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the work item has finished")
 		return
 	}
+	if item.Kind == models.WorkItemRepositoryComparison {
+		runner, ok := callingRunner(c)
+		if !ok || !runner.IsHosted() {
+			writeRunnerForbidden(c, "comparison captures require hosted capacity")
+			return
+		}
+	}
 	ctx := c.Request.Context()
 	var gate handoutGate
 	art, prepErr := h.workItemArtifacts(ctx, item, &gate)
@@ -118,6 +125,14 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		refusal = prepErr.Error()
 	}
 	authorized := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
+		if gate.comparison != nil {
+			if err := lockComparisonConnection(tx, item, gate.comparison); errors.Is(err, gorm.ErrRecordNotFound) {
+				refusal = comparisonHandoutRefusal
+			} else if err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return false
+			}
+		}
 		// A refusal settles the item here, so the inventory's sync lock comes before the work item
 		// (#1166, D1).
 		if err := ansible.LockWorkItemInventory(tx, item.ID); err != nil {
@@ -126,6 +141,18 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 		}
 		return lockHeldWorkItem(c, tx, item)
 	}, func(tx *gorm.DB) error {
+		if item.Kind == models.WorkItemConfigurationSnapshot && item.RunID != nil {
+			if err := authorizeCaptureSource(tx, item, gate.captureVersion); err != nil {
+				switch {
+				case errors.Is(err, repository.ErrCaptureLinkChanged):
+					refusal = models.RunErrorCaptureLinkChanged
+				case !errors.Is(err, gorm.ErrRecordNotFound):
+					return err
+				default:
+					refusal = "the run's configuration is unavailable"
+				}
+			}
+		}
 		if refusal == "" && prepErr == nil && gate.fileSyncSource != nil {
 			// The inventory still has the source the clone inputs were built from, on a connection
 			// that still exists. A source edit or a connection delete that cancels the sync locks it
@@ -136,6 +163,24 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 					return err
 				}
 				refusal = err.Error()
+			}
+		}
+		if refusal == "" && prepErr == nil && gate.comparison != nil {
+			current, err := repository.NewVCSPollRepository(tx).Comparisons().LoadComparisonCapture(ctx, item, true)
+			if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && *current != *gate.comparison) {
+				refusal = comparisonHandoutRefusal
+			} else if err != nil {
+				return fmt.Errorf("checking the comparison capture: %w", err)
+			}
+		}
+		if refusal == "" && prepErr == nil && gate.gitConnectionID != uuid.Nil && gate.comparison == nil {
+			var conn models.VCSConnection
+			err := tx.Select("id").Clauses(clause.Locking{Strength: "KEY SHARE"}).
+				Take(&conn, "id = ? AND organization_id = ? AND provider = ?", gate.gitConnectionID, item.OrganizationID, models.VCSProviderGit).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				refusal = "The Git connection was removed before the capture received its source."
+			} else if err != nil {
+				return fmt.Errorf("checking the Git connection for the capture: %w", err)
 			}
 		}
 		if refusal == "" && prepErr == nil && gate.storedRefusal != "" {
@@ -195,12 +240,16 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 
 // handoutGate is what preparation tells the final authorization about the credential it produced.
 type handoutGate struct {
+	comparison      *repository.ComparisonCapture
+	gitConnectionID uuid.UUID
 	// storedRefusal is set when the response carries a stored VCS credential for a non-hosted pool:
 	// the refusal to give if the setting is off when the handout is authorized.
 	storedRefusal string
 	// fileSyncSource is the inventory row a file sync's clone inputs were built from, which the final
 	// authorization confirms is still the inventory's source.
 	fileSyncSource *models.AnsibleInventory
+	// captureVersion is the version that supplied the clone's commit and repository.
+	captureVersion *models.ConfigurationVersion
 	// submoduleSource is what WorkItem.SubmoduleSource must be for this handout, or becomes with the
 	// attempt's first one. It is empty for a kind that never clones submodules.
 	submoduleSource string
@@ -280,6 +329,10 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		ContractVersion: runnercontract.Version, JobID: item.ID, Kind: item.Kind, Mirror: h.mirror, TimeoutSeconds: item.TimeoutSeconds,
 	}
 	switch item.Kind {
+	case models.WorkItemRepositoryComparison:
+		if err := h.comparisonArtifacts(ctx, item, gate, art); err != nil {
+			return nil, err
+		}
 	case models.WorkItemPlaybookSnapshot:
 		playbook, err := h.playbookRepo.GetByID(*item.PlaybookID)
 		if err != nil {
@@ -368,25 +421,20 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			return nil, fmt.Errorf("loading run: %w", err)
 		}
 		ws := run.Workspace
-		if ws.VCSConnectionID == nil || ws.VCSRepository == "" {
-			return nil, fmt.Errorf("the run's workspace has no VCS connection configured: %w", ansible.ErrInvalidInput)
+		cv, err := captureVersion(h.db.WithContext(ctx), &run)
+		if err != nil {
+			return nil, err
 		}
+		if !captureLinkMatches(cv, &ws) {
+			return nil, repository.ErrCaptureLinkChanged
+		}
+		gate.captureVersion = cv
 		source := workspaceSource(&ws)
 		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch)
 		if err != nil {
 			return nil, fmt.Errorf("preparing the clone of the workspace's repository: %w", err)
 		}
-		// The run's fetching configuration version says which commit to capture (#938): a
-		// delivery's commit, or the branch head when it names none.
-		if run.ConfigurationVersionID != nil {
-			var cv models.ConfigurationVersion
-			// A version that cannot be read is an error: serving no commit would capture the
-			// branch head instead of the requested revision.
-			if err := h.db.WithContext(ctx).Select("id", "commit_hash", "fetch_ref").First(&cv, "id = ?", *run.ConfigurationVersionID).Error; err != nil {
-				return nil, fmt.Errorf("loading the run's configuration version: %w", err)
-			}
-			clone.Commit, clone.FetchRef = cv.CommitHash, cv.FetchRef
-		}
+		clone.Commit, clone.FetchRef = cv.CommitHash, cv.FetchRef
 		withSubmodules(clone, item, gate, source, ws.VCSIngressSubmodules)
 		art.Clone = clone
 	case models.WorkItemModuleTagSnapshot:
@@ -396,6 +444,9 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		var module models.Module
 		if err := h.db.WithContext(ctx).First(&module, "id = ?", *item.ModuleID).Error; err != nil {
 			return nil, fmt.Errorf("loading module: %w", err)
+		}
+		if module.OrganizationID != item.OrganizationID {
+			return nil, fmt.Errorf("the module is outside the work item's organization: %w", ansible.ErrInvalidInput)
 		}
 		if module.VCSConnectionID == nil || module.VCSRepository == "" {
 			return nil, fmt.Errorf("the module has no VCS connection configured: %w", ansible.ErrInvalidInput)
@@ -407,9 +458,15 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		if err != nil {
 			return nil, err
 		}
-		// No unauthenticated clone: a connection that cannot mint a token fails the capture, as
-		// AUD-130 requires of every clone.
-		if clone.Token == "" && clone.SSHPrivateKey == "" {
+		// A guarded Generic Git source can explicitly use a public repository. Cloud
+		// connections still require the credential their provider supplies (AUD-130).
+		if clone.CheckAddress {
+			if item.RequestedCommit == "" {
+				return nil, fmt.Errorf("the work item names no observed commit: %w", ansible.ErrInvalidInput)
+			}
+			clone.Commit, clone.FetchRef = item.RequestedCommit, "refs/tags/"+item.RequestedRef
+		}
+		if !clone.CheckAddress && clone.Token == "" && clone.SSHPrivateKey == "" {
 			return nil, fmt.Errorf("the module's VCS connection could not mint a token: %w", ansible.ErrInvalidInput)
 		}
 		art.Clone = clone
@@ -474,7 +531,7 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	}
 	// A lookup may have refreshed a token that the clone inputs were built before, so the clone gets the
 	// one the lookups worked with. A GitHub App's is of the repository alone and stays.
-	if !conn.Narrowable() {
+	if conn.UsesStoredCloneCredential() && conn.Provider != models.VCSProviderGit {
 		clone.Token = h.vcsRegistry.StoredToken(conn)
 	}
 	// The full name, for the fetch of a commit the branch has moved past: a tag may share the short one.
@@ -584,12 +641,32 @@ func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.Wo
 // inside it, so the executor can hand it to git without putting it in an argument or a file
 // (decision 18).
 func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkItem, gate *handoutGate, conn *models.VCSConnection, repo, branch string) (*runnercontract.CloneSource, error) {
+	if conn.Provider == models.VCSProviderGit {
+		if conn.OrganizationID != item.OrganizationID {
+			return nil, fmt.Errorf("the Git connection belongs to another organization: %w", ansible.ErrInvalidInput)
+		}
+		if err := repository.LoadGitClonePolicy(h.db.WithContext(ctx), conn); err != nil {
+			return nil, err
+		}
+	}
 	if err := h.checkStoredCredential(ctx, item, gate, conn); err != nil {
 		return nil, err
 	}
 	provider, err := h.vcsRegistry.GetProvider(conn)
 	if err != nil {
 		return nil, fmt.Errorf("selecting the VCS provider: %w", errors.Join(ansible.ErrInvalidInput, err))
+	}
+	if git, ok := provider.(vcs.CloneSourceProvider); ok {
+		clone, err := git.CloneSource(ctx, conn, repo)
+		if err != nil {
+			if errors.Is(err, repository.ErrGitSecretUnreadable) {
+				return nil, userRefusal{text: "The stored Git credential cannot be read.", cause: ansible.ErrInvalidInput}
+			}
+			return nil, fmt.Errorf("preparing the guarded Git clone source: %w", errors.Join(ansible.ErrInvalidInput, err))
+		}
+		clone.Branch = branch
+		gate.gitConnectionID = conn.ID
+		return clone, nil
 	}
 	// A GitHub App connection's repository is asked for by name, so the name is one before anything
 	// is asked or said about it: a stored value of another shape is never sent, logged or quoted.
@@ -610,7 +687,7 @@ func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkI
 	if err != nil {
 		return nil, fmt.Errorf("%w for %s: %w", errCloneToken, repo, err)
 	}
-	if branch == "" {
+	if branch == "" && item.Kind != models.WorkItemConfigurationSnapshot {
 		branch = "main"
 	}
 	clone := cloneSourceFromURL(provider.BuildCloneURL(conn, token, repo), branch)
@@ -624,7 +701,7 @@ func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkI
 // work item on an agent pool while the organization does not allow that (#1113, D2). When it does, gate
 // makes the final authorization read the setting again.
 func (h *RunnerAgentHandler) checkStoredCredential(ctx context.Context, item *models.WorkItem, gate *handoutGate, conn *models.VCSConnection) error {
-	if conn.Narrowable() || item.AgentPoolID == nil {
+	if !conn.UsesStoredCloneCredential() || item.AgentPoolID == nil {
 		return nil
 	}
 	var pool models.AgentPool
@@ -946,6 +1023,10 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the snapshot names no commit")
 		return
 	}
+	if item.RequestedCommit != "" && item.RequestedCommit != commit {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "the snapshot does not match the requested commit")
+		return
+	}
 	// Publication holds the work item's row in its own transaction, before it writes storage, so a
 	// cancellation or reclaim that lands while this request is in flight waits for it and one that
 	// landed first is seen: a capture that lost its authority publishes neither a version nor an
@@ -1021,37 +1102,34 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		if conflict = heldConflict(&locked, item); conflict != "" {
 			return nil
 		}
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "workspace_id", "agent_pool_id", "configuration_version_id", "operation").
-			First(&run, "id = ?", *item.RunID).Error; err != nil {
+		// Read before locking the run so a legacy capture takes the capture lock before the
+		// run row, in the same order as a delivery that supersedes a run.
+		runQuery := func() *gorm.DB {
+			return tx.Select("id", "workspace_id", "agent_pool_id", "configuration_version_id", "operation")
+		}
+		if err := runQuery().First(&run, "id = ?", *item.RunID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				notFound = true
 				return nil
 			}
 			return err
 		}
-		var cvID string
 		if run.ConfigurationVersionID == nil {
-			// A run converted by no orchestrator yet, while an older one requested its capture
-			// during a rolling deploy: the capture makes its version, as before #938, attached
-			// under the run's lock.
-			cv := &models.ConfigurationVersion{
-				WorkspaceID: run.WorkspaceID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs",
-				Speculative: run.Operation == models.RunOperationPlanOnly,
+			if err := repository.AttachFetchingVersion(tx, &run); err != nil {
+				if errors.Is(err, repository.ErrCaptureLinkChanged) {
+					conflict = "the workspace's repository link changed"
+					return nil
+				}
+				return err
 			}
-			if err := tx.Create(cv).Error; err != nil {
-				return fmt.Errorf("creating the configuration version of run %s: %w", run.ID, err)
+		} else if err := runQuery().Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, "id = ?", run.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				notFound = true
+				return nil
 			}
-			res := tx.Model(&models.Run{}).Where("id = ? AND configuration_version_id IS NULL", run.ID).Update("configuration_version_id", cv.ID)
-			if res.Error != nil {
-				return fmt.Errorf("attaching the configuration version of run %s: %w", run.ID, res.Error)
-			}
-			if res.RowsAffected != 1 {
-				return fmt.Errorf("run %s was given a configuration version while its row was held", run.ID)
-			}
-			cvID = cv.ID
-		} else {
-			cvID = *run.ConfigurationVersionID
+			return err
 		}
+		cvID := *run.ConfigurationVersionID
 		var cv models.ConfigurationVersion
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cv, "id = ?", cvID).Error; err != nil {
 			return err

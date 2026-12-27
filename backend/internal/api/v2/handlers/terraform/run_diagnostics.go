@@ -42,7 +42,8 @@ func publicPhaseLog(run *models.Run, phase string) []byte {
 		if run.ApplyStartedAt == nil {
 			return nil
 		}
-		body := logbuffer.MarkerSTX + "OpenTofu apply started.\n"
+		// Terraform and OpenTofu skip three lines before displaying the result.
+		body := logbuffer.MarkerSTX + "OpenTofu apply started.\nProtected plan delivery\n\n"
 		if run.CompletedAt != nil {
 			body += publicPhaseResult(run.Status) + logbuffer.MarkerETX
 		}

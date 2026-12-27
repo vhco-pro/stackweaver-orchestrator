@@ -19,7 +19,8 @@ type DeploymentSettingsAttributes struct {
 	// submodules from; empty means none (#1628, D2).
 	SubmodulePublicHosts []string `json:"submodule-public-hosts"`
 	// HostedDefaultMaxConcurrentJobs is hosted.default_max_concurrent_jobs; zero is unlimited (D9).
-	HostedDefaultMaxConcurrentJobs int `json:"hosted-default-max-concurrent-jobs"`
+	HostedDefaultMaxConcurrentJobs int    `json:"hosted-default-max-concurrent-jobs"`
+	ProviderLockModeDefault        string `json:"provider-lock-mode-default"`
 	// RunTimeoutDefault, RunTimeoutMax and SyncTimeout are in seconds (D0, D2; #1618, D4). The
 	// defaults are as configured: one above the maximum is used as the maximum.
 	RunTimeoutDefault int   `json:"run-timeout-default"`
@@ -73,13 +74,25 @@ func withoutUserinfo(raw string) string {
 	return u.String()
 }
 
+// The API checks the default at startup. If the environment changes while
+// serving requests, never report an invalid value as permission to update.
+func providerLockDefault(getenv func(string) string) string {
+	mode, err := settings.DeploymentProviderLockMode(getenv)
+	if err != nil {
+		return settings.ProviderLockReadonly
+	}
+	return mode
+}
+
 // deploymentSettings reads the deployment's runner settings through getenv and readFile.
 func deploymentSettings(getenv func(string) string, readFile func(string) ([]byte, error)) DeploymentSettingsAttributes {
 	budgets := middleware.RunnerRateBudgetsFrom(getenv)
+	mode := providerLockDefault(getenv)
 	out := DeploymentSettingsAttributes{
 		ImagesAllowedRegistries:        settings.AllowedRegistries(getenv),
 		SubmodulePublicHosts:           settings.SubmodulePublicHosts(getenv),
 		HostedDefaultMaxConcurrentJobs: settings.HostedDefaultMaxConcurrentJobs(getenv),
+		ProviderLockModeDefault:        mode,
 		RunTimeoutDefault:              settings.DeploymentRunTimeout(getenv),
 		RunTimeoutMax:                  settings.RunTimeoutLimits(getenv).Max,
 		SyncTimeout:                    settings.SyncTimeout(getenv),

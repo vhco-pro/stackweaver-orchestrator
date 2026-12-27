@@ -25,15 +25,24 @@ func Internal(c *gin.Context, publicMessage string, err error) {
 	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", publicMessage)
 }
 
-// StateMutationConflict writes the stable refusal for a fenced workspace.
+// StateMutationConflict writes the stable refusal for a fenced workspace, for a conflicting state, or for a
+// settings edit that another write overtook.
 func StateMutationConflict(c *gin.Context, err error) bool {
 	switch {
+	case errors.Is(err, repository.ErrStateLineageMismatch):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", repository.ErrStateLineageMismatch.Error())
+	case errors.Is(err, repository.ErrStateMD5Mismatch):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", repository.ErrStateMD5Mismatch.Error())
 	case errors.Is(err, repository.ErrStateRecoveryPending):
 		c.Header("Cache-Control", "private, no-store")
 		jsonapi.WriteCodedError(c, http.StatusConflict, "state_recovery_pending", "Conflict", "The workspace is pending state recovery.")
 	case errors.Is(err, repository.ErrWorkspaceMutationBusy):
 		c.Header("Cache-Control", "private, no-store")
 		jsonapi.WriteCodedError(c, http.StatusConflict, runnercontract.ErrorCodeWorkspaceStateBusy, "Conflict", "A workspace state operation is already in progress.")
+	case errors.Is(err, repository.ErrExternallyManaged):
+		jsonapi.WriteCodedError(c, http.StatusConflict, "edit_conflict", "Conflict", "The Kubernetes settings are declared outside Stackweaver. Change them where they are declared.")
+	case errors.Is(err, repository.ErrEditConflict):
+		jsonapi.WriteCodedError(c, http.StatusConflict, "edit_conflict", "Conflict", "Another request changed these settings at the same moment. This request saved no changes. Read the current settings before retrying.")
 	default:
 		return false
 	}

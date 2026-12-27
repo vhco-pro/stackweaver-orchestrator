@@ -81,6 +81,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "provider-lock-mode": {
+                  "type": "string",
+                  "description": "Use inherit or readonly."
+                },
                 "run-timeout": {
                   "type": "integer",
                   "nullable": true
@@ -172,6 +176,7 @@
         "identity-binding-id": "\u003cuuid\u003e",
         "is-unified": false,
         "name": "golden-write-renamed",
+        "provider-lock-mode": "inherit",
         "run-timeout": 0,
         "setting-overwrites": {
           "default-agent-pool": false,
@@ -197,6 +202,40 @@
         }
       },
       "type": "projects"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "auto-destroy-activity-duration": {
+                "type": "string"
+              }
+            }
+          },
+          "relationships": {
+            "properties": {
+              "default-agent-pool": {
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

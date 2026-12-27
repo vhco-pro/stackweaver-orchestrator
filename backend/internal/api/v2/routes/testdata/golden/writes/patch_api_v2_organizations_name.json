@@ -101,6 +101,10 @@
                 "name": {
                   "type": "string"
                 },
+                "provider-lock-mode": {
+                  "type": "string",
+                  "description": "Use inherit, update or readonly."
+                },
                 "run-timeout": {
                   "type": "integer",
                   "nullable": true
@@ -219,6 +223,7 @@
           "can-update-ssh-keys": true,
           "can-view-explorer": true
         },
+        "provider-lock-mode": "inherit",
         "run-timeout": 0,
         "send-passing-statuses-for-untriggered-speculative-plans": false,
         "session-remember": null,
@@ -243,6 +248,24 @@
         }
       },
       "type": "organizations"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "session-remember": {
+                "type": "integer"
+              },
+              "session-timeout": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

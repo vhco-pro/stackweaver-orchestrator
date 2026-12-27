@@ -54,6 +54,21 @@ func platformRefs(resourceType string, ids ...string) map[string]any {
 }
 
 // Organizations and their memberships.
+var organizationInvitationWrite = writeCase{
+	route: "POST /api/v2/organizations/:name/organization-memberships",
+	prepare: func(t *testing.T, w *writeRun) *http.Request {
+		t.Helper()
+		const email = "new.hire@example.com"
+		account := models.User{ZitadelSubject: "golden-invitee", Email: email, Name: "Existing Account"}
+		if err := w.db.Create(&account).Error; err != nil {
+			t.Fatalf("creating the existing account: %v", err)
+		}
+		doc := document("organization-memberships", map[string]any{"email": email})
+		doc["data"].(map[string]any)["relationships"] = map[string]any{"teams": platformRefs("teams", w.id("teams"))}
+		return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/organization-memberships"), doc)
+	},
+}
+
 func init() {
 	registerWriteCases(
 		writeCase{
@@ -110,15 +125,7 @@ func init() {
 				return w.jsonRequest(t, http.MethodDelete, "/api/v2/organizations/golden-write-doomed", nil)
 			},
 		},
-		writeCase{
-			// An address nobody has signed in with yet is an invitation: the handler keeps a
-			// placeholder user for it and nothing leaves the machine.
-			route: "POST /api/v2/organizations/:name/organization-memberships",
-			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/organization-memberships"),
-					document("organization-memberships", map[string]any{"email": "new.hire@example.com"}))
-			},
-		},
+		organizationInvitationWrite,
 		writeCase{
 			// The body has to name the membership it updates, and nothing else in it is read:
 			// roles are gone, a member's permissions come from teams.

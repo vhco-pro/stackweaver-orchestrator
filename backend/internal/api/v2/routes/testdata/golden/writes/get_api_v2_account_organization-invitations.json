@@ -1,0 +1,30 @@
+{
+  "method": "GET",
+  "path": "/api/v2/account/organization-invitations",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": [
+      {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "organization-name": "demo"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "organization-invitations"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 20,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

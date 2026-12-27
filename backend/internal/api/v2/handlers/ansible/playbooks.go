@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -58,8 +59,6 @@ type PlaybookHandler struct {
 	// providers resolves a connection's VCS provider for the playbook file listing. It is the
 	// registry in production; a test serves a fixed listing through it.
 	providers providerSource
-	// tx is set on a copy bound to a locked template update (boundTo): reads go through it.
-	tx *gorm.DB
 	// snapshots is the object storage the published playbook snapshots are read from.
 	snapshots storage.Client
 }
@@ -230,15 +229,15 @@ func (h *PlaybookHandler) storedVCSConnection(ctx context.Context, playbook *mod
 
 // CreatePlaybookRequest represents the request to create a playbook
 type CreatePlaybookRequest struct {
-	Data struct {
-		Type       string `json:"type"`
+	Data *struct {
+		Type       string `json:"type" doc:"Send ansible-playbooks. A missing or different type returns 400."`
 		Attributes struct {
-			Name          string `json:"name"`
+			Name          string `json:"name" doc:"Required. A blank name returns 422. A duplicate name in the project returns 409."`
 			Description   string `json:"description"`
-			VCSRepository string `json:"vcs-repository"` // Repository full name (e.g., "owner/repo")
-			VCSBranch     string `json:"vcs-branch"`     // Branch to use (empty: the repository's default branch)
-			PlaybookPath  string `json:"playbook-path"`  // Path to playbook file in repo
-			SourceMode    string `json:"source-mode"`    // "cached" (default) or "fresh"
+			VCSRepository string `json:"vcs-repository" doc:"Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."`
+			VCSBranch     string `json:"vcs-branch"`    // Branch to use (empty: the repository's default branch)
+			PlaybookPath  string `json:"playbook-path"` // Path to playbook file in repo
+			SourceMode    string `json:"source-mode"`   // "cached" (default) or "fresh"
 		} `json:"attributes"`
 		Relationships struct {
 			Project struct {
@@ -254,7 +253,14 @@ type CreatePlaybookRequest struct {
 				} `json:"data"`
 			} `json:"vcs-connection,omitempty"`
 		} `json:"relationships"`
-	} `json:"data"`
+	} `json:"data" binding:"required" doc:"Required. Omitting data or sending null returns 400."`
+}
+
+func (r *CreatePlaybookRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
 }
 
 // UpdatePlaybookRequest represents the request to update a playbook
@@ -278,10 +284,10 @@ type UpdatePlaybookRequest struct {
 
 // CreateJobTemplateRequest represents the request to create a job template
 type CreateJobTemplateRequest struct {
-	Data struct {
-		Type       string `json:"type"`
+	Data *struct {
+		Type       string `json:"type" doc:"Send ansible-job-templates. A missing or different type returns 400."`
 		Attributes struct {
-			Name          string                    `json:"name"`
+			Name          string                    `json:"name" doc:"Required. A blank name returns 422. A duplicate name in the project returns 409."`
 			Description   string                    `json:"description"`
 			ExtraVars     models.InventoryVariables `json:"extra-vars"`
 			Limit         string                    `json:"limit"`
@@ -351,7 +357,14 @@ type CreateJobTemplateRequest struct {
 				} `json:"data"`
 			} `json:"agent-pool,omitempty"`
 		} `json:"relationships"`
-	} `json:"data"`
+	} `json:"data" binding:"required" doc:"Required. Omitting data or sending null returns 400."`
+}
+
+func (r *CreateJobTemplateRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
 }
 
 // UpdateJobTemplateRequest represents the request to update a job template
@@ -563,8 +576,17 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 	}
 
 	var req CreatePlaybookRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !jsonapi.BindDocument(c, &req, playbooksType) {
+		return
+	}
+	if strings.TrimSpace(req.Data.Attributes.Name) == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
+		return
+	}
+	connection := req.Data.Relationships.VCSConnection.Data
+	repo := req.Data.Attributes.VCSRepository
+	if connection == nil && repo != "" || connection != nil && strings.TrimSpace(repo) == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "vcs-repository", "Supply a repository and its VCS connection together, or omit both")
 		return
 	}
 
@@ -607,12 +629,10 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		playbook.PlaybookPath = "site.yml"
 	}
 
-	// Parse VCS connection ID (required for playbook creation). The connection must belong to
-	// the playbook's organization: everything that later syncs or runs the playbook clones
-	// with it.
+	// A repository source uses a connection from the playbook's organization to clone.
 	var vcsConn *models.VCSConnection
-	if req.Data.Relationships.VCSConnection.Data != nil {
-		vid, err := uuid.Parse(req.Data.Relationships.VCSConnection.Data.ID)
+	if connection != nil {
+		vid, err := uuid.Parse(connection.ID)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
 			return
@@ -625,6 +645,9 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		playbook.VCSConnectionID = &vid
 	}
 
+	if !validateGitSource(c, vcsConn, playbook.VCSRepository, playbook.VCSBranch) {
+		return
+	}
 	// Without a branch the playbook follows its repository's default branch, read once here and
 	// stored by name (#1608). A playbook without a repository has no branch to resolve.
 	if playbook.VCSBranch == "" && playbook.VCSRepository != "" {
@@ -636,6 +659,10 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 	}
 
 	if err := h.playbookRepo.Create(playbook); err != nil {
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A playbook with this name already exists in the project")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create playbook")
 		return
 	}
@@ -699,6 +726,10 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		return
 	}
 	attrs := req.Data.Attributes
+	if attrs.Name != nil && strings.TrimSpace(*attrs.Name) == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
+		return
+	}
 	var newConnectionID *uuid.UUID
 	clearConnection := false
 	if connection := req.Data.Relationships.VCSConnection.Data; connection.Present {
@@ -763,13 +794,30 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		if attrs.SourceMode != nil {
 			columns["source_mode"] = normalizeSourceMode(*attrs.SourceMode)
 		}
-		if clearConnection {
+		bound := h.boundTo(tx)
+		var conn *models.VCSConnection
+		switch {
+		case clearConnection:
 			columns["vcs_connection_id"] = nil
-		} else if newConnectionID != nil {
-			if _, ok := h.boundTo(tx).vcsConnectionAccepted(c, playbook.ProjectID, *newConnectionID); !ok {
+		case newConnectionID != nil:
+			var ok bool
+			conn, ok = bound.vcsConnectionAccepted(c, playbook.ProjectID, *newConnectionID)
+			if !ok {
 				return nil, errUpdateAnswered
 			}
 			columns["vcs_connection_id"] = *newConnectionID
+		default:
+			conn = bound.storedVCSConnection(c.Request.Context(), playbook)
+		}
+		repo, branch := playbook.VCSRepository, playbook.VCSBranch
+		if attrs.VCSRepository != nil {
+			repo = *attrs.VCSRepository
+		}
+		if attrs.VCSBranch != nil {
+			branch = *attrs.VCSBranch
+		}
+		if !validateGitSource(c, conn, repo, branch) {
+			return nil, errUpdateAnswered
 		}
 		return columns, nil
 	})
@@ -778,6 +826,9 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Playbook not found")
+		return
+	case repository.IsUniqueViolation(err):
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A playbook with this name already exists in the project")
 		return
 	case err != nil:
 		logger.Warnf("Failed to update playbook %s: %v", id, err)
@@ -1156,8 +1207,11 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	}
 
 	var req CreateJobTemplateRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !jsonapi.BindDocument(c, &req, "ansible-job-templates") {
+		return
+	}
+	if strings.TrimSpace(req.Data.Attributes.Name) == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
 		return
 	}
 
@@ -1248,7 +1302,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !h.templateReferentsAccepted(c, projectID, &playbookID, &inventoryID, credentialIDs, "Failed to create job template") {
+	if !h.templateReferentsAccepted(c, user.ID, projectID, &playbookID, &inventoryID, credentialIDs, "Failed to create job template") {
 		return
 	}
 
@@ -1294,6 +1348,10 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	}
 
 	if err := h.templateRepo.CreateWithCredentials(c.Request.Context(), template, credentialIDs); err != nil {
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A job template with this name already exists in the project")
+			return
+		}
 		var conflict *repository.CredentialSetConflictError
 		if errors.As(err, &conflict) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", conflict.Error())
@@ -1469,7 +1527,6 @@ var errUpdateAnswered = errors.New("job template update answered")
 // (#1330, D2).
 func (h *PlaybookHandler) boundTo(tx *gorm.DB) *PlaybookHandler {
 	b := *h
-	b.tx = tx
 	b.templateRepo = repository.NewAnsibleJobTemplateRepository(tx)
 	b.projectRepo = repository.NewProjectRepository(tx)
 	if h.agentPoolRepo != nil {
@@ -1537,6 +1594,10 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 
 	// Everything that can be read from the request alone is checked before the lock is taken.
 	attrs := req.Data.Attributes
+	if attrs.Name != nil && strings.TrimSpace(*attrs.Name) == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
+		return
+	}
 	if attrs.TimeoutSeconds != nil {
 		if detail := settings.CheckRunTimeout("timeout-seconds", *attrs.TimeoutSeconds, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "timeout-seconds", detail)
@@ -1788,8 +1849,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		}
 		if newPlaybookID != nil {
 			if !readsPlaybook {
-				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "playbook not found")
-				return nil, errUpdateAnswered
+				return nil, &ansible.ProjectReferentError{Resource: "playbook", ProjectID: template.ProjectID}
 			}
 			template.PlaybookID = *newPlaybookID
 			set("playbook_id", template.PlaybookID)
@@ -1837,7 +1897,11 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 
 		// What the update changes the template to name is held to the template's project and
 		// organization before anything is written. A relationship the request left out is not checked.
-		if !b.templateReferentsAccepted(c, template.ProjectID, newPlaybookID, newInventoryID, credentialIDs, "Failed to update job template") {
+		err = ansible.CheckTemplateReferentsOn(c.Request.Context(), tx, template.ProjectID, newPlaybookID, newInventoryID, credentialIDs)
+		if _, ok := errors.AsType[*ansible.ProjectReferentError](err); ok {
+			return nil, err
+		}
+		if !referentsAccepted(c, err, "Failed to update job template") {
 			return nil, errUpdateAnswered
 		}
 		// After the referents: what the edit may not name at all is answered as that, whoever asks.
@@ -1886,10 +1950,15 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		return columns, nil
 	})
 	switch {
+	case answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, "the playbook's project"):
+		return
 	case errors.Is(err, errUpdateAnswered):
 		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Job template not found")
+		return
+	case repository.IsUniqueViolation(err):
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A job template with this name already exists in the project")
 		return
 	case err != nil:
 		logger.Warnf("Failed to update job template %s: %v", id, err)
@@ -1943,7 +2012,21 @@ func (h *PlaybookHandler) DeleteTemplate(c *gin.Context) {
 	}
 
 	// Its schedules and jobs go with it.
-	if err := h.templateRepo.DeleteWithJobs(id); err != nil {
+	err = h.templateRepo.DeleteWithJobs(id)
+	var inUse *repository.JobTemplateInUseError
+	switch {
+	case errors.As(err, &inUse):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("Cannot delete job template: %d of its job(s) have not finished. "+
+			"Wait for the jobs to finish. A user with permission to execute a job can cancel it. After cancellation, wait for the execution to stop.", inUse.UnfinishedJobs))
+		return
+	case errors.Is(err, repository.ErrJobStepUnsettled):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "A workflow step is still collecting a job's result. Try deleting the job template again once the step finishes.")
+		return
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Job template not found")
+		return
+	case err != nil:
+		logger.Errorf("Failed to delete job template %s: %v", id, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete job template")
 		return
 	}
@@ -2044,14 +2127,9 @@ func (h *PlaybookHandler) playbooksResponse(ctx context.Context, playbooks []mod
 // The rule is the job service's (JobService.CheckTemplateReferents), since the job service is
 // what launches the template later. A nil playbook or inventory is one the request does not
 // change. A row it may not name gets the same 400 as one that does not exist.
-func (h *PlaybookHandler) templateReferentsAccepted(c *gin.Context, projectID uuid.UUID, playbookID, inventoryID *uuid.UUID, credentialIDs []uuid.UUID, failure string) bool {
-	var err error
-	if h.tx != nil {
-		err = ansible.CheckTemplateReferentsOn(c.Request.Context(), h.tx, projectID, playbookID, inventoryID, credentialIDs)
-	} else {
-		err = h.jobService.CheckTemplateReferents(c.Request.Context(), projectID, playbookID, inventoryID, credentialIDs)
-	}
-	return referentsAccepted(c, err, failure)
+func (h *PlaybookHandler) templateReferentsAccepted(c *gin.Context, userID, projectID uuid.UUID, playbookID, inventoryID *uuid.UUID, credentialIDs []uuid.UUID, failure string) bool {
+	err := h.jobService.CheckTemplateReferents(c.Request.Context(), projectID, playbookID, inventoryID, credentialIDs)
+	return !answeredProjectReferent(c, err, h.projectRepo, h.rbacService, userID, "the playbook's project") && referentsAccepted(c, err, failure)
 }
 
 // launchableSourceMode is the source mode a launch of playbook runs when it names none, or nil when the

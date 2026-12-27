@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"os"
 
@@ -28,13 +29,24 @@ type EffectiveSetting[T any] struct {
 	Level *string `json:"level"`
 }
 
+// EffectiveTofuVersionSetting reports the exact version and, for a workspace
+// constraint or latest, the setting it resolves from.
+type EffectiveTofuVersionSetting struct {
+	Value   *string `json:"value"`
+	Level   *string `json:"level"`
+	Setting *string `json:"setting"`
+}
+
 // EffectiveSettingsAttributes are the multi-level settings of one launching object, each resolved by
 // the level rule (core/settings). A setting that does not apply to the object's kind is omitted.
 type EffectiveSettingsAttributes struct {
-	ExecutionMode *EffectiveSetting[string]  `json:"execution-mode,omitempty"`
-	AgentPoolID   *EffectiveSetting[*string] `json:"agent-pool-id,omitempty"`
-	TofuVersion   *EffectiveSetting[string]  `json:"tofu-version,omitempty"`
-	RunTimeout    *EffectiveSetting[int]     `json:"run-timeout,omitempty"`
+	ExecutionMode    *EffectiveSetting[string]    `json:"execution-mode,omitempty"`
+	AgentPoolID      *EffectiveSetting[*string]   `json:"agent-pool-id,omitempty"`
+	TofuVersion      *EffectiveTofuVersionSetting `json:"tofu-version,omitempty"`
+	ProviderLockMode *EffectiveSetting[string]    `json:"provider-lock-mode,omitempty"`
+	RunTimeout       *EffectiveSetting[int]       `json:"run-timeout,omitempty"`
+	// AgentPoolName names the job template's effective pool even after the project loses access to it.
+	AgentPoolName string `json:"agent-pool-name,omitempty"`
 	// RunImageID is the run image the object's jobs run in, null at deployment level for the
 	// platform image (#933, D6); IdentityBindingID the identity binding, null for the platform
 	// identity (D8).
@@ -59,18 +71,25 @@ func poolString(id *uuid.UUID) *string {
 	return &s
 }
 
-// workspaceEffectiveSettings resolves a workspace's settings; installation is the installation
-// default OpenTofu version (repository.InstallationTofuVersion). The workspace must be loaded with
-// its Project and the Project's Organization.
-func workspaceEffectiveSettings(ws *models.Workspace, limits settings.TimeoutLimits, installation string) EffectiveSettingsAttributes {
+// workspaceEffectiveSettings resolves settings for a workspace loaded with its
+// Project and the Project's Organization.
+func workspaceEffectiveSettings(ws *models.Workspace, limits settings.TimeoutLimits, decision settings.TofuVersionDecision) EffectiveSettingsAttributes {
 	exec := settings.EffectiveExecution(ws)
-	v := settings.EffectiveTofuVersion(ws, installation)
-	version := &EffectiveSetting[string]{Value: v.Value, Level: levelOf(v.Level)}
+	version := &EffectiveTofuVersionSetting{Level: levelOf(decision.Level)}
+	if decision.Version != "" {
+		version.Value = &decision.Version
+	}
+	if decision.Setting != "" {
+		version.Setting = &decision.Setting
+	}
 	timeout := settings.EffectiveWorkspaceRunTimeout(ws, limits)
+	deployment := providerLockDefault(os.Getenv)
+	mode := settings.EffectiveProviderLockMode(deployment, ws.Project.Organization.ProviderLockMode, ws.Project.ProviderLockMode, ws.ProviderLockMode)
 	return EffectiveSettingsAttributes{
 		ExecutionMode:     &EffectiveSetting[string]{Value: exec.Value.Mode, Level: levelOf(exec.Level)},
 		AgentPoolID:       &EffectiveSetting[*string]{Value: poolString(exec.Value.PoolID), Level: levelOf(exec.Level)},
 		TofuVersion:       version,
+		ProviderLockMode:  &EffectiveSetting[string]{Value: mode.Value, Level: levelOf(mode.Level)},
 		RunTimeout:        &EffectiveSetting[int]{Value: timeout.Value, Level: levelOf(timeout.Level)},
 		RunImageID:        idSetting(settings.EffectiveWorkspaceRunImage(ws)),
 		IdentityBindingID: idSetting(settings.EffectiveWorkspaceIdentity(ws)),
@@ -190,7 +209,15 @@ func (h *EffectiveSettingsHandlerV2) GetWorkspace(c *gin.Context) {
 		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to read this workspace", "Workspace not found")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(ws.ID, workspaceEffectiveSettings(ws, h.runLimits, repository.InstallationTofuVersion(h.workspaceRepo.DB()))))
+	db := h.workspaceRepo.DB()
+	decision, err := settings.DecideTofuVersion(c.Request.Context(), ws, repository.InstallationTofuVersion(db), func(ctx context.Context) ([]models.TofuVersion, error) {
+		return repository.EligibleTofuVersions(ctx, db)
+	})
+	if err != nil {
+		apierror.Internal(c, "Cannot read the OpenTofu version catalogue", err)
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(ws.ID, workspaceEffectiveSettings(ws, h.runLimits, decision)))
 }
 
 // GetJobTemplate - GET /ansible/job-templates/:id/effective-settings
@@ -224,7 +251,18 @@ func (h *EffectiveSettingsHandlerV2) GetJobTemplate(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the job template's project")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(tpl.ID.String(), jobTemplateEffectiveSettings(tpl, project, h.runLimits)))
+	attrs := jobTemplateEffectiveSettings(tpl, project, h.runLimits)
+	if poolID := attrs.AgentPoolID.Value; poolID != nil {
+		var pool models.AgentPool
+		if err := h.workspaceRepo.DB().WithContext(c.Request.Context()).
+			Select("name").Where("id = ? AND organization_id = ?", *poolID, project.OrganizationID).
+			Limit(1).Find(&pool).Error; err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not read the job template's agent pool")
+			return
+		}
+		attrs.AgentPoolName = pool.Name
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(tpl.ID.String(), attrs))
 }
 
 // GetInventorySource - GET /ansible/inventory-sources/:source_id/effective-settings

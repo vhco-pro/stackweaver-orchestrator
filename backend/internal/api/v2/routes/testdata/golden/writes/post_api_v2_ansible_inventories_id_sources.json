@@ -188,5 +188,26 @@
       },
       "type": "inventory-sources"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "identity-binding-id": {
+                "type": "string"
+              },
+              "last-sync-at": {
+                "type": "string"
+              },
+              "run-image-id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

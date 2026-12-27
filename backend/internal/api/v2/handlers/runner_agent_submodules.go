@@ -27,6 +27,7 @@ import (
 // withSubmodules asks a capture for the submodules of the repository at source too, when asked is true
 // (#1628, D1). gate makes the final authorization record both, once per attempt.
 func withSubmodules(clone *runnercontract.CloneSource, item *models.WorkItem, gate *handoutGate, source captureSource, asked bool) {
+	asked = asked && !clone.CheckAddress
 	if asked {
 		clone.Submodules, clone.SubmodulePublicHosts = true, settings.SubmodulePublicHosts(os.Getenv)
 	}
@@ -117,6 +118,15 @@ func issueSubmoduleToken(c *gin.Context, tx *gorm.DB, item *models.WorkItem, gat
 	if err := tx.Select("id", "attempt", "submodule_tokens", "submodule_tokens_attempt").First(&current, "id = ?", item.ID).Error; err != nil {
 		return fmt.Errorf("reading work item %s: %w", item.ID, err)
 	}
+	if item.Kind == models.WorkItemConfigurationSnapshot && item.RunID != nil {
+		if err := authorizeCaptureSource(tx, item, nil); err != nil {
+			if errors.Is(err, repository.ErrCaptureLinkChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
+				writeSubmoduleRefusal(c, item, err)
+				return errHandoutRefused
+			}
+			return err
+		}
+	}
 	if _, err := submoduleConnection(tx, item); submoduleRefused(err) {
 		writeSubmoduleRefusal(c, item, err)
 		return errHandoutRefused
@@ -175,6 +185,9 @@ func (h *RunnerAgentHandler) submoduleToken(ctx context.Context, item *models.Wo
 	conn, err := submoduleConnection(h.db.WithContext(ctx), item)
 	if err != nil {
 		return nil, err
+	}
+	if conn.Provider == models.VCSProviderGit {
+		return nil, errSubmoduleRefused
 	}
 	if err := h.checkStoredCredential(ctx, item, gate, conn); err != nil {
 		return nil, err
@@ -256,6 +269,16 @@ func submoduleSource(db *gorm.DB, item *models.WorkItem) (captureSource, error) 
 		}
 		if run.Workspace.VCSConnectionID == nil || !run.Workspace.VCSIngressSubmodules {
 			return captureSource{}, fmt.Errorf("the workspace does not include submodules: %w", errSubmoduleRefused)
+		}
+		cv, err := captureVersion(db, &run)
+		if errors.Is(err, repository.ErrCaptureLinkChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
+			return captureSource{}, errors.Join(errSubmoduleRefused, err)
+		}
+		if err != nil {
+			return captureSource{}, err
+		}
+		if !captureLinkMatches(cv, &run.Workspace) {
+			return captureSource{}, errSubmoduleRefused
 		}
 		return workspaceSource(&run.Workspace), nil
 	}

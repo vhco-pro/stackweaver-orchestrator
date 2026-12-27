@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -39,6 +40,7 @@ const (
 	gormPath       = "gorm.io/gorm"
 	middlewarePath = "github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	authPath       = "github.com/michielvha/stackweaver/backend/internal/services/auth"
+	rbacPath       = "github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	modulePrefix   = "github.com/michielvha/stackweaver/"
 )
 
@@ -52,6 +54,13 @@ var memoizedModels = map[string]bool{
 }
 
 var memoizedTableWrite = regexp.MustCompile(`(?i)\b(insert\s+into|update|delete\s+from)\s+"?(projects|organizations|workspaces|organization_members|teams|team_members|team_organization_accesses|team_project_accesses|team_workspace_accesses)\b`)
+
+// resourceCountWriter is the one writer of a memoized table that a read-only route may reach. The
+// first read of a stored state processes it and stores the workspace's resource count
+// (docs/internal/plans/features/terraform/opentofu-run-path-corrections.md, D2). The memo's premise
+// still holds, because no permission answer depends on that column. checkResourceCountWriter proves
+// both halves: the statement sets resource_count alone, and no permission check reads it.
+const resourceCountWriter = "(*github.com/michielvha/stackweaver/core/repository.StateVersionResourceRepository).SyncWorkspaceResourceCount"
 
 var gormWrites = map[string]bool{
 	"Create": true, "CreateInBatches": true, "Save": true, "Update": true, "Updates": true,
@@ -78,6 +87,7 @@ func TestReadOnlyRoutesWriteNoMemoizedTable(t *testing.T) {
 
 	g := loadCallGraph(t)
 	names := indexFunctions(g.prog)
+	g.checkResourceCountWriter(t)
 
 	// Every route of the group runs the middleware, so every middleware function is a root too.
 	var middleware []*ssa.Function
@@ -135,6 +145,149 @@ func TestReadOnlyRoutesWriteNoMemoizedTable(t *testing.T) {
 	t.Logf("walked %d read-only routes (%d chain handlers) and %d middleware functions against %d writers", walked, handlers, len(middleware), len(g.writers))
 }
 
+// checkResourceCountWriter fails unless the exempted writer runs exactly one statement on a memoized
+// table, that statement sets resource_count alone, and no function of the permission packages reads
+// the column.
+func (g *graph) checkResourceCountWriter(t *testing.T) {
+	t.Helper()
+	if g.resourceCount == nil {
+		t.Fatalf("%s is not a writer of a memoized table; remove its exemption", resourceCountWriter)
+	}
+	var statements []string
+	for _, text := range stringConstants(g.resourceCount) {
+		if memoizedTableWrite.MatchString(text) {
+			statements = append(statements, text)
+		}
+	}
+	if len(statements) != 1 || writesMemoizedModel(g.resourceCount) {
+		t.Fatalf("%s must write a memoized table with one SQL statement, found %q", resourceCountWriter, statements)
+	}
+	if columns := assignedColumns(statements[0]); !slices.Equal(columns, []string{"resource_count"}) {
+		t.Errorf("%s sets %q, want resource_count alone", resourceCountWriter, columns)
+	}
+	checked := 0
+	for fn := range ssautil.AllFunctions(g.prog) {
+		if fn.Pkg == nil || strings.HasSuffix(g.prog.Fset.Position(fn.Pos()).Filename, "_test.go") {
+			continue
+		}
+		switch fn.Pkg.Pkg.Path() {
+		case rbacPath, authPath, middlewarePath:
+			checked++
+			if readsResourceCount(fn) {
+				t.Errorf("%s reads resource_count, so a read-only route may not write it", fn)
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d functions of the permission packages checked", checked)
+	}
+	scratch := indexFunctions(g.prog).lookup("github.com/michielvha/stackweaver/backend/internal/api/v2/routes_test.scratchCountReader")
+	if scratch == nil || !readsResourceCount(scratch) {
+		t.Error("the guard does not see the scratch function's read of the resource count")
+	}
+}
+
+// TestAssignedColumns holds the parser the resource count exemption rests on.
+func TestAssignedColumns(t *testing.T) {
+	for sql, want := range map[string][]string{
+		"UPDATE workspaces SET resource_count = 1 WHERE id = ?":                                                      {"resource_count"},
+		"UPDATE workspaces w\nSET resource_count = (SELECT count(*), max(a) FROM x WHERE y = 1)\nFROM z WHERE q = 2": {"resource_count"},
+		"UPDATE workspaces SET resource_count = f(1, 2), project_id = ? WHERE id = ?":                                {"resource_count", "project_id"},
+		"UPDATE workspaces SET (resource_count, project_id) = (1, 2)":                                                {"(resource_count, project_id)"},
+		"UPDATE workspaces SET resource_count = 1; UPDATE teams SET name = 'x'":                                      nil,
+		"DELETE FROM workspaces WHERE id = ?":                                                                        nil,
+	} {
+		if got := assignedColumns(sql); !slices.Equal(got, want) {
+			t.Errorf("assignedColumns(%q) = %q, want %q", sql, got, want)
+		}
+	}
+}
+
+// assignedColumns returns what the SET clause of a single UPDATE statement assigns, or nil when sql
+// is anything else.
+func assignedColumns(sql string) []string {
+	sql = strings.ToLower(strings.Join(strings.Fields(sql), " "))
+	head, rest, ok := strings.Cut(sql, " set ")
+	if !ok || !strings.HasPrefix(head, "update ") || strings.Contains(sql, ";") {
+		return nil
+	}
+	var columns []string
+	depth, start := 0, 0
+	add := func(end int) {
+		column, _, _ := strings.Cut(rest[start:end], " = ")
+		columns = append(columns, strings.TrimSpace(column))
+		start = end + 1
+	}
+	for i := range len(rest) {
+		switch {
+		case rest[i] == '(':
+			depth++
+		case rest[i] == ')':
+			depth--
+		case depth == 0 && rest[i] == ',':
+			add(i)
+		case depth == 0 && (strings.HasPrefix(rest[i:], " from ") || strings.HasPrefix(rest[i:], " where ")):
+			add(i)
+			return columns
+		}
+	}
+	add(len(rest))
+	return columns
+}
+
+// readsResourceCount reports whether fn touches models.Workspace's ResourceCount field or names its
+// column in a string.
+func readsResourceCount(fn *ssa.Function) bool {
+	for _, text := range stringConstants(fn) {
+		if strings.Contains(strings.ToLower(text), "resource_count") {
+			return true
+		}
+	}
+	isCount := func(t types.Type, field int) bool {
+		if p, ok := t.Underlying().(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		named, ok := t.(*types.Named)
+		if !ok || named.Obj().Name() != "Workspace" || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != modelsPath {
+			return false
+		}
+		return named.Underlying().(*types.Struct).Field(field).Name() == "ResourceCount"
+	}
+	for _, b := range fn.Blocks {
+		for _, instr := range b.Instrs {
+			switch v := instr.(type) {
+			case *ssa.FieldAddr:
+				if isCount(v.X.Type(), v.Field) {
+					return true
+				}
+			case *ssa.Field:
+				if isCount(v.X.Type(), v.Field) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// stringConstants returns every string constant fn uses.
+func stringConstants(fn *ssa.Function) []string {
+	var out []string
+	for _, b := range fn.Blocks {
+		for _, instr := range b.Instrs {
+			for _, op := range instr.Operands(nil) {
+				if op == nil || *op == nil {
+					continue
+				}
+				if c, ok := (*op).(*ssa.Const); ok && c.Value != nil && c.Value.Kind() == constant.String {
+					out = append(out, constant.StringVal(c.Value))
+				}
+			}
+		}
+	}
+	return out
+}
+
 type routeChain struct {
 	method, path string
 	chain        []string
@@ -187,6 +340,8 @@ type graph struct {
 	cg      *callgraph.Graph
 	writers map[*ssa.Function]bool
 	memo    map[*ssa.Function][]string
+	// resourceCount is the exempted writer; writers does not hold it.
+	resourceCount *ssa.Function
 }
 
 func loadCallGraph(t *testing.T) *graph {
@@ -204,7 +359,11 @@ func loadCallGraph(t *testing.T) *graph {
 	all := ssautil.AllFunctions(prog)
 	g := &graph{prog: prog, cg: vta.CallGraph(all, cha.CallGraph(prog)), writers: map[*ssa.Function]bool{}, memo: map[*ssa.Function][]string{}}
 	for fn := range all {
-		if writesMemoizedTable(fn) {
+		switch {
+		case !writesMemoizedTable(fn):
+		case fn.String() == resourceCountWriter:
+			g.resourceCount = fn
+		default:
 			g.writers[fn] = true
 		}
 	}
@@ -218,17 +377,13 @@ func loadCallGraph(t *testing.T) *graph {
 // value it writes, or the Model or Table its receiver chain names), or runs SQL that writes a
 // memoized table.
 func writesMemoizedTable(fn *ssa.Function) bool {
+	return slices.ContainsFunc(stringConstants(fn), memoizedTableWrite.MatchString) || writesMemoizedModel(fn)
+}
+
+// writesMemoizedModel reports whether fn runs a GORM write whose target is a memoized model.
+func writesMemoizedModel(fn *ssa.Function) bool {
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
-			for _, op := range instr.Operands(nil) {
-				if op == nil || *op == nil {
-					continue
-				}
-				if c, ok := (*op).(*ssa.Const); ok && c.Value != nil && c.Value.Kind() == constant.String &&
-					memoizedTableWrite.MatchString(constant.StringVal(c.Value)) {
-					return true
-				}
-			}
 			call, ok := instr.(ssa.CallInstruction)
 			if !ok {
 				continue

@@ -243,6 +243,7 @@ func (h *WorkspaceRunTaskHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	a := req.Data.Attributes
+	loaded := *wt
 	if a.EnforcementLevel != nil {
 		if !validEnforcementLevel(*a.EnforcementLevel) {
 			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "enforcement-level must be advisory or mandatory")
@@ -257,7 +258,10 @@ func (h *WorkspaceRunTaskHandlerV2) Update(c *gin.Context) {
 	}
 	wt.Stages = stages
 
-	if err := h.repo.Update(wt); err != nil {
+	if err := h.repo.Update(&loaded, wt); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update workspace run task")
 		return
 	}

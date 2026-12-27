@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 type Service struct {
@@ -26,6 +27,11 @@ func NewServiceWithTeams(orgRepo *repository.OrganizationRepository, teamRepo *r
 		teamRepo:    teamRepo,
 		projectRepo: projectRepo,
 	}
+}
+
+// On returns the service over tx, for a check inside a transaction.
+func (s *Service) On(tx *gorm.DB) *Service {
+	return NewServiceWithTeams(repository.NewOrganizationRepository(tx), repository.NewTeamRepository(tx), repository.NewProjectRepository(tx))
 }
 
 // ResourceType represents the type of resource being checked
@@ -795,12 +801,8 @@ func (s *Service) CheckStateVersionPermission(
 	case "read", "read-outputs":
 		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionStateVersions, projectID)
 	case "write":
-		// Write requires both state_versions permission and workspace write
-		hasStateVersions, err := s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionStateVersions, projectID)
-		if err != nil || !hasStateVersions {
-			return false, err
-		}
-		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionWorkspaceWrite, projectID)
+		// The level of its own that custom access names, as in TFE: it takes no workspace write.
+		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionFullStateWrite, projectID)
 	default:
 		return false, fmt.Errorf("invalid state version permission level: %s", level)
 	}

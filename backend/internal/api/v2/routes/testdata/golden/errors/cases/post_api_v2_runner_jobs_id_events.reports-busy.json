@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/jobs/:id/events",
+  "case": "reports-busy",
+  "summary": "The job's earlier reports were not stored within 8 seconds. Nothing of this report is stored.",
+  "status": 429,
+  "body": {
+    "errors": [
+      {
+        "detail": "the job's earlier reports are still being stored",
+        "status": "429",
+        "title": "Too Many Requests"
+      }
+    ]
+  }
+}

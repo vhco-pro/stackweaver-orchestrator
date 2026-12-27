@@ -17,6 +17,76 @@ import (
 	"gorm.io/gorm"
 )
 
+// migrateModels also backfills execution attempts and inventory membership provenance for version 40.
+// An interrupted upgrade can run the backfills again before publishing the version.
+func (m *migration) migrateModels(db *gorm.DB) error {
+	if err := models.AutoMigrate(db); err != nil {
+		return err
+	}
+	if m.publishedVersion >= 40 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := backfillExecutionAttempts(tx); err != nil {
+			return err
+		}
+		return backfillInventoryMemberships(tx)
+	})
+}
+
+func backfillInventoryMemberships(db *gorm.DB) error {
+	// Legacy links have no provenance. A VCS file owns its unowned rows and forbids hand edits to
+	// membership. Elsewhere, a link with a manually owned endpoint is kept as a hand edit.
+	if err := db.Exec(`UPDATE ansible_inventory_host_groups m SET reported_by = ARRAY[]::uuid[]
+		FROM ansible_inventory_hosts h
+		JOIN ansible_inventory_groups g ON g.inventory_id = h.inventory_id
+		JOIN ansible_inventories i ON i.id = h.inventory_id
+		WHERE m.ansible_inventory_host_id = h.id AND m.ansible_inventory_group_id = g.id
+		  AND m.reported_by IS NULL
+		  AND (i.type = 'vcs' OR (h.source_id IS NOT NULL AND g.source_id IS NOT NULL))`).Error; err != nil {
+		return fmt.Errorf("backfilling inventory membership provenance: %w", err)
+	}
+	return nil
+}
+
+func backfillExecutionAttempts(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE runner_job_executions e SET attempt = j.attempt FROM ansible_jobs j
+		WHERE e.job_type = 'ansible_job' AND e.attempt = 0 AND e.job_id = j.id
+		  AND e.runner_id = j.runner_id AND e.started_at = j.started_at AND j.attempt > 0`).Error; err != nil {
+		return fmt.Errorf("backfilling execution attempts from jobs: %w", err)
+	}
+	// The claim writes started_at before any token for it can be issued. Earlier tokens can still be
+	// stored after expiry, so use only tokens issued since this execution started by its launcher.
+	if err := db.Exec(`WITH evidence AS (
+		SELECT e.id, min(a.attempt) AS attempt
+		FROM runner_job_executions e
+		JOIN api_keys k ON k.kind = 'job' AND k.created_at >= e.started_at
+		  AND k.scopes @> jsonb_build_array('job:ansible_job:' || e.job_id || ':*', 'job-runner:' || e.runner_id)
+		CROSS JOIN LATERAL jsonb_array_elements_text(k.scopes) AS scope(value)
+		CROSS JOIN LATERAL (
+		  SELECT substring(scope.value FROM '^job-attempt:([1-9][0-9]{0,17})$')::bigint AS attempt
+		) a
+		WHERE e.job_type = 'ansible_job' AND e.attempt = 0 AND a.attempt IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM ansible_jobs j WHERE j.id = e.job_id)
+		GROUP BY e.id HAVING count(DISTINCT a.attempt) = 1
+	)
+	UPDATE runner_job_executions e SET attempt = evidence.attempt FROM evidence WHERE e.id = evidence.id`).Error; err != nil {
+		return fmt.Errorf("backfilling deleted job execution attempts from tokens: %w", err)
+	}
+	// Keep an unknown execution open. Workflow cancellation uses its existing stop deadline instead
+	// of treating a report of an arbitrary attempt as confirmation that the execution stopped.
+	var unknown int64
+	if err := db.Model(&models.RunnerJobExecution{}).
+		Where("job_type = ? AND attempt = 0 AND finished_at IS NULL AND status = ?", models.JobTypeAnsibleJob, models.JobExecutionStatusRunning).
+		Count(&unknown).Error; err != nil {
+		return fmt.Errorf("counting executions with an unknown attempt: %w", err)
+	}
+	if unknown != 0 {
+		logger.Warnf("Kept %d Ansible execution(s) running because their attempts could not be determined", unknown)
+	}
+	return nil
+}
+
 // rebuildLegacyIndexes drops the legacy single-column unique indexes that made names globally unique
 // by accident, so AutoMigrate recreates them as the intended composite (scope, name) indexes. Once an
 // index covers its scope column it is left alone.
@@ -404,32 +474,23 @@ func (m *migration) materializeStateHistory(db *gorm.DB) error {
 	return nil
 }
 
-// initializeResourceCounts sets each workspace's denormalized resource_count from its latest state
-// version's managed resources, only while some workspace has resources but a zero count.
+// initializeResourceCounts gives a workspace counted before resource_count existed the number of
+// managed resources in its latest state version. It is recorded, because every state version written
+// or materialized later sets the count itself (SyncWorkspaceResourceCount). It changes only rows whose
+// count is 0 and wrong: an emptied workspace has resources in old versions and none in the latest.
 func initializeResourceCounts(db *gorm.DB) error {
-	var needed bool
-	if err := db.Raw(`SELECT EXISTS (
-		SELECT 1 FROM workspaces w
-		WHERE w.resource_count = 0
-		  AND EXISTS (SELECT 1 FROM state_versions sv
-		              JOIN state_version_resources r ON r.state_version_id = sv.id
-		              WHERE sv.workspace_id = w.id AND r.mode = 'managed')
-	)`).Scan(&needed).Error; err != nil {
-		return fmt.Errorf("checking workspace resource counts: %w", err)
+	res := db.Exec(`
+		UPDATE workspaces w SET resource_count = latest.n
+		FROM workspaces z
+		CROSS JOIN LATERAL (SELECT id FROM state_versions WHERE workspace_id = z.id ORDER BY version DESC LIMIT 1) sv
+		CROSS JOIN LATERAL (SELECT count(*) AS n FROM state_version_resources WHERE state_version_id = sv.id AND mode = 'managed') latest
+		WHERE z.id = w.id AND z.resource_count = 0 AND latest.n > 0`)
+	if res.Error != nil {
+		return fmt.Errorf("initializing workspace resource counts: %w", res.Error)
 	}
-	if !needed {
-		return nil
+	if res.RowsAffected > 0 {
+		logger.Infof("Initialized the resource count of %d workspace(s) from their latest state", res.RowsAffected)
 	}
-	if err := db.Exec(`
-		UPDATE workspaces w SET resource_count = COALESCE((
-			SELECT count(*) FROM state_version_resources r
-			JOIN state_versions sv ON r.state_version_id = sv.id
-			WHERE sv.workspace_id = w.id AND r.mode = 'managed'
-			  AND sv.version = (SELECT max(version) FROM state_versions sv2 WHERE sv2.workspace_id = w.id)
-		), 0)`).Error; err != nil {
-		return fmt.Errorf("initializing workspace resource counts: %w", err)
-	}
-	logger.Info("Initialized workspace resource_count from materialized resources")
 	return nil
 }
 
@@ -529,6 +590,14 @@ func deleteOrphanedWorkItems(db *gorm.DB) error {
 		OR (w.project_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = w.project_id))
 		OR (w.run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = w.run_id))`).Error; err != nil {
 		return fmt.Errorf("deleting orphaned work items: %w", err)
+	}
+	return nil
+}
+
+// workspaceVCSDefaultBranch preserves every named branch and normalizes unset branches to empty.
+func workspaceVCSDefaultBranch(db *gorm.DB) error {
+	if err := db.Exec("UPDATE workspaces SET vcs_branch = '' WHERE vcs_branch IS NULL").Error; err != nil {
+		return fmt.Errorf("normalizing unset workspace branches: %w", err)
 	}
 	return nil
 }

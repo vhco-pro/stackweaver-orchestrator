@@ -80,7 +80,7 @@ func (s *Service) CreateHostedRunnerToken(runnerID uuid.UUID, name string) (*mod
 	expiresAt := time.Now().Add(RunnerTokenTTL)
 	apiKey := &models.APIKey{
 		Name: name, Kind: models.APIKeyKindHosted, KeyHash: hash, KeyPrefix: GetKeyPrefix(key),
-		Scopes:    models.StringArray{"runner:" + runnerID.String() + ":heartbeat", "runner:" + runnerID.String() + ":jobs"},
+		Scopes:    runnerScopes(runnerID),
 		ExpiresAt: &expiresAt,
 	}
 	if err := s.apiKeyRepo.Create(apiKey); err != nil {

@@ -1,11 +1,15 @@
 // Copyright (c) 2025 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-package handlers
+// Package vcsdispatch turns a change in a repository, delivered by a webhook or found by a poll,
+// into the runs, snapshots, syncs and job launches it asks for.
+package vcsdispatch
 
 import (
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
@@ -24,38 +28,23 @@ import (
 //   - working_directory     - the fallback when neither list is set. Empty (or "/") means
 //     the repository root, which matches any change.
 //
-// Everything routes through isWorkspaceAffectedByFiles so a GitHub push, a GitHub pull
-// request and an Azure DevOps delivery reach the same verdict for the same change - the
-// two implementations used to disagree about root-level workspaces (#678).
+// Everything routes through WorkspaceAffected so a push, a pull request and a poll of either
+// provider reach the same verdict for the same change (#678).
 
-// isWorkspaceAffected checks whether a workspace is affected by the files touched by a
-// set of push commits. It flattens the commits and defers to isWorkspaceAffectedByFiles
-// so the push path cannot drift from the pull-request and Azure DevOps paths.
-func (h *VCSAppInstallationHandlerV2) isWorkspaceAffected(workspace models.Workspace, commits []struct {
-	Added    []string `json:"added"`
-	Removed  []string `json:"removed"`
-	Modified []string `json:"modified"`
-},
-) bool {
-	allChangedFiles := make(map[string]bool)
-	for _, commit := range commits {
-		for _, file := range commit.Added {
-			allChangedFiles[file] = true
-		}
-		for _, file := range commit.Modified {
-			allChangedFiles[file] = true
-		}
-		for _, file := range commit.Removed {
-			allChangedFiles[file] = true
-		}
-	}
-
-	return h.isWorkspaceAffectedByFiles(workspace, getKeys(allChangedFiles))
+// Files are the repository paths a change touches. Complete is false when the list is missing or
+// leaves some out, and then every workspace counts as affected.
+type Files struct {
+	Paths    []string
+	Complete bool
 }
 
-// isWorkspaceAffectedByFiles checks whether a workspace is affected by a list of changed
-// file paths, applying the trigger settings documented above.
-func (h *VCSAppInstallationHandlerV2) isWorkspaceAffectedByFiles(workspace models.Workspace, changedFiles []string) bool {
+// WorkspaceAffected reports whether a change triggers a workspace, applying the trigger settings
+// documented above.
+func WorkspaceAffected(workspace *models.Workspace, files Files) bool {
+	if !files.Complete {
+		return true
+	}
+	changedFiles := files.Paths
 	// "Always trigger runs": the working directory and both trigger lists are ignored.
 	if !workspace.FileTriggersEnabled {
 		logger.Infof("Workspace %s - file triggers disabled, matching all changes", workspace.ID)
@@ -91,7 +80,7 @@ func (h *VCSAppInstallationHandlerV2) isWorkspaceAffectedByFiles(workspace model
 	// A file counts when it is one of the monitored paths or sits underneath one, so
 	// "infra/prod" matches "infra/prod/main.tf" but not "infra/production/main.tf".
 	for _, file := range changedFiles {
-		normalizedFile := normalizeRepoPath(file)
+		normalizedFile := changedRepoPath(file)
 		for _, dir := range monitored {
 			if normalizedFile == dir || strings.HasPrefix(normalizedFile, dir+"/") {
 				logger.Infof("Workspace %s - file %q matches monitored path %q", workspace.ID, file, dir)
@@ -106,24 +95,28 @@ func (h *VCSAppInstallationHandlerV2) isWorkspaceAffectedByFiles(workspace model
 
 // workspaceMatchesPatterns reports whether any changed file matches any trigger pattern.
 // Patterns are compiled once per call rather than once per file.
-func workspaceMatchesPatterns(workspace models.Workspace, changedFiles []string, patterns []string) bool {
-	compiled := make([]*regexp.Regexp, 0, len(patterns))
+func workspaceMatchesPatterns(workspace *models.Workspace, changedFiles []string, patterns []string) bool {
+	type compiledPattern struct {
+		source     string
+		expression *regexp.Regexp
+	}
+	compiled := make([]compiledPattern, 0, len(patterns))
 	for _, pattern := range patterns {
-		re, err := compileTriggerPattern(pattern)
+		re, err := CompileTriggerPattern(pattern)
 		if err != nil {
 			// A pattern that cannot be compiled is skipped rather than treated as a
 			// match-all, so a typo cannot silently queue runs for every change.
 			logger.Warnf("Workspace %s - ignoring invalid trigger pattern %q: %v", workspace.ID, pattern, err)
 			continue
 		}
-		compiled = append(compiled, re)
+		compiled = append(compiled, compiledPattern{source: pattern, expression: re})
 	}
 
 	for _, file := range changedFiles {
-		normalizedFile := normalizeRepoPath(file)
-		for i, re := range compiled {
-			if re.MatchString(normalizedFile) {
-				logger.Infof("Workspace %s - file %q matches trigger pattern %q", workspace.ID, file, patterns[i])
+		normalizedFile := changedRepoPath(file)
+		for _, pattern := range compiled {
+			if pattern.expression.MatchString(normalizedFile) {
+				logger.Infof("Workspace %s - file %q matches trigger pattern %q", workspace.ID, file, pattern.source)
 				return true
 			}
 		}
@@ -133,11 +126,11 @@ func workspaceMatchesPatterns(workspace models.Workspace, changedFiles []string,
 	return false
 }
 
-// compileTriggerPattern translates a TFE-style glob into an anchored regular expression:
+// CompileTriggerPattern translates a TFE-style glob into an anchored regular expression:
 // "**" spans directory separators, "*" and "?" stay within a single path segment, and a
 // trailing "/" means "everything under this directory". Go's regexp is RE2, so the result
 // is linear-time no matter how many wildcards a pattern stacks.
-func compileTriggerPattern(pattern string) (*regexp.Regexp, error) {
+func CompileTriggerPattern(pattern string) (*regexp.Regexp, error) {
 	raw := strings.TrimSpace(pattern)
 	glob := normalizeRepoPath(raw)
 	if glob != "" && strings.HasSuffix(raw, "/") {
@@ -147,17 +140,19 @@ func compileTriggerPattern(pattern string) (*regexp.Regexp, error) {
 
 	var b strings.Builder
 	b.WriteString("^")
-	for i := 0; i < len(glob); i++ {
-		switch c := glob[i]; c {
+	for i := 0; i < len(glob); {
+		c, width := utf8.DecodeRuneInString(glob[i:])
+		i += width
+		switch c {
 		case '*':
-			if i+1 < len(glob) && glob[i+1] == '*' {
+			if i < len(glob) && glob[i] == '*' {
 				i++
 				// "**/" also matches zero directories, so "**/*.tf" covers "main.tf".
-				if i+1 < len(glob) && glob[i+1] == '/' {
+				if i < len(glob) && glob[i] == '/' {
 					i++
-					b.WriteString("(?:.*/)?")
+					b.WriteString("(?s:.*/)?")
 				} else {
-					b.WriteString(".*")
+					b.WriteString("(?s:.*)")
 				}
 			} else {
 				b.WriteString("[^/]*")
@@ -196,11 +191,70 @@ func decodeTriggerList(raw string) []string {
 	return cleaned
 }
 
-// normalizeRepoPath strips surrounding whitespace and any leading or trailing slash so
-// repository paths, working directories and trigger entries all compare on the same
-// footing. The repository root - "", "/" or blank - normalizes to "".
-func normalizeRepoPath(path string) string {
-	trimmed := strings.TrimSpace(path)
-	trimmed = strings.TrimPrefix(trimmed, "/")
+// normalizeRepoPath trims configured rules and removes their repository-root marker.
+func normalizeRepoPath(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	trimmed = changedRepoPath(trimmed)
 	return strings.TrimSuffix(trimmed, "/")
+}
+
+// changedRepoPath removes the root marker some providers use while preserving the name.
+func changedRepoPath(path string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(path, "/"), "./")
+}
+
+// NeedsFileList reports whether a path rule can narrow which pushes a resource receives.
+func NeedsFileList(resource any) bool {
+	switch value := resource.(type) {
+	case *models.Workspace:
+		if !value.FileTriggersEnabled {
+			return false
+		}
+		if len(decodeTriggerList(value.TriggerPatterns)) > 0 {
+			return true
+		}
+		prefixes := decodeTriggerList(value.TriggerPrefixes)
+		if slices.ContainsFunc(prefixes, func(prefix string) bool { return normalizeRepoPath(prefix) == "" }) {
+			return false
+		}
+		return normalizeRepoPath(value.WorkingDirectory) != "" || len(prefixes) > 0
+	case *models.AnsibleInventory:
+		return normalizeRepoPath(value.InventoryPath) != ""
+	case *models.AnsiblePlaybook:
+		return playbookDirectory(value) != ""
+	default:
+		return true
+	}
+}
+
+// InventoryAffected matches the inventory's path or a path below its directory.
+func InventoryAffected(inventory *models.AnsibleInventory, files Files) bool {
+	return affectsPath(normalizeRepoPath(inventory.InventoryPath), files)
+}
+
+// PlaybookAffected matches paths in the playbook's directory.
+func PlaybookAffected(playbook *models.AnsiblePlaybook, files Files) bool {
+	return affectsPath(playbookDirectory(playbook), files)
+}
+
+func playbookDirectory(playbook *models.AnsiblePlaybook) string {
+	path := normalizeRepoPath(playbook.PlaybookPath)
+	lastSlash := strings.LastIndexByte(path, '/')
+	if lastSlash < 0 {
+		return ""
+	}
+	return path[:lastSlash]
+}
+
+func affectsPath(rule string, files Files) bool {
+	if !files.Complete {
+		return true
+	}
+	if rule == "" {
+		return len(files.Paths) > 0
+	}
+	return slices.ContainsFunc(files.Paths, func(file string) bool {
+		path := changedRepoPath(file)
+		return path == rule || strings.HasPrefix(path, rule+"/")
+	})
 }

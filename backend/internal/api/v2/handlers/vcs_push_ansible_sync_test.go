@@ -143,7 +143,7 @@ func githubPushOf(t *testing.T, f *installationWebhookFixture, repo string, inst
 	t.Helper()
 	payload, err := json.Marshal(map[string]any{
 		"ref": "refs/heads/main", "after": after,
-		"repository":   map[string]any{"full_name": repo, "id": 1},
+		"repository":   map[string]any{"full_name": repo, "id": 1, "default_branch": "main"},
 		"installation": map[string]any{"id": installation},
 		"commits":      commits,
 	})
@@ -200,7 +200,8 @@ func azureDevOpsPushOf(t *testing.T, f *installationWebhookFixture, repo, adoOrg
 				"changes":  changes,
 			}},
 			"repository": map[string]any{
-				"name": repoName, "project": map[string]any{"name": project},
+				"defaultBranch": "refs/heads/main",
+				"name":          repoName, "project": map[string]any{"name": project},
 				"remoteUrl": fmt.Sprintf("https://%s@dev.azure.com/%s/%s/_git/%s", adoOrg, adoOrg, project, repoName),
 				"url":       fmt.Sprintf("https://dev.azure.com/%s/_apis/git/repositories/%s", adoOrg, repoName),
 			},

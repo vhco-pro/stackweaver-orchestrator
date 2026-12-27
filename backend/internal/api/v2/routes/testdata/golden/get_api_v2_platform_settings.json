@@ -15,6 +15,7 @@
             "rps": 20
           },
           "mirror": null,
+          "provider-lock-mode-default": "update",
           "run-timeout-default": 7200,
           "run-timeout-max": 86400,
           "runner-rate-limit": {

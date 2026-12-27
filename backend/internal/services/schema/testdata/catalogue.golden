@@ -1,5 +1,5 @@
-version: 38
-inputs: 175427a38329b44bb16be5da11e5551f5b37000acff53f53786a15704d149822
+version: 50
+inputs: ea4cb619f1faed74ff3585804d81421e85c5f3f169792f45b85caee8dda1a972
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -76,6 +76,7 @@ column ansible_inventories.created_at timestamp with time zone nullable=YES
 column ansible_inventories.credential_id uuid nullable=YES
 column ansible_inventories.credential_repository_id character varying(64) nullable=NO default ''::character varying
 column ansible_inventories.description text nullable=YES
+column ansible_inventories.host_reports_ready boolean nullable=NO default false
 column ansible_inventories.id uuid nullable=NO default uuid_generate_v4()
 column ansible_inventories.identity_binding_id uuid nullable=YES
 column ansible_inventories.inventory_path character varying(500) nullable=YES
@@ -111,6 +112,10 @@ column ansible_inventory_groups.updated_at timestamp with time zone nullable=YES
 column ansible_inventory_groups.variables jsonb nullable=YES default jsonb_build_object()
 column ansible_inventory_host_groups.ansible_inventory_group_id uuid nullable=NO default uuid_generate_v4()
 column ansible_inventory_host_groups.ansible_inventory_host_id uuid nullable=NO default uuid_generate_v4()
+column ansible_inventory_host_groups.reported_by uuid[] nullable=YES
+column ansible_inventory_host_reports.host_id uuid nullable=NO
+column ansible_inventory_host_reports.id uuid nullable=NO default uuid_generate_v4()
+column ansible_inventory_host_reports.source_id uuid nullable=YES
 column ansible_inventory_hosts.created_at timestamp with time zone nullable=YES
 column ansible_inventory_hosts.description text nullable=YES
 column ansible_inventory_hosts.enabled boolean nullable=NO
@@ -135,6 +140,7 @@ column ansible_inventory_sources.group_by_availability_zone boolean nullable=YES
 column ansible_inventory_sources.group_by_instance_id boolean nullable=YES default false
 column ansible_inventory_sources.group_by_region boolean nullable=NO
 column ansible_inventory_sources.group_by_tag character varying(255) nullable=YES
+column ansible_inventory_sources.host_reports_ready boolean nullable=NO default false
 column ansible_inventory_sources.hostname_var character varying(100) nullable=YES default 'public_ip'::character varying
 column ansible_inventory_sources.hosts_count bigint nullable=YES default 0
 column ansible_inventory_sources.id uuid nullable=NO default uuid_generate_v4()
@@ -664,6 +670,9 @@ column configuration_versions.status character varying(50) nullable=NO default '
 column configuration_versions.updated_at timestamp with time zone nullable=YES
 column configuration_versions.upload_token character varying(255) nullable=YES
 column configuration_versions.upload_url text nullable=YES
+column configuration_versions.vcs_connection_id uuid nullable=YES
+column configuration_versions.vcs_link_generation bigint nullable=YES
+column configuration_versions.vcs_repository character varying(500) nullable=NO default ''::character varying
 column configuration_versions.workspace_id character varying(20) nullable=NO
 column gcpo_id_c_configurations.created_at timestamp with time zone nullable=YES
 column gcpo_id_c_configurations.id character varying(24) nullable=NO
@@ -799,6 +808,7 @@ column organizations.email character varying(255) nullable=YES
 column organizations.id uuid nullable=NO default uuid_generate_v4()
 column organizations.identity_binding_id uuid nullable=YES
 column organizations.name character varying(255) nullable=NO
+column organizations.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column organizations.run_timeout bigint nullable=YES default 0
 column organizations.send_passing_statuses_for_untriggered_speculative_plans boolean nullable=YES default false
 column organizations.speculative_plan_management_enabled boolean nullable=YES default true
@@ -837,6 +847,7 @@ column projects.id uuid nullable=NO default uuid_generate_v4()
 column projects.identity_binding_id uuid nullable=YES
 column projects.name character varying(255) nullable=NO
 column projects.organization_id uuid nullable=NO
+column projects.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column projects.run_timeout bigint nullable=YES default 0
 column projects.settings_overwritten boolean nullable=YES default false
 column projects.tofu_run_image_id uuid nullable=YES
@@ -916,6 +927,12 @@ column run_phase_states.resources jsonb nullable=NO
 column run_phase_states.run_id character varying(20) nullable=NO
 column run_phase_states.summary jsonb nullable=YES
 column run_phase_states.updated_at timestamp with time zone nullable=YES
+column run_provider_lock_observations.attempt bigint nullable=NO
+column run_provider_lock_observations.created_at timestamp with time zone nullable=YES
+column run_provider_lock_observations.observation jsonb nullable=NO
+column run_provider_lock_observations.phase character varying(10) nullable=NO
+column run_provider_lock_observations.run_id character varying(20) nullable=NO
+column run_provider_lock_observations.updated_at timestamp with time zone nullable=YES
 column run_tasks.association_revision bigint nullable=NO default 1
 column run_tasks.category character varying(50) nullable=NO default 'task'::character varying
 column run_tasks.created_at timestamp with time zone nullable=YES
@@ -941,6 +958,7 @@ column runner_blob_fetches.created_at timestamp with time zone nullable=YES
 column runner_blob_fetches.id uuid nullable=NO default uuid_generate_v4()
 column runner_blob_fetches.job_id character varying(64) nullable=NO
 column runner_blob_fetches.name character varying(255) nullable=NO
+column runner_job_executions.attempt bigint nullable=NO default 0
 column runner_job_executions.created_at timestamp with time zone nullable=YES
 column runner_job_executions.error_message text nullable=YES
 column runner_job_executions.finished_at timestamp with time zone nullable=YES
@@ -1001,8 +1019,13 @@ column runner_plan_artifacts.modules_size_bytes bigint nullable=NO default 0
 column runner_plan_artifacts.run_id character varying(20) nullable=NO
 column runner_plan_artifacts.size_bytes bigint nullable=NO
 column runner_plan_inputs.attempt bigint nullable=NO
+column runner_plan_inputs.committed_providers jsonb nullable=YES
 column runner_plan_inputs.generation bigint nullable=NO
 column runner_plan_inputs.id uuid nullable=NO default uuid_generate_v4()
+column runner_plan_inputs.lock_digest bytea nullable=YES
+column runner_plan_inputs.lock_size_bytes bigint nullable=NO default 0
+column runner_plan_inputs.provider_lock_level character varying(16) nullable=NO default ''::character varying
+column runner_plan_inputs.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column runner_plan_inputs.run_id character varying(20) nullable=NO
 column runner_plan_inputs.state_digest bytea nullable=YES
 column runner_plan_inputs.state_size_bytes bigint nullable=NO default 0
@@ -1060,6 +1083,7 @@ column runs.configuration_version_id character varying(20) nullable=YES
 column runs.created_at timestamp with time zone nullable=YES
 column runs.created_by uuid nullable=YES
 column runs.dispatched_at timestamp with time zone nullable=YES
+column runs.engine_version character varying(50) nullable=NO default ''::character varying
 column runs.error_message text nullable=YES
 column runs.id character varying(20) nullable=NO
 column runs.last_commit_status_state character varying(20) nullable=YES
@@ -1389,6 +1413,56 @@ column vault_o_id_c_configurations.organization_id uuid nullable=NO
 column vault_o_id_c_configurations.role_name character varying(512) nullable=NO
 column vault_o_id_c_configurations.tls_ca_certificate text nullable=YES
 column vault_o_id_c_configurations.updated_at timestamp with time zone nullable=YES
+column vcs_comparison_effects.comparison_id uuid nullable=NO
+column vcs_comparison_effects.detail text nullable=NO default ''::text
+column vcs_comparison_effects.effect_id character varying(64) nullable=NO default ''::character varying
+column vcs_comparison_effects.outcome character varying(16) nullable=NO default 'owed'::character varying
+column vcs_comparison_effects.resource_id character varying(64) nullable=NO
+column vcs_comparison_effects.resource_type character varying(24) nullable=NO
+column vcs_comparisons.author character varying(256) nullable=NO default ''::character varying
+column vcs_comparisons.base_commit character varying(64) nullable=NO default ''::character varying
+column vcs_comparisons.checkpoint_id uuid nullable=NO
+column vcs_comparisons.decided_at timestamp with time zone nullable=YES
+column vcs_comparisons.finish_error text nullable=NO default ''::text
+column vcs_comparisons.finished_at timestamp with time zone nullable=YES
+column vcs_comparisons.head_commit character varying(64) nullable=NO default ''::character varying
+column vcs_comparisons.id uuid nullable=NO default uuid_generate_v4()
+column vcs_comparisons.organization_id uuid nullable=NO
+column vcs_comparisons.paths jsonb nullable=YES
+column vcs_comparisons.reason character varying(32) nullable=NO default ''::character varying
+column vcs_comparisons.requested_at timestamp with time zone nullable=NO
+column vcs_comparisons.result character varying(16) nullable=NO default ''::character varying
+column vcs_comparisons.status character varying(16) nullable=NO
+column vcs_comparisons.work_item_id character varying(64) nullable=YES
+column vcs_connection_git_remotes.auth_method character varying(16) nullable=NO
+column vcs_connection_git_remotes.ca_certificate text nullable=NO default ''::text
+column vcs_connection_git_remotes.credentials_version bigint nullable=NO default 1
+column vcs_connection_git_remotes.known_hosts text nullable=NO default ''::text
+column vcs_connection_git_remotes.organization_id uuid nullable=NO
+column vcs_connection_git_remotes.pending_public_key text nullable=NO default ''::text
+column vcs_connection_git_remotes.pending_secret text nullable=NO default ''::text
+column vcs_connection_git_remotes.public_key text nullable=NO default ''::text
+column vcs_connection_git_remotes.secret text nullable=NO default ''::text
+column vcs_connection_git_remotes.url character varying(255) nullable=NO
+column vcs_connection_git_remotes.username text nullable=NO default ''::text
+column vcs_connection_git_remotes.vcs_connection_id uuid nullable=NO
+column vcs_connection_git_remotes.verified_at timestamp with time zone nullable=YES
+column vcs_connection_health.consecutive_failures bigint nullable=NO default 0
+column vcs_connection_health.created_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_error_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_error_class character varying(20) nullable=NO default ''::character varying
+column vcs_connection_health.last_error_status bigint nullable=NO default 0
+column vcs_connection_health.last_poll_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_success_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_webhook_at timestamp with time zone nullable=YES
+column vcs_connection_health.organization_id uuid nullable=NO
+column vcs_connection_health.poll_hold_until timestamp with time zone nullable=YES
+column vcs_connection_health.rate_limit bigint nullable=YES
+column vcs_connection_health.rate_observed_at timestamp with time zone nullable=YES
+column vcs_connection_health.rate_remaining bigint nullable=YES
+column vcs_connection_health.rate_reset_at timestamp with time zone nullable=YES
+column vcs_connection_health.updated_at timestamp with time zone nullable=YES
+column vcs_connection_health.vcs_connection_id uuid nullable=NO
 column vcs_connections.access_token text nullable=YES
 column vcs_connections.account_name character varying(255) nullable=YES
 column vcs_connections.account_type character varying(50) nullable=YES
@@ -1402,6 +1476,37 @@ column vcs_connections.refresh_token text nullable=YES
 column vcs_connections.token_expires_at timestamp with time zone nullable=YES
 column vcs_connections.updated_at timestamp with time zone nullable=YES
 column vcs_connections.webhook_url character varying(500) nullable=YES
+column vcs_poll_targets.consecutive_failures bigint nullable=NO default 0
+column vcs_poll_targets.created_at timestamp with time zone nullable=YES
+column vcs_poll_targets.default_branch character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.default_etag character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.id uuid nullable=NO default uuid_generate_v4()
+column vcs_poll_targets.known_tags jsonb nullable=YES
+column vcs_poll_targets.last_error_at timestamp with time zone nullable=YES
+column vcs_poll_targets.last_error_class character varying(20) nullable=NO default ''::character varying
+column vcs_poll_targets.last_polled_at timestamp with time zone nullable=YES
+column vcs_poll_targets.next_poll_at timestamp with time zone nullable=NO
+column vcs_poll_targets.organization_id uuid nullable=NO
+column vcs_poll_targets.poll_default boolean nullable=NO default false
+column vcs_poll_targets.poll_pulls boolean nullable=NO default false
+column vcs_poll_targets.poll_tags boolean nullable=NO default false
+column vcs_poll_targets.pull_heads jsonb nullable=YES
+column vcs_poll_targets.pulls_etag character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.repository character varying(500) nullable=NO
+column vcs_poll_targets.tags_etag character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.updated_at timestamp with time zone nullable=YES
+column vcs_poll_targets.vcs_connection_id uuid nullable=NO
+column vcs_ref_checkpoints.advanced_by character varying(10) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.branch character varying(255) nullable=NO
+column vcs_ref_checkpoints.commit character varying(64) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.created_at timestamp with time zone nullable=YES
+column vcs_ref_checkpoints.dispatched boolean nullable=NO
+column vcs_ref_checkpoints.etag character varying(255) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.id uuid nullable=NO default uuid_generate_v4()
+column vcs_ref_checkpoints.observed_at timestamp with time zone nullable=YES
+column vcs_ref_checkpoints.previous_commit character varying(64) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.target_id uuid nullable=NO
+column vcs_ref_checkpoints.updated_at timestamp with time zone nullable=YES
 column webhook_events.branch character varying(255) nullable=YES
 column webhook_events.commit character varying(64) nullable=YES
 column webhook_events.created_at timestamp with time zone nullable=YES
@@ -1415,12 +1520,14 @@ column webhook_events.processed_at timestamp with time zone nullable=YES
 column webhook_events.provider character varying(50) nullable=NO
 column webhook_events.repository character varying(500) nullable=YES
 column webhook_events.response_code bigint nullable=YES
+column webhook_events.source character varying(10) nullable=NO default 'webhook'::character varying
 column webhook_events.status character varying(20) nullable=NO default 'success'::character varying
 column work_items.agent_pool_id uuid nullable=YES
 column work_items.agent_pool_source character varying(32) nullable=YES
 column work_items.attempt bigint nullable=NO default 0
 column work_items.claim_recovery boolean nullable=NO default false
 column work_items.commit character varying(100) nullable=YES
+column work_items.comparison_id uuid nullable=YES
 column work_items.created_at timestamp with time zone nullable=YES
 column work_items.error_message text nullable=YES
 column work_items.finished_at timestamp with time zone nullable=YES
@@ -1449,6 +1556,7 @@ column work_items.playbook_snapshot_source character varying(64) nullable=YES
 column work_items.playbook_snapshot_upload_id uuid nullable=YES
 column work_items.project_id uuid nullable=YES
 column work_items.queued_at timestamp with time zone nullable=YES
+column work_items.requested_commit character varying(64) nullable=YES
 column work_items.requested_ref character varying(255) nullable=YES
 column work_items.run_id character varying(64) nullable=YES
 column work_items.runner_id uuid nullable=YES
@@ -1495,11 +1603,13 @@ column workspaces.last_drift_check_at timestamp with time zone nullable=YES
 column workspaces.locked boolean nullable=YES default false
 column workspaces.locked_at timestamp with time zone nullable=YES
 column workspaces.locked_by uuid nullable=YES
+column workspaces.locked_by_scope character varying(64) nullable=YES
 column workspaces.locked_reason text nullable=YES
 column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
 column workspaces.organization_id uuid nullable=YES
 column workspaces.project_id uuid nullable=NO
+column workspaces.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column workspaces.queue_all_runs boolean nullable=NO
 column workspaces.resource_count bigint nullable=YES default 0
 column workspaces.run_image_id uuid nullable=YES
@@ -1516,17 +1626,21 @@ column workspaces.tofu_version character varying(50) nullable=YES
 column workspaces.trigger_patterns text nullable=YES
 column workspaces.trigger_prefixes text nullable=YES
 column workspaces.updated_at timestamp with time zone nullable=YES
-column workspaces.vcs_branch character varying(255) nullable=YES default 'main'::character varying
+column workspaces.vcs_branch character varying(255) nullable=YES default ''::character varying
 column workspaces.vcs_connection_id uuid nullable=YES
 column workspaces.vcs_ingress_submodules boolean nullable=YES default false
+column workspaces.vcs_link_generation bigint nullable=NO default 0
 column workspaces.vcs_provider character varying(50) nullable=YES
 column workspaces.vcs_repository character varying(500) nullable=YES
 column workspaces.vcs_tags_regex character varying(500) nullable=YES
 column workspaces.vcs_webhook_secret character varying(255) nullable=YES
 column workspaces.working_directory character varying(500) nullable=YES
 index CREATE UNIQUE INDEX agent_pool_allowed_projects_pkey ON public.agent_pool_allowed_projects USING btree (agent_pool_id, project_id)
+index CREATE INDEX idx_agent_pool_allowed_projects_project_id ON public.agent_pool_allowed_projects USING btree (project_id)
 index CREATE UNIQUE INDEX agent_pool_allowed_workspaces_pkey ON public.agent_pool_allowed_workspaces USING btree (agent_pool_id, workspace_id)
+index CREATE INDEX idx_agent_pool_allowed_workspaces_workspace_id ON public.agent_pool_allowed_workspaces USING btree (workspace_id)
 index CREATE UNIQUE INDEX agent_pool_excluded_workspaces_pkey ON public.agent_pool_excluded_workspaces USING btree (agent_pool_id, workspace_id)
+index CREATE INDEX idx_agent_pool_excluded_workspaces_workspace_id ON public.agent_pool_excluded_workspaces USING btree (workspace_id)
 index CREATE UNIQUE INDEX agent_pools_pkey ON public.agent_pools USING btree (id)
 index CREATE UNIQUE INDEX idx_agent_pool_hosted_org ON public.agent_pools USING btree (organization_id) WHERE ((kind)::text = 'hosted'::text)
 index CREATE UNIQUE INDEX idx_agent_pool_org_name ON public.agent_pools USING btree (organization_id, name)
@@ -1535,8 +1649,10 @@ index CREATE UNIQUE INDEX ansible_configs_pkey ON public.ansible_configs USING b
 index CREATE UNIQUE INDEX idx_ansible_config_org ON public.ansible_configs USING btree (organization_id)
 index CREATE UNIQUE INDEX idx_ansible_config_project ON public.ansible_configs USING btree (project_id)
 index CREATE UNIQUE INDEX idx_ansible_config_workspace ON public.ansible_configs USING btree (workspace_id)
+index CREATE INDEX idx_ansible_configs_created_by_id ON public.ansible_configs USING btree (created_by_id)
 index CREATE INDEX idx_ansible_configs_organization_id ON public.ansible_configs USING btree (organization_id)
 index CREATE INDEX idx_ansible_configs_project_id ON public.ansible_configs USING btree (project_id)
+index CREATE INDEX idx_ansible_configs_updated_by_id ON public.ansible_configs USING btree (updated_by_id)
 index CREATE INDEX idx_ansible_configs_workspace_id ON public.ansible_configs USING btree (workspace_id)
 index CREATE UNIQUE INDEX ansible_constructed_inputs_pkey ON public.ansible_constructed_inputs USING btree (constructed_id, input_id)
 index CREATE UNIQUE INDEX ansible_credential_types_pkey ON public.ansible_credential_types USING btree (id)
@@ -1559,6 +1675,10 @@ index CREATE INDEX idx_ansible_inventory_groups_parent_id ON public.ansible_inve
 index CREATE INDEX idx_ansible_inventory_groups_source_id ON public.ansible_inventory_groups USING btree (source_id)
 index CREATE UNIQUE INDEX idx_inventory_group ON public.ansible_inventory_groups USING btree (inventory_id, name)
 index CREATE UNIQUE INDEX ansible_inventory_host_groups_pkey ON public.ansible_inventory_host_groups USING btree (ansible_inventory_group_id, ansible_inventory_host_id)
+index CREATE INDEX idx_ansible_inventory_host_groups_ansible_inventory_host_id ON public.ansible_inventory_host_groups USING btree (ansible_inventory_host_id)
+index CREATE UNIQUE INDEX ansible_inventory_host_reports_pkey ON public.ansible_inventory_host_reports USING btree (id)
+index CREATE INDEX idx_ansible_inventory_host_reports_host_id ON public.ansible_inventory_host_reports USING btree (host_id)
+index CREATE INDEX idx_ansible_inventory_host_reports_source_id ON public.ansible_inventory_host_reports USING btree (source_id)
 index CREATE UNIQUE INDEX ansible_inventory_hosts_pkey ON public.ansible_inventory_hosts USING btree (id)
 index CREATE INDEX idx_ansible_inventory_hosts_enabled_by_source_id ON public.ansible_inventory_hosts USING btree (enabled_by_source_id)
 index CREATE INDEX idx_ansible_inventory_hosts_inventory_id ON public.ansible_inventory_hosts USING btree (inventory_id)
@@ -1574,12 +1694,14 @@ index CREATE UNIQUE INDEX ansible_inventory_syncs_pkey ON public.ansible_invento
 index CREATE INDEX idx_ansible_inventory_syncs_inventory_id ON public.ansible_inventory_syncs USING btree (inventory_id)
 index CREATE INDEX idx_ansible_inventory_syncs_source_id ON public.ansible_inventory_syncs USING btree (source_id)
 index CREATE UNIQUE INDEX ansible_job_credentials_pkey ON public.ansible_job_credentials USING btree (ansible_job_id, ansible_credential_id)
+index CREATE INDEX idx_ansible_job_credentials_ansible_credential_id ON public.ansible_job_credentials USING btree (ansible_credential_id)
 index CREATE UNIQUE INDEX ansible_job_events_pkey ON public.ansible_job_events USING btree (id)
 index CREATE INDEX idx_ansible_job_events_event ON public.ansible_job_events USING btree (event)
 index CREATE INDEX idx_ansible_job_events_host ON public.ansible_job_events USING btree (host)
 index CREATE INDEX idx_ansible_job_events_job_id ON public.ansible_job_events USING btree (job_id)
 index CREATE INDEX idx_job_counter ON public.ansible_job_events USING btree (counter)
 index CREATE UNIQUE INDEX ansible_job_template_credentials_pkey ON public.ansible_job_template_credentials USING btree (ansible_job_template_id, ansible_credential_id)
+index CREATE INDEX idx_ansible_job_template_credentials_ansible_credential_id ON public.ansible_job_template_credentials USING btree (ansible_credential_id)
 index CREATE UNIQUE INDEX ansible_job_template_variables_pkey ON public.ansible_job_template_variables USING btree (id)
 index CREATE INDEX idx_ansible_job_template_variables_job_template_id ON public.ansible_job_template_variables USING btree (job_template_id)
 index CREATE UNIQUE INDEX idx_job_template_key ON public.ansible_job_template_variables USING btree (job_template_id, key)
@@ -1631,14 +1753,21 @@ index CREATE INDEX idx_ansible_workflow_job_edges_source_node_job_id ON public.a
 index CREATE INDEX idx_ansible_workflow_job_edges_target_node_job_id ON public.ansible_workflow_job_edges USING btree (target_node_job_id)
 index CREATE INDEX idx_ansible_workflow_job_edges_workflow_job_id ON public.ansible_workflow_job_edges USING btree (workflow_job_id)
 index CREATE UNIQUE INDEX ansible_workflow_jobs_pkey ON public.ansible_workflow_jobs USING btree (id)
+index CREATE INDEX idx_ansible_workflow_jobs_inventory_id ON public.ansible_workflow_jobs USING btree (inventory_id)
 index CREATE INDEX idx_ansible_workflow_jobs_schedule_created ON public.ansible_workflow_jobs USING btree (schedule_id, created_at)
 index CREATE INDEX idx_ansible_workflow_jobs_workflow_id ON public.ansible_workflow_jobs USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflow_node_jobs_pkey ON public.ansible_workflow_node_jobs USING btree (id)
+index CREATE INDEX idx_ansible_workflow_node_jobs_ansible_job_id ON public.ansible_workflow_node_jobs USING btree (ansible_job_id)
 index CREATE INDEX idx_ansible_workflow_node_jobs_node_id ON public.ansible_workflow_node_jobs USING btree (node_id)
 index CREATE INDEX idx_ansible_workflow_node_jobs_workflow_job_id ON public.ansible_workflow_node_jobs USING btree (workflow_job_id)
 index CREATE UNIQUE INDEX ansible_workflow_nodes_pkey ON public.ansible_workflow_nodes USING btree (id)
+index CREATE INDEX idx_ansible_workflow_nodes_credential_id ON public.ansible_workflow_nodes USING btree (credential_id)
+index CREATE INDEX idx_ansible_workflow_nodes_inventory_id ON public.ansible_workflow_nodes USING btree (inventory_id)
+index CREATE INDEX idx_ansible_workflow_nodes_job_template_id ON public.ansible_workflow_nodes USING btree (job_template_id)
+index CREATE INDEX idx_ansible_workflow_nodes_nested_workflow_id ON public.ansible_workflow_nodes USING btree (nested_workflow_id)
 index CREATE INDEX idx_ansible_workflow_nodes_workflow_id ON public.ansible_workflow_nodes USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflows_pkey ON public.ansible_workflows USING btree (id)
+index CREATE INDEX idx_ansible_workflows_inventory_id ON public.ansible_workflows USING btree (inventory_id)
 index CREATE INDEX idx_ansible_workflows_organization_id ON public.ansible_workflows USING btree (organization_id)
 index CREATE INDEX idx_ansible_workflows_project_id ON public.ansible_workflows USING btree (project_id)
 index CREATE UNIQUE INDEX api_keys_pkey ON public.api_keys USING btree (id)
@@ -1647,10 +1776,13 @@ index CREATE INDEX idx_api_keys_is_agent_token ON public.api_keys USING btree (i
 index CREATE INDEX idx_api_keys_is_audit_token ON public.api_keys USING btree (is_audit_token)
 index CREATE INDEX idx_api_keys_is_org_token ON public.api_keys USING btree (is_org_token)
 index CREATE INDEX idx_api_keys_is_team_token ON public.api_keys USING btree (is_team_token)
+index CREATE INDEX idx_api_keys_job_created ON public.api_keys USING btree (created_at) WHERE ((kind)::text = 'job'::text)
 index CREATE INDEX idx_api_keys_key_hash ON public.api_keys USING btree (key_hash)
+index CREATE INDEX idx_api_keys_key_prefix ON public.api_keys USING btree (key_prefix)
 index CREATE INDEX idx_api_keys_kind ON public.api_keys USING btree (kind)
 index CREATE INDEX idx_api_keys_organization_id ON public.api_keys USING btree (organization_id)
 index CREATE INDEX idx_api_keys_project_id ON public.api_keys USING btree (project_id)
+index CREATE INDEX idx_api_keys_scopes ON public.api_keys USING gin (scopes jsonb_path_ops)
 index CREATE INDEX idx_api_keys_team_id ON public.api_keys USING btree (team_id)
 index CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
 index CREATE UNIQUE INDEX audit_chain_heads_pkey ON public.audit_chain_heads USING btree (chain_scope)
@@ -1725,7 +1857,9 @@ index CREATE INDEX idx_notification_configurations_team_id ON public.notificatio
 index CREATE INDEX idx_notification_configurations_workspace_id ON public.notification_configurations USING btree (workspace_id)
 index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notification_configurations USING btree (id)
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
+index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
+index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizations USING btree (default_agent_pool_id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
@@ -1734,6 +1868,7 @@ index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
 index CREATE UNIQUE INDEX pool_object_reports_pkey ON public.pool_object_reports USING btree (agent_pool_id, kind, name)
 index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name)
+index CREATE INDEX idx_projects_default_agent_pool_id ON public.projects USING btree (default_agent_pool_id)
 index CREATE INDEX idx_projects_organization_id ON public.projects USING btree (organization_id)
 index CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)
 index CREATE INDEX idx_provider_downloads_downloaded_at ON public.provider_downloads USING btree (downloaded_at)
@@ -1758,6 +1893,7 @@ index CREATE UNIQUE INDEX run_images_pkey ON public.run_images USING btree (id)
 index CREATE UNIQUE INDEX idx_run_phase ON public.run_phase_states USING btree (run_id, phase)
 index CREATE INDEX idx_run_phase_states_run_id ON public.run_phase_states USING btree (run_id)
 index CREATE UNIQUE INDEX run_phase_states_pkey ON public.run_phase_states USING btree (id)
+index CREATE UNIQUE INDEX run_provider_lock_observations_pkey ON public.run_provider_lock_observations USING btree (run_id, phase)
 index CREATE UNIQUE INDEX idx_run_task_org_name ON public.run_tasks USING btree (organization_id, name)
 index CREATE INDEX idx_run_tasks_organization_id ON public.run_tasks USING btree (organization_id)
 index CREATE UNIQUE INDEX run_tasks_pkey ON public.run_tasks USING btree (id)
@@ -1774,6 +1910,7 @@ index CREATE UNIQUE INDEX runner_mutation_attempts_pkey ON public.runner_mutatio
 index CREATE UNIQUE INDEX uq_runner_mutation_run_attempt ON public.runner_mutation_attempts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX uq_runner_mutation_workspace_unsettled ON public.runner_mutation_attempts USING btree (workspace_id) WHERE (settled_at IS NULL)
 index CREATE UNIQUE INDEX runner_mutation_isolations_pkey ON public.runner_mutation_isolations USING btree (hold_id)
+index CREATE INDEX idx_runner_plan_artifacts_input_id ON public.runner_plan_artifacts USING btree (input_id)
 index CREATE UNIQUE INDEX runner_plan_artifacts_pkey ON public.runner_plan_artifacts USING btree (id)
 index CREATE UNIQUE INDEX uq_runner_plan_artifact_attempt ON public.runner_plan_artifacts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX runner_plan_inputs_pkey ON public.runner_plan_inputs USING btree (id)
@@ -1789,9 +1926,11 @@ index CREATE INDEX idx_runs_agent_pool_id ON public.runs USING btree (agent_pool
 index CREATE INDEX idx_runs_configuration_version_id ON public.runs USING btree (configuration_version_id)
 index CREATE INDEX idx_runs_created_by ON public.runs USING btree (created_by)
 index CREATE INDEX idx_runs_dispatched_at ON public.runs USING btree (dispatched_at)
+index CREATE INDEX idx_runs_notify ON public.runs USING btree (updated_at) WHERE ((status)::text <> (notified_status)::text)
 index CREATE INDEX idx_runs_run_triggers_fired_at ON public.runs USING btree (run_triggers_fired_at)
 index CREATE INDEX idx_runs_runner_id ON public.runs USING btree (runner_id)
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
+index CREATE INDEX idx_runs_unfired_triggers ON public.runs USING btree (completed_at) WHERE (((status)::text = 'applied'::text) AND (run_triggers_fired_at IS NULL) AND (completed_at IS NOT NULL))
 index CREATE INDEX idx_runs_workspace_id ON public.runs USING btree (workspace_id)
 index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
@@ -1826,6 +1965,7 @@ index CREATE INDEX idx_tag_bindings_project_id ON public.tag_bindings USING btre
 index CREATE INDEX idx_tag_bindings_workspace_id ON public.tag_bindings USING btree (workspace_id)
 index CREATE UNIQUE INDEX tag_bindings_pkey ON public.tag_bindings USING btree (id)
 index CREATE INDEX idx_task_plan_grants_organization_id ON public.task_plan_grants USING btree (organization_id)
+index CREATE INDEX idx_task_plan_grants_task_id ON public.task_plan_grants USING btree (task_id)
 index CREATE UNIQUE INDEX task_plan_grants_pkey ON public.task_plan_grants USING btree (workspace_id, task_id, association)
 index CREATE INDEX idx_task_result_outcomes_task_result_id ON public.task_result_outcomes USING btree (task_result_id)
 index CREATE UNIQUE INDEX task_result_outcomes_pkey ON public.task_result_outcomes USING btree (id)
@@ -1836,13 +1976,16 @@ index CREATE UNIQUE INDEX idx_task_stage_run_stage ON public.task_stages USING b
 index CREATE INDEX idx_task_stages_run_id ON public.task_stages USING btree (run_id)
 index CREATE INDEX idx_task_stages_status ON public.task_stages USING btree (status)
 index CREATE UNIQUE INDEX task_stages_pkey ON public.task_stages USING btree (id)
+index CREATE INDEX idx_team_members_user_id ON public.team_members USING btree (user_id)
 index CREATE UNIQUE INDEX idx_team_user ON public.team_members USING btree (team_id, user_id)
 index CREATE UNIQUE INDEX team_members_pkey ON public.team_members USING btree (id)
 index CREATE UNIQUE INDEX idx_team_organization_accesses_team_id ON public.team_organization_accesses USING btree (team_id)
 index CREATE UNIQUE INDEX team_organization_accesses_pkey ON public.team_organization_accesses USING btree (id)
 index CREATE UNIQUE INDEX idx_team_project ON public.team_project_accesses USING btree (team_id, project_id)
+index CREATE INDEX idx_team_project_accesses_project_id ON public.team_project_accesses USING btree (project_id)
 index CREATE UNIQUE INDEX team_project_accesses_pkey ON public.team_project_accesses USING btree (id)
 index CREATE UNIQUE INDEX idx_team_workspace ON public.team_workspace_accesses USING btree (team_id, workspace_id)
+index CREATE INDEX idx_team_workspace_accesses_workspace_id ON public.team_workspace_accesses USING btree (workspace_id)
 index CREATE UNIQUE INDEX team_workspace_accesses_pkey ON public.team_workspace_accesses USING btree (id)
 index CREATE UNIQUE INDEX idx_org_team ON public.teams USING btree (organization_id, name)
 index CREATE INDEX idx_teams_sso_team_id ON public.teams USING btree (sso_team_id)
@@ -1850,14 +1993,17 @@ index CREATE UNIQUE INDEX teams_pkey ON public.teams USING btree (id)
 index CREATE UNIQUE INDEX uni_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USING btree (version)
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
-index CREATE UNIQUE INDEX idx_users_email_lower ON public.users USING btree (lower((email)::text)) WHERE ((email)::text <> ''::text)
+index CREATE UNIQUE INDEX idx_users_account_email_lower ON public.users USING btree (lower((email)::text)) WHERE (((email)::text <> ''::text) AND ((zitadel_subject)::text !~~ 'invited-%'::text))
 index CREATE UNIQUE INDEX idx_users_zitadel_subject ON public.users USING btree (zitadel_subject)
 index CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
+index CREATE INDEX idx_variable_set_job_templates_ansible_job_template_id ON public.variable_set_job_templates USING btree (ansible_job_template_id)
 index CREATE UNIQUE INDEX variable_set_job_templates_pkey ON public.variable_set_job_templates USING btree (variable_set_id, ansible_job_template_id)
+index CREATE INDEX idx_variable_set_projects_project_id ON public.variable_set_projects USING btree (project_id)
 index CREATE UNIQUE INDEX variable_set_projects_pkey ON public.variable_set_projects USING btree (variable_set_id, project_id)
 index CREATE UNIQUE INDEX idx_variable_set_key ON public.variable_set_variables USING btree (variable_set_id, key)
 index CREATE INDEX idx_variable_set_variables_variable_set_id ON public.variable_set_variables USING btree (variable_set_id)
 index CREATE UNIQUE INDEX variable_set_variables_pkey ON public.variable_set_variables USING btree (id)
+index CREATE INDEX idx_variable_set_workspaces_workspace_id ON public.variable_set_workspaces USING btree (workspace_id)
 index CREATE UNIQUE INDEX variable_set_workspaces_pkey ON public.variable_set_workspaces USING btree (variable_set_id, workspace_id)
 index CREATE INDEX idx_variable_sets_created_by ON public.variable_sets USING btree (created_by)
 index CREATE INDEX idx_variable_sets_organization_id ON public.variable_sets USING btree (organization_id)
@@ -1868,15 +2014,33 @@ index CREATE UNIQUE INDEX idx_workspace_key ON public.variables USING btree (wor
 index CREATE UNIQUE INDEX variables_pkey ON public.variables USING btree (id)
 index CREATE INDEX idx_vault_o_id_c_configurations_organization_id ON public.vault_o_id_c_configurations USING btree (organization_id)
 index CREATE UNIQUE INDEX vault_o_id_c_configurations_pkey ON public.vault_o_id_c_configurations USING btree (id)
+index CREATE UNIQUE INDEX vcs_comparison_effects_pkey ON public.vcs_comparison_effects USING btree (comparison_id, resource_type, resource_id)
+index CREATE INDEX idx_vcs_comparisons_checkpoint_id ON public.vcs_comparisons USING btree (checkpoint_id)
+index CREATE UNIQUE INDEX idx_vcs_comparisons_open ON public.vcs_comparisons USING btree (checkpoint_id) WHERE (((status)::text = 'pending'::text) OR ((status)::text = 'decided'::text))
+index CREATE INDEX idx_vcs_comparisons_organization_id ON public.vcs_comparisons USING btree (organization_id)
+index CREATE INDEX idx_vcs_comparisons_status ON public.vcs_comparisons USING btree (status)
+index CREATE UNIQUE INDEX idx_vcs_comparisons_work_item_id ON public.vcs_comparisons USING btree (work_item_id)
+index CREATE UNIQUE INDEX vcs_comparisons_pkey ON public.vcs_comparisons USING btree (id)
+index CREATE INDEX idx_vcs_connection_git_remotes_organization_id ON public.vcs_connection_git_remotes USING btree (organization_id)
+index CREATE UNIQUE INDEX vcs_connection_git_remotes_pkey ON public.vcs_connection_git_remotes USING btree (vcs_connection_id)
+index CREATE INDEX idx_vcs_connection_health_organization_id ON public.vcs_connection_health USING btree (organization_id)
+index CREATE UNIQUE INDEX vcs_connection_health_pkey ON public.vcs_connection_health USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX idx_vcs_connections_account_identity ON public.vcs_connections USING btree (organization_id, provider, lower((COALESCE(account_name, ''::character varying))::text)) WHERE ((COALESCE(installation_id, ''::character varying))::text = ''::text)
 index CREATE UNIQUE INDEX idx_vcs_connections_installation_identity ON public.vcs_connections USING btree (organization_id, installation_id) WHERE (((provider)::text = 'github'::text) AND ((COALESCE(installation_id, ''::character varying))::text <> ''::text))
 index CREATE INDEX idx_vcs_connections_organization_id ON public.vcs_connections USING btree (organization_id)
 index CREATE UNIQUE INDEX vcs_connections_pkey ON public.vcs_connections USING btree (id)
+index CREATE UNIQUE INDEX idx_vcs_poll_targets_connection_repository ON public.vcs_poll_targets USING btree (vcs_connection_id, repository)
+index CREATE INDEX idx_vcs_poll_targets_next_poll_at ON public.vcs_poll_targets USING btree (next_poll_at)
+index CREATE INDEX idx_vcs_poll_targets_organization_id ON public.vcs_poll_targets USING btree (organization_id)
+index CREATE UNIQUE INDEX vcs_poll_targets_pkey ON public.vcs_poll_targets USING btree (id)
+index CREATE UNIQUE INDEX idx_vcs_ref_checkpoints_target_branch ON public.vcs_ref_checkpoints USING btree (target_id, branch)
+index CREATE UNIQUE INDEX vcs_ref_checkpoints_pkey ON public.vcs_ref_checkpoints USING btree (id)
 index CREATE INDEX idx_webhook_events_organization_id ON public.webhook_events USING btree (organization_id)
 index CREATE UNIQUE INDEX webhook_events_pkey ON public.webhook_events USING btree (id)
 index CREATE UNIQUE INDEX idx_work_items_active_configuration_snapshot ON public.work_items USING btree (run_id) WHERE (((kind)::text = 'configuration_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE UNIQUE INDEX idx_work_items_active_module_tag_snapshot ON public.work_items USING btree (module_id, requested_ref) WHERE (((kind)::text = 'module_tag_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE INDEX idx_work_items_agent_pool_id ON public.work_items USING btree (agent_pool_id)
+index CREATE INDEX idx_work_items_comparison_id ON public.work_items USING btree (comparison_id)
 index CREATE INDEX idx_work_items_created_at ON public.work_items USING btree (created_at)
 index CREATE INDEX idx_work_items_inventory_id ON public.work_items USING btree (inventory_id)
 index CREATE INDEX idx_work_items_inventory_source_id ON public.work_items USING btree (inventory_source_id)
@@ -1896,6 +2060,7 @@ index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks US
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
 index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name)
 index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
+index CREATE INDEX idx_workspaces_agent_pool_id ON public.workspaces USING btree (agent_pool_id)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
 index CREATE INDEX idx_workspaces_vcs_connection_id ON public.workspaces USING btree (vcs_connection_id)
@@ -1934,6 +2099,9 @@ constraint ansible_inventory_groups fk_ansible_inventory_groups_children FOREIGN
 constraint ansible_inventory_host_groups ansible_inventory_host_groups_pkey PRIMARY KEY (ansible_inventory_group_id, ansible_inventory_host_id)
 constraint ansible_inventory_host_groups fk_ansible_inventory_host_groups_ansible_inventory_group FOREIGN KEY (ansible_inventory_group_id) REFERENCES ansible_inventory_groups(id) ON DELETE CASCADE
 constraint ansible_inventory_host_groups fk_ansible_inventory_host_groups_ansible_inventory_host FOREIGN KEY (ansible_inventory_host_id) REFERENCES ansible_inventory_hosts(id) ON DELETE CASCADE
+constraint ansible_inventory_host_reports ansible_inventory_host_reports_pkey PRIMARY KEY (id)
+constraint ansible_inventory_host_reports fk_ansible_inventory_host_reports_host FOREIGN KEY (host_id) REFERENCES ansible_inventory_hosts(id) ON DELETE CASCADE
+constraint ansible_inventory_host_reports fk_ansible_inventory_host_reports_source FOREIGN KEY (source_id) REFERENCES ansible_inventory_sources(id) ON DELETE CASCADE
 constraint ansible_inventory_hosts ansible_inventory_hosts_pkey PRIMARY KEY (id)
 constraint ansible_inventory_hosts fk_ansible_inventories_hosts FOREIGN KEY (inventory_id) REFERENCES ansible_inventories(id) ON DELETE CASCADE
 constraint ansible_inventory_sources ansible_inventory_sources_pkey PRIMARY KEY (id)
@@ -2098,6 +2266,8 @@ constraint runner_plan_inputs ck_plan_input_state_size CHECK ((state_size_bytes 
 constraint runner_plan_inputs ck_runner_plan_generation_nonnegative CHECK ((generation >= 0))
 constraint runner_plan_inputs ck_runner_plan_input_attempt_positive CHECK ((attempt > 0))
 constraint runner_plan_inputs ck_runner_plan_input_state_binding CHECK ((((state_version_id IS NULL) AND (state_digest IS NULL)) OR ((state_version_id IS NOT NULL) AND (state_digest IS NOT NULL) AND (octet_length(state_digest) = 32))))
+constraint runner_plan_inputs ck_runner_plan_lock_digest CHECK (((lock_digest IS NULL) OR (octet_length(lock_digest) = 32)))
+constraint runner_plan_inputs ck_runner_plan_lock_size CHECK ((lock_size_bytes >= 0))
 constraint runner_plan_inputs fk_runner_plan_inputs_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint runner_plan_inputs runner_plan_inputs_pkey PRIMARY KEY (id)
 constraint runners fk_runners_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id)
@@ -2105,6 +2275,10 @@ constraint runners fk_runners_organization FOREIGN KEY (organization_id) REFEREN
 constraint runners runners_pkey PRIMARY KEY (id)
 constraint run_phase_states fk_run_phase_states_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint run_phase_states run_phase_states_pkey PRIMARY KEY (id)
+constraint run_provider_lock_observations ck_run_provider_lock_attempt CHECK ((attempt > 0))
+constraint run_provider_lock_observations ck_run_provider_lock_phase CHECK (((phase)::text = ANY ((ARRAY['plan'::character varying, 'apply'::character varying])::text[])))
+constraint run_provider_lock_observations fk_run_provider_lock_observations_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint run_provider_lock_observations run_provider_lock_observations_pkey PRIMARY KEY (run_id, phase)
 constraint runs fk_runs_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint runs fk_runs_configuration_version FOREIGN KEY (configuration_version_id) REFERENCES configuration_versions(id) ON DELETE SET NULL
 constraint runs fk_runs_runner FOREIGN KEY (runner_id) REFERENCES runners(id) ON DELETE SET NULL
@@ -2188,8 +2362,25 @@ constraint variable_set_workspaces fk_variable_set_workspaces_workspace FOREIGN 
 constraint variable_set_workspaces variable_set_workspaces_pkey PRIMARY KEY (variable_set_id, workspace_id)
 constraint vault_o_id_c_configurations fk_vault_o_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vault_o_id_c_configurations vault_o_id_c_configurations_pkey PRIMARY KEY (id)
+constraint vcs_comparison_effects fk_vcs_comparison_effects_comparison FOREIGN KEY (comparison_id) REFERENCES vcs_comparisons(id) ON DELETE CASCADE
+constraint vcs_comparison_effects vcs_comparison_effects_pkey PRIMARY KEY (comparison_id, resource_type, resource_id)
+constraint vcs_comparisons fk_vcs_comparisons_checkpoint FOREIGN KEY (checkpoint_id) REFERENCES vcs_ref_checkpoints(id) ON DELETE CASCADE
+constraint vcs_comparisons fk_vcs_comparisons_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_comparisons fk_vcs_comparisons_work_item FOREIGN KEY (work_item_id) REFERENCES work_items(id) ON DELETE SET NULL
+constraint vcs_comparisons vcs_comparisons_pkey PRIMARY KEY (id)
+constraint vcs_connection_git_remotes fk_vcs_connection_git_remotes_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_connection_git_remotes fk_vcs_connections_git_remote FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_connection_git_remotes vcs_connection_git_remotes_pkey PRIMARY KEY (vcs_connection_id)
+constraint vcs_connection_health fk_vcs_connection_health_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_connection_health fk_vcs_connections_health FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_connection_health vcs_connection_health_pkey PRIMARY KEY (vcs_connection_id)
 constraint vcs_connections fk_vcs_connections_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vcs_connections vcs_connections_pkey PRIMARY KEY (id)
+constraint vcs_poll_targets fk_vcs_poll_targets_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_poll_targets fk_vcs_poll_targets_vcs_connection FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_poll_targets vcs_poll_targets_pkey PRIMARY KEY (id)
+constraint vcs_ref_checkpoints fk_vcs_ref_checkpoints_target FOREIGN KEY (target_id) REFERENCES vcs_poll_targets(id) ON DELETE CASCADE
+constraint vcs_ref_checkpoints vcs_ref_checkpoints_pkey PRIMARY KEY (id)
 constraint webhook_events fk_webhook_events_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint webhook_events webhook_events_pkey PRIMARY KEY (id)
 constraint work_items fk_work_items_runner FOREIGN KEY (runner_id) REFERENCES runners(id) ON DELETE SET NULL NOT VALID
@@ -2227,6 +2418,8 @@ step cloud_inventory_source_options
 step ansible_credential_defaults_to_none
 step ansible_host_default_port_to_none
 step work_items_without_parent
+step workspace_vcs_default_branch
+step workspace_latest_resource_count
 == upgraded
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
@@ -2302,6 +2495,7 @@ column ansible_inventories.created_at timestamp with time zone nullable=YES
 column ansible_inventories.credential_id uuid nullable=YES
 column ansible_inventories.credential_repository_id character varying(64) nullable=NO default ''::character varying
 column ansible_inventories.description text nullable=YES
+column ansible_inventories.host_reports_ready boolean nullable=NO default false
 column ansible_inventories.id uuid nullable=NO default uuid_generate_v4()
 column ansible_inventories.identity_binding_id uuid nullable=YES
 column ansible_inventories.inventory_path character varying(500) nullable=YES
@@ -2337,6 +2531,10 @@ column ansible_inventory_groups.updated_at timestamp with time zone nullable=YES
 column ansible_inventory_groups.variables jsonb nullable=YES default jsonb_build_object()
 column ansible_inventory_host_groups.ansible_inventory_group_id uuid nullable=NO default uuid_generate_v4()
 column ansible_inventory_host_groups.ansible_inventory_host_id uuid nullable=NO default uuid_generate_v4()
+column ansible_inventory_host_groups.reported_by uuid[] nullable=YES
+column ansible_inventory_host_reports.host_id uuid nullable=NO
+column ansible_inventory_host_reports.id uuid nullable=NO default uuid_generate_v4()
+column ansible_inventory_host_reports.source_id uuid nullable=YES
 column ansible_inventory_hosts.created_at timestamp with time zone nullable=YES
 column ansible_inventory_hosts.description text nullable=YES
 column ansible_inventory_hosts.enabled boolean nullable=NO
@@ -2361,6 +2559,7 @@ column ansible_inventory_sources.group_by_availability_zone boolean nullable=YES
 column ansible_inventory_sources.group_by_instance_id boolean nullable=YES default false
 column ansible_inventory_sources.group_by_region boolean nullable=NO
 column ansible_inventory_sources.group_by_tag character varying(255) nullable=YES
+column ansible_inventory_sources.host_reports_ready boolean nullable=NO default false
 column ansible_inventory_sources.hostname_var character varying(100) nullable=YES default 'public_ip'::character varying
 column ansible_inventory_sources.hosts_count bigint nullable=YES default 0
 column ansible_inventory_sources.id uuid nullable=NO default uuid_generate_v4()
@@ -2903,6 +3102,9 @@ column configuration_versions.status character varying(50) nullable=NO default '
 column configuration_versions.updated_at timestamp with time zone nullable=YES
 column configuration_versions.upload_token character varying(255) nullable=YES
 column configuration_versions.upload_url text nullable=YES
+column configuration_versions.vcs_connection_id uuid nullable=YES
+column configuration_versions.vcs_link_generation bigint nullable=YES
+column configuration_versions.vcs_repository character varying(500) nullable=NO default ''::character varying
 column configuration_versions.workspace_id character varying(20) nullable=NO
 column gcpo_id_c_configurations.created_at timestamp with time zone nullable=YES
 column gcpo_id_c_configurations.id character varying(24) nullable=NO
@@ -3038,6 +3240,7 @@ column organizations.email character varying(255) nullable=YES
 column organizations.id uuid nullable=NO default uuid_generate_v4()
 column organizations.identity_binding_id uuid nullable=YES
 column organizations.name character varying(255) nullable=NO
+column organizations.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column organizations.run_timeout bigint nullable=YES default 0
 column organizations.send_passing_statuses_for_untriggered_speculative_plans boolean nullable=YES default false
 column organizations.speculative_plan_management_enabled boolean nullable=YES default true
@@ -3076,6 +3279,7 @@ column projects.id uuid nullable=NO default uuid_generate_v4()
 column projects.identity_binding_id uuid nullable=YES
 column projects.name character varying(255) nullable=NO
 column projects.organization_id uuid nullable=NO
+column projects.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column projects.run_timeout bigint nullable=YES default 0
 column projects.settings_overwritten boolean nullable=YES default false
 column projects.tofu_run_image_id uuid nullable=YES
@@ -3155,6 +3359,12 @@ column run_phase_states.resources jsonb nullable=NO
 column run_phase_states.run_id character varying(20) nullable=NO
 column run_phase_states.summary jsonb nullable=YES
 column run_phase_states.updated_at timestamp with time zone nullable=YES
+column run_provider_lock_observations.attempt bigint nullable=NO
+column run_provider_lock_observations.created_at timestamp with time zone nullable=YES
+column run_provider_lock_observations.observation jsonb nullable=NO
+column run_provider_lock_observations.phase character varying(10) nullable=NO
+column run_provider_lock_observations.run_id character varying(20) nullable=NO
+column run_provider_lock_observations.updated_at timestamp with time zone nullable=YES
 column run_tasks.association_revision bigint nullable=NO default 1
 column run_tasks.category character varying(50) nullable=NO default 'task'::character varying
 column run_tasks.created_at timestamp with time zone nullable=YES
@@ -3180,6 +3390,7 @@ column runner_blob_fetches.created_at timestamp with time zone nullable=YES
 column runner_blob_fetches.id uuid nullable=NO default uuid_generate_v4()
 column runner_blob_fetches.job_id character varying(64) nullable=NO
 column runner_blob_fetches.name character varying(255) nullable=NO
+column runner_job_executions.attempt bigint nullable=NO default 0
 column runner_job_executions.created_at timestamp with time zone nullable=YES
 column runner_job_executions.error_message text nullable=YES
 column runner_job_executions.finished_at timestamp with time zone nullable=YES
@@ -3240,8 +3451,13 @@ column runner_plan_artifacts.modules_size_bytes bigint nullable=NO default 0
 column runner_plan_artifacts.run_id character varying(20) nullable=NO
 column runner_plan_artifacts.size_bytes bigint nullable=NO
 column runner_plan_inputs.attempt bigint nullable=NO
+column runner_plan_inputs.committed_providers jsonb nullable=YES
 column runner_plan_inputs.generation bigint nullable=NO
 column runner_plan_inputs.id uuid nullable=NO default uuid_generate_v4()
+column runner_plan_inputs.lock_digest bytea nullable=YES
+column runner_plan_inputs.lock_size_bytes bigint nullable=NO default 0
+column runner_plan_inputs.provider_lock_level character varying(16) nullable=NO default ''::character varying
+column runner_plan_inputs.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column runner_plan_inputs.run_id character varying(20) nullable=NO
 column runner_plan_inputs.state_digest bytea nullable=YES
 column runner_plan_inputs.state_size_bytes bigint nullable=NO default 0
@@ -3299,6 +3515,7 @@ column runs.configuration_version_id character varying(20) nullable=YES
 column runs.created_at timestamp with time zone nullable=YES
 column runs.created_by uuid nullable=YES
 column runs.dispatched_at timestamp with time zone nullable=YES
+column runs.engine_version character varying(50) nullable=NO default ''::character varying
 column runs.error_message text nullable=YES
 column runs.id character varying(20) nullable=NO
 column runs.last_commit_status_state character varying(20) nullable=YES
@@ -3628,6 +3845,56 @@ column vault_o_id_c_configurations.organization_id uuid nullable=NO
 column vault_o_id_c_configurations.role_name character varying(512) nullable=NO
 column vault_o_id_c_configurations.tls_ca_certificate text nullable=YES
 column vault_o_id_c_configurations.updated_at timestamp with time zone nullable=YES
+column vcs_comparison_effects.comparison_id uuid nullable=NO
+column vcs_comparison_effects.detail text nullable=NO default ''::text
+column vcs_comparison_effects.effect_id character varying(64) nullable=NO default ''::character varying
+column vcs_comparison_effects.outcome character varying(16) nullable=NO default 'owed'::character varying
+column vcs_comparison_effects.resource_id character varying(64) nullable=NO
+column vcs_comparison_effects.resource_type character varying(24) nullable=NO
+column vcs_comparisons.author character varying(256) nullable=NO default ''::character varying
+column vcs_comparisons.base_commit character varying(64) nullable=NO default ''::character varying
+column vcs_comparisons.checkpoint_id uuid nullable=NO
+column vcs_comparisons.decided_at timestamp with time zone nullable=YES
+column vcs_comparisons.finish_error text nullable=NO default ''::text
+column vcs_comparisons.finished_at timestamp with time zone nullable=YES
+column vcs_comparisons.head_commit character varying(64) nullable=NO default ''::character varying
+column vcs_comparisons.id uuid nullable=NO default uuid_generate_v4()
+column vcs_comparisons.organization_id uuid nullable=NO
+column vcs_comparisons.paths jsonb nullable=YES
+column vcs_comparisons.reason character varying(32) nullable=NO default ''::character varying
+column vcs_comparisons.requested_at timestamp with time zone nullable=NO
+column vcs_comparisons.result character varying(16) nullable=NO default ''::character varying
+column vcs_comparisons.status character varying(16) nullable=NO
+column vcs_comparisons.work_item_id character varying(64) nullable=YES
+column vcs_connection_git_remotes.auth_method character varying(16) nullable=NO
+column vcs_connection_git_remotes.ca_certificate text nullable=NO default ''::text
+column vcs_connection_git_remotes.credentials_version bigint nullable=NO default 1
+column vcs_connection_git_remotes.known_hosts text nullable=NO default ''::text
+column vcs_connection_git_remotes.organization_id uuid nullable=NO
+column vcs_connection_git_remotes.pending_public_key text nullable=NO default ''::text
+column vcs_connection_git_remotes.pending_secret text nullable=NO default ''::text
+column vcs_connection_git_remotes.public_key text nullable=NO default ''::text
+column vcs_connection_git_remotes.secret text nullable=NO default ''::text
+column vcs_connection_git_remotes.url character varying(255) nullable=NO
+column vcs_connection_git_remotes.username text nullable=NO default ''::text
+column vcs_connection_git_remotes.vcs_connection_id uuid nullable=NO
+column vcs_connection_git_remotes.verified_at timestamp with time zone nullable=YES
+column vcs_connection_health.consecutive_failures bigint nullable=NO default 0
+column vcs_connection_health.created_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_error_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_error_class character varying(20) nullable=NO default ''::character varying
+column vcs_connection_health.last_error_status bigint nullable=NO default 0
+column vcs_connection_health.last_poll_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_success_at timestamp with time zone nullable=YES
+column vcs_connection_health.last_webhook_at timestamp with time zone nullable=YES
+column vcs_connection_health.organization_id uuid nullable=NO
+column vcs_connection_health.poll_hold_until timestamp with time zone nullable=YES
+column vcs_connection_health.rate_limit bigint nullable=YES
+column vcs_connection_health.rate_observed_at timestamp with time zone nullable=YES
+column vcs_connection_health.rate_remaining bigint nullable=YES
+column vcs_connection_health.rate_reset_at timestamp with time zone nullable=YES
+column vcs_connection_health.updated_at timestamp with time zone nullable=YES
+column vcs_connection_health.vcs_connection_id uuid nullable=NO
 column vcs_connections.access_token text nullable=YES
 column vcs_connections.account_name character varying(255) nullable=YES
 column vcs_connections.account_type character varying(50) nullable=YES
@@ -3641,6 +3908,37 @@ column vcs_connections.refresh_token text nullable=YES
 column vcs_connections.token_expires_at timestamp with time zone nullable=YES
 column vcs_connections.updated_at timestamp with time zone nullable=YES
 column vcs_connections.webhook_url character varying(500) nullable=YES
+column vcs_poll_targets.consecutive_failures bigint nullable=NO default 0
+column vcs_poll_targets.created_at timestamp with time zone nullable=YES
+column vcs_poll_targets.default_branch character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.default_etag character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.id uuid nullable=NO default uuid_generate_v4()
+column vcs_poll_targets.known_tags jsonb nullable=YES
+column vcs_poll_targets.last_error_at timestamp with time zone nullable=YES
+column vcs_poll_targets.last_error_class character varying(20) nullable=NO default ''::character varying
+column vcs_poll_targets.last_polled_at timestamp with time zone nullable=YES
+column vcs_poll_targets.next_poll_at timestamp with time zone nullable=NO
+column vcs_poll_targets.organization_id uuid nullable=NO
+column vcs_poll_targets.poll_default boolean nullable=NO default false
+column vcs_poll_targets.poll_pulls boolean nullable=NO default false
+column vcs_poll_targets.poll_tags boolean nullable=NO default false
+column vcs_poll_targets.pull_heads jsonb nullable=YES
+column vcs_poll_targets.pulls_etag character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.repository character varying(500) nullable=NO
+column vcs_poll_targets.tags_etag character varying(255) nullable=NO default ''::character varying
+column vcs_poll_targets.updated_at timestamp with time zone nullable=YES
+column vcs_poll_targets.vcs_connection_id uuid nullable=NO
+column vcs_ref_checkpoints.advanced_by character varying(10) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.branch character varying(255) nullable=NO
+column vcs_ref_checkpoints.commit character varying(64) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.created_at timestamp with time zone nullable=YES
+column vcs_ref_checkpoints.dispatched boolean nullable=NO
+column vcs_ref_checkpoints.etag character varying(255) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.id uuid nullable=NO default uuid_generate_v4()
+column vcs_ref_checkpoints.observed_at timestamp with time zone nullable=YES
+column vcs_ref_checkpoints.previous_commit character varying(64) nullable=NO default ''::character varying
+column vcs_ref_checkpoints.target_id uuid nullable=NO
+column vcs_ref_checkpoints.updated_at timestamp with time zone nullable=YES
 column webhook_events.branch character varying(255) nullable=YES
 column webhook_events.commit character varying(64) nullable=YES
 column webhook_events.created_at timestamp with time zone nullable=YES
@@ -3654,12 +3952,14 @@ column webhook_events.processed_at timestamp with time zone nullable=YES
 column webhook_events.provider character varying(50) nullable=NO
 column webhook_events.repository character varying(500) nullable=YES
 column webhook_events.response_code bigint nullable=YES
+column webhook_events.source character varying(10) nullable=NO default 'webhook'::character varying
 column webhook_events.status character varying(20) nullable=NO default 'success'::character varying
 column work_items.agent_pool_id uuid nullable=YES
 column work_items.agent_pool_source character varying(32) nullable=YES
 column work_items.attempt bigint nullable=NO default 0
 column work_items.claim_recovery boolean nullable=NO default false
 column work_items.commit character varying(100) nullable=YES
+column work_items.comparison_id uuid nullable=YES
 column work_items.created_at timestamp with time zone nullable=YES
 column work_items.error_message text nullable=YES
 column work_items.finished_at timestamp with time zone nullable=YES
@@ -3688,6 +3988,7 @@ column work_items.playbook_snapshot_source character varying(64) nullable=YES
 column work_items.playbook_snapshot_upload_id uuid nullable=YES
 column work_items.project_id uuid nullable=YES
 column work_items.queued_at timestamp with time zone nullable=YES
+column work_items.requested_commit character varying(64) nullable=YES
 column work_items.requested_ref character varying(255) nullable=YES
 column work_items.run_id character varying(64) nullable=YES
 column work_items.runner_id uuid nullable=YES
@@ -3734,11 +4035,13 @@ column workspaces.last_drift_check_at timestamp with time zone nullable=YES
 column workspaces.locked boolean nullable=YES default false
 column workspaces.locked_at timestamp with time zone nullable=YES
 column workspaces.locked_by uuid nullable=YES
+column workspaces.locked_by_scope character varying(64) nullable=YES
 column workspaces.locked_reason text nullable=YES
 column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
 column workspaces.organization_id uuid nullable=YES
 column workspaces.project_id uuid nullable=NO
+column workspaces.provider_lock_mode character varying(16) nullable=NO default ''::character varying
 column workspaces.queue_all_runs boolean nullable=NO
 column workspaces.resource_count bigint nullable=YES default 0
 column workspaces.run_image_id uuid nullable=YES
@@ -3755,17 +4058,21 @@ column workspaces.tofu_version character varying(50) nullable=YES
 column workspaces.trigger_patterns text nullable=YES
 column workspaces.trigger_prefixes text nullable=YES
 column workspaces.updated_at timestamp with time zone nullable=YES
-column workspaces.vcs_branch character varying(255) nullable=YES default 'main'::character varying
+column workspaces.vcs_branch character varying(255) nullable=YES default ''::character varying
 column workspaces.vcs_connection_id uuid nullable=YES
 column workspaces.vcs_ingress_submodules boolean nullable=YES default false
+column workspaces.vcs_link_generation bigint nullable=NO default 0
 column workspaces.vcs_provider character varying(50) nullable=YES
 column workspaces.vcs_repository character varying(500) nullable=YES
 column workspaces.vcs_tags_regex character varying(500) nullable=YES
 column workspaces.vcs_webhook_secret character varying(255) nullable=YES
 column workspaces.working_directory character varying(500) nullable=YES
 index CREATE UNIQUE INDEX agent_pool_allowed_projects_pkey ON public.agent_pool_allowed_projects USING btree (agent_pool_id, project_id)
+index CREATE INDEX idx_agent_pool_allowed_projects_project_id ON public.agent_pool_allowed_projects USING btree (project_id)
 index CREATE UNIQUE INDEX agent_pool_allowed_workspaces_pkey ON public.agent_pool_allowed_workspaces USING btree (agent_pool_id, workspace_id)
+index CREATE INDEX idx_agent_pool_allowed_workspaces_workspace_id ON public.agent_pool_allowed_workspaces USING btree (workspace_id)
 index CREATE UNIQUE INDEX agent_pool_excluded_workspaces_pkey ON public.agent_pool_excluded_workspaces USING btree (agent_pool_id, workspace_id)
+index CREATE INDEX idx_agent_pool_excluded_workspaces_workspace_id ON public.agent_pool_excluded_workspaces USING btree (workspace_id)
 index CREATE UNIQUE INDEX agent_pools_pkey ON public.agent_pools USING btree (id)
 index CREATE UNIQUE INDEX idx_agent_pool_hosted_org ON public.agent_pools USING btree (organization_id) WHERE ((kind)::text = 'hosted'::text)
 index CREATE UNIQUE INDEX idx_agent_pool_org_name ON public.agent_pools USING btree (organization_id, name)
@@ -3774,8 +4081,10 @@ index CREATE UNIQUE INDEX ansible_configs_pkey ON public.ansible_configs USING b
 index CREATE UNIQUE INDEX idx_ansible_config_org ON public.ansible_configs USING btree (organization_id)
 index CREATE UNIQUE INDEX idx_ansible_config_project ON public.ansible_configs USING btree (project_id)
 index CREATE UNIQUE INDEX idx_ansible_config_workspace ON public.ansible_configs USING btree (workspace_id)
+index CREATE INDEX idx_ansible_configs_created_by_id ON public.ansible_configs USING btree (created_by_id)
 index CREATE INDEX idx_ansible_configs_organization_id ON public.ansible_configs USING btree (organization_id)
 index CREATE INDEX idx_ansible_configs_project_id ON public.ansible_configs USING btree (project_id)
+index CREATE INDEX idx_ansible_configs_updated_by_id ON public.ansible_configs USING btree (updated_by_id)
 index CREATE INDEX idx_ansible_configs_workspace_id ON public.ansible_configs USING btree (workspace_id)
 index CREATE UNIQUE INDEX ansible_constructed_inputs_pkey ON public.ansible_constructed_inputs USING btree (constructed_id, input_id)
 index CREATE UNIQUE INDEX ansible_credential_types_pkey ON public.ansible_credential_types USING btree (id)
@@ -3798,6 +4107,10 @@ index CREATE INDEX idx_ansible_inventory_groups_parent_id ON public.ansible_inve
 index CREATE INDEX idx_ansible_inventory_groups_source_id ON public.ansible_inventory_groups USING btree (source_id)
 index CREATE UNIQUE INDEX idx_inventory_group ON public.ansible_inventory_groups USING btree (inventory_id, name)
 index CREATE UNIQUE INDEX ansible_inventory_host_groups_pkey ON public.ansible_inventory_host_groups USING btree (ansible_inventory_group_id, ansible_inventory_host_id)
+index CREATE INDEX idx_ansible_inventory_host_groups_ansible_inventory_host_id ON public.ansible_inventory_host_groups USING btree (ansible_inventory_host_id)
+index CREATE UNIQUE INDEX ansible_inventory_host_reports_pkey ON public.ansible_inventory_host_reports USING btree (id)
+index CREATE INDEX idx_ansible_inventory_host_reports_host_id ON public.ansible_inventory_host_reports USING btree (host_id)
+index CREATE INDEX idx_ansible_inventory_host_reports_source_id ON public.ansible_inventory_host_reports USING btree (source_id)
 index CREATE UNIQUE INDEX ansible_inventory_hosts_pkey ON public.ansible_inventory_hosts USING btree (id)
 index CREATE INDEX idx_ansible_inventory_hosts_enabled_by_source_id ON public.ansible_inventory_hosts USING btree (enabled_by_source_id)
 index CREATE INDEX idx_ansible_inventory_hosts_inventory_id ON public.ansible_inventory_hosts USING btree (inventory_id)
@@ -3813,12 +4126,14 @@ index CREATE UNIQUE INDEX ansible_inventory_syncs_pkey ON public.ansible_invento
 index CREATE INDEX idx_ansible_inventory_syncs_inventory_id ON public.ansible_inventory_syncs USING btree (inventory_id)
 index CREATE INDEX idx_ansible_inventory_syncs_source_id ON public.ansible_inventory_syncs USING btree (source_id)
 index CREATE UNIQUE INDEX ansible_job_credentials_pkey ON public.ansible_job_credentials USING btree (ansible_job_id, ansible_credential_id)
+index CREATE INDEX idx_ansible_job_credentials_ansible_credential_id ON public.ansible_job_credentials USING btree (ansible_credential_id)
 index CREATE UNIQUE INDEX ansible_job_events_pkey ON public.ansible_job_events USING btree (id)
 index CREATE INDEX idx_ansible_job_events_event ON public.ansible_job_events USING btree (event)
 index CREATE INDEX idx_ansible_job_events_host ON public.ansible_job_events USING btree (host)
 index CREATE INDEX idx_ansible_job_events_job_id ON public.ansible_job_events USING btree (job_id)
 index CREATE INDEX idx_job_counter ON public.ansible_job_events USING btree (counter)
 index CREATE UNIQUE INDEX ansible_job_template_credentials_pkey ON public.ansible_job_template_credentials USING btree (ansible_job_template_id, ansible_credential_id)
+index CREATE INDEX idx_ansible_job_template_credentials_ansible_credential_id ON public.ansible_job_template_credentials USING btree (ansible_credential_id)
 index CREATE UNIQUE INDEX ansible_job_template_variables_pkey ON public.ansible_job_template_variables USING btree (id)
 index CREATE INDEX idx_ansible_job_template_variables_job_template_id ON public.ansible_job_template_variables USING btree (job_template_id)
 index CREATE UNIQUE INDEX idx_job_template_key ON public.ansible_job_template_variables USING btree (job_template_id, key)
@@ -3870,14 +4185,21 @@ index CREATE INDEX idx_ansible_workflow_job_edges_source_node_job_id ON public.a
 index CREATE INDEX idx_ansible_workflow_job_edges_target_node_job_id ON public.ansible_workflow_job_edges USING btree (target_node_job_id)
 index CREATE INDEX idx_ansible_workflow_job_edges_workflow_job_id ON public.ansible_workflow_job_edges USING btree (workflow_job_id)
 index CREATE UNIQUE INDEX ansible_workflow_jobs_pkey ON public.ansible_workflow_jobs USING btree (id)
+index CREATE INDEX idx_ansible_workflow_jobs_inventory_id ON public.ansible_workflow_jobs USING btree (inventory_id)
 index CREATE INDEX idx_ansible_workflow_jobs_schedule_created ON public.ansible_workflow_jobs USING btree (schedule_id, created_at)
 index CREATE INDEX idx_ansible_workflow_jobs_workflow_id ON public.ansible_workflow_jobs USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflow_node_jobs_pkey ON public.ansible_workflow_node_jobs USING btree (id)
+index CREATE INDEX idx_ansible_workflow_node_jobs_ansible_job_id ON public.ansible_workflow_node_jobs USING btree (ansible_job_id)
 index CREATE INDEX idx_ansible_workflow_node_jobs_node_id ON public.ansible_workflow_node_jobs USING btree (node_id)
 index CREATE INDEX idx_ansible_workflow_node_jobs_workflow_job_id ON public.ansible_workflow_node_jobs USING btree (workflow_job_id)
 index CREATE UNIQUE INDEX ansible_workflow_nodes_pkey ON public.ansible_workflow_nodes USING btree (id)
+index CREATE INDEX idx_ansible_workflow_nodes_credential_id ON public.ansible_workflow_nodes USING btree (credential_id)
+index CREATE INDEX idx_ansible_workflow_nodes_inventory_id ON public.ansible_workflow_nodes USING btree (inventory_id)
+index CREATE INDEX idx_ansible_workflow_nodes_job_template_id ON public.ansible_workflow_nodes USING btree (job_template_id)
+index CREATE INDEX idx_ansible_workflow_nodes_nested_workflow_id ON public.ansible_workflow_nodes USING btree (nested_workflow_id)
 index CREATE INDEX idx_ansible_workflow_nodes_workflow_id ON public.ansible_workflow_nodes USING btree (workflow_id)
 index CREATE UNIQUE INDEX ansible_workflows_pkey ON public.ansible_workflows USING btree (id)
+index CREATE INDEX idx_ansible_workflows_inventory_id ON public.ansible_workflows USING btree (inventory_id)
 index CREATE INDEX idx_ansible_workflows_organization_id ON public.ansible_workflows USING btree (organization_id)
 index CREATE INDEX idx_ansible_workflows_project_id ON public.ansible_workflows USING btree (project_id)
 index CREATE UNIQUE INDEX api_keys_pkey ON public.api_keys USING btree (id)
@@ -3886,10 +4208,13 @@ index CREATE INDEX idx_api_keys_is_agent_token ON public.api_keys USING btree (i
 index CREATE INDEX idx_api_keys_is_audit_token ON public.api_keys USING btree (is_audit_token)
 index CREATE INDEX idx_api_keys_is_org_token ON public.api_keys USING btree (is_org_token)
 index CREATE INDEX idx_api_keys_is_team_token ON public.api_keys USING btree (is_team_token)
+index CREATE INDEX idx_api_keys_job_created ON public.api_keys USING btree (created_at) WHERE ((kind)::text = 'job'::text)
 index CREATE INDEX idx_api_keys_key_hash ON public.api_keys USING btree (key_hash)
+index CREATE INDEX idx_api_keys_key_prefix ON public.api_keys USING btree (key_prefix)
 index CREATE INDEX idx_api_keys_kind ON public.api_keys USING btree (kind)
 index CREATE INDEX idx_api_keys_organization_id ON public.api_keys USING btree (organization_id)
 index CREATE INDEX idx_api_keys_project_id ON public.api_keys USING btree (project_id)
+index CREATE INDEX idx_api_keys_scopes ON public.api_keys USING gin (scopes jsonb_path_ops)
 index CREATE INDEX idx_api_keys_team_id ON public.api_keys USING btree (team_id)
 index CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
 index CREATE UNIQUE INDEX audit_chain_heads_pkey ON public.audit_chain_heads USING btree (chain_scope)
@@ -3969,7 +4294,9 @@ index CREATE INDEX idx_notification_configurations_team_id ON public.notificatio
 index CREATE INDEX idx_notification_configurations_workspace_id ON public.notification_configurations USING btree (workspace_id)
 index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notification_configurations USING btree (id)
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
+index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
+index CREATE INDEX idx_organizations_default_agent_pool_id ON public.organizations USING btree (default_agent_pool_id)
 index CREATE UNIQUE INDEX idx_organizations_name ON public.organizations USING btree (name)
 index CREATE UNIQUE INDEX idx_organizations_name_lower ON public.organizations USING btree (lower((name)::text))
 index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree (id)
@@ -3978,6 +4305,7 @@ index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
 index CREATE UNIQUE INDEX pool_object_reports_pkey ON public.pool_object_reports USING btree (agent_pool_id, kind, name)
 index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name)
+index CREATE INDEX idx_projects_default_agent_pool_id ON public.projects USING btree (default_agent_pool_id)
 index CREATE INDEX idx_projects_organization_id ON public.projects USING btree (organization_id)
 index CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)
 index CREATE INDEX idx_provider_downloads_downloaded_at ON public.provider_downloads USING btree (downloaded_at)
@@ -4002,6 +4330,7 @@ index CREATE UNIQUE INDEX run_images_pkey ON public.run_images USING btree (id)
 index CREATE UNIQUE INDEX idx_run_phase ON public.run_phase_states USING btree (run_id, phase)
 index CREATE INDEX idx_run_phase_states_run_id ON public.run_phase_states USING btree (run_id)
 index CREATE UNIQUE INDEX run_phase_states_pkey ON public.run_phase_states USING btree (id)
+index CREATE UNIQUE INDEX run_provider_lock_observations_pkey ON public.run_provider_lock_observations USING btree (run_id, phase)
 index CREATE UNIQUE INDEX idx_run_task_org_name ON public.run_tasks USING btree (organization_id, name)
 index CREATE INDEX idx_run_tasks_organization_id ON public.run_tasks USING btree (organization_id)
 index CREATE UNIQUE INDEX run_tasks_pkey ON public.run_tasks USING btree (id)
@@ -4018,6 +4347,7 @@ index CREATE UNIQUE INDEX runner_mutation_attempts_pkey ON public.runner_mutatio
 index CREATE UNIQUE INDEX uq_runner_mutation_run_attempt ON public.runner_mutation_attempts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX uq_runner_mutation_workspace_unsettled ON public.runner_mutation_attempts USING btree (workspace_id) WHERE (settled_at IS NULL)
 index CREATE UNIQUE INDEX runner_mutation_isolations_pkey ON public.runner_mutation_isolations USING btree (hold_id)
+index CREATE INDEX idx_runner_plan_artifacts_input_id ON public.runner_plan_artifacts USING btree (input_id)
 index CREATE UNIQUE INDEX runner_plan_artifacts_pkey ON public.runner_plan_artifacts USING btree (id)
 index CREATE UNIQUE INDEX uq_runner_plan_artifact_attempt ON public.runner_plan_artifacts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX runner_plan_inputs_pkey ON public.runner_plan_inputs USING btree (id)
@@ -4033,9 +4363,11 @@ index CREATE INDEX idx_runs_agent_pool_id ON public.runs USING btree (agent_pool
 index CREATE INDEX idx_runs_configuration_version_id ON public.runs USING btree (configuration_version_id)
 index CREATE INDEX idx_runs_created_by ON public.runs USING btree (created_by)
 index CREATE INDEX idx_runs_dispatched_at ON public.runs USING btree (dispatched_at)
+index CREATE INDEX idx_runs_notify ON public.runs USING btree (updated_at) WHERE ((status)::text <> (notified_status)::text)
 index CREATE INDEX idx_runs_run_triggers_fired_at ON public.runs USING btree (run_triggers_fired_at)
 index CREATE INDEX idx_runs_runner_id ON public.runs USING btree (runner_id)
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
+index CREATE INDEX idx_runs_unfired_triggers ON public.runs USING btree (completed_at) WHERE (((status)::text = 'applied'::text) AND (run_triggers_fired_at IS NULL) AND (completed_at IS NOT NULL))
 index CREATE INDEX idx_runs_workspace_id ON public.runs USING btree (workspace_id)
 index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
@@ -4070,6 +4402,7 @@ index CREATE INDEX idx_tag_bindings_project_id ON public.tag_bindings USING btre
 index CREATE INDEX idx_tag_bindings_workspace_id ON public.tag_bindings USING btree (workspace_id)
 index CREATE UNIQUE INDEX tag_bindings_pkey ON public.tag_bindings USING btree (id)
 index CREATE INDEX idx_task_plan_grants_organization_id ON public.task_plan_grants USING btree (organization_id)
+index CREATE INDEX idx_task_plan_grants_task_id ON public.task_plan_grants USING btree (task_id)
 index CREATE UNIQUE INDEX task_plan_grants_pkey ON public.task_plan_grants USING btree (workspace_id, task_id, association)
 index CREATE INDEX idx_task_result_outcomes_task_result_id ON public.task_result_outcomes USING btree (task_result_id)
 index CREATE UNIQUE INDEX task_result_outcomes_pkey ON public.task_result_outcomes USING btree (id)
@@ -4080,13 +4413,16 @@ index CREATE UNIQUE INDEX idx_task_stage_run_stage ON public.task_stages USING b
 index CREATE INDEX idx_task_stages_run_id ON public.task_stages USING btree (run_id)
 index CREATE INDEX idx_task_stages_status ON public.task_stages USING btree (status)
 index CREATE UNIQUE INDEX task_stages_pkey ON public.task_stages USING btree (id)
+index CREATE INDEX idx_team_members_user_id ON public.team_members USING btree (user_id)
 index CREATE UNIQUE INDEX idx_team_user ON public.team_members USING btree (team_id, user_id)
 index CREATE UNIQUE INDEX team_members_pkey ON public.team_members USING btree (id)
 index CREATE UNIQUE INDEX idx_team_organization_accesses_team_id ON public.team_organization_accesses USING btree (team_id)
 index CREATE UNIQUE INDEX team_organization_accesses_pkey ON public.team_organization_accesses USING btree (id)
 index CREATE UNIQUE INDEX idx_team_project ON public.team_project_accesses USING btree (team_id, project_id)
+index CREATE INDEX idx_team_project_accesses_project_id ON public.team_project_accesses USING btree (project_id)
 index CREATE UNIQUE INDEX team_project_accesses_pkey ON public.team_project_accesses USING btree (id)
 index CREATE UNIQUE INDEX idx_team_workspace ON public.team_workspace_accesses USING btree (team_id, workspace_id)
+index CREATE INDEX idx_team_workspace_accesses_workspace_id ON public.team_workspace_accesses USING btree (workspace_id)
 index CREATE UNIQUE INDEX team_workspace_accesses_pkey ON public.team_workspace_accesses USING btree (id)
 index CREATE UNIQUE INDEX idx_org_team ON public.teams USING btree (organization_id, name)
 index CREATE INDEX idx_teams_sso_team_id ON public.teams USING btree (sso_team_id)
@@ -4094,14 +4430,17 @@ index CREATE UNIQUE INDEX teams_pkey ON public.teams USING btree (id)
 index CREATE UNIQUE INDEX uni_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USING btree (version)
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
-index CREATE UNIQUE INDEX idx_users_email_lower ON public.users USING btree (lower((email)::text)) WHERE ((email)::text <> ''::text)
+index CREATE UNIQUE INDEX idx_users_account_email_lower ON public.users USING btree (lower((email)::text)) WHERE (((email)::text <> ''::text) AND ((zitadel_subject)::text !~~ 'invited-%'::text))
 index CREATE UNIQUE INDEX idx_users_zitadel_subject ON public.users USING btree (zitadel_subject)
 index CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
+index CREATE INDEX idx_variable_set_job_templates_ansible_job_template_id ON public.variable_set_job_templates USING btree (ansible_job_template_id)
 index CREATE UNIQUE INDEX variable_set_job_templates_pkey ON public.variable_set_job_templates USING btree (variable_set_id, ansible_job_template_id)
+index CREATE INDEX idx_variable_set_projects_project_id ON public.variable_set_projects USING btree (project_id)
 index CREATE UNIQUE INDEX variable_set_projects_pkey ON public.variable_set_projects USING btree (variable_set_id, project_id)
 index CREATE UNIQUE INDEX idx_variable_set_key ON public.variable_set_variables USING btree (variable_set_id, key)
 index CREATE INDEX idx_variable_set_variables_variable_set_id ON public.variable_set_variables USING btree (variable_set_id)
 index CREATE UNIQUE INDEX variable_set_variables_pkey ON public.variable_set_variables USING btree (id)
+index CREATE INDEX idx_variable_set_workspaces_workspace_id ON public.variable_set_workspaces USING btree (workspace_id)
 index CREATE UNIQUE INDEX variable_set_workspaces_pkey ON public.variable_set_workspaces USING btree (variable_set_id, workspace_id)
 index CREATE INDEX idx_variable_sets_created_by ON public.variable_sets USING btree (created_by)
 index CREATE INDEX idx_variable_sets_organization_id ON public.variable_sets USING btree (organization_id)
@@ -4112,15 +4451,33 @@ index CREATE UNIQUE INDEX idx_workspace_key ON public.variables USING btree (wor
 index CREATE UNIQUE INDEX variables_pkey ON public.variables USING btree (id)
 index CREATE INDEX idx_vault_o_id_c_configurations_organization_id ON public.vault_o_id_c_configurations USING btree (organization_id)
 index CREATE UNIQUE INDEX vault_o_id_c_configurations_pkey ON public.vault_o_id_c_configurations USING btree (id)
+index CREATE UNIQUE INDEX vcs_comparison_effects_pkey ON public.vcs_comparison_effects USING btree (comparison_id, resource_type, resource_id)
+index CREATE INDEX idx_vcs_comparisons_checkpoint_id ON public.vcs_comparisons USING btree (checkpoint_id)
+index CREATE UNIQUE INDEX idx_vcs_comparisons_open ON public.vcs_comparisons USING btree (checkpoint_id) WHERE (((status)::text = 'pending'::text) OR ((status)::text = 'decided'::text))
+index CREATE INDEX idx_vcs_comparisons_organization_id ON public.vcs_comparisons USING btree (organization_id)
+index CREATE INDEX idx_vcs_comparisons_status ON public.vcs_comparisons USING btree (status)
+index CREATE UNIQUE INDEX idx_vcs_comparisons_work_item_id ON public.vcs_comparisons USING btree (work_item_id)
+index CREATE UNIQUE INDEX vcs_comparisons_pkey ON public.vcs_comparisons USING btree (id)
+index CREATE INDEX idx_vcs_connection_git_remotes_organization_id ON public.vcs_connection_git_remotes USING btree (organization_id)
+index CREATE UNIQUE INDEX vcs_connection_git_remotes_pkey ON public.vcs_connection_git_remotes USING btree (vcs_connection_id)
+index CREATE INDEX idx_vcs_connection_health_organization_id ON public.vcs_connection_health USING btree (organization_id)
+index CREATE UNIQUE INDEX vcs_connection_health_pkey ON public.vcs_connection_health USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX idx_vcs_connections_account_identity ON public.vcs_connections USING btree (organization_id, provider, lower((COALESCE(account_name, ''::character varying))::text)) WHERE ((COALESCE(installation_id, ''::character varying))::text = ''::text)
 index CREATE UNIQUE INDEX idx_vcs_connections_installation_identity ON public.vcs_connections USING btree (organization_id, installation_id) WHERE (((provider)::text = 'github'::text) AND ((COALESCE(installation_id, ''::character varying))::text <> ''::text))
 index CREATE INDEX idx_vcs_connections_organization_id ON public.vcs_connections USING btree (organization_id)
 index CREATE UNIQUE INDEX vcs_connections_pkey ON public.vcs_connections USING btree (id)
+index CREATE UNIQUE INDEX idx_vcs_poll_targets_connection_repository ON public.vcs_poll_targets USING btree (vcs_connection_id, repository)
+index CREATE INDEX idx_vcs_poll_targets_next_poll_at ON public.vcs_poll_targets USING btree (next_poll_at)
+index CREATE INDEX idx_vcs_poll_targets_organization_id ON public.vcs_poll_targets USING btree (organization_id)
+index CREATE UNIQUE INDEX vcs_poll_targets_pkey ON public.vcs_poll_targets USING btree (id)
+index CREATE UNIQUE INDEX idx_vcs_ref_checkpoints_target_branch ON public.vcs_ref_checkpoints USING btree (target_id, branch)
+index CREATE UNIQUE INDEX vcs_ref_checkpoints_pkey ON public.vcs_ref_checkpoints USING btree (id)
 index CREATE INDEX idx_webhook_events_organization_id ON public.webhook_events USING btree (organization_id)
 index CREATE UNIQUE INDEX webhook_events_pkey ON public.webhook_events USING btree (id)
 index CREATE UNIQUE INDEX idx_work_items_active_configuration_snapshot ON public.work_items USING btree (run_id) WHERE (((kind)::text = 'configuration_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE UNIQUE INDEX idx_work_items_active_module_tag_snapshot ON public.work_items USING btree (module_id, requested_ref) WHERE (((kind)::text = 'module_tag_snapshot'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying])::text[])))
 index CREATE INDEX idx_work_items_agent_pool_id ON public.work_items USING btree (agent_pool_id)
+index CREATE INDEX idx_work_items_comparison_id ON public.work_items USING btree (comparison_id)
 index CREATE INDEX idx_work_items_created_at ON public.work_items USING btree (created_at)
 index CREATE INDEX idx_work_items_inventory_id ON public.work_items USING btree (inventory_id)
 index CREATE INDEX idx_work_items_inventory_source_id ON public.work_items USING btree (inventory_source_id)
@@ -4140,6 +4497,7 @@ index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks US
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
 index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name)
 index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
+index CREATE INDEX idx_workspaces_agent_pool_id ON public.workspaces USING btree (agent_pool_id)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
 index CREATE INDEX idx_workspaces_vcs_connection_id ON public.workspaces USING btree (vcs_connection_id)
@@ -4178,6 +4536,9 @@ constraint ansible_inventory_groups fk_ansible_inventory_groups_children FOREIGN
 constraint ansible_inventory_host_groups ansible_inventory_host_groups_pkey PRIMARY KEY (ansible_inventory_group_id, ansible_inventory_host_id)
 constraint ansible_inventory_host_groups fk_ansible_inventory_host_groups_ansible_inventory_group FOREIGN KEY (ansible_inventory_group_id) REFERENCES ansible_inventory_groups(id) ON DELETE CASCADE
 constraint ansible_inventory_host_groups fk_ansible_inventory_host_groups_ansible_inventory_host FOREIGN KEY (ansible_inventory_host_id) REFERENCES ansible_inventory_hosts(id) ON DELETE CASCADE
+constraint ansible_inventory_host_reports ansible_inventory_host_reports_pkey PRIMARY KEY (id)
+constraint ansible_inventory_host_reports fk_ansible_inventory_host_reports_host FOREIGN KEY (host_id) REFERENCES ansible_inventory_hosts(id) ON DELETE CASCADE
+constraint ansible_inventory_host_reports fk_ansible_inventory_host_reports_source FOREIGN KEY (source_id) REFERENCES ansible_inventory_sources(id) ON DELETE CASCADE
 constraint ansible_inventory_hosts ansible_inventory_hosts_pkey PRIMARY KEY (id)
 constraint ansible_inventory_hosts fk_ansible_inventories_hosts FOREIGN KEY (inventory_id) REFERENCES ansible_inventories(id) ON DELETE CASCADE
 constraint ansible_inventory_sources ansible_inventory_sources_pkey PRIMARY KEY (id)
@@ -4343,6 +4704,8 @@ constraint runner_plan_inputs ck_plan_input_state_size CHECK ((state_size_bytes 
 constraint runner_plan_inputs ck_runner_plan_generation_nonnegative CHECK ((generation >= 0))
 constraint runner_plan_inputs ck_runner_plan_input_attempt_positive CHECK ((attempt > 0))
 constraint runner_plan_inputs ck_runner_plan_input_state_binding CHECK ((((state_version_id IS NULL) AND (state_digest IS NULL)) OR ((state_version_id IS NOT NULL) AND (state_digest IS NOT NULL) AND (octet_length(state_digest) = 32))))
+constraint runner_plan_inputs ck_runner_plan_lock_digest CHECK (((lock_digest IS NULL) OR (octet_length(lock_digest) = 32)))
+constraint runner_plan_inputs ck_runner_plan_lock_size CHECK ((lock_size_bytes >= 0))
 constraint runner_plan_inputs fk_runner_plan_inputs_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint runner_plan_inputs runner_plan_inputs_pkey PRIMARY KEY (id)
 constraint runners fk_runners_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id)
@@ -4350,6 +4713,10 @@ constraint runners fk_runners_organization FOREIGN KEY (organization_id) REFEREN
 constraint runners runners_pkey PRIMARY KEY (id)
 constraint run_phase_states fk_run_phase_states_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint run_phase_states run_phase_states_pkey PRIMARY KEY (id)
+constraint run_provider_lock_observations ck_run_provider_lock_attempt CHECK ((attempt > 0))
+constraint run_provider_lock_observations ck_run_provider_lock_phase CHECK (((phase)::text = ANY ((ARRAY['plan'::character varying, 'apply'::character varying])::text[])))
+constraint run_provider_lock_observations fk_run_provider_lock_observations_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint run_provider_lock_observations run_provider_lock_observations_pkey PRIMARY KEY (run_id, phase)
 constraint runs fk_runs_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint runs fk_runs_configuration_version FOREIGN KEY (configuration_version_id) REFERENCES configuration_versions(id) ON DELETE SET NULL
 constraint runs fk_runs_runner FOREIGN KEY (runner_id) REFERENCES runners(id) ON DELETE SET NULL
@@ -4433,8 +4800,25 @@ constraint variable_set_workspaces fk_variable_set_workspaces_workspace FOREIGN 
 constraint variable_set_workspaces variable_set_workspaces_pkey PRIMARY KEY (variable_set_id, workspace_id)
 constraint vault_o_id_c_configurations fk_vault_o_id_c_configurations_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vault_o_id_c_configurations vault_o_id_c_configurations_pkey PRIMARY KEY (id)
+constraint vcs_comparison_effects fk_vcs_comparison_effects_comparison FOREIGN KEY (comparison_id) REFERENCES vcs_comparisons(id) ON DELETE CASCADE
+constraint vcs_comparison_effects vcs_comparison_effects_pkey PRIMARY KEY (comparison_id, resource_type, resource_id)
+constraint vcs_comparisons fk_vcs_comparisons_checkpoint FOREIGN KEY (checkpoint_id) REFERENCES vcs_ref_checkpoints(id) ON DELETE CASCADE
+constraint vcs_comparisons fk_vcs_comparisons_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_comparisons fk_vcs_comparisons_work_item FOREIGN KEY (work_item_id) REFERENCES work_items(id) ON DELETE SET NULL
+constraint vcs_comparisons vcs_comparisons_pkey PRIMARY KEY (id)
+constraint vcs_connection_git_remotes fk_vcs_connection_git_remotes_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_connection_git_remotes fk_vcs_connections_git_remote FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_connection_git_remotes vcs_connection_git_remotes_pkey PRIMARY KEY (vcs_connection_id)
+constraint vcs_connection_health fk_vcs_connection_health_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_connection_health fk_vcs_connections_health FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_connection_health vcs_connection_health_pkey PRIMARY KEY (vcs_connection_id)
 constraint vcs_connections fk_vcs_connections_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vcs_connections vcs_connections_pkey PRIMARY KEY (id)
+constraint vcs_poll_targets fk_vcs_poll_targets_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+constraint vcs_poll_targets fk_vcs_poll_targets_vcs_connection FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_poll_targets vcs_poll_targets_pkey PRIMARY KEY (id)
+constraint vcs_ref_checkpoints fk_vcs_ref_checkpoints_target FOREIGN KEY (target_id) REFERENCES vcs_poll_targets(id) ON DELETE CASCADE
+constraint vcs_ref_checkpoints vcs_ref_checkpoints_pkey PRIMARY KEY (id)
 constraint webhook_events fk_webhook_events_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint webhook_events webhook_events_pkey PRIMARY KEY (id)
 constraint work_items fk_work_items_runner FOREIGN KEY (runner_id) REFERENCES runners(id) ON DELETE SET NULL NOT VALID
@@ -4473,3 +4857,5 @@ step cloud_inventory_source_options
 step ansible_credential_defaults_to_none
 step ansible_host_default_port_to_none
 step work_items_without_parent
+step workspace_vcs_default_branch
+step workspace_latest_resource_count

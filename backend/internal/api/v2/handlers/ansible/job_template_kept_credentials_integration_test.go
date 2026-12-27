@@ -346,7 +346,7 @@ func TestTemplateEdit_NamesWhatTheCallerMayRead(t *testing.T) {
 	// Template write without playbook read.
 	f.grant(t, &models.TeamOrganizationAccess{ManageAnsibleJobTemplates: true}, nil)
 	code, body = patch(map[string]string{"playbook": f.playbook2})
-	assertBadRequest(t, code, body, "playbook not found")
+	assertBadRequest(t, code, body, "playbook not found in the template's project")
 	code, body = patch(map[string]string{"playbook": f.playbook})
 	assertStatus(t, "the playbook the template already names", code, body, http.StatusOK)
 	f.grant(t, &models.TeamOrganizationAccess{ManageAnsibleJobTemplates: true, ReadAnsiblePlaybooks: true}, nil)

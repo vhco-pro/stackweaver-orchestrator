@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -149,8 +150,9 @@ func TestRegistryCredentialUse_NeedsCredentialRights(t *testing.T) {
 		send(t, poolsOnly, http.MethodPatch, imagePath, `{"registry-credential-id":""}`, http.StatusOK)
 	})
 
-	// The credential's use changes between the read an update is judged by and its write: the update
-	// answers 409 and the stored row keeps the other change.
+	// The credential's use changes between the read an update is judged by and its write. The stored row
+	// keeps that change: an update of what the credential is used for answers 409 and stores nothing, and
+	// one of the name stores the name.
 	t.Run("concurrent", func(t *testing.T) {
 		racing, err := dbtest.Open(t, os.Getenv("TEST_DATABASE_URL"), nil)
 		if err != nil {
@@ -177,23 +179,38 @@ func TestRegistryCredentialUse_NeedsCredentialRights(t *testing.T) {
 
 		secretID := send(t, f.owner, http.MethodPost, secretsPath, secret("race", orgCred), http.StatusCreated)
 		imageID := send(t, f.owner, http.MethodPost, imagesPath, image("race", orgCred), http.StatusCreated)
-		for _, tc := range []struct{ table, path, id string }{
-			{"pull_secrets", "/api/v2/pull-secrets/", secretID},
-			{"run_images", "/api/v2/run-images/", imageID},
+		for _, tc := range []struct{ table, path, id, use string }{
+			{"pull_secrets", "/api/v2/pull-secrets/", secretID, `"secret-name":"sw-raced"`},
+			{"run_images", "/api/v2/run-images/", imageID, `"image":"registry.example/team/job:9"`},
 		} {
 			between = func() {
 				if err := f.db.Exec("UPDATE "+tc.table+" SET registry_credential_id = NULL WHERE id = ?", tc.id).Error; err != nil {
 					t.Error(err)
 				}
 			}
-			rec := platformAdminCall(t, rr, http.MethodPatch, tc.path+tc.id, browserAs(poolsOnly), `{"data":{"attributes":{"name":"raced"}}}`)
-			if rec.Code != http.StatusConflict {
-				t.Errorf("%s: %d %s, want 409", tc.table, rec.Code, rec.Body.String())
-			}
-			var kept int64
-			f.db.Table(tc.table).Where("id = ? AND registry_credential_id IS NULL AND name = 'race'", tc.id).Count(&kept)
-			if kept != 1 {
-				t.Errorf("%s: the update restored the credential another caller removed", tc.table)
+			for _, edit := range []struct {
+				attributes, name string
+				want             int
+			}{
+				{`"name":"raced",` + tc.use, "race", http.StatusConflict},
+				{`"name":"raced"`, "raced", http.StatusOK},
+			} {
+				if err := f.db.Exec("UPDATE "+tc.table+" SET registry_credential_id = ? WHERE id = ?", orgCred.ID, tc.id).Error; err != nil {
+					t.Fatal(err)
+				}
+				reads[tc.table] = 0
+				rec := platformAdminCall(t, rr, http.MethodPatch, tc.path+tc.id, browserAs(poolsOnly), `{"data":{"attributes":{`+edit.attributes+`}}}`)
+				if rec.Code != edit.want {
+					t.Errorf("%s %s: %d %s, want %d", tc.table, edit.attributes, rec.Code, rec.Body.String(), edit.want)
+				}
+				if edit.want == http.StatusConflict && !strings.Contains(rec.Body.String(), `"edit_conflict"`) {
+					t.Errorf("%s %s: %s, want edit_conflict", tc.table, edit.attributes, rec.Body.String())
+				}
+				var kept int64
+				f.db.Table(tc.table).Where("id = ? AND registry_credential_id IS NULL AND name = ?", tc.id, edit.name).Count(&kept)
+				if kept != 1 {
+					t.Errorf("%s %s: the row does not keep the other change with the name %s", tc.table, edit.attributes, edit.name)
+				}
 			}
 
 			// The row is deleted at the same point instead.
@@ -206,7 +223,7 @@ func TestRegistryCredentialUse_NeedsCredentialRights(t *testing.T) {
 					t.Error(err)
 				}
 			}
-			rec = platformAdminCall(t, rr, http.MethodPatch, tc.path+tc.id, browserAs(poolsOnly), `{"data":{"attributes":{"name":"raced"}}}`)
+			rec := platformAdminCall(t, rr, http.MethodPatch, tc.path+tc.id, browserAs(poolsOnly), `{"data":{"attributes":{"name":"raced"}}}`)
 			if rec.Code != http.StatusNotFound {
 				t.Errorf("%s deleted meanwhile: %d %s, want 404", tc.table, rec.Code, rec.Body.String())
 			}

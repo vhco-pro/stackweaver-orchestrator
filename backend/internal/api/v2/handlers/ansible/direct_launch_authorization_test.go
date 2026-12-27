@@ -419,6 +419,15 @@ func TestDirectLaunch_OrganizationToggles(t *testing.T) {
 	}
 }
 
+func TestDirectLaunch_CredentialDetailWithUnreadableProject(t *testing.T) {
+	f := setupDirectLaunch(t)
+	token := f.teamKey(t, launchToggles(), nil)
+	launch := f.own()
+	launch.credentials = []string{uuid.NewString()}
+	code, body := f.launch(t, token, launch)
+	assertBadRequest(t, code, body, "credential not found among the credentials of the organization or of the playbook's project")
+}
+
 // AC-03.
 func TestDirectLaunch_RefusesAMissingRight(t *testing.T) {
 	f := setupDirectLaunch(t)

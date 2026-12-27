@@ -279,20 +279,16 @@ func (h *RunImageHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "a run image's kind cannot change; create another")
 		return
 	}
-	useBefore := runImageCredentialUse(r)
+	loaded := *r
 	applyRunImageAttributes(r, &req)
 	if !h.validate(c, r) {
 		return
 	}
-	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, r.OrganizationID, useBefore, runImageCredentialUse(r)) {
+	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, r.OrganizationID, runImageCredentialUse(&loaded), runImageCredentialUse(r)) {
 		return
 	}
-	err := updateWithCredentialUse(h.db.WithContext(c.Request.Context()), r.ID, useBefore, runImageCredentialUse, func(tx *gorm.DB) error {
-		return repository.UpdateExisting(tx, r, r.ID, "run image")
-	})
-	if err != nil {
-		if errors.Is(err, errCredentialUseChanged) {
-			writeCredentialUseChanged(c)
+	if err := repository.UpdateRunImage(h.db.WithContext(c.Request.Context()), &loaded, r); err != nil {
+		if apierror.StateMutationConflict(c, err) {
 			return
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {

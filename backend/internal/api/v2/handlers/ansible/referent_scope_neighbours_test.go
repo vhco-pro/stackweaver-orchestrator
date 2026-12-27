@@ -27,6 +27,7 @@ package ansible
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
@@ -52,11 +53,12 @@ type neighbourScopeFixture struct {
 	db     *gorm.DB
 	member uuid.UUID
 
-	orgName   string
-	projectID uuid.UUID
-	inventory uuid.UUID
-	template  uuid.UUID // of the first organization, naming its playbook and inventory
-	source    uuid.UUID // an AWS inventory source of the first organization's inventory
+	orgName     string
+	projectName string
+	projectID   uuid.UUID
+	inventory   uuid.UUID
+	template    uuid.UUID // of the first organization, naming its playbook and inventory
+	source      uuid.UUID // an AWS inventory source of the first organization's inventory
 
 	// What the first organization owns.
 	project, playbook, playbook2, inventoryID, inventory2, sshCred, awsCred, vaultCred string
@@ -208,7 +210,7 @@ func setupNeighbourScope(t *testing.T) *neighbourScopeFixture {
 
 	return &neighbourScopeFixture{
 		router: router, db: db, member: member.ID,
-		orgName: orgA.Name, projectID: projA.ID, inventory: invA.ID, template: tmplA.ID, source: sourceA.ID,
+		orgName: orgA.Name, projectName: projA.Name, projectID: projA.ID, inventory: invA.ID, template: tmplA.ID, source: sourceA.ID,
 		project: projA.ID.String(), playbook: pbA.ID.String(), playbook2: pbA2.ID.String(),
 		inventoryID: invA.ID.String(), inventory2: invA2.ID.String(),
 		sshCred: sshA.ID.String(), awsCred: awsA.ID.String(), vaultCred: vaultA.ID.String(),
@@ -374,7 +376,7 @@ func (f *neighbourScopeFixture) assertOneAnswer(t *testing.T, writes []neighbour
 // assertNotLaunched posts to a launch path with no body and requires that nothing was started:
 // a refusal, no new job, no credential of the second organization on any job, and no row of the
 // second organization named in the answer.
-func (f *neighbourScopeFixture) assertNotLaunched(t *testing.T, path string) {
+func (f *neighbourScopeFixture) assertNotLaunched(t *testing.T, path string) (int, []byte) {
 	t.Helper()
 	stored := f.stored(t)
 	code, body := f.call(t, http.MethodPost, path, "")
@@ -389,6 +391,7 @@ func (f *neighbourScopeFixture) assertNotLaunched(t *testing.T, path string) {
 	if after := f.stored(t); after != stored {
 		t.Errorf("the refused launch changed what is stored:\n  before %+v\n  after  %+v", stored, after)
 	}
+	return code, body
 }
 
 func (f *neighbourScopeFixture) launchWrites() (orgJobs string, credentials []neighbourWrite) {
@@ -396,11 +399,45 @@ func (f *neighbourScopeFixture) launchWrites() (orgJobs string, credentials []ne
 	launchWith := func(path string) func(t *testing.T, id string) (int, []byte) {
 		return func(t *testing.T, id string) (int, []byte) {
 			t.Helper()
-			return f.call(t, http.MethodPost, path, neighbourDocument(t, "ansible-jobs", neighbourName(), f.own("", ""), []string{id}))
+			relationships := f.own("", "")
+			delete(relationships, "project")
+			return f.call(t, http.MethodPost, path, neighbourDocument(t, "ansible-jobs", neighbourName(), relationships, []string{id}))
 		}
 	}
 	return orgJobs, []neighbourWrite{
-		{"a job launch naming a credential", launchWith(orgJobs), f.otherSSH, "credential not found"},
+		{"a job launch naming a credential", launchWith(orgJobs), f.otherSSH, f.credentialNotFound()},
+	}
+}
+
+func (f *neighbourScopeFixture) credentialNotFound() string {
+	return fmt.Sprintf("credential not found among the credentials of the organization or of project %q", f.projectName)
+}
+
+func TestJobCredentialScopeDetail(t *testing.T) {
+	f := setupCredentialUse(t)
+	f.grant(t, &models.TeamOrganizationAccess{ManageAnsible: true, ReadProjects: true}, nil)
+
+	_, launches := f.launchWrites()
+	_, _, templates := f.templateWrites()
+	writes := append(launches, neighbourWrite{
+		name: "ad hoc command", send: f.runCommandNaming("credential-id"), foreign: f.otherSSH, detail: f.credentialNotFound(),
+	})
+	for _, w := range templates {
+		if w.foreign == f.otherSSH {
+			writes = append(writes, w)
+		}
+	}
+	for _, w := range writes {
+		t.Run(w.name, func(t *testing.T) {
+			code, missing := w.send(t, uuid.NewString())
+			assertBadRequest(t, code, missing, w.detail)
+			for _, id := range []string{f.sibCred.String(), f.otherSSH} {
+				gotCode, got := w.send(t, id)
+				if gotCode != code || !bytes.Equal(got, missing) {
+					t.Errorf("credential %s got %d %s, missing got %d %s", id, gotCode, got, code, missing)
+				}
+			}
+		})
 	}
 }
 
@@ -437,7 +474,8 @@ func TestJobLaunchReferents_StoredCredentialsAreNotTrusted(t *testing.T) {
 		f.exec(t, "INSERT INTO ansible_job_template_credentials (ansible_job_template_id, ansible_credential_id) VALUES (?, ?)", f.template, f.otherSSH)
 		// Put back whatever the case finds, so the next one starts from a clean template.
 		defer f.exec(t, "DELETE FROM ansible_job_template_credentials WHERE ansible_job_template_id = ?", f.template)
-		f.assertNotLaunched(t, launch)
+		code, body := f.assertNotLaunched(t, launch)
+		assertBadRequest(t, code, body, f.credentialNotFound())
 	})
 	t.Run("a template holding its organization's credential is launched with it", func(t *testing.T) {
 		f.exec(t, "INSERT INTO ansible_job_template_credentials (ansible_job_template_id, ansible_credential_id) VALUES (?, ?)", f.template, f.sshCred)
@@ -458,7 +496,8 @@ func TestJobLaunchReferents_StoredCredentialsAreNotTrusted(t *testing.T) {
 			t.Fatalf("inserting the job row: %v", err)
 		}
 		f.exec(t, "INSERT INTO ansible_job_credentials (ansible_job_id, ansible_credential_id) VALUES (?, ?)", job.ID, f.otherSSH)
-		f.assertNotLaunched(t, "/api/v2/ansible/jobs/"+job.ID.String()+"/actions/relaunch")
+		code, body := f.assertNotLaunched(t, "/api/v2/ansible/jobs/"+job.ID.String()+"/actions/relaunch")
+		assertBadRequest(t, code, body, f.credentialNotFound())
 	})
 }
 

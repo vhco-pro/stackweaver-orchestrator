@@ -5,6 +5,7 @@ package terraform
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -163,7 +164,7 @@ func (h *NotificationConfigurationHandlerV2) applyAttributes(nc *models.Notifica
 	if a.URL != nil {
 		nc.URL = *a.URL
 	}
-	if a.Triggers != nil {
+	if a.Triggers != nil && !sameNotificationTriggers(nc.Triggers, a.Triggers) {
 		nc.Triggers = models.StringArray(a.Triggers)
 	}
 	if a.EmailAddresses != nil {
@@ -184,6 +185,17 @@ func (h *NotificationConfigurationHandlerV2) applyAttributes(nc *models.Notifica
 		nc.Token = enc
 	}
 	return nil
+}
+
+// Delivery matches triggers by membership. Keep the saved order for equivalent requests.
+func sameNotificationTriggers(stored, requested []string) bool {
+	if slices.Equal(stored, requested) {
+		return true
+	}
+	stored, requested = slices.Clone(stored), slices.Clone(requested)
+	slices.Sort(stored)
+	slices.Sort(requested)
+	return slices.Equal(slices.Compact(stored), slices.Compact(requested))
 }
 
 // Create handles POST /workspaces/:id/notification-configurations
@@ -452,11 +464,19 @@ func (h *NotificationConfigurationHandlerV2) Update(c *gin.Context) {
 		ncError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	loaded := *nc
 	if err := h.applyAttributes(nc, &req); err != nil {
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to prepare notification configuration")
 		return
 	}
-	if err := h.repo.Update(nc); err != nil {
+	var decrypt func(string) (string, error)
+	if h.cryptoService != nil {
+		decrypt = h.cryptoService.Decrypt
+	}
+	if err := h.repo.Update(&loaded, nc, decrypt); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update notification configuration")
 		return
 	}

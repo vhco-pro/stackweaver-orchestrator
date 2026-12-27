@@ -21,7 +21,6 @@ import (
 type TeamMemberHandlerV2 struct {
 	teamRepo    *repository.TeamRepository
 	orgRepo     *repository.OrganizationRepository
-	userRepo    *repository.UserRepository
 	authService *auth.Service
 	rbacService *rbac.Service
 }
@@ -29,14 +28,12 @@ type TeamMemberHandlerV2 struct {
 func NewTeamMemberHandlerV2(
 	teamRepo *repository.TeamRepository,
 	orgRepo *repository.OrganizationRepository,
-	userRepo *repository.UserRepository,
 	authService *auth.Service,
 	rbacService *rbac.Service,
 ) *TeamMemberHandlerV2 {
 	return &TeamMemberHandlerV2{
 		teamRepo:    teamRepo,
 		orgRepo:     orgRepo,
-		userRepo:    userRepo,
 		authService: authService,
 		rbacService: rbacService,
 	}
@@ -59,9 +56,13 @@ func (h *TeamMemberHandlerV2) requireTeamMembershipManagement(c *gin.Context, te
 		return false
 	}
 
+	return requireVisibleTeamMembershipManagement(c, h.rbacService, user.ID, team)
+}
+
+func requireVisibleTeamMembershipManagement(c *gin.Context, permissions *rbac.Service, userID uuid.UUID, team *models.Team) bool {
 	ctx := c.Request.Context()
 	if team.Name == models.TeamNameOwners {
-		isOwner, err := h.rbacService.IsOrgOwner(ctx, user.ID, team.OrganizationID)
+		isOwner, err := permissions.IsOrgOwner(ctx, userID, team.OrganizationID)
 		if err == nil && isOwner {
 			return true
 		}
@@ -69,10 +70,10 @@ func (h *TeamMemberHandlerV2) requireTeamMembershipManagement(c *gin.Context, te
 		return false
 	}
 
-	if hasPermission, err := h.rbacService.CheckOrgManageTeams(ctx, user.ID, team.OrganizationID); err == nil && hasPermission {
+	if hasPermission, err := permissions.CheckOrgManageTeams(ctx, userID, team.OrganizationID); err == nil && hasPermission {
 		return true
 	}
-	if hasPermission, err := h.rbacService.CheckOrgManageMembership(ctx, user.ID, team.OrganizationID); err == nil && hasPermission {
+	if hasPermission, err := permissions.CheckOrgManageMembership(ctx, userID, team.OrganizationID); err == nil && hasPermission {
 		return true
 	}
 	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization admins can manage team membership")
@@ -233,51 +234,21 @@ func (h *TeamMemberHandlerV2) AddOrganizationMemberships(c *gin.Context) {
 			return
 		}
 
-		// Get organization membership
-		membership, err := h.orgRepo.GetMemberByID(membershipID)
-		if err != nil {
-			if err == gorm.ErrRecordNotFound {
-				logger.Errorf("TeamMember AddOrganizationMemberships - Membership %s not found. This may indicate Terraform state is out of sync.", membershipRef.ID)
-				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s. This may indicate the membership was deleted or recreated with a different ID.", membershipRef.ID))
-				return
-			}
-			logger.Errorf("TeamMember AddOrganizationMemberships - Error getting membership %s: %v", membershipRef.ID, err)
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve organization membership")
+		err = h.teamRepo.AddOrganizationMembership(c.Request.Context(), team, membershipID, "")
+		switch {
+		case errors.Is(err, repository.ErrTeamNotFound):
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 			return
-		}
-
-		// Verify membership belongs to same organization as team
-		if membership.OrganizationID != team.OrganizationID {
+		case errors.Is(err, repository.ErrMembershipInOtherOrganization):
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Organization membership must belong to the same organization as the team")
 			return
-		}
-
-		// Add user to team (via team member)
-		// Check if already a member
-		existingMembers, _ := h.teamRepo.GetMembers(teamID)
-		alreadyMember := false
-		for _, member := range existingMembers {
-			if member.ID == membership.UserID {
-				alreadyMember = true
-				break
-			}
-		}
-
-		if !alreadyMember {
-			if err := h.teamRepo.AddMember(teamID, membership.UserID); err != nil {
-				if errors.Is(err, repository.ErrNotOrganizationMember) {
-					jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s", membershipRef.ID))
-					return
-				}
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
-					return
-				}
-				logger.Debugf("TeamMember AddOrganizationMemberships - Failed to add member: %v", err)
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add user to team: %v", err))
-				return
-			}
-			logger.Debugf("TeamMember AddOrganizationMemberships - Added user %s to team %s", membership.UserID.String(), teamIDStr)
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Organization membership not found: %s. This may indicate the membership was deleted or recreated with a different ID.", membershipRef.ID))
+			return
+		case err != nil:
+			logger.Errorf("Adding organization membership %s to team %s: %v", membershipID, team.ID, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not add user to team")
+			return
 		}
 	}
 
@@ -325,70 +296,29 @@ func (h *TeamMemberHandlerV2) RemoveOrganizationMemberships(c *gin.Context) {
 		return
 	}
 
-	userIDs := make([]uuid.UUID, 0, len(req.Data))
-	// Process each organization membership
-	for _, membershipRef := range req.Data {
-		if membershipRef.Type != "organization-memberships" {
+	membershipIDs := make([]uuid.UUID, 0, len(req.Data))
+	for _, ref := range req.Data {
+		if ref.Type != "organization-memberships" {
 			continue
 		}
-
-		membershipID, err := uuid.Parse(membershipRef.ID)
-		if err != nil {
-			logger.Debugf("TeamMember RemoveOrganizationMemberships - Invalid membership ID: %s", membershipRef.ID)
-			continue
+		if id, err := uuid.Parse(ref.ID); err == nil {
+			membershipIDs = append(membershipIDs, id)
 		}
-
-		// Resolve the membership to a user id only within the team's organization, so a membership
-		// id of another organization is answered exactly as a missing one (ErrRecordNotFound) and
-		// reads no more than a missing one: a foreign id is neither acted on nor an oracle for
-		// memberships elsewhere. A membership that is gone or in another organization is skipped,
-		// so the destroy path stays forgiving (a stale id does not fail the request).
-		userID, err := h.orgRepo.MemberUserIDInOrg(team.OrganizationID, membershipID)
-		if err != nil {
-			if err == gorm.ErrRecordNotFound {
-				logger.Warnf("TeamMember RemoveOrganizationMemberships - Membership %s not in this team's organization (missing, foreign, or out of sync), continuing", membershipRef.ID)
-				continue
-			}
-			logger.Errorf("TeamMember RemoveOrganizationMemberships - Error resolving membership %s: %v", membershipRef.ID, err)
-			continue
-		}
-
-		userIDs = append(userIDs, userID)
 	}
-	if !h.removeMembers(c, team, userIDs) {
+	if h.writeRemovalError(c, team, h.teamRepo.RemoveOrganizationMemberships(c.Request.Context(), team, membershipIDs)) {
 		return
 	}
-
-	// TFE returns 204 No Content on success
 	c.Status(http.StatusNoContent)
 }
 
-// removeMembers removes team members by user id, for callers that already hold the membership ids
-// (RemoveOrganizationMemberships) and so have no address to recheck.
-func (h *TeamMemberHandlerV2) removeMembers(c *gin.Context, team *models.Team, userIDs []uuid.UUID) bool {
-	switch err := h.teamRepo.RemoveMembers(team, userIDs); {
+func (h *TeamMemberHandlerV2) writeRemovalError(c *gin.Context, team *models.Team, err error) bool {
+	switch {
 	case errors.Is(err, repository.ErrLastOwner):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)
-		return false
 	case err != nil:
 		logger.Errorf("Removing members from team %s: %v", team.ID, err)
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to remove users from team")
-		return false
-	}
-	return true
-}
-
-// removeByEmail removes team members resolved from invited addresses, confirming under a lock that
-// each still holds the address it was resolved from (RemoveMembersForEmails) so an email change
-// between the resolve and the delete cannot strip the wrong member.
-func (h *TeamMemberHandlerV2) removeByEmail(c *gin.Context, team *models.Team, pairs []repository.TeamMemberEmail) bool {
-	switch err := h.teamRepo.RemoveMembersForEmails(team, pairs); {
-	case errors.Is(err, repository.ErrLastOwner):
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)
-		return false
-	case err != nil:
-		logger.Errorf("Removing members from team %s: %v", team.ID, err)
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to remove users from team")
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not remove users from team")
+	default:
 		return false
 	}
 	return true
@@ -397,35 +327,10 @@ func (h *TeamMemberHandlerV2) removeByEmail(c *gin.Context, team *models.Team, p
 // lastOwnerDetail answers a removal that would leave an organization without an owner.
 const lastOwnerDetail = "The 'owners' team must keep at least one member. Add another owner first."
 
-// resolveTeamMemberIdentifier resolves a tfe_team_members `usernames` entry to an existing user that
-// belongs to the team's organization. TFE addresses team members by a unique username; Stackweaver
-// provisions users from Zitadel without a populated username, so the identifier is resolved by EMAIL
-// (case-insensitive) - the stable, org-portable identity (documented divergence). The user must
-// already be a member of the team's organization (tenant safety: no cross-org resolution, and you add
-// existing org members to teams, matching TFE). Returns the user, or writes a JSON:API error + false.
-func (h *TeamMemberHandlerV2) resolveTeamMemberIdentifier(c *gin.Context, team *models.Team, identifier string) (*models.User, bool) {
-	// One organization-scoped lookup, so the same work runs whether the address is unknown,
-	// belongs to a user of another organization, or is a member of this one: a caller cannot tell
-	// from the answer or its timing whether an address exists elsewhere. A real lookup failure is
-	// a 500, not the membership answer, so it does not tell an operator to fix membership.
-	member, err := h.orgRepo.GetMemberByEmail(team.OrganizationID, identifier)
-	switch {
-	case err == nil:
-		return &member.User, true
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("%q is not a member of this organization - add them to the organization before adding them to a team", identifier))
-		return nil, false
-	default:
-		logger.Errorf("TeamMember resolve %q in org %s: %v", identifier, team.OrganizationID, err)
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve the user")
-		return nil, false
-	}
-}
-
 // AddUsers handles POST /api/v2/teams/:id/relationships/users
 // TFE spec: go-tfe TeamMembers.Add with Usernames. go-tfe serializes each username as the JSON:API
 // resource id of a "users" resource: {"data":[{"type":"users","id":"<username>"}]}. Stackweaver
-// resolves the id as an email (see resolveTeamMemberIdentifier). Reference:
+// resolves the id as an email within the organization. Reference:
 // https://developer.hashicorp.com/terraform/enterprise/api-docs/team-members#add-a-user-to-team
 func (h *TeamMemberHandlerV2) AddUsers(c *gin.Context) {
 	teamIDStr := c.Param("id")
@@ -466,40 +371,25 @@ func (h *TeamMemberHandlerV2) AddUsers(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid type, expected 'users'")
 			return
 		}
-		user, ok := h.resolveTeamMemberIdentifier(c, team, userRef.ID)
-		if !ok {
+		member, err := h.orgRepo.GetMemberByEmail(team.OrganizationID, userRef.ID)
+		if err == nil {
+			err = h.teamRepo.AddOrganizationMembership(c.Request.Context(), team, member.ID, userRef.ID)
+		}
+		switch {
+		case errors.Is(err, repository.ErrTeamNotFound):
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+			return
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("%q is not a member of this organization - add them to the organization before adding them to a team", userRef.ID))
+			return
+		case errors.Is(err, repository.ErrInviteEmailMoved):
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address %q no longer belongs to the account it matched. Try again.", userRef.ID))
+			return
+		case err != nil:
+			logger.Errorf("Adding address to team %s: %v", team.ID, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not add user to team")
 			return
 		}
-		// Idempotent: skip if already a member.
-		if isMember, _ := h.teamRepo.IsMember(teamID, user.ID); isMember {
-			continue
-		}
-		// AddMemberForEmail locks the resolved user row and confirms it still holds the invited
-		// address before inserting, so an email change between the resolve above and this insert
-		// cannot add the team membership to a user who no longer holds the address.
-		if err := h.teamRepo.AddMemberForEmail(teamID, user.ID, userRef.ID); err != nil {
-			// A concurrent add of the same (team, user) can win between the IsMember check above
-			// and this insert; the unique (team_id, user_id) index then rejects the loser. The
-			// request asked for that membership, which now exists, so it is idempotent, not a 500.
-			if repository.IsUniqueViolation(err) {
-				continue
-			}
-			if errors.Is(err, repository.ErrInviteEmailMoved) {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address %q no longer belongs to the account it matched; try again", userRef.ID))
-				return
-			}
-			if errors.Is(err, repository.ErrNotOrganizationMember) {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("User %q is not a member of this organization - add them to the organization before adding them to a team", userRef.ID))
-				return
-			}
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
-				return
-			}
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to add user to team: %v", err))
-			return
-		}
-		logger.Debugf("TeamMember AddUsers - Added user %s to team %s", user.ID.String(), teamIDStr)
 	}
 
 	c.Status(http.StatusNoContent)
@@ -542,23 +432,13 @@ func (h *TeamMemberHandlerV2) RemoveUsers(c *gin.Context) {
 		return
 	}
 
-	pairs := make([]repository.TeamMemberEmail, 0, len(req.Data))
-	for _, userRef := range req.Data {
-		if userRef.Type != "users" {
-			continue
+	emails := make([]string, 0, len(req.Data))
+	for _, ref := range req.Data {
+		if ref.Type == "users" {
+			emails = append(emails, ref.ID)
 		}
-		// Resolve by email but do NOT require current org membership on removal - a user removed from
-		// the org should still be strippable from the team, and destroy paths must be forgiving.
-		user, err := h.userRepo.GetByEmailCaseInsensitive(userRef.ID)
-		if err != nil || user == nil {
-			logger.Warnf("TeamMember RemoveUsers - No user for %q (may already be gone), continuing", userRef.ID)
-			continue
-		}
-		// Carry the address so the removal confirms the user still holds it under a lock, and does
-		// not strip a member whose address changed between this resolve and the delete.
-		pairs = append(pairs, repository.TeamMemberEmail{UserID: user.ID, Email: userRef.ID})
 	}
-	if !h.removeByEmail(c, team, pairs) {
+	if h.writeRemovalError(c, team, h.teamRepo.RemoveMembersByEmail(c.Request.Context(), team, emails)) {
 		return
 	}
 

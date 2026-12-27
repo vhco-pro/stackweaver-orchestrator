@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,7 +34,7 @@ import (
 var (
 	errCompletionAnswered = errors.New("completion refusal already answered")
 	errCompletionMissing  = errors.New("completion execution absent")
-	errCompletionDeleted  = errors.New("completion run or work item deleted")
+	errCompletionDeleted  = errors.New("completion job deleted")
 )
 
 // completedClaim captures the phase whose SQL outcome won. External finalization
@@ -212,6 +213,9 @@ func (h *RunnerAgentHandler) completeDeletedAnsibleClaim(c *gin.Context, princip
 		writeRunnerForbidden(c, "the execution belongs to a different launcher")
 		return errCompletionAnswered
 	}
+	if !runsAttempt(execution, principal.Attempt) {
+		return errCompletionDeleted
+	}
 	if execution.FinishedAt != nil || execution.IsComplete() {
 		return nil
 	}
@@ -222,6 +226,11 @@ func (h *RunnerAgentHandler) completeDeletedAnsibleClaim(c *gin.Context, princip
 	status := executionStatus(req.Status, false)
 	effect.outcome = executionOutcome(status)
 	return h.jobExecRepo.UpdateStatus(execution.ID, status, req.ErrorMessage)
+}
+
+// runsAttempt requires a known attempt before a report can settle the execution.
+func runsAttempt(execution *models.RunnerJobExecution, attempt int) bool {
+	return execution.Attempt > 0 && execution.Attempt == attempt
 }
 
 // lockedExecution reads and locks the execution of a job, or returns nil when it has none.
@@ -237,8 +246,8 @@ func lockedExecution(tx *gorm.DB, jobID uuid.UUID) (*models.RunnerJobExecution, 
 	return &execution, nil
 }
 
-// settleStoppedExecution settles the runner's execution of an Ansible job that was deleted, or canceled
-// in the reported attempt, when the launcher reports with its own key that nothing of the job runs: it
+// settleStoppedExecution settles the runner's execution of the reported attempt of an Ansible job that was
+// deleted or canceled, when the launcher reports with its own key that nothing of the job runs: it
 // stopped the placement after a restart, when it has no job token, or never placed it. The job itself is
 // over already, and the report is then answered as one for such a job is. The outcome is empty when
 // there was nothing to settle.
@@ -253,7 +262,7 @@ func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompl
 		return "", nil
 	}
 	execution, err := lockedExecution(tx, jobID)
-	if err != nil || execution == nil || execution.RunnerID != runnerID || execution.FinishedAt != nil || execution.IsComplete() {
+	if err != nil || execution == nil || execution.RunnerID != runnerID || execution.FinishedAt != nil || execution.IsComplete() || !runsAttempt(execution, req.Attempt) {
 		return "", err
 	}
 	status := executionStatus(req.Status, !deleted)
@@ -324,6 +333,13 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		}
 	} else {
 		job.FinishedAt = &now
+		recap, err := h.keepRecap(&job, req.Recap)
+		if err != nil {
+			return err
+		}
+		if recap {
+			columns = append(columns, recapColumns...)
+		}
 		switch req.Status {
 		case "completed":
 			job.Status = models.AnsibleJobStatusSuccessful
@@ -362,6 +378,35 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		}
 	}
 	return h.ansibleJobRepo.UpdateColumns(&job, columns...)
+}
+
+// keepRecap puts the totals of the recap a completion carries into the job, and stores its event when the
+// line of output it also came as was refused. It reports whether there was a recap.
+func (h *RunnerAgentHandler) keepRecap(job *models.AnsibleJob, line string) (bool, error) {
+	if line == "" {
+		return false, nil
+	}
+	eventData, err := ansible.DecodeEventLine(line)
+	if err != nil {
+		return false, nil //nolint:nilerr // a line that is no event is no recap
+	}
+	event, stats, ok := ansible.ParseJSONLEvent(job.ID, eventData, line, time.Now())
+	if !ok || stats == nil {
+		return false, nil
+	}
+	setRecapTotals(job, stats)
+	_, stored, err := h.ansibleJobRepo.ListEventsByJobAndType(job.ID, event.Event, 1, 0)
+	if err != nil {
+		return false, fmt.Errorf("reading the recap of the job: %w", err)
+	}
+	// As output, a line of this size would have been refused for good.
+	if stored > 0 || int64(len(line)) > cmp.Or(max(h.outputBodyCap, 0), DefaultOutputBodyCap) {
+		return true, nil
+	}
+	if err := h.ansibleJobRepo.CreateEventNextCounter(event); err != nil {
+		return false, fmt.Errorf("storing the recap of the job: %w", err)
+	}
+	return true, nil
 }
 
 // keepArtifacts puts what the job's play published into the job, or says in its output that it was not
@@ -460,6 +505,9 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 			return err
 		}
 	}
+	if err := h.recordProviderLock(c, &run, &req); err != nil {
+		return err
+	}
 	// The stored plan output's own names are the store's: a reported plan that uses one is refused
 	// before anything of it is kept.
 	if reservedPlanKey(req.PlanJSON) {
@@ -526,6 +574,40 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		return err
 	}
 	return repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID)
+}
+
+func (h *RunnerAgentHandler) recordProviderLock(c *gin.Context, run *models.Run, req *JobCompleteRequest) error {
+	ctx := c.Request.Context()
+	repo := repository.NewRunRepository(h.db)
+	input, ok, err := repo.RunnerPlanInput(ctx, run.ID, run.Attempt)
+	if run.ClaimedPhase == "apply" {
+		artifact, found, loadErr := repo.RunnerPlanArtifact(ctx, run.ID, run.Attempt)
+		input, ok, err = artifact.Input, found, loadErr
+	}
+	if err != nil {
+		return fmt.Errorf("reading the assigned provider lock: %w", err)
+	}
+	if !ok || input.ProviderLockMode == "" {
+		return nil
+	}
+	obs := req.ProviderLock
+	if obs != nil {
+		if err := repo.RecordProviderLock(ctx, run.ID, run.ClaimedPhase, run.Attempt, *obs); err != nil {
+			return err
+		}
+	}
+	if input.ProviderLockMode == settings.ProviderLockReadonly && req.Status == "completed" {
+		digest := describeProviderLock(&input).LockFileSHA256
+		if obs == nil || obs.BeforeSHA256 != digest || obs.AfterSHA256 != digest {
+			name := run.RunnerID.String()
+			if runner, err := h.runnerRepo.GetByID(*run.RunnerID); err == nil {
+				name = runner.Name
+			}
+			req.Status = "failed"
+			req.ErrorMessage = fmt.Sprintf("Launcher %s did not report the committed provider lock file before and after init.", name)
+		}
+	}
+	return nil
 }
 
 // reservedPlanKey reports whether a reported plan JSON has a top-level key that is one of the stored
@@ -702,11 +784,18 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	case "canceled":
 		status = models.WorkItemStatusCanceled
 	}
+	if item.Kind == models.WorkItemRepositoryComparison {
+		return h.completeComparison(c, &item, status, req)
+	}
 	// The configured runtime: applying the result of a file sync with a credential reads the credential.
 	if h.workItems == nil {
 		return errors.New("work items are not configured")
 	}
-	stored, err := h.workItems.InTx(h.db).FinishedStatus(c.Request.Context(), &item, status, req.ErrorMessage, req.WorkResult)
+	message := req.ErrorMessage
+	if item.Kind == models.WorkItemConfigurationSnapshot && message == models.RunErrorCaptureLinkChanged {
+		message = "the executor reported a capture failure"
+	}
+	stored, err := h.workItems.InTx(h.db).FinishedStatus(c.Request.Context(), &item, status, message, req.WorkResult)
 	if err != nil {
 		return err
 	}

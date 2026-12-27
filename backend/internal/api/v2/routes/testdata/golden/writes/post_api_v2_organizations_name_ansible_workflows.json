@@ -36,6 +36,8 @@
       "properties": {
         "data": {
           "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
           "properties": {
             "attributes": {
               "type": "object",
@@ -62,7 +64,8 @@
                   "type": "string"
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. Supply a nonblank workflow name."
                 },
                 "survey-enabled": {
                   "type": "boolean"
@@ -103,11 +106,15 @@
               }
             },
             "type": {
-              "type": "string"
+              "type": "string",
+              "description": "Send ansible-workflows. A missing or different type returns 400."
             }
           }
         }
-      }
+      },
+      "required": [
+        "data"
+      ]
     },
     "schema_source": "type",
     "bound_type": "ansible.CreateWorkflowRequest"

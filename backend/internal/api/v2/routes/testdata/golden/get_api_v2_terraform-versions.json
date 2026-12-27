@@ -1198,7 +1198,8 @@
         "prev-page": null,
         "total-count": 74,
         "total-pages": 1
-      }
+      },
+      "workspace-version-constraints": true
     }
   }
 }

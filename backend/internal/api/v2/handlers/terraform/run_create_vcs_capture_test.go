@@ -20,6 +20,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestRunCreate_VCSWorkspaceGetsAFetchingConfigurationVersion(t *testing.T) {
@@ -173,5 +176,139 @@ func TestRunCreate_AFailedRunInsertLeavesNoFetchingVersion(t *testing.T) {
 	f.db.Model(&models.ConfigurationVersion{}).Where("workspace_id = ? AND status = ?", f.workspace, models.ConfigurationVersionStatusFetching).Count(&fetching)
 	if fetching != 0 {
 		t.Errorf("a failed run insert left %d fetching configuration versions, want none", fetching)
+	}
+}
+
+func TestRunCreate_VCSDestroyCancelsRunsAcrossSources(t *testing.T) {
+	f := setupRunConfigurationVersions(t)
+	conn := &models.VCSConnection{OrganizationID: f.orgA, Provider: models.VCSProviderGitLab, AccountName: "destroy-" + uuid.NewString()}
+	require.NoError(t, f.db.Create(conn).Error)
+	t.Cleanup(func() { require.NoError(t, f.db.Delete(conn).Error) })
+	workspaces := repository.NewWorkspaceRepository(f.db)
+	oldRepo, newRepo := "acme/old", "acme/new"
+	linked, _, err := workspaces.UpdateVCSLink(t.Context(), f.workspace, repository.WorkspaceVCSUpdate{ConnectionID: &conn.ID, Repository: &oldRepo})
+	require.NoError(t, err)
+	earlier := &models.ConfigurationVersion{
+		WorkspaceID: f.workspace, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-vcs",
+		VCSLinkGeneration: &linked.VCSLinkGeneration, VCSRepository: oldRepo, VCSConnectionID: &conn.ID,
+	}
+	require.NoError(t, f.db.Create(earlier).Error)
+	t.Cleanup(func() {
+		require.NoError(t, f.db.Where("workspace_id = ? AND source = ?", f.workspace, "tfe-vcs").Delete(&models.ConfigurationVersion{}).Error)
+	})
+	t.Cleanup(func() {
+		require.NoError(t, f.db.Where("workspace_id = ?", f.workspace).Delete(&models.Run{}).Error)
+	})
+	runs := []*models.Run{
+		{WorkspaceID: f.workspace, ConfigurationVersionID: &f.own.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanAndApply, AutoApplyAfterPlan: true},
+		{WorkspaceID: f.workspace, ConfigurationVersionID: &earlier.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply, AutoApply: true},
+	}
+	for _, run := range runs {
+		require.NoError(t, f.db.Create(run).Error)
+	}
+	_, _, err = workspaces.UpdateVCSLink(t.Context(), f.workspace, repository.WorkspaceVCSUpdate{Repository: &newRepo})
+	require.NoError(t, err)
+	rec := f.postRunDocument(t, map[string]any{"is-destroy": true}, "")
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	for _, run := range runs {
+		require.NoError(t, f.db.Take(run, "id = ?", run.ID).Error)
+		if run.Status != models.RunStatusCancelled {
+			t.Errorf("run of configuration %s remained %s, want cancelled", *run.ConfigurationVersionID, run.Status)
+		}
+	}
+}
+
+func TestRunCreate_VCSCaptureAgainstDisconnect(t *testing.T) {
+	for _, disconnectFirst := range []bool{true, false} {
+		name := "admission first"
+		if disconnectFirst {
+			name = "disconnect first"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := setupRunConfigurationVersions(t)
+			conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: f.orgA, Provider: models.VCSProviderGitLab, AccountName: "capture-order-" + uuid.NewString()}
+			if err := f.db.Create(conn).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				f.db.Where("workspace_id = ?", f.workspace).Delete(&models.Run{})
+				f.db.Where("workspace_id = ? AND source = ?", f.workspace, "tfe-vcs").Delete(&models.ConfigurationVersion{})
+				f.db.Delete(conn)
+			})
+			workspaces := repository.NewWorkspaceRepository(f.db)
+			repo, branch := "acme/infra", "main"
+			linked, _, err := workspaces.UpdateVCSLink(t.Context(), f.workspace, repository.WorkspaceVCSUpdate{ConnectionID: &conn.ID, Repository: &repo, Branch: &branch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous := &models.Run{
+				WorkspaceID: f.workspace, ConfigurationVersionID: &f.own.ID,
+				Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly,
+			}
+			if err := f.db.Create(previous).Error; err != nil {
+				t.Fatal(err)
+			}
+			disconnect := func() {
+				t.Helper()
+				if _, _, err := workspaces.UpdateVCSLink(t.Context(), f.workspace, repository.WorkspaceVCSUpdate{Disconnect: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if disconnectFirst {
+				called := false
+				query := f.db.Callback().Query()
+				const callback = "test:disconnect_after_connection_read"
+				if err := query.After("gorm:query").Register(callback, func(tx *gorm.DB) {
+					if c, ok := tx.Statement.Dest.(*models.VCSConnection); ok && c.ID == conn.ID && !called {
+						called = true
+						disconnect()
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { query.Remove(callback) })
+				rec := f.postRunDocument(t, map[string]any{"plan-only": true}, "")
+				if !called || rec.Code != http.StatusConflict {
+					t.Errorf("run after disconnect = %d, want 409 (hook ran: %v)", rec.Code, called)
+				}
+			} else {
+				if rec := f.postRunDocument(t, map[string]any{"plan-only": true}, ""); rec.Code != http.StatusCreated {
+					t.Fatalf("run before disconnect = %d %s, want 201", rec.Code, rec.Body.String())
+				}
+				disconnect()
+			}
+			var versions []models.ConfigurationVersion
+			if err := f.db.Where("workspace_id = ? AND source = ?", f.workspace, "tfe-vcs").Find(&versions).Error; err != nil {
+				t.Fatal(err)
+			}
+			var runs []models.Run
+			if err := f.db.Where("workspace_id = ?", f.workspace).Find(&runs).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Take(previous, "id = ?", previous.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			wantStatus := models.RunStatusCancelled
+			if disconnectFirst {
+				wantStatus = models.RunStatusPending
+			}
+			if previous.Status != wantStatus {
+				t.Errorf("previous run status = %s, want %s", previous.Status, wantStatus)
+			}
+			if disconnectFirst {
+				if len(versions) != 0 || len(runs) != 1 {
+					t.Errorf("disconnect first left %d new versions and %d total runs, want zero and one", len(versions), len(runs))
+				}
+				return
+			}
+			if len(versions) != 1 || len(runs) != 2 {
+				t.Fatalf("admission first left %d new versions and %d total runs, want one and two", len(versions), len(runs))
+			}
+			cv := versions[0]
+			if cv.VCSLinkGeneration == nil || *cv.VCSLinkGeneration != linked.VCSLinkGeneration ||
+				cv.VCSRepository != repo || cv.VCSConnectionID == nil || *cv.VCSConnectionID != conn.ID {
+				t.Error("admitted version did not retain the old repository link")
+			}
+		})
 	}
 }

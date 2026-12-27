@@ -49,5 +49,20 @@
       "rotated-from": "\u003cuuid\u003e",
       "rotated-from-expired-at": "\u003ctimestamp\u003e"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "last-used-at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

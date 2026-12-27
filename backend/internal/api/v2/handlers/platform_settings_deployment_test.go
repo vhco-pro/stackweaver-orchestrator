@@ -17,6 +17,7 @@ func TestDeploymentSettings(t *testing.T) {
 	env := map[string]string{ //nolint:gosec // G101: test fixtures, made-up values
 		"IMAGES_ALLOWED_REGISTRIES":                      "ghcr.io/acme, quay.io",
 		"STACKWEAVER_HOSTED_DEFAULT_MAX_CONCURRENT_JOBS": "6",
+		settings.EnvProviderLockModeDefault:              "readonly",
 		"STACKWEAVER_RUN_TIMEOUT_DEFAULT":                "5400",
 		"STACKWEAVER_SYNC_TIMEOUT":                       "900",
 		"STACKWEAVER_JOB_LOG_MAX_BYTES":                  "1048576",
@@ -49,7 +50,7 @@ func TestDeploymentSettings(t *testing.T) {
 			t.Errorf("%q is in the platform settings: %s", secret, raw)
 		}
 	}
-	for _, want := range []string{`"images-allowed-registries"`, `"runner-rate-limit"`, `"https://hub.internal/api/"`, `"http://proxy.internal:3128"`, `"has-ca-certificates":true`} {
+	for _, want := range []string{`"provider-lock-mode-default":"readonly"`, `"images-allowed-registries"`, `"runner-rate-limit"`, `"https://hub.internal/api/"`, `"http://proxy.internal:3128"`, `"has-ca-certificates":true`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("no %s in %s", want, raw)
 		}

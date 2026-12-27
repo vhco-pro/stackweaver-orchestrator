@@ -34,7 +34,6 @@ func TestVCSConnectionDeleteRefusedWhileAGitCredentialUsesIt(t *testing.T) {
 	authService := auth.NewService(repository.NewUserRepository(f.db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db))
 	h := NewVCSConnectionHandlerV2(repository.NewVCSConnectionRepository(f.db), orgRepo, authService, nil, rbacService)
-	h.SetGitCredentialRepository(repository.NewGitCredentialRepository(f.db))
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(testUserAuth())

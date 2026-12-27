@@ -59,6 +59,8 @@
       "properties": {
         "data": {
           "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
           "properties": {
             "attributes": {
               "type": "object",
@@ -123,7 +125,8 @@
                   "type": "string"
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. A blank name returns 422. A duplicate name in the project returns 409."
                 },
                 "retention-days": {
                   "type": "integer",
@@ -244,11 +247,15 @@
               }
             },
             "type": {
-              "type": "string"
+              "type": "string",
+              "description": "Send ansible-job-templates. A missing or different type returns 400."
             }
           }
         }
-      }
+      },
+      "required": [
+        "data"
+      ]
     },
     "schema_source": "type",
     "bound_type": "ansible.CreateJobTemplateRequest"
@@ -317,6 +324,27 @@
         }
       },
       "type": "ansible-job-templates"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "identity-binding-id": {
+                "type": "string"
+              },
+              "playbook-source-mode": {
+                "type": "string"
+              },
+              "run-image-id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

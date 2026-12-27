@@ -11,6 +11,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	vcs "github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/services/vcs/gitremote"
 )
 
 // leavesBranchToDefault reports whether an update leaves the branch to the repository's default:
@@ -37,6 +38,10 @@ func defaultBranchForWrite(c *gin.Context, providers providerSource, conn *model
 			"The default branch of %s could not be read from its VCS provider. Set %s to the branch to use.", repository, attribute))
 		return "", false
 	}
+	if conn != nil && conn.Provider == models.VCSProviderGit {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Git Source", "Enter an explicit Git branch name.")
+		return "", false
+	}
 	if conn == nil || providers == nil {
 		return refuse("no VCS connection to ask")
 	}
@@ -49,4 +54,14 @@ func defaultBranchForWrite(c *gin.Context, providers providerSource, conn *model
 		return refuse(err.Error())
 	}
 	return branch, true
+}
+
+func validateGitSource(c *gin.Context, conn *models.VCSConnection, repository, branch string) bool {
+	if conn != nil && conn.Provider == models.VCSProviderGit {
+		if err := gitremote.CheckTrackedBranch(repository, branch); err != nil {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Git Source", err.Error())
+			return false
+		}
+	}
+	return true
 }

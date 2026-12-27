@@ -5,7 +5,9 @@
 package terraform
 
 import (
+	"crypto/md5" //nolint:gosec // TFE requires the MD5 of the uploaded bytes
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -34,26 +36,30 @@ import (
 )
 
 func TestStateRecoveryStockOpenTofuPublishesAndSettlesFirstVersion(t *testing.T) {
-	testStateRecoveryStockOpenTofu(t, true, true, false, false)
+	testStateRecovery(t, true, true, false, false, false)
 }
 
 func TestStateRecoveryStockOpenTofuSettlesUnchangedVersion(t *testing.T) {
-	testStateRecoveryStockOpenTofu(t, false, false, false, false)
+	testStateRecovery(t, false, false, false, false, false)
 }
 
 func TestStateRecoveryStockOpenTofuPublishesChangedVersion(t *testing.T) {
-	testStateRecoveryStockOpenTofu(t, false, true, false, false)
+	testStateRecovery(t, false, true, false, false, false)
 }
 
 func TestStateRecoveryStockOpenTofuRejectsRetiredReservation(t *testing.T) {
-	testStateRecoveryStockOpenTofu(t, true, true, true, false)
+	testStateRecovery(t, true, true, true, false, false)
 }
 
 func TestStateRecoveryStockOpenTofuSwitchesQualifiedPublicationProfile(t *testing.T) {
-	testStateRecoveryStockOpenTofu(t, true, true, false, true)
+	testStateRecovery(t, true, true, false, true, false)
 }
 
-func testStateRecoveryStockOpenTofu(t *testing.T, firstState, changed, interrupted, switchProfile bool) {
+func TestStateRecoveryPushChangedContentAtBaseSerial(t *testing.T) {
+	testStateRecovery(t, false, true, false, false, true)
+}
+
+func testStateRecovery(t *testing.T, firstState, changed, interrupted, switchProfile, sameSerial bool) {
 	t.Helper()
 	tofu, err := exec.LookPath("tofu")
 	if err != nil {
@@ -86,7 +92,7 @@ func testStateRecoveryStockOpenTofu(t *testing.T, firstState, changed, interrupt
 	if err != nil {
 		t.Fatal(err)
 	}
-	stateSvc := state.NewService(versions, repository.NewStateLockRepository(f.db), workspaces, f.store, nil, cipher)
+	stateSvc := state.NewService(versions, repository.NewStateLockRepository(f.db), workspaces, f.store, state.NewMaterializer(repository.NewStateVersionOutputRepository(f.db), repository.NewStateVersionResourceRepository(f.db), cipher), cipher)
 	profiles := []runnercontract.PublicationProfile{
 		{Name: runnercontract.PublicationStandard, Qualification: "standard-fixture"},
 		{Name: runnercontract.PublicationLarge, Qualification: "large-fixture"},
@@ -207,7 +213,9 @@ terraform {
 	candidate := baseState
 	if changed && !firstState {
 		candidate = strings.ReplaceAll(candidate, "eu-west-1", "eu-west-2")
-		candidate = strings.Replace(candidate, `"serial":1`, `"serial":2`, 1)
+		if !sameSerial {
+			candidate = strings.Replace(candidate, `"serial":1`, `"serial":2`, 1)
+		}
 	}
 	if switchProfile {
 		candidate = strings.ReplaceAll(candidate, "eu-west-1", strings.Repeat("x", int(profiles[0].DecodedLimit())+1))
@@ -247,6 +255,22 @@ terraform {
 	discovery := path + "/current-state-version"
 	call(operator, http.MethodGet, discovery, "", http.StatusConflict)
 	call(authz.Token, http.MethodGet, discovery, "", http.StatusConflict)
+	if sameSerial {
+		call(authz.Token, http.MethodPost, path+"/actions/lock", "{}", http.StatusOK)
+		sum := md5.Sum([]byte(candidate)) //nolint:gosec // see the import
+		body := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"serial":1,"md5":"%x","state":%q}}}`,
+			sum, base64.StdEncoding.EncodeToString([]byte(candidate)))
+		call(authz.Token, http.MethodPost, path+"/state-versions", body, http.StatusCreated)
+		latest, err := versions.GetLatest(f.workspace.ID)
+		if err != nil || latest.Version != 2 || latest.Serial == nil || *latest.Serial != 1 {
+			t.Fatalf("reading recovered version: %+v, %v", latest, err)
+		}
+		raw, err := stateSvc.ReadVersionObject(t.Context(), latest.ID)
+		if err != nil || string(raw) != candidate {
+			t.Fatalf("reading authorized state: %v", err)
+		}
+		return
+	}
 	if err := cli("init", "-input=false", "-no-color"); err == nil || !strings.Contains(err.Error(), "pending state recovery") {
 		t.Fatalf("fresh ordinary init must encounter the hold: %v", err)
 	}

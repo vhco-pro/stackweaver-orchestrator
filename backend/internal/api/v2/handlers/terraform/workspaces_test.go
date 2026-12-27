@@ -116,14 +116,14 @@ func TestFormatWorkspaceResponse_VCSDefaultBranch(t *testing.T) {
 		ID:            "ws-vcs-default",
 		Name:          "vcs-default-branch",
 		VCSRepository: "org/repo",
-		VCSBranch:     "", // Empty branch should default to "main"
+		VCSBranch:     "", // An empty branch follows the repository default
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
 	}
 
 	vcsRepo := formatWorkspaceResponse(ws).Attributes.VCSRepo
-	if vcsRepo == nil || vcsRepo.Branch != "main" {
-		t.Errorf("vcs-repo.branch = %v, want main (default)", vcsRepo)
+	if vcsRepo == nil || vcsRepo.Branch != "" {
+		t.Errorf("vcs-repo.branch = %v, want empty", vcsRepo)
 	}
 }
 

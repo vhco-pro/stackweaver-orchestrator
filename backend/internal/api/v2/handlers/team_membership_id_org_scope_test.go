@@ -71,7 +71,7 @@ func TestRemoveOrganizationMemberships_IgnoresForeignOrgMembershipID(t *testing.
 	teamRepo := repository.NewTeamRepository(db)
 	orgRepo := repository.NewOrganizationRepository(db)
 	userRepo := repository.NewUserRepository(db)
-	h := NewTeamMemberHandlerV2(teamRepo, orgRepo, userRepo, auth.NewService(userRepo),
+	h := NewTeamMemberHandlerV2(teamRepo, orgRepo, auth.NewService(userRepo),
 		rbac.NewServiceWithTeams(orgRepo, teamRepo, repository.NewProjectRepository(db)))
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

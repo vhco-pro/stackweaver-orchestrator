@@ -49,6 +49,54 @@ func files(n int, size int64) []tar.Header {
 	return headers
 }
 
+func TestExtractTarballRefusesLinks(t *testing.T) {
+	const entry = "modules/a/vars.tf"
+	for _, tt := range []struct {
+		name   string
+		kind   byte
+		target string
+	}{
+		{"symbolic link", tar.TypeSymlink, "../../vars.tf"},
+		{"hard link", tar.TypeLink, "vars.tf"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &ModulePublisher{limits: defaultArchiveLimits}
+			err := p.extractTarball(archiveOf(t,
+				tar.Header{Name: "vars.tf", Typeflag: tar.TypeReg},
+				tar.Header{Name: "./" + entry, Typeflag: tt.kind, Linkname: tt.target},
+			), t.TempDir())
+			if err == nil || !strings.Contains(err.Error(), entry) || !strings.Contains(err.Error(), tt.name) {
+				t.Errorf("extractTarball() = %v, want an error naming the %s at %s", err, tt.name, entry)
+			}
+		})
+	}
+}
+
+func TestExtractTarballSkipsUnpublishedLinks(t *testing.T) {
+	const provider = ".terraform/providers/registry.example.com/example/test/1.0.0/linux_amd64"
+	const hiddenFile = "modules/a/.settings.tf"
+	headers := []tar.Header{
+		{Name: "./" + provider, Typeflag: tar.TypeSymlink, Linkname: "/plugin-cache/linux_amd64"},
+		{Name: hiddenFile, Typeflag: tar.TypeLink, Linkname: "main.tf"},
+		{Name: "terraform.tfstate", Typeflag: tar.TypeSymlink, Linkname: "../state/terraform.tfstate"},
+		{Name: "custom.terraform.lock.hcl", Typeflag: tar.TypeLink, Linkname: "main.tf"},
+		{Name: "main.tf", Typeflag: tar.TypeReg},
+	}
+	p := &ModulePublisher{limits: defaultArchiveLimits}
+	p.limits.entries = len(headers)
+	dir := t.TempDir()
+	if err := p.extractTarball(archiveOf(t, headers...), dir); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 || entries[0].Name() != "main.tf" {
+		t.Errorf("extracted entries = %v, %v; want only main.tf", entries, err)
+	}
+	p.limits.entries--
+	if err := p.extractTarball(archiveOf(t, headers...), t.TempDir()); !errors.Is(err, ErrArchiveTooLarge) {
+		t.Errorf("extracting over the entry limit: %v, want ErrArchiveTooLarge", err)
+	}
+}
+
 // An archive that unpacks past a limit is refused, not cut short, and what reached the disk stays
 // within the limit.
 func TestExtractTarballRefusesAnArchivePastItsLimits(t *testing.T) {

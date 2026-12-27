@@ -17,11 +17,15 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
+	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/security/gitargs"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/services/vcs/gitremote"
+	"golang.org/x/mod/semver"
+	"gorm.io/gorm"
 )
 
 // RegistryPublishingHandler handles module publishing operations
@@ -35,10 +39,16 @@ type RegistryPublishingHandler struct {
 	githubAppManager  *vcs.GitHubAppManager
 	publisher         *registry.ModulePublisher
 	workItems         *coreansible.WorkItemService // requests module_tag_snapshot captures (#938)
+	git               *gitConnectionAPI
 }
 
 // SetWorkItems sets the service that requests a tag's capture.
 func (h *RegistryPublishingHandler) SetWorkItems(s *coreansible.WorkItemService) { h.workItems = s }
+
+// SetGenericGit shares the connection routes' Git provider and admission gate.
+func (h *RegistryPublishingHandler) SetGenericGit(connections *VCSConnectionHandlerV2) {
+	h.git = connections.git
+}
 
 func NewRegistryPublishingHandler(
 	moduleRepo *repository.ModuleRepository,
@@ -164,16 +174,34 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 	// organization is part of the lookup, so a connection of another organization and one that
 	// does not exist get one answer. They used to get a 403 and a 400, which told a caller
 	// which connection identifiers are real.
+	ctx := c.Request.Context()
+	var initial *registry.InitialGitTags
+	var genericGit bool
 	if req.VCSConnectionID != nil {
-		scope := h.vcsConnectionRepo.OrganizationScope().WithContext(c.Request.Context())
-		if _, err := scope.VCSConnection(*req.VCSConnectionID, org.ID); err != nil {
+		scope := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx)
+		conn, err := scope.VCSConnection(*req.VCSConnectionID, org.ID)
+		if err != nil {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
 			return
+		}
+		genericGit = conn.Provider == models.VCSProviderGit
+		if genericGit {
+			if err := gitremote.CheckRepository(req.VCSRepository); err != nil {
+				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Git Repository", err.Error())
+				return
+			}
+			if autoPublishTags {
+				initial, ok = h.readInitialGitTags(c, conn, req.VCSRepository)
+				if !ok {
+					return
+				}
+			}
 		}
 	}
 
 	// Create module
 	module, err := h.publisher.CreateModule(
+		ctx,
 		org.ID,
 		req.Name,
 		req.Provider,
@@ -182,14 +210,19 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 		req.VCSRepository,
 		autoPublishTags,
 		user.ID,
+		initial,
 	)
 	if err != nil {
+		if genericGit {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "The Git-backed module could not be created.")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
 
 	// If VCS-connected, try to fetch and publish the latest version from GitHub
-	if req.VCSConnectionID != nil && req.VCSRepository != "" && h.githubAppManager != nil && h.githubAppManager.IsEnabled() {
+	if !genericGit && req.VCSConnectionID != nil && req.VCSRepository != "" && h.githubAppManager != nil && h.githubAppManager.IsEnabled() {
 		// Get VCS connection
 		vcsConn, err := h.vcsConnectionRepo.GetByID(*req.VCSConnectionID)
 		if err == nil && vcsConn.InstallationID != "" {
@@ -580,51 +613,63 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 	})
 }
 
-// PublishFromGitTag queues the publication of a module version from a Git tag, from a tag push
-// or the module's creation (#938): a module_tag_snapshot work item clones the repository at the
-// tag with the module's own connection, and the version is published from the snapshot it
-// uploads. The API clones nothing. A version that already exists is refused here, before any
-// capture is queued, and a tag whose capture is already active queues nothing.
-func (h *RegistryPublishingHandler) PublishFromGitTag(
-	ctx context.Context,
-	moduleID uuid.UUID,
-	tagName string,
-	repositoryFullName string,
-) error {
-	if gitargs.RefNameRe.FindString(tagName) == "" {
-		return fmt.Errorf("invalid tag name")
+func (h *RegistryPublishingHandler) readInitialGitTags(c *gin.Context, conn *models.VCSConnection, repositoryPath string) (*registry.InitialGitTags, bool) {
+	if h.git == nil || h.workItems == nil {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Reading Git Tags", "The Git server's tags could not be read.")
+		return nil, false
 	}
-	if gitargs.RepoFullNameRe.FindString(repositoryFullName) == "" {
-		return fmt.Errorf("invalid repository name")
+	done := h.git.admit(c, conn.OrganizationID, false)
+	if done == nil {
+		return nil, false
 	}
-	if h.workItems == nil {
-		return fmt.Errorf("tag publishing is not configured")
-	}
-	// Every query follows ctx, so a request that ends stops waiting for a connection.
-	module, err := h.moduleRepo.WithContext(ctx).GetByID(moduleID)
+	defer done()
+	tags, err := h.initialGitTags(c.Request.Context(), conn, repositoryPath)
 	if err != nil {
-		return fmt.Errorf("getting module %s: %w", moduleID, err)
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Reading Git Tags", "The Git server's tags could not be read.")
+		return nil, false
 	}
-	if module.VCSConnectionID == nil || !strings.EqualFold(module.VCSRepository, repositoryFullName) {
-		return fmt.Errorf("module %s does not publish the tags of %s", module.Name, repositoryFullName)
-	}
-	version := registry.ExtractVersionFromTag(tagName)
-	if err := registry.ValidateSemanticVersion(version); err != nil {
-		return fmt.Errorf("invalid version in tag %s: %w", tagName, err)
-	}
-	if h.moduleVersionRepo.WithContext(ctx).Exists(moduleID, registry.NormalizeVersion(version)) {
-		return fmt.Errorf("version %s already exists", version)
-	}
-	item, created, err := h.workItems.RequestModuleTagSnapshot(ctx, module, tagName)
+	return tags, true
+}
+
+// initialGitTags selects one tag by version, breaking ties by the raw tag name.
+func (h *RegistryPublishingHandler) initialGitTags(ctx context.Context, conn *models.VCSConnection, repositoryPath string) (*registry.InitialGitTags, error) {
+	list, err := h.git.provider.Tags(ctx, conn, "", repositoryPath, "")
 	if err != nil {
-		return fmt.Errorf("queueing the capture of tag %s: %w", tagName, err)
+		return nil, err
 	}
-	if created {
-		logger.Infof("Queued capture %s of module %s at tag %s", item.ID, module.Name, tagName)
-	} else {
-		logger.Infof("Module %s already has capture %s of tag %s", module.Name, item.ID, tagName)
+	best, version := "", ""
+	for _, tag := range list.Names {
+		if registry.ValidateSemanticVersion(tag) != nil {
+			continue
+		}
+		candidate := "v" + registry.ExtractVersionFromTag(tag)
+		if order := semver.Compare(candidate, version); order > 0 || (order == 0 && tag < best) {
+			best, version = tag, candidate
+		}
 	}
-	return nil
+	return &registry.InitialGitTags{Names: models.TagNames(list.Names), Queue: func(tx *gorm.DB, module *models.Module) error {
+		if best == "" {
+			return nil
+		}
+		commit := list.Commits[best]
+		if (len(commit) != 40 && len(commit) != 64) || !gitargs.CommitSHARe.MatchString(commit) {
+			return errors.New("the Git tag names no commit")
+		}
+		return h.workItems.RequestObservedModuleTagSnapshot(ctx, tx, module, best, commit)
+	}}, nil
+}
+
+// PublishFromGitTag queues the publication of a module version from a Git tag
+// (vcsdispatch.Dispatcher.PublishTag).
+func (h *RegistryPublishingHandler) PublishFromGitTag(ctx context.Context, moduleID uuid.UUID, tagName, repositoryFullName string) error {
+	return h.dispatcher().PublishTag(ctx, moduleID, tagName, repositoryFullName)
+}
+
+// dispatcher publishes tags with the handler's repositories.
+func (h *RegistryPublishingHandler) dispatcher() *vcsdispatch.Dispatcher {
+	return &vcsdispatch.Dispatcher{
+		Connections: h.vcsConnectionRepo, Modules: h.moduleRepo, ModuleVersions: h.moduleVersionRepo, WorkItems: h.workItems,
+	}
 }
 
 // DeleteModuleVersion handles DELETE /api/v2/organizations/:name/registry/modules/:module_name/:provider/versions/:version

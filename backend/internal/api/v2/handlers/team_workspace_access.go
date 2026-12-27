@@ -691,6 +691,8 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
+	// The edit is made on a copy: only what it changes is written.
+	loaded := *access
 	// Update access level or custom permissions
 	if hasAccess && !isCustomAccess {
 		accessVal := *attrs.Access
@@ -758,7 +760,10 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Update access entry
-	if err := h.teamRepo.UpdateWorkspaceAccess(access); err != nil {
+	if err := h.teamRepo.WithContext(c.Request.Context()).UpdateWorkspaceAccess(&loaded, access); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team workspace access")
 		return
 	}

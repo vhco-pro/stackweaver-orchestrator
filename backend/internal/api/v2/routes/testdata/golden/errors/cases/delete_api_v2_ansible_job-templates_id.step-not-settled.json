@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/ansible/job-templates/:id",
+  "case": "step-not-settled",
+  "summary": "A workflow step has yet to collect the result of a job of the template.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "A workflow step is still collecting a job's result. Try deleting the job template again once the step finishes.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

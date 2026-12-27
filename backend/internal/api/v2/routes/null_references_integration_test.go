@@ -204,7 +204,7 @@ func newNullReferences(t *testing.T) *nullReferences {
 		m.setup = "UPDATE workspaces SET execution_mode = 'agent', execution_overwritten = true WHERE id = ?"
 		add(m)
 		m.attr, m.column, m.value, m.setup = "vcs-connection-id", "vcs_connection_id", connection.ID, ""
-		m.null, m.empty = nullOf("data.attributes.vcs-connection-id"), refusal{http.StatusBadRequest, "invalid UUID length: 0"}
+		m.null, m.empty = refusal{}, refusal{http.StatusBadRequest, "invalid UUID length: 0"}
 		add(m)
 	}
 	add(referenceMember{

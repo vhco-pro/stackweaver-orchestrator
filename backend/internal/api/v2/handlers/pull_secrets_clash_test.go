@@ -111,7 +111,7 @@ func TestPullSecrets_ClashAndHandOver(t *testing.T) {
 	if patch.Code != http.StatusConflict || !strings.Contains(patch.Body.String(), "declared outside Stackweaver") {
 		t.Errorf("PATCH of a Kubernetes field of a declared pull Secret = %d %s, want 409", patch.Code, patch.Body.String())
 	}
-	if rename := platformAdminCall(t, r, http.MethodPatch, "/api/v2/pull-secrets/"+ours, browserAs(f.owner), `{"data":{"type":"pull-secrets","attributes":{"name":"renamed"}}}`); rename.Code != http.StatusOK {
+	if rename := platformAdminCall(t, r, http.MethodPatch, "/api/v2/pull-secrets/"+ours, browserAs(f.owner), `{"data":{"type":"pull-secrets","attributes":{"name":"renamed","registry":"registry.example:5000"}}}`); rename.Code != http.StatusOK {
 		t.Errorf("renaming a declared pull Secret = %d %s, want 200 (the name is Stackweaver's)", rename.Code, rename.Body.String())
 	}
 	if del := platformAdminCall(t, r, http.MethodDelete, "/api/v2/pull-secrets/"+ours, browserAs(f.owner), ""); del.Code != http.StatusConflict {

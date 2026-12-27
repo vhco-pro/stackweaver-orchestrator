@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
@@ -124,6 +125,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		target            any
 		placement         models.JobPlacement
 		authorize         func() bool
+		planRun           *models.Run
 	)
 	metadata := map[string]any{}
 	limits := settings.RunTimeoutLimits(os.Getenv)
@@ -201,6 +203,9 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		}
 		target, placement = &models.Run{ID: run.ID}, run.Placement
 		authorize = func() bool { return h.authorizeRunnerForRun(c, &run, true) }
+		if run.Status == models.RunStatusPlanning {
+			planRun = &run
+		}
 		*cacheHint = func(committed *RunnerAgentHandler) *runnercontract.CacheDescriptor {
 			return committed.runCacheDescriptorFor(c.Request.Context(), &run)
 		}
@@ -313,6 +318,24 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			*refusal = message
 			return nil, true
 		}
+	}
+	if planRun != nil {
+		version, err := repository.NewRunRepository(h.db).DecideRunEngineVersion(c.Request.Context(), planRun)
+		if err != nil {
+			logger.Warnf("Deciding the OpenTofu version of run %s: %v", jobID, err)
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return nil, false
+		}
+		if version == "" {
+			message := repository.RunErrorNoMatchingEngineVersion
+			if err := h.settleRefusal(jobID, runner.ID, message); err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return nil, false
+			}
+			*refusal = message
+			return nil, true
+		}
+		planRun.EngineVersion = version
 	}
 	// The run image is fixed at admission (#1276, D1): the first token resolves it and its decision
 	// records it, and a later token of the attempt returns the recorded image.
@@ -450,8 +473,8 @@ func (h *RunnerAgentHandler) jobOrganizationID(jobID string) (uuid.UUID, error) 
 }
 
 // lockJobOrganization locks the organization row of a job FOR SHARE until h's transaction ends, the first
-// lock of a transaction that ends the job: a deletion of the organization expires the job's token and
-// then deletes the job, and a completion changes them in the other order. When the job or its
+// lock of a transaction that claims or ends the job: a deletion of the organization expires the job's token and
+// then deletes the job, and a claim or a completion changes them in the other order. When the job or its
 // organization is gone it locks nothing, and the caller finds the job missing.
 func (h *RunnerAgentHandler) lockJobOrganization(jobID string) error {
 	orgID, err := h.jobOrganizationID(jobID)

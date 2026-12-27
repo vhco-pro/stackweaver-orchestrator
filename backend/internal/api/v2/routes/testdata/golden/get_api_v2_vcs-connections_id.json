@@ -1,14 +1,37 @@
 {
   "method": "GET",
   "path": "/api/v2/vcs-connections/:id",
-  "status": 404,
+  "status": 200,
   "body": {
-    "errors": [
-      {
-        "detail": "resource not found",
-        "status": "404",
-        "title": "Not Found"
-      }
-    ]
+    "data": {
+      "attributes": {
+        "account_name": "golden-recording",
+        "account_type": "organization",
+        "capabilities": [
+          "branch-listing",
+          "commit-statuses",
+          "file-browsing",
+          "pull-requests",
+          "repository-listing",
+          "webhooks"
+        ],
+        "created_at": "\u003ctimestamp\u003e",
+        "health-status": "healthy",
+        "installation_id": "1",
+        "provider": "github",
+        "token_expires_at": "\u003ctimestamp\u003e",
+        "updated_at": "\u003ctimestamp\u003e"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "organization": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "organizations"
+          }
+        }
+      },
+      "type": "vcs-connections"
+    }
   }
 }

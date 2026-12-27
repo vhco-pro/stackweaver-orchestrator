@@ -548,6 +548,7 @@
                             "type": "integer"
                           },
                           "success_rate": {
+                            "type": "number",
                             "nullable": true
                           },
                           "total": {
@@ -697,6 +698,7 @@
                             "type": "integer"
                           },
                           "success_rate": {
+                            "type": "number",
                             "nullable": true
                           },
                           "total": {
@@ -1556,7 +1558,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -1897,7 +1908,16 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -2028,7 +2048,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -2098,6 +2127,7 @@
                       "type": "string"
                     },
                     "identity-binding-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "inventory-path": {
@@ -2107,6 +2137,7 @@
                       "type": "string"
                     },
                     "last-sync-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "last-sync-error": {
@@ -2289,6 +2320,7 @@
                     "type": "string"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "inventory-path": {
@@ -2298,6 +2330,7 @@
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-error": {
@@ -2506,6 +2539,7 @@
                       "type": "string"
                     },
                     "playbook-source-mode": {
+                      "type": "string",
                       "nullable": true
                     },
                     "recent-runs": {
@@ -2771,6 +2805,7 @@
                     "type": "string"
                   },
                   "playbook-source-mode": {
+                    "type": "string",
                     "nullable": true
                   },
                   "recent-runs": {
@@ -2980,6 +3015,7 @@
                       "type": "string"
                     },
                     "exit-code": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "extra-vars": {
@@ -3082,6 +3118,7 @@
                           "type": "string"
                         },
                         "identity-binding-id": {
+                          "type": "string",
                           "nullable": true
                         },
                         "image": {
@@ -3100,12 +3137,15 @@
                           "type": "string"
                         },
                         "queue-cap": {
+                          "type": "integer",
                           "nullable": true
                         },
                         "queue-in-flight": {
+                          "type": "integer",
                           "nullable": true
                         },
                         "queue-position": {
+                          "type": "integer",
                           "nullable": true
                         },
                         "queue-reason": {
@@ -3117,6 +3157,7 @@
                       "type": "string"
                     },
                     "runner-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "scheduled-for": {
@@ -3130,6 +3171,7 @@
                       "type": "integer"
                     },
                     "slice-group-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "slice-number": {
@@ -3390,6 +3432,7 @@
                     "type": "string"
                   },
                   "exit-code": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "extra-vars": {
@@ -3502,6 +3545,7 @@
                         "type": "string"
                       },
                       "identity-binding-id": {
+                        "type": "string",
                         "nullable": true
                       },
                       "image": {
@@ -3520,12 +3564,15 @@
                         "type": "string"
                       },
                       "queue-cap": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-in-flight": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-position": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-reason": {
@@ -3537,6 +3584,7 @@
                     "type": "string"
                   },
                   "runner-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "scheduled-for": {
@@ -3550,6 +3598,7 @@
                     "type": "integer"
                   },
                   "slice-group-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "slice-number": {
@@ -3983,6 +4032,7 @@
                   "type": "object",
                   "properties": {
                     "cached-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "cached-commit": {
@@ -4005,6 +4055,7 @@
                       "type": "string"
                     },
                     "last-sync-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "last-sync-commit": {
@@ -4155,6 +4206,7 @@
                 "type": "object",
                 "properties": {
                   "cached-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "cached-commit": {
@@ -4177,6 +4229,7 @@
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-commit": {
@@ -4451,7 +4504,16 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -4459,7 +4521,16 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -4635,7 +4706,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -5508,6 +5588,7 @@
                       "type": "string"
                     },
                     "last-used-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "name": {
@@ -5611,6 +5692,7 @@
                     "type": "string"
                   },
                   "last-used-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "name": {
@@ -5674,6 +5756,7 @@
                     "type": "boolean"
                   },
                   "error-msg": {
+                    "type": "string",
                     "nullable": true
                   },
                   "succeeded": {
@@ -5775,6 +5858,7 @@
                     "format": "date-time"
                   },
                   "last-used-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "token": {
@@ -6412,6 +6496,28 @@
           }
         }
       },
+      "delete-api-v2-ansible-inventories-id-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-ansible-inventory-sources-source_id-error-404": {
         "type": "object",
         "properties": {
@@ -6457,6 +6563,28 @@
         }
       },
       "delete-api-v2-ansible-job-templates-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-ansible-job-templates-id-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -7970,6 +8098,28 @@
           }
         }
       },
+      "delete-api-v2-vcs-connections-id-error-503": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-workspaces-change-requests-id-error-404": {
         "type": "object",
         "properties": {
@@ -8275,6 +8425,7 @@
                         "type": "string"
                       },
                       "value": {
+                        "type": "string",
                         "nullable": true
                       }
                     }
@@ -8297,7 +8448,19 @@
                         "type": "string"
                       },
                       "value": {
+                        "type": "string",
                         "nullable": true
+                      }
+                    }
+                  },
+                  "provider-lock-mode": {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
                       }
                     }
                   },
@@ -8308,6 +8471,7 @@
                         "type": "string"
                       },
                       "value": {
+                        "type": "string",
                         "nullable": true
                       }
                     }
@@ -8329,8 +8493,13 @@
                       "level": {
                         "type": "string"
                       },
+                      "setting": {
+                        "type": "string",
+                        "nullable": true
+                      },
                       "value": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       }
                     }
                   }
@@ -8577,6 +8746,28 @@
         }
       },
       "get-api-registry-registry-v2-gpg-keys-namespace-key_id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-account-organization-invitations-error-403": {
         "type": "object",
         "properties": {
           "errors": {
@@ -9655,50 +9846,6 @@
           }
         }
       },
-      "get-api-v2-github-app-installations-2216c1": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
       "get-api-v2-oidc-configurations-id-error-404": {
         "type": "object",
         "properties": {
@@ -10171,50 +10318,6 @@
           }
         }
       },
-      "get-api-v2-organizations-name-vcs-connections-e028b0": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
       "get-api-v2-organizations-name-vcs-connections-github-install-error-500": {
         "type": "object",
         "properties": {
@@ -10253,50 +10356,6 @@
                 },
                 "title": {
                   "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get-api-v2-organizations-name-webhook-events-49a8f6": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
                 }
               }
             }
@@ -11403,7 +11462,119 @@
           }
         }
       },
-      "get-api-v2-vcs-connections-id-error-404": {
+      "get-api-v2-vcs-connections-id-branches-200": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "commit-sha": {
+                      "type": "string"
+                    },
+                    "commit-url": {
+                      "type": "string"
+                    },
+                    "protected": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "links": {},
+                "meta": {},
+                "relationships": {},
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-vcs-connections-id-branches-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-vcs-connections-id-branches-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-vcs-connections-id-branches-error-429": {
         "type": "object",
         "properties": {
           "errors": {
@@ -13229,7 +13400,16 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -13383,7 +13563,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -13415,6 +13604,74 @@
           }
         }
       },
+      "github-app-installations-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "installation-id": {
+                      "type": "integer"
+                    },
+                    "installation-type": {
+                      "type": "string"
+                    },
+                    "installation-url": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "gpg-keys-response": {
         "type": "object",
         "properties": {
@@ -13441,6 +13698,7 @@
                     "type": "string"
                   },
                   "source-url": {
+                    "type": "string",
                     "nullable": true
                   },
                   "trust-signature": {
@@ -13562,6 +13820,7 @@
                       "type": "string"
                     },
                     "object-present": {
+                      "type": "boolean",
                       "nullable": true
                     },
                     "per-job-sa": {
@@ -13571,6 +13830,7 @@
                       "type": "boolean"
                     },
                     "reported-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "service-account": {
@@ -13691,6 +13951,7 @@
                     "type": "string"
                   },
                   "object-present": {
+                    "type": "boolean",
                     "nullable": true
                   },
                   "per-job-sa": {
@@ -13700,6 +13961,7 @@
                     "type": "boolean"
                   },
                   "reported-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "service-account": {
@@ -13794,12 +14056,14 @@
                       "type": "integer"
                     },
                     "identity-binding-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "instance-filters": {
                       "type": "string"
                     },
                     "last-sync-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "last-sync-error": {
@@ -13976,12 +14240,14 @@
                     "type": "integer"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "instance-filters": {
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-error": {
@@ -14600,6 +14866,70 @@
           }
         }
       },
+      "organization-invitations-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "organization-name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "organization-memberships-collection": {
         "type": "object",
         "properties": {
@@ -14622,6 +14952,7 @@
                       "type": "string"
                     },
                     "role": {
+                      "type": "string",
                       "nullable": true
                     },
                     "status": {
@@ -14789,6 +15120,7 @@
                     "type": "string"
                   },
                   "role": {
+                    "type": "string",
                     "nullable": true
                   },
                   "status": {
@@ -14829,7 +15161,15 @@
                         "type": "array",
                         "items": {
                           "type": "object",
-                          "additionalProperties": true
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     }
@@ -15079,6 +15419,9 @@
                         }
                       }
                     },
+                    "provider-lock-mode": {
+                      "type": "string"
+                    },
                     "run-timeout": {
                       "type": "integer"
                     },
@@ -15086,9 +15429,11 @@
                       "type": "boolean"
                     },
                     "session-remember": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "session-timeout": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "speculative-plan-management-enabled": {
@@ -15360,6 +15705,9 @@
                       }
                     }
                   },
+                  "provider-lock-mode": {
+                    "type": "string"
+                  },
                   "run-timeout": {
                     "type": "integer"
                   },
@@ -15367,9 +15715,11 @@
                     "type": "boolean"
                   },
                   "session-remember": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "session-timeout": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "speculative-plan-management-enabled": {
@@ -16363,6 +16713,7 @@
                     "type": "string"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "inventory-path": {
@@ -16372,6 +16723,7 @@
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-error": {
@@ -18216,6 +18568,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit or readonly."
+                  },
                   "run-timeout": {
                     "type": "integer",
                     "nullable": true
@@ -18358,6 +18714,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit, update or readonly."
                   },
                   "run-timeout": {
                     "type": "integer",
@@ -18789,6 +19149,10 @@
                   "name": {
                     "type": "string"
                   },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit or readonly."
+                  },
                   "queue-all-runs": {
                     "type": "boolean",
                     "nullable": true
@@ -18852,20 +19216,23 @@
                     }
                   },
                   "vcs-branch": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "vcs-connection-id": {
                     "nullable": true
                   },
                   "vcs-provider": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "vcs-repo": {
                     "type": "object",
                     "nullable": true,
                     "properties": {
                       "branch": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       },
                       "github-app-installation-id": {
                         "type": "string"
@@ -18881,12 +19248,14 @@
                         "type": "string"
                       },
                       "tags-regex": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       }
                     }
                   },
                   "vcs-repository": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "working-directory": {
                     "type": "string",
@@ -18950,6 +19319,7 @@
                     }
                   },
                   "agent-pool-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "allow-destroy-plan": {
@@ -18965,9 +19335,11 @@
                     "type": "boolean"
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-destroy-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-queue-runs": {
@@ -18999,6 +19371,7 @@
                     "type": "boolean"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "latest-change-at": {
@@ -19009,6 +19382,7 @@
                     "type": "boolean"
                   },
                   "locked-reason": {
+                    "type": "string",
                     "nullable": true
                   },
                   "name": {
@@ -19052,6 +19426,9 @@
                       }
                     }
                   },
+                  "provider-lock-mode": {
+                    "type": "string"
+                  },
                   "queue-all-runs": {
                     "type": "boolean"
                   },
@@ -19059,6 +19436,7 @@
                     "type": "integer"
                   },
                   "run-image-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "run-timeout": {
@@ -19110,8 +19488,47 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-branch": {
+                    "type": "string"
+                  },
                   "vcs-repo": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "display-identifier": {
+                        "type": "string"
+                      },
+                      "github-app-installation-id": {
+                        "type": "string"
+                      },
+                      "identifier": {
+                        "type": "string"
+                      },
+                      "ingress-submodules": {
+                        "type": "boolean"
+                      },
+                      "oauth-token-id": {
+                        "type": "string"
+                      },
+                      "repository-http-url": {
+                        "type": "string"
+                      },
+                      "service-provider": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "boolean"
+                      },
+                      "tags-regex": {
+                        "type": "string"
+                      },
+                      "webhook-url": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "working-directory": {
                     "type": "string"
@@ -19128,7 +19545,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -19382,6 +19808,10 @@
                   "name": {
                     "type": "string",
                     "nullable": true
+                  },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit or readonly."
                   },
                   "run-timeout": {
                     "type": "integer",
@@ -19714,6 +20144,7 @@
                     "type": "string"
                   },
                   "drain-requested-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "driver": {
@@ -20653,6 +21084,173 @@
           "data"
         ]
       },
+      "patch-api-v2-vcs-connections-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-vcs-connections-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-vcs-connections-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-vcs-connections-id-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-vcs-connections-id-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "allowed_projects": {
+                    "type": "array",
+                    "description": "Project limits are unavailable.",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "auth-method": {
+                    "type": "string",
+                    "description": "The authentication method is immutable.",
+                    "nullable": true
+                  },
+                  "ca-certificate": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "generate-key": {
+                    "type": "boolean"
+                  },
+                  "known-hosts": {
+                    "type": "string"
+                  },
+                  "organization_scoped": {
+                    "type": "boolean",
+                    "description": "Project limits are unavailable.",
+                    "nullable": true
+                  },
+                  "passphrase": {
+                    "type": "string"
+                  },
+                  "pending-key": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "private-key": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string",
+                    "description": "The provider is immutable.",
+                    "nullable": true
+                  },
+                  "test-repository": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string",
+                    "description": "The URL is immutable.",
+                    "nullable": true
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "patch-api-v2-workspaces-change-requests-id-error-404": {
         "type": "object",
         "properties": {
@@ -20907,6 +21505,10 @@
                   "name": {
                     "type": "string"
                   },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit or readonly."
+                  },
                   "queue-all-runs": {
                     "type": "boolean",
                     "nullable": true
@@ -20970,20 +21572,23 @@
                     }
                   },
                   "vcs-branch": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "vcs-connection-id": {
                     "nullable": true
                   },
                   "vcs-provider": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "vcs-repo": {
                     "type": "object",
                     "nullable": true,
                     "properties": {
                       "branch": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       },
                       "github-app-installation-id": {
                         "type": "string"
@@ -20999,12 +21604,14 @@
                         "type": "string"
                       },
                       "tags-regex": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       }
                     }
                   },
                   "vcs-repository": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   },
                   "working-directory": {
                     "type": "string",
@@ -21084,9 +21691,11 @@
                     "type": "boolean"
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-destroy-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-queue-runs": {
@@ -21129,6 +21738,7 @@
                     "type": "boolean"
                   },
                   "locked-reason": {
+                    "type": "string",
                     "nullable": true
                   },
                   "name": {
@@ -21171,6 +21781,9 @@
                         "type": "boolean"
                       }
                     }
+                  },
+                  "provider-lock-mode": {
+                    "type": "string"
                   },
                   "queue-all-runs": {
                     "type": "boolean"
@@ -21229,8 +21842,47 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-branch": {
+                    "type": "string"
+                  },
                   "vcs-repo": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "display-identifier": {
+                        "type": "string"
+                      },
+                      "github-app-installation-id": {
+                        "type": "string"
+                      },
+                      "identifier": {
+                        "type": "string"
+                      },
+                      "ingress-submodules": {
+                        "type": "boolean"
+                      },
+                      "oauth-token-id": {
+                        "type": "string"
+                      },
+                      "repository-http-url": {
+                        "type": "string"
+                      },
+                      "service-provider": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "boolean"
+                      },
+                      "tags-regex": {
+                        "type": "string"
+                      },
+                      "webhook-url": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "working-directory": {
                     "type": "string"
@@ -21264,7 +21916,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -21360,6 +22021,28 @@
         }
       },
       "patch-api-v2-workspaces-id-tasks-tid-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-workspaces-id-tasks-tid-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -21580,6 +22263,7 @@
                     "type": "string"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "image": {
@@ -21598,12 +22282,15 @@
                     "type": "string"
                   },
                   "queue-cap": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "queue-in-flight": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "queue-position": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "queue-reason": {
@@ -21874,7 +22561,57 @@
                         }
                       },
                       "mirror": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "galaxy-servers": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "has-token": {
+                                  "type": "boolean"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "has-ca-certificates": {
+                            "type": "boolean"
+                          },
+                          "http-proxy": {
+                            "type": "string"
+                          },
+                          "https-proxy": {
+                            "type": "string"
+                          },
+                          "no-proxy": {
+                            "type": "string"
+                          },
+                          "pip-index-url": {
+                            "type": "string"
+                          },
+                          "pip-trusted-host": {
+                            "type": "string"
+                          },
+                          "provider-network-mirror": {
+                            "type": "string"
+                          },
+                          "tofu-releases-url": {
+                            "type": "string"
+                          },
+                          "tofu-version-index-url": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "provider-lock-mode-default": {
+                        "type": "string"
                       },
                       "run-timeout-default": {
                         "type": "integer"
@@ -21961,6 +22698,50 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-account-organization-invitations-id-actions-accept-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-account-organization-invitations-id-actions-decline-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -23615,7 +24396,19 @@
                     "format": "date-time"
                   },
                   "latest-failure": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "created-at": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "misfire-grace": {
                     "type": "integer"
@@ -23660,6 +24453,7 @@
                           "format": "date-time"
                         },
                         "finished-at": {
+                          "type": "string",
                           "nullable": true
                         },
                         "id": {
@@ -24108,6 +24902,8 @@
         "properties": {
           "data": {
             "type": "object",
+            "description": "Required. Omitting data or sending null returns 400.",
+            "nullable": true,
             "properties": {
               "attributes": {
                 "type": "object",
@@ -24149,11 +24945,15 @@
                 }
               },
               "type": {
-                "type": "string"
+                "type": "string",
+                "description": "Send ansible-workflow-edges. A missing or different type returns 400."
               }
             }
           }
-        }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-ansible-workflows-id-launch-error-400": {
         "type": "object",
@@ -24260,6 +25060,8 @@
         "properties": {
           "data": {
             "type": "object",
+            "description": "Required. Omitting data or sending null returns 400.",
+            "nullable": true,
             "properties": {
               "attributes": {
                 "type": "object",
@@ -24277,13 +25079,15 @@
                     "type": "string"
                   },
                   "identifier": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. A blank identifier returns 422."
                   },
                   "limit": {
                     "type": "string"
                   },
                   "node-type": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. Omission returns 422. Use job_template, inventory_sync or approval."
                   },
                   "position-x": {
                     "type": "number"
@@ -24364,11 +25168,15 @@
                 }
               },
               "type": {
-                "type": "string"
+                "type": "string",
+                "description": "Send ansible-workflow-nodes. A missing or different type returns 400."
               }
             }
           }
-        }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-authentication-tokens-id-actions-rotate-error-404": {
         "type": "object",
@@ -25207,6 +26015,7 @@
                     "type": "string"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "inventory-path": {
@@ -25216,6 +26025,7 @@
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-error": {
@@ -25613,6 +26423,8 @@
         "properties": {
           "data": {
             "type": "object",
+            "description": "Required. Omitting data or sending null returns 400.",
+            "nullable": true,
             "properties": {
               "attributes": {
                 "type": "object",
@@ -25677,7 +26489,8 @@
                     "type": "string"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. A blank name returns 422. A duplicate name in the project returns 409."
                   },
                   "retention-days": {
                     "type": "integer",
@@ -25798,11 +26611,15 @@
                 }
               },
               "type": {
-                "type": "string"
+                "type": "string",
+                "description": "Send ansible-job-templates. A missing or different type returns 400."
               }
             }
           }
-        }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-organizations-name-ansible-jobs-error-400": {
         "type": "object",
@@ -26392,6 +27209,8 @@
         "properties": {
           "data": {
             "type": "object",
+            "description": "Required. Omitting data or sending null returns 400.",
+            "nullable": true,
             "properties": {
               "attributes": {
                 "type": "object",
@@ -26400,7 +27219,8 @@
                     "type": "string"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. A blank name returns 422. A duplicate name in the project returns 409."
                   },
                   "playbook-path": {
                     "type": "string"
@@ -26412,7 +27232,8 @@
                     "type": "string"
                   },
                   "vcs-repository": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."
                   }
                 }
               },
@@ -26456,11 +27277,15 @@
                 }
               },
               "type": {
-                "type": "string"
+                "type": "string",
+                "description": "Send ansible-playbooks. A missing or different type returns 400."
               }
             }
           }
-        }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-organizations-name-ansible-schedules-201-response": {
         "type": "object",
@@ -26509,7 +27334,19 @@
                     "type": "boolean"
                   },
                   "latest-failure": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "created-at": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "misfire-grace": {
                     "type": "integer"
@@ -26798,6 +27635,8 @@
         "properties": {
           "data": {
             "type": "object",
+            "description": "Required. Omitting data or sending null returns 400.",
+            "nullable": true,
             "properties": {
               "attributes": {
                 "type": "object",
@@ -26824,7 +27663,8 @@
                     "type": "string"
                   },
                   "name": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required. Supply a nonblank workflow name."
                   },
                   "survey-enabled": {
                     "type": "boolean"
@@ -26865,11 +27705,15 @@
                 }
               },
               "type": {
-                "type": "string"
+                "type": "string",
+                "description": "Send ansible-workflows. A missing or different type returns 400."
               }
             }
           }
-        }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-organizations-name-audit-events-actions-verify-error-404": {
         "type": "object",
@@ -27383,6 +28227,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit or readonly."
                   }
                 },
                 "required": [
@@ -27435,6 +28283,28 @@
         ]
       },
       "post-api-v2-organizations-name-registry-modules-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-registry-modules-error-429": {
         "type": "object",
         "properties": {
           "errors": {
@@ -28319,6 +29189,97 @@
           "data"
         ]
       },
+      "post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "post-api-v2-organizations-name-vcs-connections-error-404": {
         "type": "object",
         "properties": {
@@ -28382,20 +29343,48 @@
                   "account_type": {
                     "type": "string"
                   },
+                  "auth-method": {
+                    "type": "string"
+                  },
+                  "ca-certificate": {
+                    "type": "string"
+                  },
+                  "generate-key": {
+                    "type": "boolean"
+                  },
+                  "known-hosts": {
+                    "type": "string"
+                  },
+                  "passphrase": {
+                    "type": "string"
+                  },
+                  "private-key": {
+                    "type": "string"
+                  },
                   "provider": {
                     "type": "string"
                   },
                   "refresh_token": {
                     "type": "string"
                   },
+                  "test-repository": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  },
                   "token_expires_at": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "username": {
                     "type": "string"
                   }
                 },
                 "required": [
-                  "access_token",
                   "account_name",
-                  "account_type",
                   "provider"
                 ]
               },
@@ -28500,6 +29489,10 @@
                   "project-id": {
                     "nullable": true
                   },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit or readonly."
+                  },
                   "queue-all-runs": {
                     "type": "boolean",
                     "nullable": true
@@ -28574,7 +29567,8 @@
                     "nullable": true,
                     "properties": {
                       "branch": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       },
                       "github-app-installation-id": {
                         "type": "string"
@@ -28590,7 +29584,8 @@
                         "type": "string"
                       },
                       "tags-regex": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                       }
                     }
                   },
@@ -28674,6 +29669,7 @@
                     }
                   },
                   "agent-pool-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "allow-destroy-plan": {
@@ -28689,9 +29685,11 @@
                     "type": "boolean"
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-destroy-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-queue-runs": {
@@ -28723,6 +29721,7 @@
                     "type": "boolean"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "latest-change-at": {
@@ -28733,6 +29732,7 @@
                     "type": "boolean"
                   },
                   "locked-reason": {
+                    "type": "string",
                     "nullable": true
                   },
                   "name": {
@@ -28776,6 +29776,9 @@
                       }
                     }
                   },
+                  "provider-lock-mode": {
+                    "type": "string"
+                  },
                   "queue-all-runs": {
                     "type": "boolean"
                   },
@@ -28783,6 +29786,7 @@
                     "type": "integer"
                   },
                   "run-image-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "run-timeout": {
@@ -28835,8 +29839,47 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-branch": {
+                    "type": "string"
+                  },
                   "vcs-repo": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "display-identifier": {
+                        "type": "string"
+                      },
+                      "github-app-installation-id": {
+                        "type": "string"
+                      },
+                      "identifier": {
+                        "type": "string"
+                      },
+                      "ingress-submodules": {
+                        "type": "boolean"
+                      },
+                      "oauth-token-id": {
+                        "type": "string"
+                      },
+                      "repository-http-url": {
+                        "type": "string"
+                      },
+                      "service-provider": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "boolean"
+                      },
+                      "tags-regex": {
+                        "type": "string"
+                      },
+                      "webhook-url": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "working-directory": {
                     "type": "string"
@@ -28853,7 +29896,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -29013,6 +30065,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "provider-lock-mode": {
+                    "type": "string",
+                    "description": "Use inherit, update or readonly."
                   },
                   "run-timeout": {
                     "type": "integer",
@@ -29662,6 +30718,56 @@
           "plan_json": {
             "type": "string"
           },
+          "provider_lock": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "after_sha256": {
+                "type": "string"
+              },
+              "after_size_bytes": {
+                "type": "integer"
+              },
+              "before_sha256": {
+                "type": "string"
+              },
+              "before_size_bytes": {
+                "type": "integer"
+              },
+              "initialized": {
+                "type": "boolean"
+              },
+              "providers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "configured_source": {
+                      "type": "string"
+                    },
+                    "hashes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "installed": {
+                      "type": "boolean"
+                    },
+                    "source_address": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "recap": {
+            "type": "string"
+          },
           "resource_additions": {
             "type": "integer"
           },
@@ -29698,6 +30804,27 @@
               },
               "commit_subject": {
                 "type": "string"
+              },
+              "comparison": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "author": {
+                    "type": "string"
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "result": {
+                    "type": "string"
+                  }
+                }
               },
               "inventory": {},
               "manifest": {
@@ -29746,6 +30873,28 @@
         }
       },
       "post-api-v2-runner-jobs-id-events-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-events-error-429": {
         "type": "object",
         "properties": {
           "errors": {
@@ -29851,6 +31000,28 @@
         }
       },
       "post-api-v2-runner-jobs-id-output-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-output-error-429": {
         "type": "object",
         "properties": {
           "errors": {
@@ -32113,6 +33284,210 @@
           }
         }
       },
+      "post-api-v2-vcs-connections-id-actions-activate-key-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-activate-key-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-activate-key-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-activate-key-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-activate-key-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "repository": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "post-api-v2-vcs-connections-id-actions-test-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-test-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-test-error-429": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-vcs-connections-id-actions-test-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "repository": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "post-api-v2-workspaces-change-requests-id-error-404": {
         "type": "object",
         "properties": {
@@ -34333,6 +35708,7 @@
                       "nullable": true
                     },
                     "auto-destroy-activity-duration": {
+                      "type": "string",
                       "nullable": true
                     },
                     "created-at": {
@@ -34354,6 +35730,9 @@
                       "type": "boolean"
                     },
                     "name": {
+                      "type": "string"
+                    },
+                    "provider-lock-mode": {
                       "type": "string"
                     },
                     "run-timeout": {
@@ -34403,7 +35782,16 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -34486,6 +35874,7 @@
                     "nullable": true
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "created-at": {
@@ -34520,6 +35909,9 @@
                   },
                   "playbooks-count": {
                     "type": "integer"
+                  },
+                  "provider-lock-mode": {
+                    "type": "string"
                   },
                   "run-timeout": {
                     "type": "integer"
@@ -34613,6 +36005,116 @@
           }
         }
       },
+      "provider-locks-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "apply": {
+                    "type": "object",
+                    "properties": {
+                      "covered": {
+                        "type": "boolean",
+                        "nullable": true
+                      },
+                      "providers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "configured-source": {
+                              "type": "string"
+                            },
+                            "hashes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "in-committed-lock": {
+                              "type": "boolean"
+                            },
+                            "installed": {
+                              "type": "boolean"
+                            },
+                            "source-address": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "level": {
+                    "type": "string"
+                  },
+                  "lock-file-present": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
+                  "lock-file-sha256": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "type": "object",
+                    "properties": {
+                      "covered": {
+                        "type": "boolean",
+                        "nullable": true
+                      },
+                      "providers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "configured-source": {
+                              "type": "string"
+                            },
+                            "hashes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "in-committed-lock": {
+                              "type": "boolean"
+                            },
+                            "installed": {
+                              "type": "boolean"
+                            },
+                            "source-address": {
+                              "type": "string"
+                            },
+                            "version": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "pull-secrets-response": {
         "type": "object",
         "properties": {
@@ -34636,6 +36138,7 @@
                     "type": "string"
                   },
                   "object-present": {
+                    "type": "boolean",
                     "nullable": true
                   },
                   "reference": {
@@ -34645,9 +36148,11 @@
                     "type": "string"
                   },
                   "registry-credential-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "reported-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "secret-name": {
@@ -35337,6 +36842,7 @@
                       "type": "string"
                     },
                     "registry-credential-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "updated-at": {
@@ -35440,6 +36946,7 @@
                     "type": "string"
                   },
                   "registry-credential-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "updated-at": {
@@ -35969,6 +37476,10 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "engine-version": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "error-message": {
                       "type": "string"
                     },
@@ -36221,6 +37732,10 @@
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
+                  },
+                  "engine-version": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "has-changes": {
                     "type": "boolean"
@@ -38914,6 +40429,9 @@
                     "nullable": true
                   }
                 }
+              },
+              "workspace-version-constraints": {
+                "type": "boolean"
               }
             }
           }
@@ -39015,6 +40533,7 @@
                       "nullable": true
                     },
                     "last_used_at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "platform_admin": {
@@ -39847,6 +41366,225 @@
           }
         }
       },
+      "vcs-connection-health-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "last-error-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "last-error-class": {
+                    "type": "string"
+                  },
+                  "last-error-status": {
+                    "type": "integer"
+                  },
+                  "last-poll-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "last-success-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "last-webhook-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "poll-target-count": {
+                    "type": "integer"
+                  },
+                  "polling-enabled": {
+                    "type": "boolean"
+                  },
+                  "rate-limit": {
+                    "type": "integer"
+                  },
+                  "rate-observed-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "rate-remaining": {
+                    "type": "integer"
+                  },
+                  "rate-reset-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "vcs-connection-tests-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "branch-count": {
+                    "type": "integer"
+                  },
+                  "default-branch": {
+                    "type": "string"
+                  },
+                  "error-class": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "vcs-connections-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "account_name": {
+                      "type": "string"
+                    },
+                    "account_type": {
+                      "type": "string"
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "health-status": {
+                      "type": "string"
+                    },
+                    "installation_id": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "token_expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              },
+              "supported-providers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "vcs-connections-response": {
         "type": "object",
         "properties": {
@@ -39862,21 +41600,56 @@
                   "account_type": {
                     "type": "string"
                   },
+                  "auth-method": {
+                    "type": "string"
+                  },
+                  "ca-certificate": {
+                    "type": "string"
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "created_at": {
                     "type": "string",
                     "format": "date-time"
                   },
+                  "health-status": {
+                    "type": "string"
+                  },
                   "installation_id": {
+                    "type": "string"
+                  },
+                  "known-hosts": {
+                    "type": "string"
+                  },
+                  "pending-public-key": {
                     "type": "string"
                   },
                   "provider": {
                     "type": "string"
                   },
+                  "public-key": {
+                    "type": "string"
+                  },
                   "token_expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "updated_at": {
                     "type": "string",
                     "format": "date-time"
                   },
-                  "updated_at": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "verified-at": {
                     "type": "string",
                     "format": "date-time"
                   }
@@ -39910,6 +41683,275 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "vcs-host-keys-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "keys": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "fingerprint": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "known-hosts": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "vcs-poll-states-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "advanced-by": {
+                      "type": "string"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "comparison-base": {
+                      "type": "string"
+                    },
+                    "comparison-finish-error": {
+                      "type": "string"
+                    },
+                    "comparison-finished-at": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "comparison-head": {
+                      "type": "string"
+                    },
+                    "comparison-owed": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "comparison-reason": {
+                      "type": "string"
+                    },
+                    "comparison-result": {
+                      "type": "string"
+                    },
+                    "comparison-status": {
+                      "type": "string"
+                    },
+                    "consecutive-failures": {
+                      "type": "integer"
+                    },
+                    "last-error-class": {
+                      "type": "string"
+                    },
+                    "next-poll-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "observed-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "repository": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "webhook-events-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "branch": {
+                      "type": "string"
+                    },
+                    "commit": {
+                      "type": "string"
+                    },
+                    "comparison-counts": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "cancelled": {
+                          "type": "integer"
+                        },
+                        "existing": {
+                          "type": "integer"
+                        },
+                        "failed": {
+                          "type": "integer"
+                        },
+                        "ineligible": {
+                          "type": "integer"
+                        },
+                        "no-match": {
+                          "type": "integer"
+                        },
+                        "started": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "comparison-reason": {
+                      "type": "string"
+                    },
+                    "comparison-result": {
+                      "type": "string"
+                    },
+                    "delivered-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "event-type": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "processed-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "repository": {
+                      "type": "string"
+                    },
+                    "response-code": {
+                      "type": "integer"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
               }
             }
           }
@@ -39959,6 +42001,7 @@
                           "type": "string"
                         },
                         "identity-binding-id": {
+                          "type": "string",
                           "nullable": true
                         },
                         "image": {
@@ -39977,12 +42020,15 @@
                           "type": "string"
                         },
                         "queue-cap": {
+                          "type": "integer",
                           "nullable": true
                         },
                         "queue-in-flight": {
+                          "type": "integer",
                           "nullable": true
                         },
                         "queue-position": {
+                          "type": "integer",
                           "nullable": true
                         },
                         "queue-reason": {
@@ -40170,6 +42216,7 @@
                         "type": "string"
                       },
                       "identity-binding-id": {
+                        "type": "string",
                         "nullable": true
                       },
                       "image": {
@@ -40188,12 +42235,15 @@
                         "type": "string"
                       },
                       "queue-cap": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-in-flight": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-position": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-reason": {
@@ -40587,6 +42637,7 @@
                       }
                     },
                     "agent-pool-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "allow-destroy-plan": {
@@ -40602,9 +42653,11 @@
                       "type": "boolean"
                     },
                     "auto-destroy-activity-duration": {
+                      "type": "string",
                       "nullable": true
                     },
                     "auto-destroy-at": {
+                      "type": "string",
                       "nullable": true
                     },
                     "auto-queue-runs": {
@@ -40636,6 +42689,7 @@
                       "type": "boolean"
                     },
                     "identity-binding-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "last-assessment-result-at": {
@@ -40694,6 +42748,9 @@
                         }
                       }
                     },
+                    "provider-lock-mode": {
+                      "type": "string"
+                    },
                     "queue-all-runs": {
                       "type": "boolean"
                     },
@@ -40701,6 +42758,7 @@
                       "type": "integer"
                     },
                     "run-image-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "setting-overwrites": {
@@ -40751,8 +42809,47 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "vcs-branch": {
+                      "type": "string"
+                    },
                     "vcs-repo": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "branch": {
+                          "type": "string"
+                        },
+                        "display-identifier": {
+                          "type": "string"
+                        },
+                        "github-app-installation-id": {
+                          "type": "string"
+                        },
+                        "identifier": {
+                          "type": "string"
+                        },
+                        "ingress-submodules": {
+                          "type": "boolean"
+                        },
+                        "oauth-token-id": {
+                          "type": "string"
+                        },
+                        "repository-http-url": {
+                          "type": "string"
+                        },
+                        "service-provider": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "boolean"
+                        },
+                        "tags-regex": {
+                          "type": "string"
+                        },
+                        "webhook-url": {
+                          "type": "string"
+                        }
+                      }
                     },
                     "working-directory": {
                       "type": "string"
@@ -40769,7 +42866,16 @@
                       "type": "object",
                       "properties": {
                         "data": {
-                          "nullable": true
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
                         }
                       }
                     },
@@ -40974,6 +43080,7 @@
                     }
                   },
                   "agent-pool-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "allow-destroy-plan": {
@@ -40989,9 +43096,11 @@
                     "type": "boolean"
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-destroy-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-queue-runs": {
@@ -41023,6 +43132,7 @@
                     "type": "boolean"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "latest-change-at": {
@@ -41081,6 +43191,9 @@
                       }
                     }
                   },
+                  "provider-lock-mode": {
+                    "type": "string"
+                  },
                   "queue-all-runs": {
                     "type": "boolean"
                   },
@@ -41088,6 +43201,7 @@
                     "type": "integer"
                   },
                   "run-image-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "setting-overwrites": {
@@ -41138,8 +43252,47 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-branch": {
+                    "type": "string"
+                  },
                   "vcs-repo": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "display-identifier": {
+                        "type": "string"
+                      },
+                      "github-app-installation-id": {
+                        "type": "string"
+                      },
+                      "identifier": {
+                        "type": "string"
+                      },
+                      "ingress-submodules": {
+                        "type": "boolean"
+                      },
+                      "oauth-token-id": {
+                        "type": "string"
+                      },
+                      "repository-http-url": {
+                        "type": "string"
+                      },
+                      "service-provider": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "boolean"
+                      },
+                      "tags-regex": {
+                        "type": "string"
+                      },
+                      "webhook-url": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "working-directory": {
                     "type": "string"
@@ -41156,7 +43309,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -41164,7 +43326,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -41620,6 +43791,135 @@
           "key": "get-api-v2-account-details",
           "pagination": []
         }
+      }
+    },
+    "/api/v2/account/organization-invitations": {
+      "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
+        "operationId": "get-api-v2-account-organization-invitations",
+        "parameters": [
+          {
+            "description": "Which page to return, 1-based.",
+            "in": "query",
+            "name": "page[number]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default.",
+            "in": "query",
+            "name": "page[size]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/organization-invitations-collection"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-account-organization-invitations-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/v2/account/organization-invitations",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v2/account/organization-invitations/{id}/actions/accept": {
+      "post": {
+        "description": "Takes no request body.",
+        "operationId": "post-api-v2-account-organization-invitations-id-actions-accept",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/organization-memberships-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-account-organization-invitations-id-actions-accept-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/account/organization-invitations/:id/actions/accept",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v2/account/organization-invitations/{id}/actions/decline": {
+      "post": {
+        "description": "Takes no request body.",
+        "operationId": "post-api-v2-account-organization-invitations-id-actions-decline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-account-organization-invitations-id-actions-decline-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/account/organization-invitations/:id/actions/decline",
+        "tags": [
+          "account"
+        ]
       }
     },
     "/api/v2/account/update": {
@@ -44127,6 +46427,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "deletes-busy": {
+                    "summary": "Earlier deletes of the same record did not finish within 10 seconds. The record is unchanged by this request.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "earlier deletes of this inventory are still running",
+                          "status": "503",
+                          "title": "Service Unavailable"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-inventories-id-error-503"
+                }
+              }
+            },
+            "description": "Server Error"
           }
         },
         "summary": "DELETE /api/v2/ansible/inventories/:id",
@@ -45620,6 +47944,42 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "jobs-unfinished": {
+                    "summary": "A job of the template is pending, running or still stopping after cancellation.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Cannot delete job template: 1 of its job(s) have not finished. Wait for the jobs to finish. A user with permission to execute a job can cancel it. After cancellation, wait for the execution to stop.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
+                  "step-not-settled": {
+                    "summary": "A workflow step has yet to collect the result of a job of the template.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "A workflow step is still collecting a job's result. Try deleting the job template again once the step finishes.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-job-templates-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/ansible/job-templates/:id",
@@ -45666,6 +48026,7 @@
         }
       },
       "patch": {
+        "description": "Omit `name` to keep the current name. A blank name returns 422 at `/data/attributes/name`. A duplicate name in the project returns 409.",
         "operationId": "patch-api-v2-ansible-job-templates-id",
         "parameters": [
           {
@@ -46186,6 +48547,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/effective-settings": {
       "get": {
+        "description": "The optional `agent-pool-name` attribute names the pool identified by `agent-pool-id` when that pool belongs to the template's organization, including when the project can no longer use it.",
         "operationId": "get-api-v2-ansible-job-templates-id-effective-settings",
         "parameters": [
           {
@@ -46709,6 +49071,18 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "job-unfinished": {
+                    "summary": "The job is pending, running or still stopping after cancellation.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Wait for the job to finish before deleting it. A user with permission to execute the job can cancel it. After cancellation, wait for the execution to stop.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
                   "step-not-settled": {
                     "summary": "The job has ended, and the step of the workflow run that launched it has yet to take its result. Try again once the step has ended, usually after a few seconds.",
                     "value": {
@@ -47348,6 +49722,7 @@
         }
       },
       "patch": {
+        "description": "Omit `name` to keep the current name. A blank name returns 422 at `/data/attributes/name`. A duplicate name in the project returns 409.",
         "operationId": "patch-api-v2-ansible-playbooks-id",
         "parameters": [
           {
@@ -48629,7 +51004,8 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
         },
         "responses": {
           "201": {
@@ -48900,7 +51276,8 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
         },
         "responses": {
           "201": {
@@ -49751,7 +52128,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-github-app-installations-2216c1"
+                  "$ref": "#/components/schemas/github-app-installations-collection"
                 }
               }
             },
@@ -51916,7 +54293,8 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
         },
         "responses": {
           "201": {
@@ -52624,7 +55002,8 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
         },
         "responses": {
           "201": {
@@ -53266,7 +55645,8 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
         },
         "responses": {
           "201": {
@@ -54146,6 +56526,16 @@
                 "data": {
                   "attributes": {
                     "email": "new.hire@example.com"
+                  },
+                  "relationships": {
+                    "teams": {
+                      "data": [
+                        {
+                          "id": "\u003cuuid\u003e",
+                          "type": "teams"
+                        }
+                      ]
+                    }
                   },
                   "type": "organization-memberships"
                 }
@@ -55085,6 +57475,24 @@
               }
             },
             "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-registry-modules-error-429"
+                }
+              }
+            },
+            "description": "Too many concurrent Git requests to read the repository's tags.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "summary": "POST /api/v2/organizations/:name/registry/modules",
@@ -57105,6 +59513,7 @@
     },
     "/api/v2/organizations/{name}/vcs-connections": {
       "get": {
+        "description": "The collection metadata lists supported-providers. Connections report their capabilities.",
         "operationId": "get-api-v2-organizations-name-vcs-connections",
         "parameters": [
           {
@@ -57121,7 +59530,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-organizations-name-vcs-connections-e028b0"
+                  "$ref": "#/components/schemas/vcs-connections-collection"
                 }
               }
             },
@@ -57143,6 +59552,7 @@
         }
       },
       "post": {
+        "description": "For Generic Git, set provider to git and send url, auth-method and account_name. Use token or none over HTTPS and ssh_key over SSH. A supplied credential requires test-repository. With generate-key, install the returned public-key and test the connection afterwards. Legacy provider creates use access_token and account_type.",
         "operationId": "post-api-v2-organizations-name-vcs-connections",
         "parameters": [
           {
@@ -57201,6 +59611,95 @@
           }
         },
         "summary": "POST /api/v2/organizations/:name/vcs-connections",
+        "tags": [
+          "vcs-connections"
+        ]
+      }
+    },
+    "/api/v2/organizations/{name}/vcs-connections/actions/scan-host-keys": {
+      "post": {
+        "description": "Returns the SSH host keys and their fingerprints. Verify the fingerprints before saving the keys.",
+        "operationId": "post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "url": "ssh://git@git.example.test:2222"
+                  },
+                  "type": "vcs-host-keys"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-host-keys-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-error-422"
+                }
+              }
+            },
+            "description": "The SSH address was invalid or its host keys could not be read."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-actions-scan-host-keys-error-429"
+                }
+              }
+            },
+            "description": "The concurrent request or scan limit was reached.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/vcs-connections/actions/scan-host-keys",
         "tags": [
           "vcs-connections"
         ]
@@ -57431,7 +59930,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-organizations-name-webhook-events-49a8f6"
+                  "$ref": "#/components/schemas/webhook-events-collection"
                 }
               }
             },
@@ -57819,6 +60318,7 @@
         }
       },
       "patch": {
+        "description": "Send `vcs-repo: null` or `vcs-connection-id: null` to disconnect the repository. An update that would leave a VCS connection without a repository returns 422. Send an empty branch to follow the repository default. Leaving repository attributes out keeps the link and branch.",
         "operationId": "patch-api-v2-organizations-name-workspaces-workspace_name",
         "parameters": [
           {
@@ -57884,12 +60384,12 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "null-vcs-connection": {
-                    "summary": "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection.",
+                  "invalid-vcs-connection-id": {
+                    "summary": "An empty string is not a connection ID. Send null to disconnect the repository.",
                     "value": {
                       "errors": [
                         {
-                          "detail": "data.attributes.vcs-connection-id cannot be null: the workspace is connected to a repository and cannot be disconnected by an update",
+                          "detail": "invalid UUID length: 0",
                           "status": "400",
                           "title": "Bad Request"
                         }
@@ -60250,6 +62750,30 @@
               }
             },
             "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "reports-busy": {
+                    "summary": "The job's earlier reports were not stored within 8 seconds. Nothing of this report is stored.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the job's earlier reports are still being stored",
+                          "status": "429",
+                          "title": "Too Many Requests"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-events-error-429"
+                }
+              }
+            },
+            "description": "HTTP 429"
           }
         },
         "summary": "POST /api/v2/runner/jobs/:id/events",
@@ -60397,6 +62921,30 @@
               }
             },
             "description": "Forbidden"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "reports-busy": {
+                    "summary": "The job's earlier reports were not stored within 8 seconds. Nothing of this report is stored.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the job's earlier reports are still being stored",
+                          "status": "429",
+                          "title": "Too Many Requests"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-output-error-429"
+                }
+              }
+            },
+            "description": "HTTP 429"
           }
         },
         "summary": "POST /api/v2/runner/jobs/:id/output",
@@ -61435,6 +63983,7 @@
     },
     "/api/v2/runs/{id}": {
       "get": {
+        "description": "The native `source-repository` attribute names the repository recorded on the run's configuration version, when available. `source-vcs-provider` and `source-vcs-account-name` come from its recorded connection when that connection is still available to the workspace's project.",
         "operationId": "get-api-v2-runs-id",
         "parameters": [
           {
@@ -62138,6 +64687,46 @@
         ],
         "x-stackweaver-client": {
           "key": "get-api-v2-runs-id-plan",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/runs/{id}/provider-lock": {
+      "get": {
+        "operationId": "get-api-v2-runs-id-provider-lock",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/provider-locks-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/runs/:id/provider-lock",
+        "tags": [
+          "runs"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-runs-id-provider-lock",
           "pagination": []
         }
       }
@@ -62878,6 +65467,14 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -65534,6 +68131,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "removals-busy": {
+                    "summary": "Earlier deletes of the same record did not finish within 10 seconds. The record is unchanged by this request.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "earlier removals of this VCS connection are still running",
+                          "status": "503",
+                          "title": "Service Unavailable"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-vcs-connections-id-error-503"
+                }
+              }
+            },
+            "description": "Server Error"
           }
         },
         "summary": "DELETE /api/v2/vcs-connections/:id",
@@ -65542,6 +68163,7 @@
         ]
       },
       "get": {
+        "description": "Generic Git adds url, auth-method, username, public-key, pending-public-key, verified-at, known-hosts and ca-certificate.",
         "operationId": "get-api-v2-vcs-connections-id",
         "parameters": [
           {
@@ -65554,21 +68176,530 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-connections-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/vcs-connections/:id",
+        "tags": [
+          "vcs-connections"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-vcs-connections-id",
+          "pagination": []
+        }
+      },
+      "patch": {
+        "description": "Replace Generic Git settings after a successful test of test-repository. Leave attributes out to keep them. Set ca-certificate to null to clear it. Generate a pending SSH key with generate-key or clear it with pending-key set to null.",
+        "operationId": "patch-api-v2-vcs-connections-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "test-repository": "team/infra/network.git",
+                    "token": "\u003csecret\u003e"
+                  },
+                  "type": "vcs-connections"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-vcs-connections-id-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-connections-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "404": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-vcs-connections-id-error-404"
+                  "$ref": "#/components/schemas/patch-api-v2-vcs-connections-id-error-404"
                 }
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-vcs-connections-id-error-409"
+                }
+              }
+            },
+            "description": "Another request changed the credential during the test."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-vcs-connections-id-error-422"
+                }
+              }
+            },
+            "description": "The proposed settings are invalid or the connection test failed."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-vcs-connections-id-error-429"
+                }
+              }
+            },
+            "description": "Too many concurrent Git requests.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
-        "summary": "GET /api/v2/vcs-connections/:id",
+        "summary": "PATCH /api/v2/vcs-connections/:id",
         "tags": [
           "vcs-connections"
         ]
+      }
+    },
+    "/api/v2/vcs-connections/{id}/actions/activate-key": {
+      "post": {
+        "description": "Tests the staged key against the named repository and makes it active only if the test succeeds.",
+        "operationId": "post-api-v2-vcs-connections-id-actions-activate-key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "repository": "team/infra/network.git"
+                  },
+                  "type": "vcs-connection-tests"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-activate-key-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-connection-tests-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-activate-key-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-activate-key-error-409"
+                }
+              }
+            },
+            "description": "Another request changed the credential during the test."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-activate-key-error-422"
+                }
+              }
+            },
+            "description": "The connection has no staged SSH key or the repository path is invalid."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-activate-key-error-429"
+                }
+              }
+            },
+            "description": "Too many concurrent Git requests.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "POST /api/v2/vcs-connections/:id/actions/activate-key",
+        "tags": [
+          "vcs-connections"
+        ]
+      }
+    },
+    "/api/v2/vcs-connections/{id}/actions/test": {
+      "post": {
+        "description": "Tests the stored settings against the named repository. An unreachable or unreadable repository still returns a test document with status failed.",
+        "operationId": "post-api-v2-vcs-connections-id-actions-test",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "repository": "team/infra/network.git"
+                  },
+                  "type": "vcs-connection-tests"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-test-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-connection-tests-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-test-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-test-error-422"
+                }
+              }
+            },
+            "description": "The connection is for another provider or the repository path is invalid."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-vcs-connections-id-actions-test-error-429"
+                }
+              }
+            },
+            "description": "Too many concurrent Git requests.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "POST /api/v2/vcs-connections/:id/actions/test",
+        "tags": [
+          "vcs-connections"
+        ]
+      }
+    },
+    "/api/v2/vcs-connections/{id}/branches": {
+      "get": {
+        "description": "List branches of the Generic Git repository given in the repository query.",
+        "operationId": "get-api-v2-vcs-connections-id-branches",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An older spelling of page[number], read when page[number] is absent.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Which page to return, 1-based.",
+            "in": "query",
+            "name": "page[number]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default.",
+            "in": "query",
+            "name": "page[size]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "An older spelling of page[size], read when page[size] is absent.",
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-vcs-connections-id-branches-200"
+                }
+              }
+            },
+            "description": "The repository's branches."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-vcs-connections-id-branches-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-vcs-connections-id-branches-error-422"
+                }
+              }
+            },
+            "description": "The repository path is invalid or Git could not list its branches."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-vcs-connections-id-branches-error-429"
+                }
+              }
+            },
+            "description": "Too many concurrent Git requests.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the request is sent again.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "GET /api/v2/vcs-connections/:id/branches",
+        "tags": [
+          "vcs-connections"
+        ]
+      }
+    },
+    "/api/v2/vcs-connections/{id}/health": {
+      "get": {
+        "operationId": "get-api-v2-vcs-connections-id-health",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-connection-health-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/vcs-connections/:id/health",
+        "tags": [
+          "vcs-connections"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-vcs-connections-id-health",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/vcs-connections/{id}/poll-states": {
+      "get": {
+        "operationId": "get-api-v2-vcs-connections-id-poll-states",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which page to return, 1-based.",
+            "in": "query",
+            "name": "page[number]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default.",
+            "in": "query",
+            "name": "page[size]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/vcs-poll-states-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/vcs-connections/:id/poll-states",
+        "tags": [
+          "vcs-connections"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-vcs-connections-id-poll-states",
+          "pagination": [
+            "page"
+          ]
+        }
       }
     },
     "/api/v2/vcs-connections/{id}/projects": {
@@ -66251,6 +69382,7 @@
         }
       },
       "patch": {
+        "description": "Send `vcs-repo: null` or `vcs-connection-id: null` to disconnect the repository. An update that would leave a VCS connection without a repository returns 422. Send an empty branch to follow the repository default. Leaving repository attributes out keeps the link and branch.",
         "operationId": "patch-api-v2-workspaces-id",
         "parameters": [
           {
@@ -66328,12 +69460,12 @@
             "content": {
               "application/json": {
                 "examples": {
-                  "null-vcs-connection": {
-                    "summary": "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection.",
+                  "invalid-vcs-connection-id": {
+                    "summary": "An empty string is not a connection ID. Send null to disconnect the repository.",
                     "value": {
                       "errors": [
                         {
-                          "detail": "data.attributes.vcs-connection-id cannot be null: the workspace is connected to a repository and cannot be disconnected by an update",
+                          "detail": "invalid UUID length: 0",
                           "status": "400",
                           "title": "Bad Request"
                         }
@@ -66833,6 +69965,14 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -68469,6 +71609,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-tasks-tid-error-409"
+                }
+              }
+            },
+            "description": "Returns edit_conflict when an overlapping edit changed the task's stages or enforcement. Read the current settings before retrying."
           }
         },
         "summary": "PATCH /api/v2/workspaces/:id/tasks/:tid",

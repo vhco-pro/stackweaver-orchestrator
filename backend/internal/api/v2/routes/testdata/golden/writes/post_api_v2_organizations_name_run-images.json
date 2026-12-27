@@ -84,5 +84,20 @@
       },
       "type": "run-images"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "registry-credential-id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

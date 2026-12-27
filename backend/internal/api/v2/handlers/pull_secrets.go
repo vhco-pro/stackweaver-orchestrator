@@ -298,12 +298,7 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	a := req.Data.Attributes
-	if p.DeclaredExternally && (a.SecretName != nil || a.Registry != nil || a.RegistryCredentialID.Present || a.Reference != nil) {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("the pull Secret is declared outside Stackweaver (%s); change it where it is declared", p.ExternalManager))
-		return
-	}
-	nameBefore, refBefore, useBefore := p.SecretName, p.Reference, pullSecretCredentialUse(p)
+	loaded := *p
 	if detail := applyPullSecretAttributes(p, &req); detail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
@@ -312,18 +307,18 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
-	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, p.OrganizationID, useBefore, pullSecretCredentialUse(p)) {
+	if !authorizeRegistryCredentialUse(c, h.db, h.authService, h.rbacService, p.OrganizationID, pullSecretCredentialUse(&loaded), pullSecretCredentialUse(p)) {
 		return
 	}
-	if (p.SecretName != nameBefore || p.Reference != refBefore) && h.clash(c, p) {
+	if (p.SecretName != loaded.SecretName || p.Reference != loaded.Reference) && h.clash(c, p) {
 		return
 	}
-	err := updateWithCredentialUse(h.db.WithContext(c.Request.Context()), p.ID, useBefore, pullSecretCredentialUse, func(tx *gorm.DB) error {
-		return repository.NewPullSecretRepository(tx).Update(p)
-	})
-	if err != nil {
-		if errors.Is(err, errCredentialUseChanged) {
-			writeCredentialUseChanged(c)
+	if err := repository.NewPullSecretRepository(h.db.WithContext(c.Request.Context())).Update(&loaded, p); err != nil {
+		if loaded.DeclaredExternally && errors.Is(err, repository.ErrExternallyManaged) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("the pull Secret is declared outside Stackweaver (%s); change it where it is declared", loaded.ExternalManager))
+			return
+		}
+		if apierror.StateMutationConflict(c, err) {
 			return
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {

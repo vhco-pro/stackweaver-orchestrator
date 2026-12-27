@@ -3,9 +3,12 @@
 package terraform
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -28,6 +31,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/services/vcs/gitremote"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
@@ -179,10 +183,54 @@ func applyPoolAssignment(workspace *models.Workspace, mode string, poolID *strin
 	return write, check, ""
 }
 
-// saveWorkspace writes an edited workspace in one transaction on the request context, after checking
-// the pool that becomes active under the pool lock. writeAssignment false leaves agent_pool_id and
-// execution_mode as stored. It answers a refusal or failure itself and reports whether it saved.
-func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Workspace, writeAssignment bool, check *uuid.UUID, create bool) bool {
+// ProviderLockModeInput keeps a supplied non-string value distinct from omission
+// so validation can return a 422 at the attribute instead of a binding error.
+type ProviderLockModeInput struct {
+	jsonapi.NotNull[string]
+}
+
+func (m *ProviderLockModeInput) UnmarshalJSON(raw []byte) error {
+	if err := m.NotNull.UnmarshalJSON(raw); err != nil {
+		m.Value = ""
+	}
+	return nil
+}
+
+// ApplyProviderLockMode leaves an omitted setting alone. Only an organization may
+// choose update, and inherit clears the stored value at every level.
+func ApplyProviderLockMode(c *gin.Context, target *string, mode ProviderLockModeInput, organization bool) bool {
+	if !mode.Present {
+		return true
+	}
+	switch mode.Value {
+	case "inherit":
+		*target = ""
+		return true
+	case settings.ProviderLockReadonly:
+		*target = mode.Value
+		return true
+	case settings.ProviderLockUpdate:
+		if organization {
+			*target = mode.Value
+			return true
+		}
+	}
+	detail := "provider-lock-mode must be inherit or readonly"
+	if organization {
+		detail = "provider-lock-mode must be inherit, update or readonly"
+	}
+	jsonapi.WriteAttributeError(c, "Invalid Attribute", "provider-lock-mode", detail)
+	return false
+}
+
+// saveWorkspace writes a workspace in one transaction on the request context, after checking the pool
+// that becomes active under the pool lock. loaded is the workspace as the request read it, of which
+// only what the edit changed is written, or nil to create it. writeAssignment false leaves
+// agent_pool_id and execution_mode as stored. vcsUpdate, when set, changes the repository settings in the
+// same transaction, which then records the update with changes in the audit log. It answers a refusal or
+// failure itself and reports whether it saved.
+func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, loaded, workspace *models.Workspace, writeAssignment, decidesVCS bool, check *uuid.UUID, vcsUpdate *repository.WorkspaceVCSUpdate, changes map[string]any) bool {
+	create := loaded == nil
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if check != nil {
 			if err := checkPoolLocked(tx, *check, workspace.ID, workspace.ProjectID); err != nil {
@@ -190,16 +238,33 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Wor
 			}
 		}
 		repo := repository.NewWorkspaceRepository(tx)
-		switch {
-		case create:
+		if create {
 			return repo.Create(workspace)
-		case writeAssignment:
-			return repo.Update(workspace)
-		default:
-			return repo.UpdateKeepingAssignment(workspace)
 		}
+		if vcsUpdate == nil {
+			return repo.Update(loaded, workspace, writeAssignment, decidesVCS)
+		}
+		vcsChanges, err := repo.UpdateWithVCSLink(c.Request.Context(), loaded, workspace, writeAssignment, decidesVCS, *vcsUpdate)
+		if err != nil {
+			return err
+		}
+		maps.Copy(changes, vcsChanges)
+		current, err := repo.GetByID(workspace.ID)
+		if err != nil {
+			return fmt.Errorf("reading the updated workspace: %w", err)
+		}
+		*workspace = *current
+		if len(changes) == 0 || h.recorder == nil {
+			return nil
+		}
+		wsID := workspace.ID
+		ev := audit.ResourceEvent("update", "workspace", wsID, workspace.Name, changes, audit.Scope{
+			OrganizationID: workspace.OrganizationID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID,
+		}, audit.RequestMeta(c))
+		return h.recorder.WithTx(tx).Record(c.Request.Context(), ev)
 	})
 	var refused *errPoolRefused
+	var gitSource *repository.WorkspaceGitSourceError
 	switch {
 	case err == nil:
 		return true
@@ -207,6 +272,11 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, workspace *models.Wor
 		return false
 	case errors.As(err, &refused):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", refused.detail)
+	case errors.As(err, &gitSource):
+		writeInvalidGitSource(c, gitSource)
+	case errors.Is(err, repository.ErrWorkspaceVCSRepositoryRequired):
+		jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs-repository",
+			"A VCS connection requires a repository. To disconnect, send vcs-repo or vcs-connection-id as null.")
 	case repository.IsUniqueViolation(err): // another request took the name after workspaceNameFree
 		writeWorkspaceNameTaken(c)
 	case create:
@@ -292,21 +362,6 @@ func (h *WorkspaceHandlerV2) applyLevelRefs(c *gin.Context, workspace *models.Wo
 		return false
 	}
 	return true
-}
-
-// namedVCSConnection is the connection an update names, nil when it names none. A null is accepted on
-// a workspace without a connection, where it asks for nothing, and refused on one that has a
-// connection: disconnecting is not an edit of this attribute, since runs may still be fetching from
-// the repository. It writes the refusal and returns false.
-func namedVCSConnection(c *gin.Context, workspace *models.Workspace, attr jsonapi.Nullable[uuid.UUID]) (*uuid.UUID, bool) {
-	if !attr.Null {
-		return attr.Pointer(), true
-	}
-	if workspace.VCSConnectionID != nil {
-		jsonapi.WriteNullRefused(c, "data.attributes.vcs-connection-id", "the workspace is connected to a repository and cannot be disconnected by an update")
-		return nil, false
-	}
-	return nil, true
 }
 
 // workspaceTarget is what a workspace's identity binding is checked against: its own binding, pool
@@ -481,6 +536,90 @@ func (h *WorkspaceHandlerV2) vcsConnectionAccepted(c *gin.Context, projectID, co
 	return nil, false
 }
 
+// linksFirstRepository reports whether the update gives a workspace without a repository its first one,
+// which then queues runs on pushes unless the request says otherwise.
+func linksFirstRepository(workspace *models.Workspace, update *repository.WorkspaceVCSUpdate) bool {
+	return update != nil && !update.Disconnect && workspace.VCSRepository == "" && update.Repository != nil && *update.Repository != ""
+}
+
+// workspaceVCSUpdate resolves the flat and nested attributes to one repository update.
+func (h *WorkspaceHandlerV2) workspaceVCSUpdate(c *gin.Context, workspace *models.Workspace, orgID uuid.UUID, attrs WorkspaceVCSUpdateAttributes) (*repository.WorkspaceVCSUpdate, bool) {
+	invalid := func(field, detail string) (*repository.WorkspaceVCSUpdate, bool) {
+		jsonapi.WriteAttributeError(c, "Invalid repository settings", field, detail)
+		return nil, false
+	}
+	nested := attrs.VCSRepo.Present && !attrs.VCSRepo.Null
+	flatConnection := attrs.VCSConnectionID.Present && !attrs.VCSConnectionID.Null
+	if attrs.VCSRepo.Null || attrs.VCSConnectionID.Null {
+		if nested || flatConnection || attrs.VCSRepository != nil || attrs.VCSBranch != nil || attrs.VCSProvider != nil {
+			return invalid("vcs-repo", "A disconnect cannot also name repository settings")
+		}
+		return &repository.WorkspaceVCSUpdate{Disconnect: true}, true
+	}
+
+	update := repository.WorkspaceVCSUpdate{
+		ConnectionID: attrs.VCSConnectionID.Pointer(), Repository: attrs.VCSRepository,
+		Branch: attrs.VCSBranch, Provider: attrs.VCSProvider,
+	}
+	if nested {
+		repo := &attrs.VCSRepo.Value
+		if repo.Identifier == "" {
+			return invalid("vcs-repo/identifier", "vcs-repo.identifier is required")
+		}
+		if update.Repository != nil && *update.Repository != repo.Identifier {
+			return invalid("vcs-repository", "vcs-repository and vcs-repo.identifier must agree")
+		}
+		if update.Branch != nil && repo.Branch != nil && *update.Branch != *repo.Branch {
+			return invalid("vcs-branch", "vcs-branch and vcs-repo.branch must agree")
+		}
+		if tagsRegexRefused(c, repo) {
+			return nil, false
+		}
+		update.Repository = &repo.Identifier
+		update.DefaultBranchOnRepositoryChange = true
+		if repo.Branch != nil {
+			update.Branch = repo.Branch
+		}
+		update.IngressSubmodules = repo.IngressSubmodules
+		update.TagsRegex = repo.TagsRegex
+		if !flatConnection || repo.OAuthTokenID != "" || repo.GHAInstallationID != "" {
+			id, ok := h.vcsRepoConnectionID(c, repo, orgID)
+			if !ok {
+				return nil, false
+			}
+			if flatConnection && (id == nil || *id != *update.ConnectionID) {
+				return invalid("vcs-connection-id", "vcs-connection-id and the connection in vcs-repo must agree")
+			}
+			update.ConnectionID = id
+		}
+	}
+	if update.ConnectionID != nil {
+		if _, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *update.ConnectionID); !ok {
+			return nil, false
+		}
+	}
+	if update == (repository.WorkspaceVCSUpdate{}) {
+		return nil, true
+	}
+	return &update, true
+}
+
+func writeInvalidGitSource(c *gin.Context, err error) {
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Git Source", err.Error())
+}
+
+// validateWorkspaceGitSource checks the source of a new workspace. An update is checked where it is
+// written, against the settings it leaves.
+func validateWorkspaceGitSource(c *gin.Context, conn *models.VCSConnection, repository, branch string) bool {
+	if conn != nil && conn.Provider == models.VCSProviderGit {
+		if err := gitremote.CheckTrackedBranch(repository, branch); err != nil {
+			writeInvalidGitSource(c, err)
+			return false
+		}
+	}
+	return true
+}
+
 // storedVCSConnection loads the connection a stored workspace names, within the workspace's
 // organization. It is nil when the workspace names none or names one outside its organization,
 // which a row stored before the write path checked may.
@@ -506,17 +645,6 @@ func storedVCSConnection(repo *repository.VCSConnectionRepository, workspace *mo
 // (storedVCSConnection).
 func (h *WorkspaceHandlerV2) maybeRegisterADOWebhook(conn *models.VCSConnection, repoPath string) {
 	vcs.RegisterRepoWebhooksInBackground(h.vcsRegistry, conn, repoPath, "workspace")
-}
-
-// VCSRepoRequest represents the TFE-compatible vcs-repo nested attribute
-type VCSRepoRequest struct {
-	Identifier        string `json:"identifier,omitempty"`
-	Branch            string `json:"branch,omitempty"`
-	OAuthTokenID      string `json:"oauth-token-id,omitempty"` //nolint:gosec // G117: reference ID, not a secret
-	GHAInstallationID string `json:"github-app-installation-id,omitempty"`
-	// IngressSubmodules is a pointer as in go-tfe: an update without it keeps the stored value.
-	IngressSubmodules *bool  `json:"ingress-submodules,omitempty"`
-	TagsRegex         string `json:"tags-regex,omitempty"`
 }
 
 // CreateWorkspaceRequestV2 uses JSON:API format (TFE-compatible)
@@ -552,6 +680,7 @@ type CreateWorkspaceRequestV2 struct {
 			SourceName                 string                             `json:"source-name,omitempty"`
 			SourceURL                  string                             `json:"source-url,omitempty"`
 			TagNames                   []string                           `json:"tag-names,omitempty"`
+			ProviderLockMode           ProviderLockModeInput              `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
 			RunTimeout                 *int                               `json:"run-timeout,omitempty"`
 			RunImageID                 *string                            `json:"run-image-id,omitempty"`
 			IdentityBindingID          *string                            `json:"identity-binding-id,omitempty"`
@@ -592,6 +721,29 @@ func (t *wsTagBindingsRel) bindings() []models.TagBinding {
 		}
 	}
 	return out
+}
+
+func (h *WorkspaceHandlerV2) validateTofuVersionSetting(c *gin.Context, input string) (string, bool) {
+	if input == "" {
+		return "", true
+	}
+
+	value, err := settings.ValidateTofuVersionSetting(c.Request.Context(), input, func(ctx context.Context) ([]models.TofuVersion, error) {
+		var rows []models.TofuVersion
+		err := h.db.WithContext(ctx).Select("version", "enabled", "beta", "deprecated").Where("enabled").Find(&rows).Error
+		return rows, err
+	})
+	var invalid *settings.InvalidTofuVersionSetting
+	switch {
+	case err == nil:
+		return value, true
+	case errors.As(err, &invalid):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid terraform version", invalid.Error())
+	default:
+		logger.Errorf("Validating workspace OpenTofu version: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Cannot read the OpenTofu version catalogue")
+	}
+	return "", false
 }
 
 // wsTagsPresent reports whether a create request manages tag bindings.
@@ -643,6 +795,9 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 		if !h.authorizeWorkspaceRead(c, workspace) {
 			return jsonapi.Document{}, false
 		}
+		if !h.processWorkspaceState(c, workspace, false) {
+			return jsonapi.Document{}, false
+		}
 		return h.workspaceResponseWithTags(c, workspace), true
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -662,7 +817,14 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 	var rows []models.StateVersionOutput
 	version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
 	if err == nil && version != nil {
+		if !processVersion(c, h.stateRecoveryService, version, nil) {
+			return jsonapi.Document{}, false
+		}
 		rows, err = repository.NewStateVersionOutputRepository(h.db).ListByStateVersion(version.ID)
+		if err != nil {
+			apierror.Internal(c, "Reading workspace outputs", err)
+			return jsonapi.Document{}, false
+		}
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		apierror.Internal(c, "Failed to read the workspace outputs", err)
@@ -679,6 +841,9 @@ func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *mo
 	}
 	doc := jsonapi.Document{Data: identity}
 	if readable {
+		if !h.processWorkspaceState(c, workspace, true) {
+			return jsonapi.Document{}, false
+		}
 		doc = h.workspaceResponseWithTags(c, workspace)
 	}
 	included, _ := doc.Included.([]any)
@@ -746,12 +911,8 @@ type UpdateWorkspaceRequestV2 struct {
 			// Description and WorkingDirectory are pointers so an omitted attribute keeps the stored
 			// value and an explicit "" clears it, as TFE does (#1089); go-tfe sends both as optional
 			// pointers.
-			Description     *string                     `json:"description,omitempty"`
-			VCSConnectionID jsonapi.Nullable[uuid.UUID] `json:"vcs-connection-id,omitempty"`
-			VCSProvider     string                      `json:"vcs-provider,omitempty"`
-			VCSRepository   string                      `json:"vcs-repository,omitempty"`
-			VCSBranch       string                      `json:"vcs-branch,omitempty"`
-			VCSRepo         *VCSRepoRequest             `json:"vcs-repo,omitempty"`
+			Description *string `json:"description,omitempty"`
+			WorkspaceVCSUpdateAttributes
 			// TerraformVersion: null clears the stored version back to inheriting; absent or "" keeps it
 			// (#1069, Q4). go-tfe never sends null, so the provider cannot clear a pin by accident.
 			TerraformVersion    jsonapi.Nullable[string] `json:"terraform-version,omitempty"`
@@ -774,6 +935,7 @@ type UpdateWorkspaceRequestV2 struct {
 			StructuredRunOutputEnabled *bool                              `json:"structured-run-output-enabled,omitempty"`
 			AssessmentsEnabled         *bool                              `json:"assessments-enabled,omitempty"`
 			TagNames                   []string                           `json:"tag-names,omitempty"`
+			ProviderLockMode           ProviderLockModeInput              `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
 			RunTimeout                 *int                               `json:"run-timeout,omitempty"`
 			RunImageID                 jsonapi.Nullable[string]           `json:"run-image-id,omitempty"`
 			IdentityBindingID          jsonapi.Nullable[string]           `json:"identity-binding-id,omitempty"`
@@ -878,7 +1040,7 @@ func autoQueueOnLink(storedRepository, repository string, requested *bool) *bool
 // and not on branch pushes. No run starts from a tag yet, so storing the setting would leave the
 // workspace planning every branch push it was configured to ignore.
 func tagsRegexRefused(c *gin.Context, repo *VCSRepoRequest) bool {
-	if repo == nil || repo.TagsRegex == "" {
+	if repo == nil || repo.TagsRegex == nil || *repo.TagsRegex == "" {
 		return false
 	}
 	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute",
@@ -1241,6 +1403,7 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 		CreatedAt:          jsonapi.FormatTime(workspace.CreatedAt),
 		UpdatedAt:          jsonapi.FormatTime(workspace.UpdatedAt),
 		Description:        workspace.Description, // go-tfe Description is plain string, always present
+		VCSBranch:          workspace.VCSBranch,
 
 		Actions:                    WorkspaceActions{IsDestroyable: true},
 		AutoApplyRunTrigger:        workspace.AutoApplyRunTrigger,
@@ -1266,8 +1429,9 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 		// value is not read. Whether a force delete succeeds depends on whether the workspace
 		// still manages resources (HasActiveInfrastructure, a query per workspace) and, if it
 		// does, on organization owner permission, which DeleteByID checks when it is asked.
-		Permissions: WorkspacePermissions{CanForceDelete: true},
-		RunTimeout:  workspace.RunTimeout, // StackWeaver extension; omitted at 0
+		Permissions:      WorkspacePermissions{CanForceDelete: true},
+		RunTimeout:       workspace.RunTimeout, // StackWeaver extension; omitted at 0
+		ProviderLockMode: cmp.Or(workspace.ProviderLockMode, "inherit"),
 		// Stackweaver extensions (#933, D6, D8): the level's own selections, null to defer.
 		RunImageID:        levelrefs.UUIDString(workspace.RunImageID),
 		IdentityBindingID: levelrefs.UUIDString(workspace.IdentityBindingID),
@@ -1288,14 +1452,10 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 
 	// TFE API: vcs-repo must match go-tfe's VCSRepo struct exactly; null when unwired.
 	if workspace.VCSRepository != "" {
-		branch := workspace.VCSBranch
-		if branch == "" {
-			branch = "main"
-		}
 		vcsRepo := &WorkspaceVCSRepo{
 			Identifier:        workspace.VCSRepository,
 			DisplayIdentifier: workspace.VCSRepository,
-			Branch:            branch,
+			Branch:            workspace.VCSBranch,
 			IngressSubmodules: workspace.VCSIngressSubmodules,
 			ServiceProvider:   "github",
 			TagsRegex:         workspace.VCSTagsRegex,
@@ -1306,6 +1466,8 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 			if vcsConn := storedConn; vcsConn != nil {
 				vcsRepo.GithubAppInstallationID = vcsConn.InstallationID
 				switch vcsConn.Provider {
+				case models.VCSProviderGit:
+					vcsRepo.ServiceProvider = "git"
 				case models.VCSProviderAzureDevOps:
 					vcsRepo.ServiceProvider = "ado_services"
 				case models.VCSProviderGitLab:
@@ -1353,7 +1515,7 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 			attrs.VCSAccountName = storedConn.AccountName
 		}
 	}
-	if workspace.AgentPoolID != nil && workspace.AgentPool.Name != "" {
+	if workspace.AgentPoolID != nil && workspace.AgentPool.ID == *workspace.AgentPoolID && workspace.AgentPool.Name != "" {
 		attrs.AgentPoolName = workspace.AgentPool.Name
 	}
 	if workspace.LockedAt != nil {
@@ -1556,8 +1718,8 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	// TFE-compatible: Handle vcs-repo nested attribute (go-tfe sends this)
 	if req.Data.Attributes.VCSRepo != nil && req.Data.Attributes.VCSRepo.Identifier != "" {
 		vcsRepository = req.Data.Attributes.VCSRepo.Identifier
-		if req.Data.Attributes.VCSRepo.Branch != "" {
-			vcsBranch = req.Data.Attributes.VCSRepo.Branch
+		if req.Data.Attributes.VCSRepo.Branch != nil {
+			vcsBranch = *req.Data.Attributes.VCSRepo.Branch
 		}
 		// Resolve VCS connection from github-app-installation-id or oauth-token-id
 		if vcsConnectionID == nil {
@@ -1622,6 +1784,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 			return
 		}
 		vcsConn = conn
+		if !validateWorkspaceGitSource(c, vcsConn, vcsRepository, vcsBranch) {
+			return
+		}
 
 		// If VCS connection is provided, repository should also be provided
 		if vcsRepository == "" {
@@ -1631,10 +1796,6 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Set defaults
-	if vcsBranch == "" {
-		vcsBranch = "main"
-	}
-
 	if executionMode == "" {
 		executionMode = "remote"
 	}
@@ -1656,15 +1817,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	// A workspace created without terraform-version stores none and inherits: its project's, its
 	// organization's, else the installation default, rendered on every read (#1069, D2).
 
-	// Validate terraform version exists and is enabled (like TFE)
-	if terraformVersion != "" && h.db != nil {
-		var tfVersion models.TofuVersion
-		if err := h.db.Where("version = ? AND enabled = ?", terraformVersion, true).First(&tfVersion).Error; err != nil {
-			if err == gorm.ErrRecordNotFound {
-				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid terraform version", fmt.Sprintf("Terraform version %s is not available. Use GET /api/v2/admin/terraform-versions to list available versions.", terraformVersion))
-				return
-			}
-		}
+	terraformVersion, ok := h.validateTofuVersionSetting(c, terraformVersion)
+	if !ok {
+		return
 	}
 
 	// The five booleans that default to true get that default here and nowhere else: the model
@@ -1747,6 +1902,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	// Set run timeout if provided (custom extension, not in TFE spec). Zero defers to the project,
 	// the organization and the deployment default (core/settings.EffectiveRunTimeout); a negative
 	// value or one above the operator's maximum is refused.
+	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return
+	}
 	if attrs.RunTimeout != nil {
 		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
@@ -1783,7 +1941,7 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	if !h.checkIdentityBindingOffered(c, workspace, nil) {
 		return
 	}
-	if !h.saveWorkspace(c, workspace, true, checkPool, true) {
+	if !h.saveWorkspace(c, nil, workspace, true, false, checkPool, nil, nil) {
 		return
 	}
 
@@ -1829,7 +1987,8 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
-	before, repositoryBefore := targetOf(workspace), workspace.VCSRepository
+	before := targetOf(workspace)
+	loaded := *workspace
 	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
@@ -1859,7 +2018,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
 		return
 	}
-	vcsConnectionID, ok := namedVCSConnection(c, workspace, attrs.VCSConnectionID)
+	vcsUpdate, ok := h.workspaceVCSUpdate(c, workspace, org.ID, attrs.WorkspaceVCSUpdateAttributes)
 	if !ok {
 		return
 	}
@@ -1884,87 +2043,14 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		workspace.Description = *attrs.Description
 	}
 
-	// TFE-compatible: Handle vcs-repo nested attribute (go-tfe sends this on update)
-	if tagsRegexRefused(c, attrs.VCSRepo) {
-		return
-	}
-	if attrs.VCSRepo != nil && attrs.VCSRepo.Identifier != "" {
-		if attrs.VCSRepository == "" {
-			attrs.VCSRepository = attrs.VCSRepo.Identifier
-		}
-		if attrs.VCSBranch == "" && attrs.VCSRepo.Branch != "" {
-			attrs.VCSBranch = attrs.VCSRepo.Branch
-		}
-		// Resolve VCS connection from github-app-installation-id or oauth-token-id
-		if vcsConnectionID == nil {
-			resolved, ok := h.vcsRepoConnectionID(c, attrs.VCSRepo, org.ID)
-			if !ok {
-				return
-			}
-			vcsConnectionID = resolved
-		}
-	}
-
-	// Update VCS connection (state-invalidating change - validate but allow)
-	if vcsConnectionID != nil {
-		// It must be a connection of the workspace's own organization (see vcsConnectionAccepted).
-		conn, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *vcsConnectionID)
-		if !ok {
-			return
-		}
-
-		// Check if VCS connection is actually changing
-		oldVCSConnectionID := workspace.VCSConnectionID
-		if (oldVCSConnectionID == nil && vcsConnectionID != nil) ||
-			(oldVCSConnectionID != nil && vcsConnectionID != nil && *oldVCSConnectionID != *vcsConnectionID) {
-			changes["vcs_connection_id"] = vcsConnectionID.String()
-		}
-		// The loaded connection is replaced together with its identifier: the workspace came
-		// from the repository with its connection attached, and a save writes the attached
-		// row's identifier back over the one set here.
-		workspace.VCSConnectionID = vcsConnectionID
-		workspace.VCSConnection = conn
-	}
-
-	// Update VCS provider (deprecated, but keep for backward compatibility)
-	if attrs.VCSProvider != "" {
-		if workspace.VCSProvider != attrs.VCSProvider {
-			changes["vcs_provider"] = attrs.VCSProvider
-		}
-		workspace.VCSProvider = attrs.VCSProvider
-	}
-
-	// Update VCS repository (state-invalidating change - validate but allow)
-	if attrs.VCSRepository != "" {
-		// If VCS connection is set or being set, repository should be provided
-		finalVCSConnectionID := workspace.VCSConnectionID
-		if vcsConnectionID != nil {
-			finalVCSConnectionID = vcsConnectionID
-		}
-		if finalVCSConnectionID != nil && attrs.VCSRepository == "" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "vcs_repository is required when vcs_connection_id is set")
-			return
-		}
-		if workspace.VCSRepository != attrs.VCSRepository {
-			changes["vcs_repository"] = attrs.VCSRepository
-		}
-		workspace.VCSRepository = attrs.VCSRepository
-	}
-
-	// Update VCS branch (state-invalidating change - validate but allow)
-	if attrs.VCSBranch != "" {
-		if workspace.VCSBranch != attrs.VCSBranch {
-			changes["vcs_branch"] = attrs.VCSBranch
-		}
-		workspace.VCSBranch = attrs.VCSBranch
-	}
-
 	// Update the engine version (TFE wire attribute name is retained): a version stores it, null
 	// clears it back to inheriting, absent or "" keeps it.
-	if version, ok := versionWrite(attrs.TerraformVersion); ok {
-		if workspace.TofuVersion != version {
-			changes["terraform_version"] = version
+	if version, ok := versionWrite(attrs.TerraformVersion); ok && strings.TrimSpace(version) != workspace.TofuVersion {
+		version, valid := h.validateTofuVersionSetting(c, version)
+		if !valid {
+			return
 		}
+		changes["terraform_version"] = version
 		workspace.TofuVersion = version
 	}
 
@@ -1975,7 +2061,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Update auto-queue-runs
-	if attrs.AutoQueueRuns = autoQueueOnLink(repositoryBefore, attrs.VCSRepository, attrs.AutoQueueRuns); attrs.AutoQueueRuns != nil {
+	if attrs.AutoQueueRuns != nil {
 		if workspace.AutoQueueRuns != *attrs.AutoQueueRuns {
 			changes["auto_queue_runs"] = *attrs.AutoQueueRuns
 		}
@@ -1998,6 +2084,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Update run timeout if provided (custom extension, not in TFE spec). Zero resets it to inherit.
+	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return
+	}
 	if attrs.RunTimeout != nil {
 		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
@@ -2099,16 +2188,6 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		}
 	}
 
-	// Update VCS sub-fields from vcs-repo
-	if attrs.VCSRepo != nil {
-		if include := attrs.VCSRepo.IngressSubmodules; include != nil && *include != workspace.VCSIngressSubmodules {
-			changes["vcs_ingress_submodules"] = *include
-			workspace.VCSIngressSubmodules = *include
-		}
-		// Only an empty tags-regex gets here; it clears one stored before the setting was refused.
-		workspace.VCSTagsRegex = ""
-	}
-
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
 	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID.Pointer()); decided {
 		if overwritten != workspace.ExecutionSettingsOverwritten() {
@@ -2121,16 +2200,22 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
 		return
 	}
-	if !h.saveWorkspace(c, workspace, writeAssignment, checkPool, false) {
+	decidesVCS := attrs.AutoQueueRuns != nil || attrs.AutoApply != nil
+	if attrs.AutoQueueRuns == nil && linksFirstRepository(workspace, vcsUpdate) {
+		workspace.AutoQueueRuns, changes["auto_queue_runs"] = true, true
+	}
+	if !h.saveWorkspace(c, &loaded, workspace, writeAssignment, decidesVCS, checkPool, vcsUpdate, changes) {
 		return
 	}
 
 	// Register repository-scoped webhooks if VCS repo was set or changed.
-	h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
+	if vcsUpdate != nil && !vcsUpdate.Disconnect {
+		h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
+	}
 
 	// Record the committed update on the organization resolved before it, as today only when
 	// something changed.
-	if len(changes) > 0 {
+	if vcsUpdate == nil && len(changes) > 0 {
 		if h.recorder != nil {
 			wsID := workspace.ID
 			ev := audit.ResourceEvent("update", "workspace", wsID, workspace.Name, changes, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
@@ -2434,7 +2519,7 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 	lockedBy := &user.ID
 
 	now := time.Now()
-	locked, err := h.workspaceRepo.WithContext(c.Request.Context()).Lock(workspace.ID, user.ID, lockReq.Reason, now)
+	locked, err := h.workspaceRepo.WithContext(c.Request.Context()).Lock(workspace.ID, lockHolder(c, user), lockReq.Reason, now)
 	if err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
@@ -2455,6 +2540,11 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 	workspace, _ = h.workspaceRepo.GetByID(workspaceID)
 
 	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+}
+
+// lockHolder is the caller as the holder of a workspace's lock.
+func lockHolder(c *gin.Context, user *models.User) repository.LockHolder {
+	return repository.LockHolder{UserID: user.ID, Scope: rbac.LockScope(c.Request.Context())}
 }
 
 // Unlock removes the caller's own lock on a workspace.
@@ -2630,7 +2720,8 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
-	before, repositoryBefore := targetOf(workspace), workspace.VCSRepository
+	before := targetOf(workspace)
+	loaded := *workspace
 
 	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
@@ -2653,49 +2744,10 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
 		return
 	}
-	vcsConnectionID, ok := namedVCSConnection(c, workspace, attrs.VCSConnectionID)
+	project, _ := h.projectRepo.GetByID(workspace.ProjectID)
+	vcsUpdate, ok := h.workspaceVCSUpdate(c, workspace, workspace.Project.OrganizationID, attrs.WorkspaceVCSUpdateAttributes)
 	if !ok {
 		return
-	}
-
-	// Get the org for VCS connection resolution
-	project, _ := h.projectRepo.GetByID(workspace.ProjectID)
-	var org *models.Organization
-	if project != nil {
-		org, _ = h.orgRepo.GetByID(project.OrganizationID)
-	}
-
-	// TFE-compatible: Handle vcs-repo nested attribute (go-tfe sends this)
-	if tagsRegexRefused(c, attrs.VCSRepo) {
-		return
-	}
-	if attrs.VCSRepo != nil && attrs.VCSRepo.Identifier != "" {
-		if attrs.VCSRepository == "" {
-			attrs.VCSRepository = attrs.VCSRepo.Identifier
-		}
-		if attrs.VCSBranch == "" && attrs.VCSRepo.Branch != "" {
-			attrs.VCSBranch = attrs.VCSRepo.Branch
-		}
-		// Without the organization nothing can be resolved within it, and the connection is
-		// left as it is.
-		if vcsConnectionID == nil && org != nil {
-			resolved, ok := h.vcsRepoConnectionID(c, attrs.VCSRepo, org.ID)
-			if !ok {
-				return
-			}
-			vcsConnectionID = resolved
-		}
-	}
-
-	// A connection the request names must be one of the workspace's own organization (see
-	// vcsConnectionAccepted). Checked before anything on the workspace is changed.
-	var newVCSConnection *models.VCSConnection
-	if vcsConnectionID != nil {
-		conn, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *vcsConnectionID)
-		if !ok {
-			return
-		}
-		newVCSConnection = conn
 	}
 
 	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
@@ -2709,7 +2761,7 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	// tfe_workspace updates (go-tfe Workspaces.UpdateByID), so an attribute missing here is
 	// silently dropped on a 200 and the config drifts forever - keep it in sync with the
 	// by-name Update above. Covered by TestWorkspaceUpdateHandlersApplySameAttributes.
-	if attrs.AutoQueueRuns = autoQueueOnLink(repositoryBefore, attrs.VCSRepository, attrs.AutoQueueRuns); attrs.AutoQueueRuns != nil {
+	if attrs.AutoQueueRuns != nil {
 		workspace.AutoQueueRuns = *attrs.AutoQueueRuns
 	}
 
@@ -2733,7 +2785,11 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 
 	// Update the engine version (TFE wire attribute name is retained): a version stores it, null
 	// clears it back to inheriting, absent or "" keeps it.
-	if version, ok := versionWrite(attrs.TerraformVersion); ok {
+	if version, ok := versionWrite(attrs.TerraformVersion); ok && strings.TrimSpace(version) != workspace.TofuVersion {
+		version, valid := h.validateTofuVersionSetting(c, version)
+		if !valid {
+			return
+		}
 		workspace.TofuVersion = version
 	}
 
@@ -2743,6 +2799,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	// Update run timeout; zero resets it to inherit.
+	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return
+	}
 	if attrs.RunTimeout != nil {
 		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
@@ -2752,28 +2811,6 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	}
 	if project != nil && !h.applyLevelRefs(c, workspace, project.OrganizationID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
 		return
-	}
-
-	// Update VCS connection. The loaded connection is replaced together with its identifier, or
-	// the save writes the attached row's identifier back (see the by-name Update above).
-	if vcsConnectionID != nil {
-		workspace.VCSConnectionID = vcsConnectionID
-		workspace.VCSConnection = newVCSConnection
-	}
-
-	// Update VCS provider (see the auto-queue-runs note above on staying in sync with Update)
-	if attrs.VCSProvider != "" {
-		workspace.VCSProvider = attrs.VCSProvider
-	}
-
-	// Update VCS repository
-	if attrs.VCSRepository != "" {
-		workspace.VCSRepository = attrs.VCSRepository
-	}
-
-	// Update VCS branch
-	if attrs.VCSBranch != "" {
-		workspace.VCSBranch = attrs.VCSBranch
 	}
 
 	// Update auto-apply-run-trigger
@@ -2835,15 +2872,6 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		}
 	}
 
-	// Update VCS sub-fields from vcs-repo
-	if attrs.VCSRepo != nil {
-		if attrs.VCSRepo.IngressSubmodules != nil {
-			workspace.VCSIngressSubmodules = *attrs.VCSRepo.IngressSubmodules
-		}
-		// Only an empty tags-regex gets here; it clears one stored before the setting was refused.
-		workspace.VCSTagsRegex = ""
-	}
-
 	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
 	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID.Pointer()); decided {
 		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
@@ -2852,7 +2880,12 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
 		return
 	}
-	if !h.saveWorkspace(c, workspace, writeAssignment, checkPool, false) {
+	decidesVCS := attrs.AutoQueueRuns != nil || attrs.AutoApply != nil
+	changes := map[string]any{}
+	if attrs.AutoQueueRuns == nil && linksFirstRepository(workspace, vcsUpdate) {
+		workspace.AutoQueueRuns, changes["auto_queue_runs"] = true, true
+	}
+	if !h.saveWorkspace(c, &loaded, workspace, writeAssignment, decidesVCS, checkPool, vcsUpdate, changes) {
 		return
 	}
 
@@ -2863,7 +2896,33 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		}
 	}
 
-	h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
+	if vcsUpdate != nil && !vcsUpdate.Disconnect {
+		h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
+	}
 
 	jsonapi.WriteDoc(c, http.StatusOK, h.workspaceResponseWithTags(c, workspace))
+}
+
+func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, processed bool) bool {
+	if h.stateRecoveryService == nil {
+		return true
+	}
+	if !processed {
+		version, err := repository.NewStateVersionRepository(h.db).GetLatest(workspace.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return true
+		}
+		if err != nil {
+			apierror.Internal(c, "Reading current state version", err)
+			return false
+		}
+		if version.ResourcesProcessed != nil && !*version.ResourcesProcessed {
+			h.stateRecoveryService.ProcessStoredState(c.Request.Context(), version.ID)
+		}
+	}
+	if err := h.db.Model(&models.Workspace{}).Select("resource_count").Where("id = ?", workspace.ID).Scan(&workspace.ResourceCount).Error; err != nil {
+		apierror.Internal(c, "Reading workspace resource count", err)
+		return false
+	}
+	return true
 }

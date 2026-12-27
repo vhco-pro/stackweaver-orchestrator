@@ -139,7 +139,7 @@ func TestGitHubDeliveryIsRecordedInEveryConnectedOrganization(t *testing.T) {
 	t.Run("push", func(t *testing.T) {
 		deliverGitHub(t, f, "push", map[string]any{
 			"ref": "refs/heads/main", "after": attributionCommit,
-			"repository":   map[string]any{"full_name": repo, "id": 1},
+			"repository":   map[string]any{"full_name": repo, "id": 1, "default_branch": "main"},
 			"installation": map[string]any{"id": instID},
 			"commits": []map[string]any{{
 				"id": attributionCommit, "modified": []string{"playbooks/site.yml", "inventories/prod.yml", "main.tf"},
@@ -161,7 +161,7 @@ func TestGitHubDeliveryIsRecordedInEveryConnectedOrganization(t *testing.T) {
 				"base": map[string]any{"ref": "main"},
 				"user": map[string]any{"login": "acceptance"},
 			},
-			"repository":   map[string]any{"full_name": repo, "id": 1},
+			"repository":   map[string]any{"full_name": repo, "id": 1, "default_branch": "main"},
 			"installation": map[string]any{"id": instID},
 		})
 		assertAttributed(t, f, repo, []attributedOrg{a, b}, func(o attributedOrg) string {
@@ -195,7 +195,7 @@ func TestAzureDevOpsDeliveryIsRecordedInEveryTrustedOrganization(t *testing.T) {
 	seedAttributedOrg(t, f, q, orgC, &models.VCSConnection{ID: uuid.New(), OrganizationID: orgC.ID, Provider: models.VCSProviderAzureDevOps, AccountName: adoOrg}, repo, "claimant-"+sfx)
 
 	repository := map[string]any{
-		"name": repoName, "project": map[string]any{"name": project},
+		"name": repoName, "project": map[string]any{"name": project}, "defaultBranch": "refs/heads/main",
 		"remoteUrl": fmt.Sprintf("https://%s@dev.azure.com/%s/%s/_git/%s", adoOrg, adoOrg, project, repoName),
 		"url":       fmt.Sprintf("https://dev.azure.com/%s/_apis/git/repositories/%s", adoOrg, repoName),
 	}

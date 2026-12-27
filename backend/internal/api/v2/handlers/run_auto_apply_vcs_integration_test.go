@@ -95,6 +95,9 @@ func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := *f.wsApp
 			ws.AutoApply = tc.workspace
+			if err := f.db.Model(&ws).UpdateColumn("auto_apply", tc.workspace).Error; err != nil {
+				t.Fatal(err)
+			}
 			spec := captureSpec{commit: tc.commit, sourceBranch: "main", speculative: tc.speculative}
 			if tc.speculative {
 				spec.fetchRef, spec.sourceBranch, spec.prNumber = "refs/pull/71/head", "feature", 71

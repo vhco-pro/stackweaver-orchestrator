@@ -286,7 +286,7 @@ func TestCredentialUse_JobTemplate(t *testing.T) {
 	writes["create"] = create
 	for name, write := range writes {
 		code, body := write(f.sibCred.String())
-		assertBadRequest(t, code, body, "credential not found")
+		assertBadRequest(t, code, body, "credential not found among the credentials of the organization or of the playbook's project")
 		if n := f.rows(t, "SELECT count(*) FROM ansible_job_template_credentials WHERE ansible_credential_id = ?", f.sibCred); n != 0 {
 			t.Errorf("%s stored another project's credential", name)
 		}
@@ -297,7 +297,7 @@ func TestCredentialUse_JobTemplate(t *testing.T) {
 	// A set stored earlier is held to the same rule when it is launched.
 	f.exec(t, "INSERT INTO ansible_job_template_credentials (ansible_job_template_id, ansible_credential_id) VALUES (?, ?)", f.template, f.sibCred)
 	code, body = f.call(t, http.MethodPost, template+"/launch", "")
-	assertBadRequest(t, code, body, "credential not found")
+	assertBadRequest(t, code, body, "credential not found among the credentials of the organization or of the playbook's project")
 }
 
 func TestCredentialUse_InventorySource(t *testing.T) {

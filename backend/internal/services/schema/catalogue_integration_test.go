@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -133,5 +134,28 @@ func TestCatalogueDumpSeesHandwrittenChanges(t *testing.T) {
 	mustExec(t, db, fmt.Sprintf(`ALTER TABLE %s ADD CONSTRAINT %q %s`, fk.Table, fk.Name, strings.Replace(fk.Def, "ON DELETE CASCADE", "ON DELETE RESTRICT", 1)))
 	if dumpCatalogue(t, db) == base {
 		t.Errorf("the dump did not change after an FK delete rule change on %s", fk.Name)
+	}
+}
+
+func TestMigrationAddsRunEngineVersion(t *testing.T) {
+	db := throwaway(t)
+	migrateBaseline(t, db)
+	if db.Migrator().HasColumn("runs", "engine_version") {
+		t.Fatal("baseline already has runs.engine_version")
+	}
+	w := seedWorld(t, db)
+	completed := w.run(t, db, "applied", "plan_and_apply", time.Now())
+	pending := w.run(t, db, "pending", "plan_only", time.Time{})
+	if err := Migrate(t.Context(), db, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{completed, pending} {
+		var got string
+		if err := db.Raw("SELECT engine_version FROM runs WHERE id = ?", id).Row().Scan(&got); err != nil {
+			t.Fatalf("reading the migrated run %s: %v", id, err)
+		}
+		if got != "" {
+			t.Errorf("run %s has engine version %q, want an empty decision", id, got)
+		}
 	}
 }

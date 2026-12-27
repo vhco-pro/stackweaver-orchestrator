@@ -217,6 +217,43 @@
       "type": "ansible-inventories"
     }
   },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "identity-binding-id": {
+                "type": "string"
+              },
+              "last-sync-at": {
+                "type": "string"
+              }
+            }
+          },
+          "relationships": {
+            "properties": {
+              "credential": {
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "response_variants": [
     {
       "status": 201,
@@ -271,6 +308,24 @@
             }
           },
           "type": "ansible-inventories"
+        }
+      },
+      "response_null_types": {
+        "properties": {
+          "data": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "identity-binding-id": {
+                    "type": "string"
+                  },
+                  "last-sync-at": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -331,6 +386,43 @@
             }
           },
           "type": "ansible-inventories"
+        }
+      },
+      "response_null_types": {
+        "properties": {
+          "data": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "identity-binding-id": {
+                    "type": "string"
+                  },
+                  "last-sync-at": {
+                    "type": "string"
+                  }
+                }
+              },
+              "relationships": {
+                "properties": {
+                  "credential": {
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

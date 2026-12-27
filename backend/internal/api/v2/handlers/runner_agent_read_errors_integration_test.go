@@ -368,6 +368,16 @@ func TestRunnerReadErrors_WorkItemTargetReads(t *testing.T) {
 	if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Updates(map[string]any{"vcs_connection_id": f.vcsConn, "vcs_repository": "fixture/configuration"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		return repository.AttachFetchingVersion(tx, run)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cvID := *run.ConfigurationVersionID
+	t.Cleanup(func() {
+		f.db.Where("id = ?", run.ID).Delete(&models.Run{})
+		f.db.Where("id = ?", cvID).Delete(&models.ConfigurationVersion{})
+	})
 	// The fixture's GitLab connection holds a stored credential, which reaches pool A only when the
 	// organization allows it (#1113, D2).
 	if err := f.db.Model(&models.Organization{}).Where("id = ?", f.orgA).Update("allow_stored_vcs_credentials_on_agent_pools", true).Error; err != nil {

@@ -1,0 +1,58 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/vcs-connections/actions/scan-host-keys",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "url": "ssh://git@git.example.test:2222"
+        },
+        "type": "vcs-host-keys"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string"
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.GitHostKeyScanRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "keys": [
+          {
+            "fingerprint": "\u003cvaries\u003e",
+            "type": "ssh-ed25519"
+          }
+        ],
+        "known-hosts": "\u003cvaries\u003e"
+      },
+      "id": "\u003cvaries\u003e",
+      "type": "vcs-host-keys"
+    }
+  }
+}

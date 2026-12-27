@@ -41,5 +41,22 @@
         "total-pages": 1
       }
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "items": {
+          "properties": {
+            "attributes": {
+              "properties": {
+                "last-used-at": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

@@ -167,7 +167,7 @@ func TestJobToken_ADeletedJobAnswersItsStatusPoll404(t *testing.T) {
 	if code, _, body := f.doJobData(t, r, "ansible", jobDataCall{method: http.MethodGet, path: path}); code != http.StatusOK {
 		t.Fatalf("status of a running job: %d (%s)", code, body)
 	}
-	if err := repository.NewAnsibleJobRepository(f.db).Delete(job.ID); err != nil {
+	if err := f.db.Delete(&models.AnsibleJob{}, "id = ?", job.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"ansible", "a1"} {

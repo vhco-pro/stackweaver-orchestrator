@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
@@ -83,7 +85,8 @@ type OrganizationAttributes struct {
 	DefaultExecutionMode *string `json:"default-execution-mode"`
 	// RunTimeout is a Stackweaver extension: the organization's level of the run timeout, in
 	// seconds, inherited by workspaces and job templates whose own level and project set none.
-	RunTimeout *int `json:"run-timeout"`
+	RunTimeout       *int                            `json:"run-timeout"`
+	ProviderLockMode terraform.ProviderLockModeInput `json:"provider-lock-mode,omitempty" doc:"Use inherit, update or readonly."`
 	// Stackweaver extensions (#933, D6, D7, D8): the organization's run images, one per engine, its
 	// identity binding (null or empty clears either) and its cache bound in bytes (zero is the deployment's).
 	TofuRunImageID    jsonapi.Nullable[string] `json:"tofu-run-image-id"`
@@ -345,6 +348,7 @@ type OrganizationResponseAttributes struct {
 	DefaultTerraformVersion                           string  `json:"default-terraform-version"`
 	DefaultExecutionMode                              string  `json:"default-execution-mode"`
 	RunTimeout                                        int     `json:"run-timeout"`
+	ProviderLockMode                                  string  `json:"provider-lock-mode"`
 	TofuRunImageID                                    *string `json:"tofu-run-image-id"`
 	AnsibleRunImageID                                 *string `json:"ansible-run-image-id"`
 	IdentityBindingID                                 *string `json:"identity-binding-id"`
@@ -401,6 +405,7 @@ func buildTFEOrganizationResponse(org *models.Organization, defaultProjectID *uu
 			DefaultTerraformVersion:               org.DefaultTofuVersion,
 			DefaultExecutionMode:                  defaultExecutionMode,
 			RunTimeout:                            org.RunTimeout,
+			ProviderLockMode:                      cmp.Or(org.ProviderLockMode, "inherit"),
 			TofuRunImageID:                        levelrefs.UUIDString(org.TofuRunImageID),
 			AnsibleRunImageID:                     levelrefs.UUIDString(org.AnsibleRunImageID),
 			IdentityBindingID:                     levelrefs.UUIDString(org.IdentityBindingID),
@@ -681,6 +686,9 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		AnsibleJobRetentionDays: defaultAnsibleJobRetentionDays,
 	}
 	applyAnsibleJobRetentionDays(org, attrs.AnsibleJobRetentionDays)
+	if !terraform.ApplyProviderLockMode(c, &org.ProviderLockMode, attrs.ProviderLockMode, true) {
+		return
+	}
 	if !applyRunTimeout(c, "Invalid Attribute", &org.RunTimeout, attrs.RunTimeout) {
 		return
 	}
@@ -818,6 +826,9 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
+	// The edit is made on a copy: only what it changes is written (OrganizationRepository.Update).
+	loaded := *org
+
 	attrs := &req.Data.Attributes
 	newName := attrs.Name
 	newDescription := attrs.Description
@@ -854,6 +865,9 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		org.DefaultTofuVersion = v.Value
 	}
 	applyAnsibleJobRetentionDays(org, attrs.AnsibleJobRetentionDays)
+	if !terraform.ApplyProviderLockMode(c, &org.ProviderLockMode, attrs.ProviderLockMode, true) {
+		return
+	}
 	if !applyRunTimeout(c, "Invalid Attribute", &org.RunTimeout, attrs.RunTimeout) {
 		return
 	}
@@ -870,12 +884,8 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	if newAnsibleAdHocModules != nil {
 		org.AnsibleAdHocModules = *newAnsibleAdHocModules
 	}
-	// The setting is written only when the request supplies it, so a PATCH of other attributes
-	// leaves the stored value as it is.
-	var supplied []repository.OrganizationColumn
 	if attrs.AllowStoredVCSCredentialsOnAgentPools != nil {
 		org.AllowStoredVCSCredentialsOnAgentPools = *attrs.AllowStoredVCSCredentialsOnAgentPools
-		supplied = append(supplied, repository.AllowStoredVCSCredentialsOnAgentPoolsColumn)
 	}
 
 	// tfe_organization_default_settings: the org-wide execution defaults.
@@ -891,8 +901,7 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 
 	// AUD-109: a rename passes the same permanent-reservation check as Create, so an
 	// org cannot be renamed onto a deleted org's name; same 422 as Create.
-	renamed := org.Name != previousName
-	if err := h.orgRepo.WithContext(c.Request.Context()).UpdateWithRename(org, previousName, supplied...); err != nil {
+	if err := h.orgRepo.WithContext(c.Request.Context()).Update(&loaded, org, attrs.AllowStoredVCSCredentialsOnAgentPools != nil); err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -910,7 +919,8 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	// Record the committed update.
 	if h.recorder != nil {
 		changes := map[string]interface{}{}
-		if renamed {
+		// Not org.Name, which holds what is stored: another request may have renamed the organization.
+		if newName != "" && newName != previousName {
 			changes["name"] = newName
 		}
 		if newDescription != "" {
@@ -1138,6 +1148,7 @@ func (h *OrganizationHandlerV2) createDefaultTeams(orgID uuid.UUID) error {
 		}
 	} else {
 		// Update existing access to ensure all permissions are enabled (in case it was created with defaults)
+		loaded := *ownersOrgAccess
 		ownersOrgAccess.ManagePolicies = true
 		ownersOrgAccess.ManagePolicyOverrides = true
 		ownersOrgAccess.ManageWorkspaces = true
@@ -1153,7 +1164,7 @@ func (h *OrganizationHandlerV2) createDefaultTeams(orgID uuid.UUID) error {
 		ownersOrgAccess.ManageOrganizationAccess = true
 		ownersOrgAccess.AccessSecretTeams = true
 		ownersOrgAccess.ManageAgentPools = true
-		if err := h.teamRepo.UpdateOrganizationAccess(ownersOrgAccess); err != nil {
+		if err := h.teamRepo.UpdateOrganizationAccess(&loaded, ownersOrgAccess); err != nil {
 			return fmt.Errorf("failed to update owners team organization access: %w", err)
 		}
 	}
@@ -1208,6 +1219,7 @@ func (h *OrganizationHandlerV2) createDefaultTeams(orgID uuid.UUID) error {
 		}
 	} else {
 		// Update existing access to ensure correct read-only permissions
+		loaded := *viewersOrgAccess
 		viewersOrgAccess.ManagePolicies = false
 		viewersOrgAccess.ManagePolicyOverrides = false
 		viewersOrgAccess.ManageWorkspaces = false
@@ -1223,7 +1235,7 @@ func (h *OrganizationHandlerV2) createDefaultTeams(orgID uuid.UUID) error {
 		viewersOrgAccess.ManageOrganizationAccess = false
 		viewersOrgAccess.AccessSecretTeams = false
 		viewersOrgAccess.ManageAgentPools = false
-		if err := h.teamRepo.UpdateOrganizationAccess(viewersOrgAccess); err != nil {
+		if err := h.teamRepo.UpdateOrganizationAccess(&loaded, viewersOrgAccess); err != nil {
 			return fmt.Errorf("failed to update viewers team organization access: %w", err)
 		}
 	}

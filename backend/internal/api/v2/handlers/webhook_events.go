@@ -56,6 +56,7 @@ func (h *WebhookEventHandlerV2) List(c *gin.Context) {
 			ID:   event.ID.String(),
 			Type: "webhook-events",
 			Attributes: WebhookEventAttributes{
+				Source:       event.Source,
 				EventType:    event.EventType,
 				Provider:     event.Provider,
 				Repository:   event.Repository,
@@ -67,6 +68,11 @@ func (h *WebhookEventHandlerV2) List(c *gin.Context) {
 				DeliveredAt:  jsonapi.FormatTime(event.DeliveredAt),
 				ProcessedAt:  jsonapi.FormatTimePtr(event.ProcessedAt),
 			},
+		}
+		if comparison := event.ComparisonSummary(); comparison != nil {
+			data[i].Attributes.ComparisonResult = comparison.Result
+			data[i].Attributes.ComparisonReason = comparison.Reason
+			data[i].Attributes.ComparisonCounts = &comparison.Counts
 		}
 	}
 

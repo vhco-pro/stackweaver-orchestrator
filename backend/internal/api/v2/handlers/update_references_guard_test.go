@@ -32,8 +32,8 @@ var decidedReferences = map[string]string{ //nolint:gosec // G101: names of requ
 	"UpdateVariableSetRequestV2 relationships.vars":                "an update never changes variables; they have routes of their own",
 	"workspaceTaskRequest relationships.task":                      "an update never changes the task",
 	"AssignSSHKeyRequest attributes.id":                            "a null unassigns the key: the member is read as raw JSON",
-	"UpdateWorkspaceRequestV2 vcs-repo.oauth-token-id":             "part of vcs-repo, whose null is defined by #1646",
-	"UpdateWorkspaceRequestV2 vcs-repo.github-app-installation-id": "part of vcs-repo, whose null is defined by #1646",
+	"UpdateWorkspaceRequestV2 vcs-repo.oauth-token-id":             "a null member names no connection, while a null vcs-repo disconnects",
+	"UpdateWorkspaceRequestV2 vcs-repo.github-app-installation-id": "a null member names no connection, while a null vcs-repo disconnects",
 	"UpdateInventorySourceRequest attributes.group-by-instance-id": "a flag, not an object",
 	"UpdateCredentialRequest attributes.aws-access-key-id":         "a value of the credential, not an object",
 	"UpdateCredentialRequest attributes.azure-tenant-id":           "a value of the credential, not an object",
@@ -227,6 +227,10 @@ func nullAware(types map[string]ast.Expr, typ ast.Expr) bool {
 
 func structOf(types map[string]ast.Expr, typ ast.Expr) *ast.StructType {
 	switch typ := typ.(type) {
+	case *ast.IndexExpr:
+		if nullAware(types, typ) {
+			return structOf(types, typ.Index)
+		}
 	case *ast.StarExpr:
 		return structOf(types, typ.X)
 	case *ast.Ident:

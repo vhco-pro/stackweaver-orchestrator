@@ -10,7 +10,10 @@
 package ansible
 
 import (
+	"encoding/json"
 	"net/http"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -61,6 +64,7 @@ func setupCredentialEdit(t *testing.T) *credentialEditFixture {
 		orgRepo, projectRepo, auth.NewService(repository.NewUserRepository(f.db)), rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(f.db), projectRepo))
 	f.router.PATCH("/api/v2/ansible/credentials/:id", h.Update)
 	f.router.DELETE("/api/v2/ansible/credentials/:id", h.Delete)
+	f.router.GET("/api/v2/ansible/credentials/:id", h.Get)
 	return f
 }
 
@@ -225,5 +229,77 @@ func TestCredentialDelete_FollowsAMoveTheCallerMayWriteIn(t *testing.T) {
 	ran := f.beforeCredentialWrite(t, func() { f.set(t, "project_id", nil) })
 	if code, body := f.remove(t); code != http.StatusNoContent || !ran() || f.exists(t) {
 		t.Errorf("an owner's delete of a credential that moved = %d (hook ran %t, kept %t), want 204 and gone (%s)", code, ran(), f.exists(t), body)
+	}
+}
+
+// A write refused because the credential moved meanwhile tells the caller no more than reading the
+// credential does: a member of the organization is refused, and to a caller who left the organization
+// the credential does not exist. The refused write leaves the moved credential as the move stored it.
+func TestCredentialWrite_AfterAMoveAnswersAsAReadDoes(t *testing.T) {
+	writes := map[string]func(*credentialEditFixture, *testing.T) (int, []byte){
+		"edit": func(f *credentialEditFixture, t *testing.T) (int, []byte) {
+			return f.edit(t, map[string]any{"username": "edited"})
+		},
+		"delete": func(f *credentialEditFixture, t *testing.T) (int, []byte) { return f.remove(t) },
+	}
+	refusals := map[string]string{
+		"edit":   "You do not have permission to update this credential",
+		"delete": "You do not have permission to delete this credential",
+	}
+	for name, write := range writes {
+		for caller, want := range map[string]int{"a member": http.StatusForbidden, "a caller who left": http.StatusNotFound} {
+			t.Run(name+" by "+caller, func(t *testing.T) {
+				f := setupCredentialEdit(t)
+				f.projectGrantsOnly(t)
+				var moved models.AnsibleCredential
+				ran := f.beforeCredentialWrite(t, func() {
+					f.set(t, "project_id", f.other)
+					moved = f.stored(t)
+					if want == http.StatusNotFound {
+						fresh := f.db.Session(&gorm.Session{NewDB: true})
+						if err := fresh.Exec("DELETE FROM team_members WHERE user_id = ?", f.member).Error; err != nil {
+							t.Error(err)
+						}
+						if err := fresh.Exec("DELETE FROM organization_members WHERE user_id = ?", f.member).Error; err != nil {
+							t.Error(err)
+						}
+					}
+				})
+				code, body := write(f, t)
+				if !ran() {
+					t.Fatal("the write never reached the row")
+				}
+				readCode, readBody := f.call(t, http.MethodGet, "/api/v2/ansible/credentials/"+f.cred.String(), "")
+				if code != want || readCode != want {
+					t.Errorf("the %s = %d and a read = %d, want %d for both (%s, %s)", name, code, readCode, want, body, readBody)
+				}
+				if want == http.StatusNotFound && string(body) != string(readBody) {
+					t.Errorf("the %s answers %s, and a read %s", name, body, readBody)
+				}
+				if moved.ProjectID == nil || *moved.ProjectID != f.other {
+					t.Fatalf("the credential moved to %v, want %s", moved.ProjectID, f.other)
+				}
+				if !f.exists(t) {
+					t.Fatalf("the refused %s deleted the credential", name)
+				}
+				if after := f.stored(t); !reflect.DeepEqual(after, moved) {
+					t.Errorf("the refused %s left the credential as %+v, want it as the move stored it: %+v", name, after, moved)
+				}
+				// The name of the destination is as much an answer as its ID.
+				for _, leak := range []string{f.other.String(), "crededit-" + f.sfx} {
+					if strings.Contains(string(body), leak) {
+						t.Errorf("the refusal names the project the credential moved to (%s): %s", leak, body)
+					}
+				}
+				if want == http.StatusForbidden {
+					var refusal struct {
+						Errors []struct{ Detail string } `json:"errors"`
+					}
+					if err := json.Unmarshal(body, &refusal); err != nil || len(refusal.Errors) != 1 || refusal.Errors[0].Detail != refusals[name] {
+						t.Errorf("the %s answers %s, want the one detail %q", name, body, refusals[name])
+					}
+				}
+			})
+		}
 	}
 }

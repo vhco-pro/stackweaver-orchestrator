@@ -446,7 +446,7 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 	update := func(existing *models.VCSConnection) {
 		existing.AccountName = installation.AccountName
 		existing.AccountType = installation.AccountType
-		if err := h.vcsConnectionRepo.Update(existing); err != nil {
+		if err := h.vcsConnectionRepo.UpdateAccount(existing); err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update VCS connection")
 			return
 		}

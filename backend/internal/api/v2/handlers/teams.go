@@ -591,9 +591,10 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 		}
 
 		// Update organization access permissions from request
+		loaded := *orgAccess
 		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
 
-		if err := h.teamRepo.UpdateOrganizationAccess(orgAccess); err != nil {
+		if err := h.teamRepo.UpdateOrganizationAccess(&loaded, orgAccess); err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update organization access")
 			return
 		}
@@ -655,15 +656,15 @@ func (h *TeamHandlerV2) allowTeamUpdate(c *gin.Context, userID uuid.UUID, team *
 }
 
 // organizationAccessChange judges a request's organization access against what the team has now, nil
-// for none. change says whether to write it; it writes the JSON:API error and returns ok false when
-// the request is refused.
+// for none. edited is the access to write, nil when the request changes nothing; it writes the JSON:API
+// error and returns ok false when the request is refused.
 //
 // Changing the access needs the manage-organization-access permission (the owners team has it),
 // because it decides what the team's members may do across the organization. A caller without it may
 // still send access that grants what the team already has, as the tfe provider and the web app do on
 // every update. Nothing is written then, so the request cannot bring back access an owner took away
 // meanwhile.
-func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID uuid.UUID, teamName string, current *models.TeamOrganizationAccess, requested map[string]any) (change, ok bool) {
+func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID uuid.UUID, teamName string, current *models.TeamOrganizationAccess, requested map[string]any) (edited *models.TeamOrganizationAccess, ok bool) {
 	var before models.TeamOrganizationAccess
 	if current != nil {
 		before = *current
@@ -671,29 +672,29 @@ func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID u
 	after := before
 	h.updateOrganizationAccessFromRequest(&after, requested)
 	if reflect.DeepEqual(before, after) {
-		return false, true
+		return nil, true
 	}
 	same := h.rbacService.SameOrganizationAccess(&before, &after)
 	if teamName == models.TeamNameOwners && same {
-		return false, true
+		return nil, true
 	}
 	if teamName == models.TeamNameOwners {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' team permissions cannot be modified. The owners team must always have full permissions.")
-		return false, false
+		return nil, false
 	}
 	allowed, err := h.rbacService.CheckOrgManageOrganizationAccess(c.Request.Context(), userID, orgID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return false, false
+		return nil, false
 	}
 	if allowed {
-		return true, true
+		return &after, true
 	}
 	if same {
-		return false, true
+		return nil, true
 	}
 	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Changing a team's organization access requires the 'Manage organization access' permission")
-	return false, false
+	return nil, false
 }
 
 // Update updates a team
@@ -748,11 +749,13 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 	if !h.allowTeamUpdate(c, user.ID, team, attrs.Name) {
 		return
 	}
-	changeAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
+	editedAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
 	if !ok {
 		return
 	}
 
+	// The edit is made on a copy: only what it changes is written (TeamRepository.Update).
+	loaded := *team
 	// Update fields if provided
 	if attrs.Name != "" {
 		// Check for duplicate name if name is changing
@@ -789,24 +792,10 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 		team.SSOTeamID = ssoTeamID(attrs.SSOTeamID.Value)
 	}
 
-	// Update organization access if it changes
-	if changeAccess {
-		orgAccess, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get organization access")
+	if err := h.teamRepo.WithContext(c.Request.Context()).Update(&loaded, team, editedAccess); err != nil {
+		if apierror.StateMutationConflict(c, err) {
 			return
 		}
-
-		// Update organization access permissions from request
-		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
-
-		if err := h.teamRepo.UpdateOrganizationAccess(orgAccess); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update organization access")
-			return
-		}
-	}
-
-	if err := h.teamRepo.Update(team); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team")
 		return
 	}
@@ -1087,11 +1076,13 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.allowTeamUpdate(c, user.ID, team, attrs.Name) {
 		return
 	}
-	changeAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
+	editedAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
 	if !ok {
 		return
 	}
 
+	// The edit is made on a copy: only what it changes is written (TeamRepository.Update).
+	loaded := *team
 	// Update fields if provided
 	if attrs.Name != "" {
 		// Check for duplicate name if name is changing
@@ -1128,24 +1119,10 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 		team.SSOTeamID = ssoTeamID(attrs.SSOTeamID.Value)
 	}
 
-	// Update organization access if it changes
-	if changeAccess {
-		orgAccess, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get organization access")
+	if err := h.teamRepo.WithContext(c.Request.Context()).Update(&loaded, team, editedAccess); err != nil {
+		if apierror.StateMutationConflict(c, err) {
 			return
 		}
-
-		// Update organization access permissions from request
-		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
-
-		if err := h.teamRepo.UpdateOrganizationAccess(orgAccess); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update organization access")
-			return
-		}
-	}
-
-	if err := h.teamRepo.Update(team); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team")
 		return
 	}

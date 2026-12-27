@@ -169,5 +169,25 @@
       "failed-rows": [],
       "skipped": 0
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "items": {
+          "properties": {
+            "attributes": {
+              "properties": {
+                "cached-at": {
+                  "type": "string"
+                },
+                "last-sync-at": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

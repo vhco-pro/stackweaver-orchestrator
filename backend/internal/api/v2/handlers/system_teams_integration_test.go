@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -111,8 +112,8 @@ func setupSystemTeams(t *testing.T) *systemTeamsFixture {
 	authService := auth.NewService(userRepo)
 	f.rbac = rbac.NewServiceWithTeams(f.orgRepo, teamRepo, repository.NewProjectRepository(db))
 	teamH := NewTeamHandlerV2(teamRepo, f.orgRepo, authService, f.rbac)
-	memberH := NewOrganizationMembershipHandlerV2(f.orgRepo, userRepo, teamRepo, authService, f.rbac)
-	teamMemberH := NewTeamMemberHandlerV2(teamRepo, f.orgRepo, userRepo, authService, f.rbac)
+	memberH := NewOrganizationMembershipHandlerV2(f.orgRepo, teamRepo, authService, f.rbac)
+	teamMemberH := NewTeamMemberHandlerV2(teamRepo, f.orgRepo, authService, f.rbac)
 	f.router = storedAsSentRouter()
 	f.router.POST("/api/v2/organizations/:name/teams", teamH.Create)
 	f.router.PATCH("/api/v2/organizations/:name/teams/:teamName", teamH.Update)
@@ -770,5 +771,74 @@ func TestTeamAccessRows_DoNotExistOutsideTheOrganization(t *testing.T) {
 	f.db.Model(&models.TeamWorkspaceAccess{}).Where("id = ?", workspaceAccess.ID).Count(&kept)
 	if kept != 1 {
 		t.Error("an outsider's request removed the workspace access")
+	}
+}
+
+// The owners team's access row is written when the organization is created, with every permission but
+// the Ansible ones, and no request changes it. A row that predates one of the permissions has it at its
+// zero value. An owner who sends the team's document back unchanged is let through in each case, and the
+// row stays as it is.
+func TestOwnersTeam_TakesItsOwnDocumentBack(t *testing.T) {
+	f := setupSystemTeams(t)
+	owners := "/api/v2/teams/" + f.teams["owners"].ID.String()
+	access := func(t *testing.T) (rows []models.TeamOrganizationAccess) {
+		t.Helper()
+		if err := f.db.Where("team_id = ?", f.teams["owners"].ID).Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	sendBack := func(t *testing.T) {
+		t.Helper()
+		before := access(t)
+		code, body := storedAsSentCall(t, f.router, http.MethodGet, owners, f.users["owner"].ID, "")
+		if code != http.StatusOK {
+			t.Fatalf("read the owners team = %d (%s)", code, body)
+		}
+		var doc struct {
+			Data struct {
+				Attributes map[string]any `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &doc); err != nil {
+			t.Fatal(err)
+		}
+		sent, _ := doc.Data.Attributes["organization-access"].(map[string]any)
+		if len(sent) == 0 {
+			t.Fatalf("the document shows no organization access: %s", body)
+		}
+		f.call(t, "owner", http.MethodPatch, owners, storedAsSentDocument(t, "teams", map[string]any{"organization-access": sent}), http.StatusOK)
+		if after := access(t); !reflect.DeepEqual(before, after) {
+			t.Errorf("the owners team's access was rewritten: %+v, was %+v", after, before)
+		}
+	}
+	t.Run("without a row", sendBack)
+
+	stored := &models.TeamOrganizationAccess{ID: uuid.New(), TeamID: f.teams["owners"].ID}
+	row := reflect.ValueOf(stored).Elem()
+	var flags []string
+	for i := range row.NumField() {
+		if name := row.Type().Field(i).Name; row.Field(i).Kind() == reflect.Bool && !strings.Contains(name, "Ansible") {
+			row.Field(i).SetBool(true)
+			flags = append(flags, name)
+		}
+	}
+	if err := f.db.Create(stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Run("as it is created", sendBack)
+	for _, flag := range flags {
+		t.Run("without "+flag, func(t *testing.T) {
+			column := f.db.NamingStrategy.ColumnName("", flag)
+			set := func(value bool) {
+				t.Helper()
+				if err := f.db.Model(&models.TeamOrganizationAccess{}).Where("id = ?", stored.ID).UpdateColumn(column, value).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(false)
+			defer set(true)
+			sendBack(t)
+		})
 	}
 }

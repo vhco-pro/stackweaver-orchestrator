@@ -35,6 +35,8 @@
       "properties": {
         "data": {
           "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
           "properties": {
             "attributes": {
               "type": "object",
@@ -43,7 +45,8 @@
                   "type": "string"
                 },
                 "name": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. A blank name returns 422. A duplicate name in the project returns 409."
                 },
                 "playbook-path": {
                   "type": "string"
@@ -55,7 +58,8 @@
                   "type": "string"
                 },
                 "vcs-repository": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."
                 }
               }
             },
@@ -99,11 +103,15 @@
               }
             },
             "type": {
-              "type": "string"
+              "type": "string",
+              "description": "Send ansible-playbooks. A missing or different type returns 400."
             }
           }
         }
-      }
+      },
+      "required": [
+        "data"
+      ]
     },
     "schema_source": "type",
     "bound_type": "ansible.CreatePlaybookRequest"
@@ -149,6 +157,24 @@
         }
       },
       "type": "ansible-playbooks"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "cached-at": {
+                "type": "string"
+              },
+              "last-sync-at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

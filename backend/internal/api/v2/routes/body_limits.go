@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	maxGitHubWebhookBytes = 25 << 20
-	maxJobCompleteBytes   = 256 << 20
+	maxGitHubWebhookBytes      = 25 << 20
+	maxAzureDevOpsWebhookBytes = 10 << 20
+	// The completion handler applies a 2 MiB limit once it authorizes a comparison work item.
+	maxJobCompleteBytes = 256 << 20
 	// bodyMargin is what a limit in LargeBodyLimits adds to the one its handler checks while it
 	// reads, so that a body just over the limit still gets the handler's own message.
 	bodyMargin = 64 << 10

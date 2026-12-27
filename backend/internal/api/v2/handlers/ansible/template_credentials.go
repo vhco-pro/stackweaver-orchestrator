@@ -182,7 +182,7 @@ func (h *PlaybookHandler) AttachTemplateCredential(c *gin.Context) {
 	// make, so a credential of another organization gets the same answer here as there, and the
 	// same answer as one that does not exist: this handler used to tell the two apart with a
 	// 400 and a 404.
-	if !h.templateReferentsAccepted(c, template.ProjectID, nil, nil, []uuid.UUID{credID}, "Failed to attach credential") {
+	if !h.templateReferentsAccepted(c, user.ID, template.ProjectID, nil, nil, []uuid.UUID{credID}, "Failed to attach credential") {
 		return
 	}
 	cred, err := h.credentialRepo.GetByID(credID)

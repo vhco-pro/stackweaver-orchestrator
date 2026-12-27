@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -126,7 +125,7 @@ func (h *WorkspaceHandlerV2) AuthorizeStateRecovery(c *gin.Context) {
 		return
 	}
 	var reconciled *models.StateVersion
-	var projected map[string]any
+
 	op, err := repo.AuthorizeStateRecovery(ctx, repository.RecoveryAuthorization{
 		WorkspaceID: workspace.ID, HoldID: body.HoldID, OperationID: id, Resume: body.RecoveryID != nil,
 		FirstState: body.FirstState,
@@ -149,18 +148,14 @@ func (h *WorkspaceHandlerV2) AuthorizeStateRecovery(c *gin.Context) {
 		if err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(raw, &projected); err != nil {
-			return nil, err
-		}
+
 		return reconciled, nil
 	})
 	if writeStateRecoveryError(c, err) {
 		return
 	}
 	if reconciled != nil {
-		if err := h.stateRecoveryService.Materialize(reconciled.ID, projected); err != nil {
-			_ = repo.SetResourcesProcessed(reconciled.ID, false)
-		}
+		h.stateRecoveryService.ProcessStoredState(ctx, reconciled.ID)
 	}
 	jsonapi.WriteMeta(c, http.StatusCreated, stateRecoveryAuthorization{RecoveryID: op.ID, Token: bearer, ExpiresAt: jsonapi.FormatTime(expires)})
 }
@@ -279,7 +274,7 @@ func recoveredVersion(raw, candidateDigest []byte, firstState bool) (*models.Sta
 		}
 	}
 	serial := int(candidate.Serial)
-	return &models.StateVersion{Serial: &serial, Lineage: candidate.Lineage}, nil
+	return &models.StateVersion{ResourcesProcessed: new(bool), Serial: &serial, Lineage: candidate.Lineage}, nil
 }
 
 func recoveryPublicationProfile(op *models.StateRecovery) runnercontract.PublicationProfile {

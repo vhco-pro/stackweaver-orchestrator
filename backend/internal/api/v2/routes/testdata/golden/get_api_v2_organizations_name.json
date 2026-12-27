@@ -60,6 +60,7 @@
           "can-update-ssh-keys": true,
           "can-view-explorer": true
         },
+        "provider-lock-mode": "inherit",
         "run-timeout": 0,
         "send-passing-statuses-for-untriggered-speculative-plans": false,
         "session-remember": null,

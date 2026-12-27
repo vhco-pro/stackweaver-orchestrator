@@ -86,7 +86,7 @@ func testRunnerStatePublication(t *testing.T, changeGeneration, failBeforePublic
 			t.Fatalf("recording failed run: status %d (%s)", rec.Code, rec.Body.String())
 		}
 	}
-	raw := []byte(`{"version":4,"serial":1,"lineage":"synthetic-runner-publication","resources":[]}`)
+	raw := []byte(`{"version":4,"serial":1,"lineage":"synthetic-runner-publication","outputs":{"region":{"value":"west","type":"string"}},"resources":[{"mode":"managed","type":"terraform_data","name":"one"}]}`)
 	checkpoint := func(data []byte) string {
 		t.Helper()
 		digest := sha256.Sum256(data)
@@ -173,6 +173,10 @@ func testRunnerStatePublication(t *testing.T, changeGeneration, failBeforePublic
 	if err := f.db.Take(&version, "id = ?", first.VersionID).Error; err != nil {
 		t.Fatal(err)
 	}
+	if version.ResourcesProcessed == nil || *version.ResourcesProcessed {
+		t.Fatal("guarded upload without processing must stay unmarked")
+	}
+	f.checkFirstOutputRead(t, store, &version, nil)
 	if version.PublicationID == nil || version.PublicationID.String() != first.PublicationID {
 		t.Fatal("visible state did not bind the exact publication")
 	}

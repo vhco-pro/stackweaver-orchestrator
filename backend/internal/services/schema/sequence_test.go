@@ -19,7 +19,7 @@ func TestUpgradeStepsFollowAutoMigrateAndStopOnError(t *testing.T) {
 	if auto < 0 {
 		t.Fatalf("the sequence has no %s step", stepNameAutoMigrate)
 	}
-	for _, name := range []string{stepLaunchPrompts, stepWorkspaceNames, stepNameCancelLegacySyncs, stepNameRewriteSyncWarnings, stepProjectOwnedSets, stepRunTriggersFiredAt, stepQueuedAt, stepNotificationMarkers, stepCloudSourceOptions, stepHostDefaultPort, stepOrphanedWorkItems} {
+	for _, name := range []string{stepLaunchPrompts, stepWorkspaceNames, stepNameCancelLegacySyncs, stepNameRewriteSyncWarnings, stepProjectOwnedSets, stepRunTriggersFiredAt, stepQueuedAt, stepNotificationMarkers, stepCloudSourceOptions, stepHostDefaultPort, stepOrphanedWorkItems, stepWorkspaceVCSBranch} {
 		i := index(name)
 		if i < 0 {
 			t.Errorf("the sequence has no %s step", name)
@@ -44,7 +44,7 @@ func TestStepNamesAreUnique(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	if got := len(RecordedStepNames()); got != 14 {
-		t.Errorf("recorded steps = %d, want 14", got)
+	if got := len(RecordedStepNames()); got != 16 {
+		t.Errorf("recorded steps = %d, want 16", got)
 	}
 }

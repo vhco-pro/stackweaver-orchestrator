@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "897f62a76f3bb226d19d16aff27121ed3df8a47da5922ef72ccb053668584bd0",
+  "fingerprint": "9ce38e4cfe9e0404e7139af91ae6ca4b538ecb43faa9bc8d5cd2f99e121f887d",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -1825,7 +1825,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-github-app-installations-2216c1"
+          "$ref": "#/schemas/github-app-installations-collection"
         }
       },
       "pagination": [
@@ -3773,7 +3773,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-organizations-name-vcs-connections-e028b0"
+          "$ref": "#/schemas/vcs-connections-collection"
         }
       },
       "pagination": [],
@@ -3813,7 +3813,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-organizations-name-webhook-events-49a8f6"
+          "$ref": "#/schemas/webhook-events-collection"
         }
       },
       "pagination": [
@@ -4780,6 +4780,32 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-runs-id-provider-lock",
+      "method": "GET",
+      "path": "/api/v2/runs/{id}/provider-lock",
+      "summary": "GET /api/v2/runs/:id/provider-lock",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/provider-locks-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-runs-id-run-events",
       "method": "GET",
       "path": "/api/v2/runs/{id}/run-events",
@@ -5309,6 +5335,100 @@
         }
       },
       "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-vcs-connections-id",
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/{id}",
+      "summary": "GET /api/v2/vcs-connections/:id",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/vcs-connections-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-vcs-connections-id-health",
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/{id}/health",
+      "summary": "GET /api/v2/vcs-connections/:id/health",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/vcs-connection-health-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-vcs-connections-id-poll-states",
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/{id}/poll-states",
+      "summary": "GET /api/v2/vcs-connections/:id/poll-states",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "page[number]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Which page to return, 1-based."
+        },
+        {
+          "name": "page[size]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/vcs-poll-states-collection"
+        }
+      },
+      "pagination": [
+        "page"
+      ],
       "credentials": [
         "api-token"
       ],
@@ -6008,6 +6128,21 @@
     {
       "method": "PATCH",
       "path": "/api/registry/{registry}/v2/gpg-keys/{namespace}/{key_id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/account/organization-invitations",
+      "reason": "no recorded success"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/account/organization-invitations/{id}/actions/accept",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/account/organization-invitations/{id}/actions/decline",
       "reason": "not a read"
     },
     {
@@ -6786,6 +6921,11 @@
       "reason": "not a read"
     },
     {
+      "method": "POST",
+      "path": "/api/v2/organizations/{name}/vcs-connections/actions/scan-host-keys",
+      "reason": "not a read"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/organizations/{name}/vcs-connections/azure-devops/install",
       "reason": "no recorded success"
@@ -7421,8 +7561,23 @@
       "reason": "not a read"
     },
     {
-      "method": "GET",
+      "method": "PATCH",
       "path": "/api/v2/vcs-connections/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/vcs-connections/{id}/actions/activate-key",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/vcs-connections/{id}/actions/test",
+      "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/{id}/branches",
       "reason": "no recorded success"
     },
     {
@@ -8535,6 +8690,7 @@
                           "type": "integer"
                         },
                         "success_rate": {
+                          "type": "number",
                           "nullable": true
                         },
                         "total": {
@@ -8684,6 +8840,7 @@
                           "type": "integer"
                         },
                         "success_rate": {
+                          "type": "number",
                           "nullable": true
                         },
                         "total": {
@@ -9468,7 +9625,16 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 },
@@ -9809,7 +9975,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -9940,7 +10115,16 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 },
@@ -10010,6 +10194,7 @@
                     "type": "string"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "inventory-path": {
@@ -10019,6 +10204,7 @@
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-error": {
@@ -10201,6 +10387,7 @@
                   "type": "string"
                 },
                 "identity-binding-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "inventory-path": {
@@ -10210,6 +10397,7 @@
                   "type": "string"
                 },
                 "last-sync-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "last-sync-error": {
@@ -10418,6 +10606,7 @@
                     "type": "string"
                   },
                   "playbook-source-mode": {
+                    "type": "string",
                     "nullable": true
                   },
                   "recent-runs": {
@@ -10683,6 +10872,7 @@
                   "type": "string"
                 },
                 "playbook-source-mode": {
+                  "type": "string",
                   "nullable": true
                 },
                 "recent-runs": {
@@ -10892,6 +11082,7 @@
                     "type": "string"
                   },
                   "exit-code": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "extra-vars": {
@@ -10994,6 +11185,7 @@
                         "type": "string"
                       },
                       "identity-binding-id": {
+                        "type": "string",
                         "nullable": true
                       },
                       "image": {
@@ -11012,12 +11204,15 @@
                         "type": "string"
                       },
                       "queue-cap": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-in-flight": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-position": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-reason": {
@@ -11029,6 +11224,7 @@
                     "type": "string"
                   },
                   "runner-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "scheduled-for": {
@@ -11042,6 +11238,7 @@
                     "type": "integer"
                   },
                   "slice-group-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "slice-number": {
@@ -11302,6 +11499,7 @@
                   "type": "string"
                 },
                 "exit-code": {
+                  "type": "integer",
                   "nullable": true
                 },
                 "extra-vars": {
@@ -11414,6 +11612,7 @@
                       "type": "string"
                     },
                     "identity-binding-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "image": {
@@ -11432,12 +11631,15 @@
                       "type": "string"
                     },
                     "queue-cap": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "queue-in-flight": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "queue-position": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "queue-reason": {
@@ -11449,6 +11651,7 @@
                   "type": "string"
                 },
                 "runner-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "scheduled-for": {
@@ -11462,6 +11665,7 @@
                   "type": "integer"
                 },
                 "slice-group-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "slice-number": {
@@ -11759,6 +11963,7 @@
                 "type": "object",
                 "properties": {
                   "cached-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "cached-commit": {
@@ -11781,6 +11986,7 @@
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-commit": {
@@ -11931,6 +12137,7 @@
               "type": "object",
               "properties": {
                 "cached-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "cached-commit": {
@@ -11953,6 +12160,7 @@
                   "type": "string"
                 },
                 "last-sync-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "last-sync-commit": {
@@ -12142,7 +12350,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -12150,7 +12367,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -12326,7 +12552,16 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 },
@@ -13072,6 +13307,7 @@
                   "type": "boolean"
                 },
                 "error-msg": {
+                  "type": "string",
                   "nullable": true
                 },
                 "succeeded": {
@@ -13443,6 +13679,7 @@
                       "type": "string"
                     },
                     "value": {
+                      "type": "string",
                       "nullable": true
                     }
                   }
@@ -13465,7 +13702,19 @@
                       "type": "string"
                     },
                     "value": {
+                      "type": "string",
                       "nullable": true
+                    }
+                  }
+                },
+                "provider-lock-mode": {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
                     }
                   }
                 },
@@ -13476,6 +13725,7 @@
                       "type": "string"
                     },
                     "value": {
+                      "type": "string",
                       "nullable": true
                     }
                   }
@@ -13497,8 +13747,13 @@
                     "level": {
                       "type": "string"
                     },
+                    "setting": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "value": {
-                      "type": "string"
+                      "type": "string",
+                      "nullable": true
                     }
                   }
                 }
@@ -14373,50 +14628,6 @@
         }
       }
     },
-    "get-api-v2-github-app-installations-2216c1": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "get-api-v2-organizations-name-ansible-notification-templates-9820ac": {
       "type": "object",
       "properties": {
@@ -14676,94 +14887,6 @@
       }
     },
     "get-api-v2-organizations-name-runs-queue-1bb141": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "get-api-v2-organizations-name-vcs-connections-e028b0": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "get-api-v2-organizations-name-webhook-events-49a8f6": {
       "type": "object",
       "properties": {
         "data": {
@@ -15748,7 +15871,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -15902,7 +16034,16 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 },
@@ -15929,6 +16070,74 @@
             },
             "type": {
               "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "github-app-installations-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "installation-id": {
+                    "type": "integer"
+                  },
+                  "installation-type": {
+                    "type": "string"
+                  },
+                  "installation-url": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
             }
           }
         }
@@ -16025,6 +16234,7 @@
                     "type": "string"
                   },
                   "object-present": {
+                    "type": "boolean",
                     "nullable": true
                   },
                   "per-job-sa": {
@@ -16034,6 +16244,7 @@
                     "type": "boolean"
                   },
                   "reported-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "service-account": {
@@ -16154,6 +16365,7 @@
                   "type": "string"
                 },
                 "object-present": {
+                  "type": "boolean",
                   "nullable": true
                 },
                 "per-job-sa": {
@@ -16163,6 +16375,7 @@
                   "type": "boolean"
                 },
                 "reported-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "service-account": {
@@ -16257,12 +16470,14 @@
                     "type": "integer"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "instance-filters": {
                     "type": "string"
                   },
                   "last-sync-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-sync-error": {
@@ -16439,12 +16654,14 @@
                   "type": "integer"
                 },
                 "identity-binding-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "instance-filters": {
                   "type": "string"
                 },
                 "last-sync-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "last-sync-error": {
@@ -16989,6 +17206,7 @@
                     "type": "string"
                   },
                   "role": {
+                    "type": "string",
                     "nullable": true
                   },
                   "status": {
@@ -17326,6 +17544,9 @@
                       }
                     }
                   },
+                  "provider-lock-mode": {
+                    "type": "string"
+                  },
                   "run-timeout": {
                     "type": "integer"
                   },
@@ -17333,9 +17554,11 @@
                     "type": "boolean"
                   },
                   "session-remember": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "session-timeout": {
+                    "type": "integer",
                     "nullable": true
                   },
                   "speculative-plan-management-enabled": {
@@ -17607,6 +17830,9 @@
                     }
                   }
                 },
+                "provider-lock-mode": {
+                  "type": "string"
+                },
                 "run-timeout": {
                   "type": "integer"
                 },
@@ -17614,9 +17840,11 @@
                   "type": "boolean"
                 },
                 "session-remember": {
+                  "type": "integer",
                   "nullable": true
                 },
                 "session-timeout": {
+                  "type": "integer",
                   "nullable": true
                 },
                 "speculative-plan-management-enabled": {
@@ -17718,6 +17946,7 @@
                   "type": "string"
                 },
                 "identity-binding-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "image": {
@@ -17736,12 +17965,15 @@
                   "type": "string"
                 },
                 "queue-cap": {
+                  "type": "integer",
                   "nullable": true
                 },
                 "queue-in-flight": {
+                  "type": "integer",
                   "nullable": true
                 },
                 "queue-position": {
+                  "type": "integer",
                   "nullable": true
                 },
                 "queue-reason": {
@@ -18012,7 +18244,57 @@
                       }
                     },
                     "mirror": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "galaxy-servers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "has-token": {
+                                "type": "boolean"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "has-ca-certificates": {
+                          "type": "boolean"
+                        },
+                        "http-proxy": {
+                          "type": "string"
+                        },
+                        "https-proxy": {
+                          "type": "string"
+                        },
+                        "no-proxy": {
+                          "type": "string"
+                        },
+                        "pip-index-url": {
+                          "type": "string"
+                        },
+                        "pip-trusted-host": {
+                          "type": "string"
+                        },
+                        "provider-network-mirror": {
+                          "type": "string"
+                        },
+                        "tofu-releases-url": {
+                          "type": "string"
+                        },
+                        "tofu-version-index-url": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "provider-lock-mode-default": {
+                      "type": "string"
                     },
                     "run-timeout-default": {
                       "type": "integer"
@@ -18081,6 +18363,7 @@
                     "nullable": true
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "created-at": {
@@ -18102,6 +18385,9 @@
                     "type": "boolean"
                   },
                   "name": {
+                    "type": "string"
+                  },
+                  "provider-lock-mode": {
                     "type": "string"
                   },
                   "run-timeout": {
@@ -18151,7 +18437,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -18234,6 +18529,7 @@
                   "nullable": true
                 },
                 "auto-destroy-activity-duration": {
+                  "type": "string",
                   "nullable": true
                 },
                 "created-at": {
@@ -18268,6 +18564,9 @@
                 },
                 "playbooks-count": {
                   "type": "integer"
+                },
+                "provider-lock-mode": {
+                  "type": "string"
                 },
                 "run-timeout": {
                   "type": "integer"
@@ -18361,6 +18660,116 @@
         }
       }
     },
+    "provider-locks-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "apply": {
+                  "type": "object",
+                  "properties": {
+                    "covered": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "configured-source": {
+                            "type": "string"
+                          },
+                          "hashes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "in-committed-lock": {
+                            "type": "boolean"
+                          },
+                          "installed": {
+                            "type": "boolean"
+                          },
+                          "source-address": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "level": {
+                  "type": "string"
+                },
+                "lock-file-present": {
+                  "type": "boolean",
+                  "nullable": true
+                },
+                "lock-file-sha256": {
+                  "type": "string"
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "plan": {
+                  "type": "object",
+                  "properties": {
+                    "covered": {
+                      "type": "boolean",
+                      "nullable": true
+                    },
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "configured-source": {
+                            "type": "string"
+                          },
+                          "hashes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "in-committed-lock": {
+                            "type": "boolean"
+                          },
+                          "installed": {
+                            "type": "boolean"
+                          },
+                          "source-address": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "pull-secrets-response": {
       "type": "object",
       "properties": {
@@ -18384,6 +18793,7 @@
                   "type": "string"
                 },
                 "object-present": {
+                  "type": "boolean",
                   "nullable": true
                 },
                 "reference": {
@@ -18393,9 +18803,11 @@
                   "type": "string"
                 },
                 "registry-credential-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "reported-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "secret-name": {
@@ -18823,6 +19235,7 @@
                     "type": "string"
                   },
                   "registry-credential-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "updated-at": {
@@ -18926,6 +19339,7 @@
                   "type": "string"
                 },
                 "registry-credential-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "updated-at": {
@@ -19455,6 +19869,10 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "engine-version": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "error-message": {
                     "type": "string"
                   },
@@ -19707,6 +20125,10 @@
                 "created-at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "engine-version": {
+                  "type": "string",
+                  "nullable": true
                 },
                 "has-changes": {
                   "type": "boolean"
@@ -22131,6 +22553,9 @@
                   "nullable": true
                 }
               }
+            },
+            "workspace-version-constraints": {
+              "type": "boolean"
             }
           }
         }
@@ -22925,6 +23350,525 @@
         }
       }
     },
+    "vcs-connection-health-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "last-error-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "last-error-class": {
+                  "type": "string"
+                },
+                "last-error-status": {
+                  "type": "integer"
+                },
+                "last-poll-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "last-success-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "last-webhook-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "poll-target-count": {
+                  "type": "integer"
+                },
+                "polling-enabled": {
+                  "type": "boolean"
+                },
+                "rate-limit": {
+                  "type": "integer"
+                },
+                "rate-observed-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "rate-remaining": {
+                  "type": "integer"
+                },
+                "rate-reset-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "status": {
+                  "type": "string"
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "vcs-connections-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "account_name": {
+                    "type": "string"
+                  },
+                  "account_type": {
+                    "type": "string"
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "health-status": {
+                    "type": "string"
+                  },
+                  "installation_id": {
+                    "type": "string"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "token_expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "updated_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            },
+            "supported-providers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "vcs-connections-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "account_name": {
+                  "type": "string"
+                },
+                "account_type": {
+                  "type": "string"
+                },
+                "auth-method": {
+                  "type": "string"
+                },
+                "ca-certificate": {
+                  "type": "string"
+                },
+                "capabilities": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "health-status": {
+                  "type": "string"
+                },
+                "installation_id": {
+                  "type": "string"
+                },
+                "known-hosts": {
+                  "type": "string"
+                },
+                "pending-public-key": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "public-key": {
+                  "type": "string"
+                },
+                "token_expires_at": {
+                  "type": "string",
+                  "format": "date-time",
+                  "nullable": true
+                },
+                "updated_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "verified-at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "organization": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "vcs-poll-states-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "advanced-by": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "comparison-base": {
+                    "type": "string"
+                  },
+                  "comparison-finish-error": {
+                    "type": "string"
+                  },
+                  "comparison-finished-at": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "comparison-head": {
+                    "type": "string"
+                  },
+                  "comparison-owed": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "comparison-reason": {
+                    "type": "string"
+                  },
+                  "comparison-result": {
+                    "type": "string"
+                  },
+                  "comparison-status": {
+                    "type": "string"
+                  },
+                  "consecutive-failures": {
+                    "type": "integer"
+                  },
+                  "last-error-class": {
+                    "type": "string"
+                  },
+                  "next-poll-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "observed-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "repository": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "webhook-events-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "comparison-counts": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "cancelled": {
+                        "type": "integer"
+                      },
+                      "existing": {
+                        "type": "integer"
+                      },
+                      "failed": {
+                        "type": "integer"
+                      },
+                      "ineligible": {
+                        "type": "integer"
+                      },
+                      "no-match": {
+                        "type": "integer"
+                      },
+                      "started": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "comparison-reason": {
+                    "type": "string"
+                  },
+                  "comparison-result": {
+                    "type": "string"
+                  },
+                  "delivered-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "event-type": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "processed-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "repository": {
+                    "type": "string"
+                  },
+                  "response-code": {
+                    "type": "integer"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "work-items-collection": {
       "type": "object",
       "properties": {
@@ -22969,6 +23913,7 @@
                         "type": "string"
                       },
                       "identity-binding-id": {
+                        "type": "string",
                         "nullable": true
                       },
                       "image": {
@@ -22987,12 +23932,15 @@
                         "type": "string"
                       },
                       "queue-cap": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-in-flight": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-position": {
+                        "type": "integer",
                         "nullable": true
                       },
                       "queue-reason": {
@@ -23180,6 +24128,7 @@
                       "type": "string"
                     },
                     "identity-binding-id": {
+                      "type": "string",
                       "nullable": true
                     },
                     "image": {
@@ -23198,12 +24147,15 @@
                       "type": "string"
                     },
                     "queue-cap": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "queue-in-flight": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "queue-position": {
+                      "type": "integer",
                       "nullable": true
                     },
                     "queue-reason": {
@@ -23492,6 +24444,7 @@
                     }
                   },
                   "agent-pool-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "allow-destroy-plan": {
@@ -23507,9 +24460,11 @@
                     "type": "boolean"
                   },
                   "auto-destroy-activity-duration": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-destroy-at": {
+                    "type": "string",
                     "nullable": true
                   },
                   "auto-queue-runs": {
@@ -23541,6 +24496,7 @@
                     "type": "boolean"
                   },
                   "identity-binding-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "last-assessment-result-at": {
@@ -23599,6 +24555,9 @@
                       }
                     }
                   },
+                  "provider-lock-mode": {
+                    "type": "string"
+                  },
                   "queue-all-runs": {
                     "type": "boolean"
                   },
@@ -23606,6 +24565,7 @@
                     "type": "integer"
                   },
                   "run-image-id": {
+                    "type": "string",
                     "nullable": true
                   },
                   "setting-overwrites": {
@@ -23656,8 +24616,47 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-branch": {
+                    "type": "string"
+                  },
                   "vcs-repo": {
-                    "nullable": true
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "branch": {
+                        "type": "string"
+                      },
+                      "display-identifier": {
+                        "type": "string"
+                      },
+                      "github-app-installation-id": {
+                        "type": "string"
+                      },
+                      "identifier": {
+                        "type": "string"
+                      },
+                      "ingress-submodules": {
+                        "type": "boolean"
+                      },
+                      "oauth-token-id": {
+                        "type": "string"
+                      },
+                      "repository-http-url": {
+                        "type": "string"
+                      },
+                      "service-provider": {
+                        "type": "string"
+                      },
+                      "tags": {
+                        "type": "boolean"
+                      },
+                      "tags-regex": {
+                        "type": "string"
+                      },
+                      "webhook-url": {
+                        "type": "string"
+                      }
+                    }
                   },
                   "working-directory": {
                     "type": "string"
@@ -23674,7 +24673,16 @@
                     "type": "object",
                     "properties": {
                       "data": {
-                        "nullable": true
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
                       }
                     }
                   },
@@ -23879,6 +24887,7 @@
                   }
                 },
                 "agent-pool-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "allow-destroy-plan": {
@@ -23894,9 +24903,11 @@
                   "type": "boolean"
                 },
                 "auto-destroy-activity-duration": {
+                  "type": "string",
                   "nullable": true
                 },
                 "auto-destroy-at": {
+                  "type": "string",
                   "nullable": true
                 },
                 "auto-queue-runs": {
@@ -23928,6 +24939,7 @@
                   "type": "boolean"
                 },
                 "identity-binding-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "latest-change-at": {
@@ -23986,6 +24998,9 @@
                     }
                   }
                 },
+                "provider-lock-mode": {
+                  "type": "string"
+                },
                 "queue-all-runs": {
                   "type": "boolean"
                 },
@@ -23993,6 +25008,7 @@
                   "type": "integer"
                 },
                 "run-image-id": {
+                  "type": "string",
                   "nullable": true
                 },
                 "setting-overwrites": {
@@ -24043,8 +25059,47 @@
                   "type": "string",
                   "format": "date-time"
                 },
+                "vcs-branch": {
+                  "type": "string"
+                },
                 "vcs-repo": {
-                  "nullable": true
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "branch": {
+                      "type": "string"
+                    },
+                    "display-identifier": {
+                      "type": "string"
+                    },
+                    "github-app-installation-id": {
+                      "type": "string"
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "ingress-submodules": {
+                      "type": "boolean"
+                    },
+                    "oauth-token-id": {
+                      "type": "string"
+                    },
+                    "repository-http-url": {
+                      "type": "string"
+                    },
+                    "service-provider": {
+                      "type": "string"
+                    },
+                    "tags": {
+                      "type": "boolean"
+                    },
+                    "tags-regex": {
+                      "type": "string"
+                    },
+                    "webhook-url": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "working-directory": {
                   "type": "string"
@@ -24061,7 +25116,16 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 },
@@ -24069,7 +25133,16 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "nullable": true
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
                     }
                   }
                 },

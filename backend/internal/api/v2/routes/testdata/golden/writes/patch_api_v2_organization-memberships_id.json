@@ -85,5 +85,20 @@
         "type": "users"
       }
     ]
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "role": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

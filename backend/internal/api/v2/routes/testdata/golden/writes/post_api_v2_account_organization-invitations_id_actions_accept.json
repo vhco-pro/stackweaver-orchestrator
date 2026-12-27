@@ -1,0 +1,54 @@
+{
+  "method": "POST",
+  "path": "/api/v2/account/organization-invitations/:id/actions/accept",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "created-at": "\u003ctimestamp\u003e",
+        "email": "golden-invitation-accept@example.test",
+        "name": "-",
+        "role": null,
+        "status": "active",
+        "username": "N/A"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "organization": {
+          "data": {
+            "id": "demo",
+            "type": "organizations"
+          }
+        },
+        "teams": {
+          "data": []
+        },
+        "user": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "users"
+          }
+        }
+      },
+      "type": "organization-memberships"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "role": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -237,7 +237,7 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, entries, jsonapi.NewProviderListMeta(len(entries)))
 }
 
-// playbooksType is the resource type of the two playbook import documents.
+// playbooksType is the resource type of playbook create and import documents.
 const playbooksType = "ansible-playbooks"
 
 // BulkImportRequest is the bulk-import document (#858, D5): one repository and branch, and the
@@ -323,13 +323,22 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("playbooks must contain between 1 and %d entries", maxBulkImportEntries))
 		return
 	}
-	if req.Repository == "" || !strings.Contains(req.Repository, "/") || req.Branch == "" {
+	if req.Repository == "" || req.Branch == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "repository (owner/repo) and branch are required")
 		return
 	}
 
 	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, true)
 	if dc == nil {
+		return
+	}
+
+	if dc.conn.Provider == models.VCSProviderGit {
+		if !validateGitSource(c, dc.conn, req.Repository, req.Branch) {
+			return
+		}
+	} else if !strings.Contains(req.Repository, "/") {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "repository must be in owner/repo form")
 		return
 	}
 
@@ -406,13 +415,22 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		return
 	}
 	req := body.Data.Attributes
-	if req.Repository == "" || !strings.Contains(req.Repository, "/") || req.Path == "" || req.Branch == "" {
+	if req.Repository == "" || req.Path == "" || req.Branch == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "repository (owner/repo), branch, and path are required")
 		return
 	}
 
 	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, true)
 	if dc == nil {
+		return
+	}
+
+	if dc.conn.Provider == models.VCSProviderGit {
+		if !validateGitSource(c, dc.conn, req.Repository, req.Branch) {
+			return
+		}
+	} else if !strings.Contains(req.Repository, "/") {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "repository must be in owner/repo form")
 		return
 	}
 

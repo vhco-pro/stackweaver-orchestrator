@@ -31,7 +31,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func gzTar(t *testing.T, files map[string]string) []byte {
+func gzTar(t *testing.T, files map[string]string, links ...tar.Header) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -41,6 +41,11 @@ func gzTar(t *testing.T, files map[string]string) []byte {
 			t.Fatal(err)
 		}
 		_, _ = tw.Write([]byte(body))
+	}
+	for _, link := range links {
+		if err := tw.WriteHeader(&link); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_ = tw.Close()
 	_ = gz.Close()

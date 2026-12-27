@@ -32,6 +32,7 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"gorm.io/gorm"
 )
 
 type workItemRunnerFixture struct {
@@ -533,6 +534,11 @@ func TestWorkItemRunner_ConfigurationSnapshotGatesTheRun(t *testing.T) {
 		t.Fatalf("a VCS-backed run without a configuration version was offered: %v", got)
 	}
 
+	if err := f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		return repository.AttachFetchingVersion(tx, run)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	item, err := f.items.RequestConfigurationSnapshot(t.Context(), run)
 	if err != nil {
 		t.Fatal(err)

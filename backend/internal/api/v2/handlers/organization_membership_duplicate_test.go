@@ -130,7 +130,7 @@ func TestOrganizationMembershipDuplicateGuard(t *testing.T) {
 	rbacService := rbac.NewServiceWithTeams(orgRepo, teamRepo, repository.NewProjectRepository(db))
 
 	newRouter := func(repo OrganizationMembershipRepository) *gin.Engine {
-		memH := NewOrganizationMembershipHandlerV2(repo, userRepo, teamRepo, authService, rbacService)
+		memH := NewOrganizationMembershipHandlerV2(repo, teamRepo, authService, rbacService)
 		gin.SetMode(gin.TestMode)
 		router := gin.New()
 		router.Use(func(c *gin.Context) {
@@ -327,49 +327,6 @@ func TestOrganizationMembershipDuplicateGuard(t *testing.T) {
 			t.Fatalf("a failed duplicate lookup created %d memberships, want 0", n)
 		}
 	})
-
-	// The invited address moved to another account between the resolve and the insert: the handler
-	// maps the repository's ErrInviteEmailMoved to a 409 that names the address, and creates no
-	// membership.
-	t.Run("an address that moved during the invite is refused", func(t *testing.T) {
-		movee := &models.User{
-			ID:             uuid.New(),
-			ZitadelSubject: "dupguard-movee-" + sfx,
-			Email:          fmt.Sprintf("dupguard-movee-%s@example.test", sfx),
-		}
-		if err := db.Create(movee).Error; err != nil {
-			t.Fatalf("seed the movee user: %v", err)
-		}
-		t.Cleanup(func() {
-			db.Delete(&models.OrganizationMember{}, "user_id = ?", movee.ID)
-			db.Delete(&models.User{}, "id = ?", movee.ID)
-		})
-		router := newRouter(movedEmailMember{OrganizationMembershipRepository: orgRepo})
-		code, body := invite(router, movee.Email)
-		if code != http.StatusConflict {
-			t.Fatalf("invite whose address moved: got %d, want 409 - body %s", code, body)
-		}
-		if detail := detailOf(t, body); !strings.Contains(detail, movee.Email) {
-			t.Errorf("detail %q does not name the address", detail)
-		}
-		if n := countMembershipsFor(t, movee.Email); n != 0 {
-			t.Fatalf("a moved-address invite created %d memberships, want 0", n)
-		}
-	})
-}
-
-// movedEmailMember stages the resolve-then-insert window: AddMemberForEmail reports the address no
-// longer belongs to the resolved user, as it does when a concurrent email change moved it.
-type movedEmailMember struct {
-	OrganizationMembershipRepository
-}
-
-func (movedEmailMember) GetMemberByEmail(uuid.UUID, string) (*models.OrganizationMember, error) {
-	return nil, gorm.ErrRecordNotFound
-}
-
-func (movedEmailMember) AddMemberForEmail(uuid.UUID, uuid.UUID, string) error {
-	return repository.ErrInviteEmailMoved
 }
 
 // failingMemberByEmail is the real repository with only the duplicate lookup broken, which is the
@@ -383,33 +340,16 @@ func (failingMemberByEmail) GetMemberByEmail(uuid.UUID, string) (*models.Organiz
 	return nil, fmt.Errorf("simulated database failure")
 }
 
-// racingMemberByEmail reproduces the insert race. The window is narrow and specific: between the
-// handler's GetMember check and its AddMember write, which is where a concurrent invite's row
-// lands. So the winner is created from inside GetMember, which then reports not-found exactly as it
-// would have a moment earlier - and AddMember goes on to violate idx_org_user.
-//
-// Creating it from GetMemberByEmail instead does NOT stage this: the handler would find the row at
-// its own GetMember check and answer from there, never reaching the write. The first version of this
-// test did that, returned 409 from the wrong branch, and was caught only because the assertion
-// checks the detail rather than the status alone.
+// racingMemberByEmail inserts the winner after the handler's precheck.
 type racingMemberByEmail struct {
 	OrganizationMembershipRepository
 	db     *gorm.DB
 	userID uuid.UUID
 }
 
-func (r racingMemberByEmail) GetMemberByEmail(uuid.UUID, string) (*models.OrganizationMember, error) {
-	return nil, gorm.ErrRecordNotFound
-}
-
-func (r racingMemberByEmail) GetMember(orgID, userID uuid.UUID) (*models.OrganizationMember, error) {
-	if userID == r.userID {
-		if err := r.db.Create(&models.OrganizationMember{
-			ID: uuid.New(), OrganizationID: orgID, UserID: r.userID,
-		}).Error; err != nil {
-			return nil, err
-		}
-		return nil, gorm.ErrRecordNotFound
+func (r racingMemberByEmail) GetMemberByEmail(orgID uuid.UUID, _ string) (*models.OrganizationMember, error) {
+	if err := r.db.Create(&models.OrganizationMember{OrganizationID: orgID, UserID: r.userID}).Error; err != nil {
+		return nil, err
 	}
-	return r.OrganizationMembershipRepository.GetMember(orgID, userID)
+	return nil, gorm.ErrRecordNotFound
 }

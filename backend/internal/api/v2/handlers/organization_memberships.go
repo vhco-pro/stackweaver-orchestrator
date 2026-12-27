@@ -3,10 +3,9 @@
 package handlers
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 
@@ -30,8 +29,7 @@ import (
 // broken connection never gets that far. The concrete repo satisfies it implicitly. Keep it to the
 // methods this file actually calls.
 type OrganizationMembershipRepository interface {
-	AddMember(orgID, userID uuid.UUID) error
-	AddMemberForEmail(orgID, userID uuid.UUID, email string) error
+	CreateInvitation(ctx context.Context, orgID uuid.UUID, email string, teamIDs []uuid.UUID) (*models.OrganizationMember, error)
 	DeleteMemberByID(memberID uuid.UUID, mayRemoveOwner bool) error
 	GetByID(id uuid.UUID) (*models.Organization, error)
 	GetByName(name string) (*models.Organization, error)
@@ -43,7 +41,6 @@ type OrganizationMembershipRepository interface {
 
 type OrganizationMembershipHandlerV2 struct {
 	orgRepo     OrganizationMembershipRepository
-	userRepo    *repository.UserRepository
 	teamRepo    *repository.TeamRepository
 	authService *auth.Service
 	rbacService *rbac.Service
@@ -51,14 +48,12 @@ type OrganizationMembershipHandlerV2 struct {
 
 func NewOrganizationMembershipHandlerV2(
 	orgRepo OrganizationMembershipRepository,
-	userRepo *repository.UserRepository,
 	teamRepo *repository.TeamRepository,
 	authService *auth.Service,
 	rbacService *rbac.Service,
 ) *OrganizationMembershipHandlerV2 {
 	return &OrganizationMembershipHandlerV2{
 		orgRepo:     orgRepo,
-		userRepo:    userRepo,
 		teamRepo:    teamRepo,
 		authService: authService,
 		rbacService: rbacService,
@@ -102,18 +97,8 @@ func (h *OrganizationMembershipHandlerV2) List(c *gin.Context) {
 	}
 	offset := (page - 1) * perPage
 
-	// Parse filter options
-	var emails []string
-	if emailFilter := c.QueryArray("filter[email]"); len(emailFilter) > 0 {
-		emails = emailFilter
-	}
-
-	var status string
-	if statusFilter := c.Query("filter[status]"); statusFilter != "" {
-		status = statusFilter
-	}
-
-	// Parse search query
+	emails := c.QueryArray("filter[email]")
+	status := c.Query("filter[status]")
 	query := c.Query("q")
 
 	// Check if user has permission to list organization memberships (requires manage-membership permission)
@@ -244,11 +229,6 @@ func (h *OrganizationMembershipHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Debug: Log the raw request body
-	bodyBytes, _ := io.ReadAll(c.Request.Body)
-	c.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
-	logger.Debugf("OrganizationMembership Create - Raw request body: %s", string(bodyBytes))
-
 	var req CreateOrganizationMembershipRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
 		logger.Debugf("OrganizationMembership Create - JSON binding error: %v", err)
@@ -288,108 +268,49 @@ func (h *OrganizationMembershipHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Get user by email - try exact match first, then case-insensitive
-	targetUser, err := h.userRepo.GetByEmail(email)
-	switch err {
-	case nil:
-		logger.Debugf("OrganizationMembership Create - Found user with exact email match: %s", email)
-	case gorm.ErrRecordNotFound:
-		// Try case-insensitive lookup as fallback
-		targetUser, err = h.userRepo.GetByEmailCaseInsensitive(email)
-		switch err {
-		case nil:
-			logger.Debugf("OrganizationMembership Create - Found user with case-insensitive email match: %s", email)
-		case gorm.ErrRecordNotFound:
-			// TFE behavior: Create a placeholder user for invited memberships
-			// The user will be properly populated when they log in via Zitadel
-			// Note: We already checked for duplicate email in organization above, so it's safe to create
-			logger.Debugf("OrganizationMembership Create - User not found, creating placeholder user for email: %s", email)
-
-			// Create a placeholder user with just the email
-			// Generate a temporary ZitadelSubject that we can identify as "invited"
-			// Format: "invited-{uuid}" - this will be replaced when they log in
-			tempSubject := fmt.Sprintf("invited-%s", uuid.New().String())
-			placeholderUser := &models.User{
-				Email:          email,
-				ZitadelSubject: tempSubject, // Temporary subject, will be updated on first login
-			}
-
-			if err := h.userRepo.Create(placeholderUser); err != nil {
-				logger.Debugf("OrganizationMembership Create - Failed to create placeholder user: %v", err)
-				// Check if error is due to duplicate email (unique constraint violation)
-				// This can happen in a race condition where another request creates the user at the same time
-				if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique constraint") || strings.Contains(err.Error(), "UNIQUE constraint") {
-					// Email already exists (race condition), try to find it again with case-insensitive lookup
-					targetUser, err = h.userRepo.GetByEmailCaseInsensitive(email)
-					if err != nil {
-						jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("User with email '%s' already exists. Please try again.", email))
-						return
-					}
-					logger.Debugf("OrganizationMembership Create - Found existing user after duplicate error (race condition): %s", email)
-				} else {
-					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to create user for email '%s'", email))
-					return
-				}
-			} else {
-				targetUser = placeholderUser
-				logger.Debugf("OrganizationMembership Create - Created placeholder user with ID: %s", targetUser.ID.String())
-			}
-		default:
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to find or create user")
+	teamIDs := make([]uuid.UUID, 0, len(req.Data.Relationships.Teams.Data))
+	teams := make([]jsonapi.ResourceID, 0, len(req.Data.Relationships.Teams.Data))
+	seen := make(map[uuid.UUID]bool, len(req.Data.Relationships.Teams.Data))
+	for _, ref := range req.Data.Relationships.Teams.Data {
+		id, err := uuid.Parse(ref.ID)
+		if err != nil || ref.Type != "teams" {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Each assignment must name a team in this organization")
 			return
 		}
-	default:
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to find or create user")
-		return
-	}
-
-	// Check if membership already exists
-	existingMember, _ := h.orgRepo.GetMember(org.ID, targetUser.ID)
-	if existingMember != nil {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "User is already a member of this organization")
-		return
-	}
-
-	// Create membership (no role - roles are deprecated, permissions come from team memberships).
-	// AddMemberForEmail locks the resolved user row and confirms it still holds the invited
-	// address before inserting, so an email change between the resolve above and this insert
-	// cannot grant the address to a user who no longer holds it.
-	if err := h.orgRepo.AddMemberForEmail(org.ID, targetUser.ID, email); err != nil {
-		if errors.Is(err, repository.ErrInviteEmailMoved) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("The address '%s' no longer belongs to the account it matched; try the invitation again.", email))
+		if seen[id] {
+			continue
+		}
+		team, err := h.teamRepo.GetByIDInOrg(c.Request.Context(), org.ID, id)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not read the team assignment")
 			return
 		}
-		// A concurrent invite for the same address can win the insert between the guard above and
-		// this write. OrganizationMember is unique on (organization_id, user_id), so the loser gets
-		// a constraint violation - and the caller's request was a duplicate, which is 409, not an
-		// internal error. The status matches the guard deliberately: which request won a race the
-		// caller cannot observe must not change what it is told
-		// (docs/internal/guidelines/api/duplicate-and-conflict-status-codes.md).
-		if repository.IsUniqueViolation(err) {
-			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("User with email '%s' is already a member of this organization", email))
+		if team == nil || !accessRowVisible(c, h.rbacService, user.ID, team) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Each assignment must name a team in this organization")
 			return
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create organization membership")
+		if !requireVisibleTeamMembershipManagement(c, h.rbacService, user.ID, team) {
+			return
+		}
+		seen[id] = true
+		teamIDs = append(teamIDs, id)
+		teams = append(teams, jsonapi.ResourceID{ID: id.String(), Type: "teams"})
+	}
+
+	member, err := h.orgRepo.CreateInvitation(c.Request.Context(), org.ID, email, teamIDs)
+	switch {
+	case errors.Is(err, repository.ErrInvitationExists):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("User with email '%s' is already a member of this organization", member.User.Email))
+		return
+	case err != nil:
+		logger.Warnf("Creating organization invitation: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not create the organization invitation")
 		return
 	}
 
-	// Get the created membership
-	createdMember, err := h.orgRepo.GetMember(org.ID, targetUser.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve created membership")
-		return
-	}
-
-	// Load user and organization for response
-	createdMember.User = *targetUser
-	createdMember.Organization = *org
-
-	// Handle team assignments if provided
-	// StackWeaver doesn't support team memberships via organization membership creation yet,
-	// but we'll handle the request gracefully. Teams can be managed separately via team members API.
-	_ = len(req.Data.Relationships.Teams.Data) // Explicitly ignore for now
-
-	jsonapi.WriteDocument(c, http.StatusCreated, formatOrganizationMembershipResponse(createdMember, org.Name))
+	response := formatOrganizationMembershipResponse(member, org.Name)
+	response.Relationships.Teams.Data = teams
+	jsonapi.WriteDocument(c, http.StatusCreated, response)
 }
 
 // GetByID retrieves an organization membership by ID
@@ -670,7 +591,7 @@ func (h *OrganizationMembershipHandlerV2) Delete(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization membership not found")
 		return
 	case errors.Is(err, repository.ErrMemberIsOwner):
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization owners can remove an owner from the organization")
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization owners can remove an owner or withdraw an invitation to the owners team")
 		return
 	case errors.Is(err, repository.ErrLastOwner):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", lastOwnerDetail)

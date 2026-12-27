@@ -87,7 +87,7 @@ func TestPrivateRunDiagnosticsRequireCurrentFullStateRead(t *testing.T) {
 			t.Fatalf("diagnostics error has the wrong envelope: %q", resp.Body.String())
 		}
 	}
-	request(f.other, "/logs/apply", http.StatusOK, "\x02OpenTofu apply started.\n")
+	request(f.other, "/logs/apply", http.StatusOK, "\x02OpenTofu apply started.\nProtected plan delivery\n\n")
 	request(f.other, "/diagnostics/apply", http.StatusForbidden, "")
 	request(f.owner, "/diagnostics/apply?offset=9&limit=7", http.StatusOK, "private")
 	if err := f.db.Model(access).UpdateColumn("state_versions", "read").Error; err != nil {
@@ -113,5 +113,5 @@ func TestPrivateRunDiagnosticsRequireCurrentFullStateRead(t *testing.T) {
 	request(f.owner, "/diagnostics/apply?failure=true&offset=8&limit=7", http.StatusOK, "failure")
 	request(f.owner, "/diagnostics/plan?failure=true", http.StatusOK, "")
 	request(f.other, "/diagnostics/apply?failure=true", http.StatusForbidden, "")
-	request(f.other, "/logs/apply", http.StatusOK, "\x02OpenTofu apply started.\nExecution failed. Private diagnostics are available to authorized readers.\n\x03")
+	request(f.other, "/logs/apply", http.StatusOK, "\x02OpenTofu apply started.\nProtected plan delivery\n\nExecution failed. Private diagnostics are available to authorized readers.\n\x03")
 }

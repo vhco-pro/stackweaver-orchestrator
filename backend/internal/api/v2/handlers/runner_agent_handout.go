@@ -5,6 +5,7 @@ package handlers
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -162,4 +164,50 @@ func (w *heldResponse) release() {
 	}
 	w.real.WriteHeader(w.status)
 	_, _ = w.real.Write(w.body.Bytes())
+}
+
+// captureVersion reads the run's source only within its workspace.
+func captureVersion(db *gorm.DB, run *models.Run) (*models.ConfigurationVersion, error) {
+	if run.ConfigurationVersionID == nil {
+		return nil, repository.ErrCaptureLinkChanged
+	}
+	var cv models.ConfigurationVersion
+	if err := db.Take(&cv, "id = ? AND workspace_id = ?", *run.ConfigurationVersionID, run.WorkspaceID).Error; err != nil {
+		return nil, fmt.Errorf("reading the configuration version of run %s: %w", run.ID, err)
+	}
+	return &cv, nil
+}
+
+func captureLinkMatches(cv *models.ConfigurationVersion, ws *models.Workspace) bool {
+	return cv.VCSLinkGeneration != nil && *cv.VCSLinkGeneration == ws.VCSLinkGeneration &&
+		cv.VCSConnectionID != nil && ws.VCSConnectionID != nil && *cv.VCSConnectionID == *ws.VCSConnectionID &&
+		cv.VCSRepository != "" && cv.VCSRepository == ws.VCSRepository
+}
+
+// authorizeCaptureSource holds the workspace row until the handout commits. A disconnect or
+// relink that commits first is visible here. A later one cannot invalidate a credential already served.
+func authorizeCaptureSource(tx *gorm.DB, item *models.WorkItem, prepared *models.ConfigurationVersion) error {
+	var run models.Run
+	if err := tx.Select("id", "workspace_id", "configuration_version_id").Take(&run, "id = ?", *item.RunID).Error; err != nil {
+		return fmt.Errorf("reading the run of work item %s: %w", item.ID, err)
+	}
+	var ws models.Workspace
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&ws, "id = ?", run.WorkspaceID).Error; err != nil {
+		return fmt.Errorf("locking the workspace of run %s: %w", run.ID, err)
+	}
+	cv, err := captureVersion(tx, &run)
+	if err != nil {
+		return err
+	}
+	if !captureLinkMatches(cv, &ws) || (prepared != nil && prepared.ID != cv.ID) {
+		return repository.ErrCaptureLinkChanged
+	}
+	conn, err := repository.NewOrganizationScope(tx).VCSConnectionForProject(*cv.VCSConnectionID, ws.ProjectID)
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && conn.OrganizationID != item.OrganizationID) {
+		return repository.ErrCaptureLinkChanged
+	}
+	if err != nil {
+		return fmt.Errorf("checking the VCS connection of run %s: %w", run.ID, err)
+	}
+	return nil
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
+	"github.com/michielvha/stackweaver/core/models"
 )
 
 func (f *platformAdminFixture) adminUserRoutes(router *gin.Engine, admins *platformadmin.Service) {
@@ -118,6 +119,18 @@ func TestAdminUsersLookup(t *testing.T) {
 
 	t.Run("q for an unknown address is an empty list", func(t *testing.T) {
 		code, body := get(browserAs(f.admin), "?q="+url.QueryEscape("nobody-"+f.sfx+"@test.local"))
+		if code != http.StatusOK || len(decodeAdminUsers(t, body).Data) != 0 {
+			t.Fatalf("status %d body %s, want 200 and no data", code, body)
+		}
+	})
+
+	t.Run("q excludes invitation placeholders", func(t *testing.T) {
+		placeholder := models.User{ZitadelSubject: "invited-" + f.sfx, Email: "invited-" + f.sfx + "@test.local"}
+		if err := f.db.Create(&placeholder).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.db.Delete(&models.User{}, "id = ?", placeholder.ID) })
+		code, body := get(browserAs(f.admin), "?q="+url.QueryEscape(placeholder.Email))
 		if code != http.StatusOK || len(decodeAdminUsers(t, body).Data) != 0 {
 			t.Fatalf("status %d body %s, want 200 and no data", code, body)
 		}

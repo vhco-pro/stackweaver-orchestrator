@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/keyqueue"
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
@@ -90,8 +91,6 @@ type RunnerAgentHandler struct {
 	db               *gorm.DB
 	// recorder writes the cache refusal; nil means a recorder over db.
 	recorder coreaudit.Recorder
-	// State materialization (outputs/resources) - optional, injected after creation
-	stateMaterializer *state.Materializer
 	// State object access (encryption at rest) - optional, injected after creation.
 	// Routes self-hosted-runner state reads/writes through the encrypt/decrypt chokepoint.
 	stateService *state.Service
@@ -125,9 +124,15 @@ type RunnerAgentHandler struct {
 	modulePublisher *registry.ModulePublisher
 	// pauseRegistration holds new launcher registration and work admission during staged upgrades.
 	pauseRegistration bool
+	// reports queues the output and events of an Ansible job by its ID (SetReportQueue).
+	reports *keyqueue.Queue
 	// metrics counts the claims that reports end; nil while metrics are off (SetMetrics).
 	metrics *metrics.Metrics
 }
+
+// SetReportQueue makes the reports of one Ansible job wait for each other in q, so that they hold
+// one pooled connection between them. The queue's timeout bounds a report's wait and storage together.
+func (h *RunnerAgentHandler) SetReportQueue(q *keyqueue.Queue) { h.reports = q }
 
 // SetMetrics sets where the handler counts the claims that reports end.
 func (h *RunnerAgentHandler) SetMetrics(m *metrics.Metrics) { h.metrics = m }
@@ -223,12 +228,6 @@ func (h *RunnerAgentHandler) SetOIDCServices(
 	h.gcpOIDCRepo = gcpOIDCRepo
 	h.vaultOIDCRepo = vaultOIDCRepo
 	h.oidcTokenService = oidcTokenService
-}
-
-// SetStateMaterializer injects the state outputs/resources materializer (State Storage
-// Rework). Optional: when unset, state uploads simply skip materialization.
-func (h *RunnerAgentHandler) SetStateMaterializer(m *state.Materializer) {
-	h.stateMaterializer = m
 }
 
 // SetStateService injects the state service so self-hosted-runner state reads/writes
@@ -815,7 +814,7 @@ func (h *RunnerAgentHandler) upsertJobExecution(job *models.AnsibleJob, runnerID
 	exec, err := h.jobExecRepo.GetByJobID(job.ID)
 	if err == nil {
 		return h.db.Model(&models.RunnerJobExecution{}).Where("id = ?", exec.ID).Updates(map[string]any{
-			"runner_id": runnerID, "status": models.JobExecutionStatusRunning,
+			"runner_id": runnerID, "attempt": job.Attempt, "status": models.JobExecutionStatusRunning,
 			"started_at": job.StartedAt, "finished_at": nil, "error_message": "",
 			"workspace_name": job.Project.Name,
 		}).Error
@@ -828,6 +827,7 @@ func (h *RunnerAgentHandler) upsertJobExecution(job *models.AnsibleJob, runnerID
 		RunnerID:      runnerID,
 		JobType:       models.JobTypeAnsibleJob,
 		JobID:         job.ID,
+		Attempt:       job.Attempt,
 		WorkspaceName: job.Project.Name,
 		Status:        models.JobExecutionStatusRunning,
 		StartedAt:     job.StartedAt,
@@ -949,84 +949,108 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 	if !h.authorizeRunnerForAnsibleJobReport(c, outputJob) {
 		return
 	}
-	h.recordPlacement(models.JobTypeAnsibleJob, jobIDStr, req.Placement)
-
 	line := strings.TrimSpace(req.Output)
-	if line == "" {
+	if line == "" && req.Placement == nil {
 		response.Status(c, http.StatusOK, "received")
 		return
 	}
-	// The stored output of a job is capped (#933, D2, AC73); trimming runs after this line is stored.
-	defer h.capAnsibleOutput(jobID, int64(len(line)))
-
-	// Handle stderr output - store as stderr events
-	if req.Stream == "stderr" {
-		// AUD-063: CreateEventNextCounter allocates the counter atomically; concurrent runner POSTs
-		// used to read the same MAX(counter) and collide.
-		event := &models.AnsibleJobEvent{
-			JobID:     jobID,
-			Event:     "runner_stderr",
-			EventData: map[string]interface{}{"stderr": line},
-			Stderr:    line,
+	answered, stored := h.inReportQueue(c, outputJob, func(reports *RunnerAgentHandler) error {
+		reports.recordPlacement(models.JobTypeAnsibleJob, jobIDStr, req.Placement)
+		if line == "" {
+			return nil
 		}
-		if !h.storeReportedEvent(c, outputJob, event) {
-			return
+		if err := reports.storeOutputLine(outputJob, req.Stream, line); err != nil {
+			return err
 		}
-		response.Status(c, http.StatusOK, "received")
+		// The stored output of a job is capped (#933, D2, AC73); trimming runs after this line is stored.
+		return reports.capAnsibleOutput(jobID, int64(len(line)))
+	})
+	if answered {
 		return
 	}
-
-	// Handle stdout - parse as JSONL from ansible.posix.jsonl callback
-	eventData, err := ansible.DecodeEventLine(line)
-	if err != nil {
-		// Not JSON - store as raw output event
-		event := &models.AnsibleJobEvent{
-			JobID:  jobID,
-			Event:  "runner_output",
-			Stdout: line,
-		}
-		if !h.storeReportedEvent(c, outputJob, event) {
-			return
-		}
-		response.Status(c, http.StatusOK, "received")
-		return
+	// Any other failure to store a line of output does not stop the job.
+	if stored != nil {
+		logger.Warnf("storing the output of job %s: %v", jobID, stored)
 	}
-
-	// Parse JSONL event and store as structured event
-	if !h.parseAndStoreAgentEvent(c, outputJob, eventData, line) {
-		return
-	}
-
 	response.Status(c, http.StatusOK, "received")
 }
 
-// storeReportedEvent stores an event of the attempt job was authorized for. It writes the refusal and
-// returns false when that attempt is over; any other failure to store a line of output is logged and
-// does not stop the job.
-func (h *RunnerAgentHandler) storeReportedEvent(c *gin.Context, job *models.AnsibleJob, event *models.AnsibleJobEvent) bool {
-	err := h.ansibleJobRepo.CreateReportedEvent(job, event)
-	if errors.Is(err, repository.ErrClaimConflict) {
-		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the attempt is over")
-		return false
+// inReportQueue runs store once the job's other reports are done, on a context that ends with the
+// request or after the queue's timeout. store gets the handler over the one transaction of the report
+// (AnsibleJobRepository.InAttempt): what it writes is stored whole or, when it fails, not at all.
+//
+// It answers the request itself, and reports so, when the report was not stored because that time was too
+// short, too many reports wait or job's attempt is over. Otherwise it returns store's own error.
+func (h *RunnerAgentHandler) inReportQueue(c *gin.Context, job *models.AnsibleJob, store func(reports *RunnerAgentHandler) error) (answered bool, stored error) {
+	ctx := c.Request.Context()
+	if timeout := h.reports.Timeout(); timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
+	if err := h.reports.Do(ctx, job.ID.String(), func() {
+		stored = h.ansibleJobRepo.InAttempt(ctx, job, func(jobs *repository.AnsibleJobRepository) error {
+			scoped := *h
+			scoped.db, scoped.ansibleJobRepo = jobs.DB(), jobs
+			return store(&scoped)
+		})
+	}); err != nil {
+		writeReportRefused(c)
+		return true, nil
+	}
+	switch {
+	case errors.Is(stored, repository.ErrClaimConflict):
+		writeAttemptOver(c)
+		return true, nil
+	case stored != nil && ctx.Err() != nil:
+		writeReportRefused(c)
+		return true, nil
+	default:
+		return false, stored
+	}
+}
+
+// writeReportRefused answers a report that was not stored in time, in the form of the rate limit's
+// refusal. The executor does not send it again and carries on with the job.
+func writeReportRefused(c *gin.Context) {
+	apierror.QueueRefused(c, http.StatusTooManyRequests, "the job's earlier reports are still being stored")
+}
+
+func writeAttemptOver(c *gin.Context) {
+	jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the attempt is over")
+}
+
+// storeOutputLine stores a line of the job's output as an event of the attempt job was authorized for:
+// a line of stderr as it is, and one of stdout as the event the ansible.posix.jsonl callback wrote, if
+// it is one.
+func (h *RunnerAgentHandler) storeOutputLine(job *models.AnsibleJob, stream, line string) error {
+	if stream == "stderr" {
+		return h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{
+			JobID:     job.ID,
+			Event:     "runner_stderr",
+			EventData: map[string]interface{}{"stderr": line},
+			Stderr:    line,
+		})
+	}
+	eventData, err := ansible.DecodeEventLine(line)
 	if err != nil {
-		logger.Warnf("storing the output of job %s: %v", job.ID, err)
+		// Not JSON - store as raw output event
+		return h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: line})
 	}
-	return true
+	return h.storeCallbackEvent(job.ID, eventData, line)
 }
 
 // capAnsibleOutput accounts n bytes of a job's output against the job log cap. Once the output
 // passes the cap's head it records one log_truncated event, and from then on keeps only the last
 // TailBytes of output after that event, counting what it drops on the event and the job.
-func (h *RunnerAgentHandler) capAnsibleOutput(jobID uuid.UUID, n int64) {
+func (h *RunnerAgentHandler) capAnsibleOutput(jobID uuid.UUID, n int64) error {
 	limits := h.jobLogLimits()
 	total, truncatedAt, err := h.ansibleJobRepo.AddOutputBytes(jobID, n)
 	if err != nil {
-		logger.Warnf("accounting the output of job %s: %v", jobID, err)
-		return
+		return fmt.Errorf("accounting the output: %w", err)
 	}
 	if total <= limits.MaxBytes-limits.TailBytes {
-		return
+		return nil
 	}
 	if truncatedAt == 0 {
 		marker := &models.AnsibleJobEvent{
@@ -1036,17 +1060,16 @@ func (h *RunnerAgentHandler) capAnsibleOutput(jobID uuid.UUID, n int64) {
 			Stdout:    "",
 		}
 		if err := h.ansibleJobRepo.CreateEventNextCounter(marker); err != nil {
-			logger.Warnf("recording the truncation of job %s: %v", jobID, err)
-			return
+			return fmt.Errorf("recording the truncation: %w", err)
 		}
 		if truncatedAt, err = h.ansibleJobRepo.MarkOutputTruncated(jobID, marker.Counter); err != nil {
-			logger.Warnf("recording the truncation of job %s: %v", jobID, err)
-			return
+			return fmt.Errorf("recording the truncation: %w", err)
 		}
 	}
 	if _, err := h.ansibleJobRepo.TrimOutputTail(jobID, truncatedAt, limits.TailBytes); err != nil {
-		logger.Warnf("trimming the output of job %s: %v", jobID, err)
+		return fmt.Errorf("trimming the output: %w", err)
 	}
+	return nil
 }
 
 // storePhaseState upserts a run's per-resource state for one phase from a phase_state event
@@ -1129,13 +1152,14 @@ func (h *RunnerAgentHandler) JobEvents(c *gin.Context) {
 		Failed:    req.Failed,
 		Timestamp: time.Now().UTC(),
 	}
-	err = h.ansibleJobRepo.CreateReportedEvent(job, event)
-	if errors.Is(err, repository.ErrClaimConflict) {
-		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the attempt is over")
+	answered, stored := h.inReportQueue(c, job, func(reports *RunnerAgentHandler) error {
+		return reports.ansibleJobRepo.CreateEventNextCounter(event)
+	})
+	if answered {
 		return
 	}
-	if err != nil {
-		logger.Errorf("Failed to store %s event for job %s: %v", req.Event, jobID, err)
+	if stored != nil {
+		logger.Errorf("Failed to store %s event for job %s: %v", req.Event, jobID, stored)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
@@ -1143,35 +1167,39 @@ func (h *RunnerAgentHandler) JobEvents(c *gin.Context) {
 	response.Status(c, http.StatusOK, "received")
 }
 
-// parseAndStoreAgentEvent parses a JSONL event from a self-hosted runner and stores it. It returns
-// false when the attempt is over and the refusal is written (storeReportedEvent).
-func (h *RunnerAgentHandler) parseAndStoreAgentEvent(c *gin.Context, authorized *models.AnsibleJob, eventData map[string]interface{}, rawLine string) bool {
-	jobID := authorized.ID
-	// AUD-063: the counter is assigned atomically at insert time by CreateEventNextCounter, not
-	// read-then-incremented here where concurrent runner POSTs would collide.
+// storeCallbackEvent stores a JSONL event of the callback, and a recap's totals on the job.
+func (h *RunnerAgentHandler) storeCallbackEvent(jobID uuid.UUID, eventData map[string]interface{}, rawLine string) error {
 	event, stats, ok := ansible.ParseJSONLEvent(jobID, eventData, rawLine, time.Now())
 	if !ok {
-		return true
+		return nil
 	}
-	if !h.storeReportedEvent(c, authorized, event) {
-		return false
+	if err := h.ansibleJobRepo.CreateEventNextCounter(event); err != nil {
+		return err
 	}
-	if stats != nil {
-		// The recap's totals are the job's stats; its host count is the authoritative one.
-		if job, err := h.ansibleJobRepo.GetByID(jobID); err == nil {
-			job.HostsTotal = stats.Hosts
-			job.HostsOk = stats.OK
-			job.HostsChanged = stats.Changed
-			job.HostsFailed = stats.Failed
-			job.HostsSkipped = stats.Skipped
-			job.HostsUnreachable = stats.Unreachable
-			job.HostsRescued = stats.Rescued
-			job.HostsIgnored = stats.Ignored
-			_ = h.ansibleJobRepo.UpdateColumns(job, "hosts_total", "hosts_ok", "hosts_changed", "hosts_failed",
-				"hosts_skipped", "hosts_unreachable", "hosts_rescued", "hosts_ignored")
-		}
+	if stats == nil {
+		return nil
 	}
-	return true
+	job := &models.AnsibleJob{ID: jobID}
+	setRecapTotals(job, stats)
+	return h.ansibleJobRepo.UpdateColumns(job, recapColumns...)
+}
+
+// recapColumns are the columns setRecapTotals sets.
+var recapColumns = []string{
+	"hosts_total", "hosts_ok", "hosts_changed", "hosts_failed",
+	"hosts_skipped", "hosts_unreachable", "hosts_rescued", "hosts_ignored",
+}
+
+// setRecapTotals makes a recap's totals the job's stats; its host count is the authoritative one.
+func setRecapTotals(job *models.AnsibleJob, stats *ansible.JobStats) {
+	job.HostsTotal = stats.Hosts
+	job.HostsOk = stats.OK
+	job.HostsChanged = stats.Changed
+	job.HostsFailed = stats.Failed
+	job.HostsSkipped = stats.Skipped
+	job.HostsUnreachable = stats.Unreachable
+	job.HostsRescued = stats.Rescued
+	job.HostsIgnored = stats.Ignored
 }
 
 // JobCompleteRequest is runnercontract.JobCompleteRequest, the shared runner wire contract.
@@ -1182,12 +1210,7 @@ type JobCompleteRequest = runnercontract.JobCompleteRequest
 func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 	jobID := c.Param("id")
 	var req JobCompleteRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", "the completion exceeds the size limit")
-			return
-		}
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+	if !h.bindCompletion(c, jobID, &req) {
 		return
 	}
 	if _, jobToken := callingJob(c); !jobToken {
@@ -1250,7 +1273,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	if req.Attempt <= 0 || !validPhase || req.Status != "failed" || req.Output != "" || req.PlanJSON != "" ||
 		req.ResourceAdditions != 0 || req.ResourceChanges != 0 || req.ResourceDestructions != 0 ||
 		req.OutputChanges != 0 || req.HasChanges || req.WorkResult != nil || req.CacheManifest != nil || req.TimedOut || req.TimeoutPhase != "" ||
-		len(req.Artifacts) != 0 || req.ArtifactsDropped != 0 {
+		len(req.Artifacts) != 0 || req.ArtifactsDropped != 0 || req.Recap != "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "launcher completion requires a bound failed startup without result data")
 		return
 	}
@@ -2375,12 +2398,19 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		return
 	}
 
-	// The OpenTofu version resolves by the shared level rule: workspace, project, organization,
-	// then the installation default (#1069, D2). It is fixed here, when the executor fetches the
-	// run's artifacts.
-	tfVersion := settings.EffectiveTofuVersion(&run.Workspace, repository.InstallationTofuVersion(h.db)).Value
+	tfVersion, err := repository.NewRunRepository(h.db).EngineVersionForRun(c.Request.Context(), &run)
+	if err != nil {
+		logger.Warnf("Reading the OpenTofu version of run %s: %v", runID, err)
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	if tfVersion == "" {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", repository.RunErrorNoMatchingEngineVersion)
+		return
+	}
 
-	plan, err := h.planDescriptor(c.Request.Context(), &run)
+	var assignment *runnercontract.ProviderLockAssignment
+	plan, err := h.planDescriptor(c.Request.Context(), &run, &assignment)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
@@ -2392,6 +2422,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		TofuVersion:      tfVersion,
 		WorkingDirectory: run.Workspace.WorkingDirectory,
 		Plan:             plan,
+		ProviderLock:     assignment,
 		Mirror:           h.mirror,
 	}
 	guardedApply := run.Status == models.RunStatusApplying && h.mutationAuthority != nil
@@ -2457,6 +2488,12 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		}
 	}
 	response.Cache = h.runCacheDescriptor(&run, tfVersion, tarball)
+	stateInput := models.RunnerPlanInput{
+		RunID: run.ID, Attempt: max(run.Attempt, 1), WorkspaceID: run.WorkspaceID, Generation: run.Workspace.StateGeneration,
+	}
+	if !h.prepareProviderLock(c, &run, tarball, &stateInput, &response) {
+		return
+	}
 
 	// Get Terraform variables (category == "terraform")
 	if !guardedApply && h.variableService != nil {
@@ -2510,9 +2547,6 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	// TFE-compatible: Include latest state so the self-hosted runner can restore it.
 	// Self-hosted runners use fresh temp dirs per job, so they need the current state
 	// to know about existing resources and avoid re-creating them.
-	stateInput := models.RunnerPlanInput{
-		RunID: run.ID, Attempt: max(run.Attempt, 1), WorkspaceID: run.WorkspaceID, Generation: run.Workspace.StateGeneration,
-	}
 	if h.stateService != nil {
 		// Find the latest state version for this workspace
 		var latestState models.StateVersion
@@ -2550,6 +2584,10 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		if run.Status == models.RunStatusPlanning {
 			if err := repository.NewRunRepository(h.db).RecordRunnerPlanInput(c.Request.Context(), &run, &stateInput); err != nil {
 				writeRunnerPlanError(c, err)
+				return
+			}
+			response.ProviderLock = describeProviderLock(&stateInput)
+			if !h.checkProviderLockCapability(c, &run, response.ProviderLock) {
 				return
 			}
 		} else if plan != nil && plan.StateInput != nil {
@@ -2790,12 +2828,14 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 	// Reserve and write the legacy version while holding the same guard as first-start.
 	runID := jobIDStr
 	stateVersion := models.StateVersion{
-		WorkspaceID: run.WorkspaceID,
-		RunID:       &runID,
-		Serial:      serial,
-		Lineage:     lineage,
-		CommitHash:  commitHash,
-		Committer:   committer,
+		ResourcesProcessed: new(bool),
+		Size:               int64(len(stateData)),
+		WorkspaceID:        run.WorkspaceID,
+		RunID:              &runID,
+		Serial:             serial,
+		Lineage:            lineage,
+		CommitHash:         commitHash,
+		Committer:          committer,
 	}
 	var nextVersion int
 	var storageErr error
@@ -2849,9 +2889,7 @@ func (h *RunnerAgentHandler) UploadState(c *gin.Context) {
 
 	// Materialize outputs/resources for fast serving (State Storage Rework).
 	// Best-effort: the raw state is already persisted in object storage authoritatively.
-	if err := h.stateMaterializer.Materialize(stateVersion.ID, stateJSON); err != nil {
-		logger.Warnf("Failed to materialize outputs/resources for state version %s: %v", stateVersion.ID, err)
-	}
+	h.stateService.ProcessStoredState(c.Request.Context(), stateVersion.ID)
 
 	logger.Infof("State version %d saved for run %s (workspace %s, serial=%v)", nextVersion, jobIDStr, run.WorkspaceID, serial)
 	c.JSON(http.StatusOK, StateVersionSavedResponse{Status: "ok", Version: nextVersion})

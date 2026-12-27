@@ -3,16 +3,52 @@
   "path": "/api/v2/organizations/:name/vcs-connections",
   "status": 200,
   "body": {
-    "data": [],
+    "data": [
+      {
+        "attributes": {
+          "account_name": "golden-recording",
+          "account_type": "organization",
+          "capabilities": [
+            "branch-listing",
+            "commit-statuses",
+            "file-browsing",
+            "pull-requests",
+            "repository-listing",
+            "webhooks"
+          ],
+          "created_at": "\u003ctimestamp\u003e",
+          "health-status": "healthy",
+          "installation_id": "1",
+          "provider": "github",
+          "token_expires_at": "\u003ctimestamp\u003e",
+          "updated_at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          }
+        },
+        "type": "vcs-connections"
+      }
+    ],
     "meta": {
       "pagination": {
         "current-page": 1,
         "next-page": null,
         "page-size": 1,
         "prev-page": null,
-        "total-count": 0,
+        "total-count": 1,
         "total-pages": 1
-      }
+      },
+      "supported-providers": [
+        "azure_devops",
+        "git",
+        "github"
+      ]
     }
   }
 }

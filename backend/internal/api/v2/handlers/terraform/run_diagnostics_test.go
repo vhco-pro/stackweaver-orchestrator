@@ -31,7 +31,7 @@ func TestPublicPhaseLogIgnoresHistoricalRunnerText(t *testing.T) {
 	}
 	recorder = httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(recorder)
-	writePublicPhaseLog(c, &models.Workspace{ExecutionMode: "agent"}, run, "apply", len("\x02OpenTofu apply started.\n"), 9)
+	writePublicPhaseLog(c, &models.Workspace{ExecutionMode: "agent"}, run, "apply", len("\x02OpenTofu apply started.\nProtected plan delivery\n\n"), 9)
 	if recorder.Body.String() != "Execution" {
 		t.Fatalf("unexpected offset and limit behavior: %q", recorder.Body.String())
 	}
