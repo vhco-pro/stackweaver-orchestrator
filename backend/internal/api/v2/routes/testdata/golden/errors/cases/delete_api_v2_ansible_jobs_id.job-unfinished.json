@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/ansible/jobs/:id",
+  "case": "job-unfinished",
+  "summary": "The job is pending, running or still stopping after cancellation.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Wait for the job to finish before deleting it. A user with permission to execute the job can cancel it. After cancellation, wait for the execution to stop.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

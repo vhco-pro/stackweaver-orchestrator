@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -237,8 +238,9 @@ type CreateProjectRequestV2 struct {
 	Data struct {
 		Type       string `json:"type" binding:"required"` // Must be "projects"
 		Attributes struct {
-			Name        string `json:"name" binding:"required"`
-			Description string `json:"description"`
+			Name             string                          `json:"name" binding:"required"`
+			Description      string                          `json:"description"`
+			ProviderLockMode terraform.ProviderLockModeInput `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
 			terraform.UnsupportedAutoDestroyOptions
 			// Stackweaver extension: the collections the project's jobs take from the job image.
 			AnsibleImageCollections []string `json:"ansible-image-collections" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. Omitted, null or an empty array names none."`
@@ -262,11 +264,12 @@ type UpdateProjectRequestV2 struct {
 			// has no org-default-settings yet, so `false` clears the project's own value (back to remote).
 			SettingOverwrites *projectSettingOverwritesReq `json:"setting-overwrites,omitempty"`
 			// Stackweaver extensions: the project's level of the level rule. Null, empty or zero inherits.
-			TofuVersion       *string                  `json:"tofu-version,omitempty"`
-			RunTimeout        *int                     `json:"run-timeout,omitempty"`
-			TofuRunImageID    jsonapi.Nullable[string] `json:"tofu-run-image-id,omitempty"`
-			AnsibleRunImageID jsonapi.Nullable[string] `json:"ansible-run-image-id,omitempty"`
-			IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
+			TofuVersion       *string                         `json:"tofu-version,omitempty"`
+			ProviderLockMode  terraform.ProviderLockModeInput `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
+			RunTimeout        *int                            `json:"run-timeout,omitempty"`
+			TofuRunImageID    jsonapi.Nullable[string]        `json:"tofu-run-image-id,omitempty"`
+			AnsibleRunImageID jsonapi.Nullable[string]        `json:"ansible-run-image-id,omitempty"`
+			IdentityBindingID jsonapi.Nullable[string]        `json:"identity-binding-id,omitempty"`
 			// The collections the project's jobs take from the job image.
 			AnsibleImageCollections *[]string `json:"ansible-image-collections,omitempty" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it."`
 		} `json:"attributes"`
@@ -316,6 +319,7 @@ func formatProjectResponse(project *models.Project, orgName string) jsonapi.Reso
 			},
 			TofuVersion:             project.TofuVersion,
 			RunTimeout:              project.RunTimeout,
+			ProviderLockMode:        cmp.Or(project.ProviderLockMode, "inherit"),
 			TofuRunImageID:          levelrefs.UUIDString(project.TofuRunImageID),
 			AnsibleRunImageID:       levelrefs.UUIDString(project.AnsibleRunImageID),
 			IdentityBindingID:       levelrefs.UUIDString(project.IdentityBindingID),
@@ -598,6 +602,9 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		Name:           attrs.Name,
 		Description:    attrs.Description,
 	}
+	if !terraform.ApplyProviderLockMode(c, &project.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return
+	}
 	if !setImageCollections(c, project, attrs.AnsibleImageCollections) {
 		return
 	}
@@ -706,6 +713,8 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	if attrs.RefuseAutoDestroy(c) {
 		return
 	}
+	// The edit is made on a copy: only what it changes is written (ProjectRepository.Update).
+	loaded := *project
 
 	if attrs.Name != nil && *attrs.Name != "" {
 		// Check if new name conflicts with existing project in organization
@@ -733,6 +742,9 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
 		return
 	}
+	if !terraform.ApplyProviderLockMode(c, &project.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return
+	}
 	if !applyRunTimeout(c, "Invalid Project Settings", &project.RunTimeout, attrs.RunTimeout) {
 		return
 	}
@@ -740,7 +752,7 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.WithContext(c.Request.Context()).Update(project); err != nil {
+	if err := h.projectRepo.WithContext(c.Request.Context()).Update(&loaded, project); err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -888,6 +900,7 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 	if attrs.RefuseAutoDestroy(c) {
 		return
 	}
+	loaded := *project
 	if attrs.Name != nil && *attrs.Name != "" && *attrs.Name != project.Name {
 		if existing, _ := h.projectRepo.GetByOrganizationAndName(org.ID, *attrs.Name); existing != nil {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Project with this name already exists in this organization")
@@ -910,6 +923,9 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Project Settings", msg)
 		return
 	}
+	if !terraform.ApplyProviderLockMode(c, &project.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return
+	}
 	if !applyRunTimeout(c, "Invalid Project Settings", &project.RunTimeout, attrs.RunTimeout) {
 		return
 	}
@@ -917,7 +933,7 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.WithContext(c.Request.Context()).Update(project); err != nil {
+	if err := h.projectRepo.WithContext(c.Request.Context()).Update(&loaded, project); err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}

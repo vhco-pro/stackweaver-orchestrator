@@ -270,7 +270,7 @@ func TestSubmoduleTokens_SourceOfTheHandout(t *testing.T) {
 	}
 
 	t.Run("a new attempt with a new source", func(t *testing.T) {
-		if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).UpdateColumn("vcs_connection_id", other.ID).Error; err != nil {
+		if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).UpdateColumn("vcs_branch", "release").Error; err != nil {
 			t.Fatal(err)
 		}
 		f.nextAttempt(t, "hosted", workspace.ID, "src-ws")

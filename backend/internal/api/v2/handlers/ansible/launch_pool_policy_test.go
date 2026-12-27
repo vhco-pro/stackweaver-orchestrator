@@ -25,6 +25,7 @@ package ansible
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/settings"
+	"gorm.io/gorm"
 )
 
 // launchPolicyFixture adds pools, an identity binding and a provisioning callback route to the
@@ -276,6 +278,43 @@ func TestLaunchPolicy_DefaultPools(t *testing.T) {
 	}
 	if job.AgentPoolID == nil || *job.AgentPoolID != f.poolAlt.ID || job.AgentPoolSource != models.AgentPoolSourceProject {
 		t.Errorf("Run Command on an organization-scoped inventory stored %v from %q, want the default project's %s", job.AgentPoolID, job.AgentPoolSource, f.poolAlt.ID)
+	}
+}
+
+func TestLaunchPolicy_RunCommandProjectLookupErrors(t *testing.T) {
+	f := setupLaunchPolicy(t)
+	code, body := f.runCommand(t, f.inventory, map[string]any{})
+	if code != http.StatusBadRequest || detail(t, body) != errNoDefaultProject.Error() {
+		t.Fatalf("missing default project: %d %s, want 400 with the missing-project detail", code, body)
+	}
+
+	// Fail the project lookup after the inventory has loaded.
+	const cause = "injected project lookup failure"
+	queries := f.db.Callback().Query()
+	name := "test:run-command-project-" + uuid.NewString()
+	if err := queries.Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "projects" {
+			tx.AddError(errors.New(cause))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := queries.Remove(name); err != nil {
+			t.Error(err)
+		}
+	})
+
+	code, body = f.runCommand(t, f.inventory, map[string]any{})
+	if code != http.StatusInternalServerError || detail(t, body) != "Could not resolve the inventory's project" || contains(body, cause) {
+		t.Errorf("project lookup error: %d %s, want a generic 500", code, body)
+	}
+	var jobs int64
+	if err := f.db.Model(&models.AnsibleJob{}).Where("inventory_id = ?", f.inventory).Count(&jobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 0 {
+		t.Errorf("project lookup errors created %d jobs, want none", jobs)
 	}
 }
 

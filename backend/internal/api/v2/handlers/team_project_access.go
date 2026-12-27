@@ -818,6 +818,8 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
+	// The edit is made on a copy: only what it changes is written.
+	loaded := *access
 	// Update access level or custom permissions
 	if hasAccess && !isCustomAccess {
 		accessVal := *attrs.Access
@@ -958,7 +960,10 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	if err := h.teamRepo.UpdateProjectAccess(access); err != nil {
+	if err := h.teamRepo.WithContext(c.Request.Context()).UpdateProjectAccess(&loaded, access); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team project access")
 		return
 	}

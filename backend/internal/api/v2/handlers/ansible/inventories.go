@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/keyqueue"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
@@ -22,6 +23,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	vcs "github.com/michielvha/stackweaver/core/services/vcs"
+	"gorm.io/gorm"
 )
 
 // InventoryHandler handles Ansible inventory API endpoints
@@ -39,7 +41,13 @@ type InventoryHandler struct {
 	providers         providerSource
 	vcsConnectionRepo *repository.VCSConnectionRepository
 	levelRefs         *levelrefs.Checker
+	// deletes queues the deletes of an inventory by its ID (SetDeleteQueue).
+	deletes *keyqueue.Queue
 }
+
+// SetDeleteQueue makes the deletes of one inventory wait for each other in q, so that they hold one
+// pooled connection between them. The queue's timeout bounds the wait, not the delete.
+func (h *InventoryHandler) SetDeleteQueue(q *keyqueue.Queue) { h.deletes = q }
 
 // SetLevelRefs sets the checker of the identity binding a VCS inventory selects (#1113, D1).
 func (h *InventoryHandler) SetLevelRefs(c *levelrefs.Checker) { h.levelRefs = c }
@@ -141,6 +149,11 @@ func (h *InventoryHandler) approveRepository(c *gin.Context, before, after *mode
 		return false
 	}
 	id, err := h.repositoryID(c.Request.Context(), conn, after.VCSRepository)
+	if errors.Is(err, vcs.ErrNoRepositoryLookup) && conn.Provider == models.VCSProviderGit {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+			"A Generic Git connection can't approve a repository for a credential. Use an identity binding or connect through the GitHub or Azure DevOps integration.")
+		return false
+	}
 	if err != nil {
 		logger.Warnf("Repository of inventory credential: %v", err)
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf(
@@ -556,16 +569,19 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 
 	// Without a branch a VCS inventory follows its repository's default branch, read once here and
 	// stored by name (#1608).
-	if invType == models.InventoryTypeVCS && req.Data.Attributes.VCSBranch == "" && req.Data.Attributes.VCSRepository != "" {
+	if invType == models.InventoryTypeVCS {
 		conn, ok := h.namedVCSConnection(c, org.ID, vcsConnectionID)
-		if !ok {
+		attrs := &req.Data.Attributes
+		if !ok || !validateGitSource(c, conn, attrs.VCSRepository, attrs.VCSBranch) {
 			return
 		}
-		branch, ok := defaultBranchForWrite(c, h.providers, conn, req.Data.Attributes.VCSRepository, "vcs-branch")
-		if !ok {
-			return
+		if attrs.VCSBranch == "" && attrs.VCSRepository != "" {
+			branch, ok := defaultBranchForWrite(c, h.providers, conn, attrs.VCSRepository, "vcs-branch")
+			if !ok {
+				return
+			}
+			attrs.VCSBranch = branch
 		}
-		req.Data.Attributes.VCSBranch = branch
 	}
 	if !h.approveRepository(c, nil, &models.AnsibleInventory{
 		OrganizationID: org.ID, Type: invType, VCSConnectionID: vcsConnectionID,
@@ -897,6 +913,12 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 			*field.to = *field.from
 		}
 	}
+	if after.Type == models.InventoryTypeVCS && !connection.Clears() {
+		conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.VCSConnectionID)
+		if !ok || !validateGitSource(c, conn, after.VCSRepository, after.VCSBranch) {
+			return
+		}
+	}
 	if !h.approveRepository(c, rbacInventory, &after, &credential) {
 		return
 	}
@@ -1015,50 +1037,42 @@ func (h *InventoryHandler) Delete(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
 		return
 	}
-	var hasPermission bool
-	if inventoryForRBAC.ProjectID != nil {
-		hasPermission, err = h.rbacService.CheckAnsibleResourcePermission(
-			c.Request.Context(),
-			user.ID,
-			rbac.ResourceTypeAnsibleInventory,
-			inventoryForRBAC.ID.String(),
-			rbac.PermissionAnsibleInventoryWrite,
-			inventoryForRBAC.ProjectID,
-		)
-	} else {
-		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, inventoryForRBAC.OrganizationID)
-	}
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !hasPermission {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventoryForRBAC.OrganizationID, "You do not have permission to delete this inventory", "Inventory not found")
-		return
-	}
-
 	// ?force=true cascades over every dependent resource (templates, jobs,
 	// schedules, workflow nodes, sources). It deletes resources well beyond the
 	// inventory itself, so it additionally requires org-level Ansible manage.
-	if c.Query("force") == "true" {
-		canManage, err := h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, inventoryForRBAC.OrganizationID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-			return
-		}
-		if !canManage {
-			apierror.RefuseInOrganization(c, h.rbacService, user.ID, inventoryForRBAC.OrganizationID, "Force delete requires organization-level Ansible management permission", "Inventory not found")
-			return
-		}
-		if err := h.inventoryService.ForceDeleteInventory(id); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
-			return
-		}
-		c.Status(http.StatusNoContent)
+	force := c.Query("force") == "true"
+	if err := mayDeleteInventory(c, h.rbacService, user.ID, inventoryForRBAC, force); err != nil {
+		h.writeDeleteRefusal(c, user.ID, inventoryForRBAC.OrganizationID, err)
 		return
 	}
+	// The caller may lose the permission while the delete waits, and the inventory may change its project.
+	stillAllowed := func(tx *gorm.DB) error {
+		current, err := repository.NewAnsibleInventoryRepository(tx).GetByID(id)
+		if err != nil {
+			return err
+		}
+		return mayDeleteInventory(c, h.rbacService.On(tx), user.ID, current, force)
+	}
 
-	if err := h.inventoryService.DeleteInventory(id); err != nil {
+	ctx := c.Request.Context()
+	var deleteErr error
+	if err := h.deletes.DoInTime(ctx, id.String(), func() { deleteErr = h.deleteInTurn(ctx, id, force, stillAllowed) }); err != nil {
+		apierror.QueueRefused(c, http.StatusServiceUnavailable, "earlier deletes of this inventory are still running")
+		return
+	}
+	if err := deleteErr; err != nil {
+		if ctx.Err() != nil { // the client has gone, and the delete ended with it
+			c.Abort()
+			return
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Inventory not found")
+			return
+		}
+		if _, refused := errors.AsType[*deleteRefusal](err); refused {
+			h.writeDeleteRefusal(c, user.ID, inventoryForRBAC.OrganizationID, err)
+			return
+		}
 		if inUse, ok := errors.AsType[*ansible.InventoryIsInputError](err); ok {
 			detail, err := h.isInputDetail(c, user.ID, inUse.ConstructedBy)
 			if err != nil {
@@ -1087,6 +1101,54 @@ func (h *InventoryHandler) Delete(c *gin.Context) {
 	}
 
 	c.Status(http.StatusNoContent)
+}
+
+// deleteRefusal is what a caller who may not delete an inventory is told.
+type deleteRefusal struct{ detail string }
+
+func (e *deleteRefusal) Error() string { return e.detail }
+
+// mayDeleteInventory returns a deleteRefusal unless the user may delete the inventory, with force also
+// everything that references it.
+func mayDeleteInventory(c *gin.Context, rbacService *rbac.Service, userID uuid.UUID, inventory *models.AnsibleInventory, force bool) error {
+	allowed, err := inventoryPermission(c, rbacService, userID, inventory, true)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return &deleteRefusal{"You do not have permission to delete this inventory"}
+	}
+	if !force {
+		return nil
+	}
+	if allowed, err = rbacService.CheckOrgManageAnsible(c.Request.Context(), userID, inventory.OrganizationID); err != nil {
+		return err
+	}
+	if !allowed {
+		return &deleteRefusal{"Force delete requires organization-level Ansible management permission"}
+	}
+	return nil
+}
+
+// writeDeleteRefusal answers a request that mayDeleteInventory ended with err.
+func (h *InventoryHandler) writeDeleteRefusal(c *gin.Context, userID, orgID uuid.UUID, err error) {
+	if refusal, ok := errors.AsType[*deleteRefusal](err); ok {
+		apierror.RefuseInOrganization(c, h.rbacService, userID, orgID, refusal.detail, "Inventory not found")
+		return
+	}
+	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+}
+
+// deleteInTurn deletes the inventory, with everything that references it when force is set, unless a
+// delete it waited for has: it then returns gorm.ErrRecordNotFound.
+func (h *InventoryHandler) deleteInTurn(ctx context.Context, id uuid.UUID, force bool, check repository.DeleteCheck) error {
+	if _, err := h.inventoryRepo.WithContext(ctx).TypeOf(id); err != nil {
+		return fmt.Errorf("reading the inventory: %w", err)
+	}
+	if force {
+		return h.inventoryService.ForceDeleteInventory(ctx, id, check)
+	}
+	return h.inventoryService.DeleteInventory(ctx, id, check)
 }
 
 // isInputDetail is the refusal to delete an inventory that constructedBy use: it names those the caller

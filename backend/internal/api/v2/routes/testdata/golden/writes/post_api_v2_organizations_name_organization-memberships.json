@@ -8,6 +8,16 @@
         "attributes": {
           "email": "new.hire@example.com"
         },
+        "relationships": {
+          "teams": {
+            "data": [
+              {
+                "id": "\u003cuuid\u003e",
+                "type": "teams"
+              }
+            ]
+          }
+        },
         "type": "organization-memberships"
       }
     },
@@ -88,7 +98,12 @@
           }
         },
         "teams": {
-          "data": []
+          "data": [
+            {
+              "id": "\u003cuuid\u003e",
+              "type": "teams"
+            }
+          ]
         },
         "user": {
           "data": {
@@ -98,6 +113,21 @@
         }
       },
       "type": "organization-memberships"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "role": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

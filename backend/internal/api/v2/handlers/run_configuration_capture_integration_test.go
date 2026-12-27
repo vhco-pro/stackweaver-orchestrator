@@ -40,10 +40,11 @@ const (
 // branch head), as run creation and the webhook paths now create them.
 func (f *workItemRunnerFixture) fetchingRun(t *testing.T, commit, fetchRef string) (*models.Run, *models.ConfigurationVersion) {
 	t.Helper()
-	_, run := f.storedWorkspaceNaming(t, f.vcsConn)
+	ws, run := f.storedWorkspaceNaming(t, f.vcsConn)
 	cv := &models.ConfigurationVersion{
 		WorkspaceID: run.WorkspaceID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs",
 		CommitHash: commit, FetchRef: fetchRef, Speculative: true, PRNumber: 7, SourceBranch: "feature",
+		VCSLinkGeneration: &ws.VCSLinkGeneration, VCSRepository: ws.VCSRepository, VCSConnectionID: ws.VCSConnectionID,
 	}
 	if err := f.db.Create(cv).Error; err != nil {
 		t.Fatalf("seed configuration version: %v", err)

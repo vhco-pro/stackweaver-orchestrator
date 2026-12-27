@@ -4,6 +4,7 @@ package terraform
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,12 +26,14 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	tfservice "github.com/michielvha/stackweaver/backend/internal/services/terraform"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
 	"github.com/michielvha/stackweaver/core/services/logparser"
+	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
@@ -51,6 +54,7 @@ type RunHandlerV2 struct {
 	rbacService       *rbac.Service
 	stateVersionRepo  *repository.StateVersionRepository
 	stateOutputRepo   *repository.StateVersionOutputRepository
+	stateService      *state.Service
 	cryptoSvc         *crypto.CryptoService // opens the private plan artifact, encrypted at rest; nil = disabled
 	taskStageRepo     *repository.TaskStageRepository
 	taskResultRepo    *repository.TaskResultRepository
@@ -324,7 +328,7 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 // runCollection is runResource for a list of runs. A list loads its runs without their plan
 // documents, so each run's has-changes comes from PostgreSQL (PlanIndicatesChangesByID) through
 // the same runReportsChanges gate hasChanges applies, as the workspace list does (#808).
-func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonapi.Resource[RunAttributes] {
+func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run, organizationID uuid.UUID) []jsonapi.Resource[RunAttributes] {
 	ids := make([]string, len(runs))
 	for i := range runs {
 		ids[i] = runs[i].ID
@@ -333,9 +337,25 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonap
 	if err != nil {
 		logger.Warnf("Run list: %v", err)
 	}
+	// Each list is already scoped to one organization. Resolve historical connections in
+	// that organization once per list, including connections that have been deleted.
+	connections := make(map[uuid.UUID]*models.VCSConnection)
+	sourceConnection := func(ctx context.Context, version *models.ConfigurationVersion) *models.VCSConnection {
+		if h.vcsConnectionRepo == nil {
+			return nil
+		}
+		id := *version.VCSConnectionID
+		connection, seen := connections[id]
+		if !seen {
+			connection, _ = h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(id, organizationID)
+			connections[id] = connection
+		}
+		return connection
+	}
 	out := make([]jsonapi.Resource[RunAttributes], len(runs))
 	for i := range runs {
-		out[i] = h.runResource(c, &runs[i])
+		out[i] = formatRunResponse(&runs[i], c, h.configVersionRepo, sourceConnection)
+		out[i].Attributes.Permissions = h.runPermissions(c, &runs[i])
 		out[i].Attributes.HasChanges = changes[runs[i].ID] && runReportsChanges(runs[i].Operation, runs[i].Status)
 	}
 	return out
@@ -344,9 +364,26 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonap
 // runResource is the run resource as the caller sees it: formatRunResponse with the caller's
 // permissions.
 func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run) jsonapi.Resource[RunAttributes] {
-	res := formatRunResponse(run, c, h.configVersionRepo, h.runRepo)
+	res := formatRunResponse(run, c, h.configVersionRepo, h.runSourceConnection)
 	res.Attributes.Permissions = h.runPermissions(c, run)
 	return res
+}
+
+// runSourceConnection resolves the recorded connection in the run workspace's project.
+func (h *RunHandlerV2) runSourceConnection(ctx context.Context, version *models.ConfigurationVersion) *models.VCSConnection {
+	if h.vcsConnectionRepo == nil || h.workspaceRepo == nil {
+		return nil
+	}
+	workspace, err := h.workspaceRepo.GetByID(version.WorkspaceID)
+	if err != nil {
+		return nil
+	}
+	connection, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).
+		VCSConnectionForProject(*version.VCSConnectionID, workspace.ProjectID)
+	if err != nil {
+		return nil
+	}
+	return connection
 }
 
 // speculativeConfigurationApplyDetail is the 422 detail for a run that could apply but names a
@@ -381,7 +418,7 @@ func runCreateSource(c *gin.Context) string {
 // The status, actions, status-timestamps and the plan and apply relationships follow the TFE run
 // lifecycle (run_lifecycle.go). permissions is left for the caller, who knows who is asking:
 // RunHandlerV2.runResource fills it.
-func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repository.ConfigurationVersionRepository, _ *repository.RunRepository) jsonapi.Resource[RunAttributes] {
+func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repository.ConfigurationVersionRepository, sourceConnection func(context.Context, *models.ConfigurationVersion) *models.VCSConnection) jsonapi.Resource[RunAttributes] {
 	// The run's source is stored when it is queued (models.RunSourceOf).
 	runSource := models.RunSourceOf(run)
 	var configVersion *models.ConfigurationVersion
@@ -429,6 +466,9 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		HasChanges:       hasChanges(run),
 		Actions:          actions,
 	}
+	if run.EngineVersion != "" {
+		attributes.EngineVersion = &run.EngineVersion
+	}
 
 	// Configuration-version context for the frontend's "Triggered via CLI/UI/VCS" display.
 	if configVersion != nil {
@@ -439,6 +479,13 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 			attributes.PRNumber = configVersion.PRNumber
 		}
 		attributes.SourceBranch = configVersion.SourceBranch
+		attributes.SourceRepository = configVersion.VCSRepository
+		if c != nil && sourceConnection != nil && configVersion.VCSRepository != "" && configVersion.VCSConnectionID != nil {
+			if connection := sourceConnection(c.Request.Context(), configVersion); connection != nil {
+				attributes.SourceVCSProvider = string(connection.Provider)
+				attributes.SourceVCSAccountName = connection.AccountName
+			}
+		}
 	}
 
 	if run.StartedAt != nil {
@@ -450,7 +497,9 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 	attributes.ErrorMessage = run.ErrorMessage
 	// Protected plan delivery hides an executor's error, which can carry private diagnostics. An
 	// error the server wrote itself carries none and says why the run stopped, so it stays readable.
-	if ProtectedPlanDeliveryEnabled() && run.ErrorMessage != models.RunErrorUnreadEmptyApplyPlan {
+	if ProtectedPlanDeliveryEnabled() && run.ErrorMessage != models.RunErrorUnreadEmptyApplyPlan &&
+		run.ErrorMessage != models.RunErrorCaptureLinkChanged &&
+		run.ErrorMessage != repository.RunErrorNoMatchingEngineVersion {
 		attributes.ErrorMessage = ""
 		if run.Status == models.RunStatusErrored {
 			attributes.ErrorMessage = "Execution failed. Private diagnostics are available to authorized readers."
@@ -772,25 +821,29 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	if speculative {
 		supersedes = models.RunOperationPlanOnly
 	}
-	AutoCancelConflictingRuns(h.runRepo, workspaceID, supersedes)
+	if fetching == nil {
+		tfservice.AutoCancelConflictingRuns(h.runRepo, workspaceID, supersedes)
+	}
 
 	// A CLI that retries after a network error gets the run it already created: a pending run of
 	// the same operation on the same configuration version, created in the last 10 seconds. The
 	// configuration version has to match, or a destroy preview (`plan -destroy`, a destroy on a
 	// speculative version) would be answered with a pending destroy that can apply, or with a
 	// preview of other configuration. Checked before creating, to avoid racing the retry.
-	recentRuns, _, err := h.runRepo.ListByWorkspace(workspaceID, 10, 0)
-	if err == nil {
-		now := time.Now()
-		for _, existingRun := range recentRuns {
-			timeDiff := now.Sub(existingRun.CreatedAt)
-			if timeDiff < 10*time.Second &&
-				existingRun.Operation == operation &&
-				existingRun.Status == models.RunStatusPending &&
-				h.sameRunConfiguration(&existingRun, configVersionID) {
-				logger.Infof("Detected potential duplicate run creation for workspace %s, operation %s (existing run %s is %s). Returning existing run.", workspaceID, operation, existingRun.ID, existingRun.Status)
-				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, &existingRun))
-				return
+	if fetching == nil {
+		recentRuns, _, err := h.runRepo.ListByWorkspace(workspaceID, 10, 0)
+		if err == nil {
+			now := time.Now()
+			for _, existingRun := range recentRuns {
+				timeDiff := now.Sub(existingRun.CreatedAt)
+				if timeDiff < 10*time.Second &&
+					existingRun.Operation == operation &&
+					existingRun.Status == models.RunStatusPending &&
+					h.sameRunConfiguration(&existingRun, configVersionID) {
+					logger.Infof("Detected potential duplicate run creation for workspace %s, operation %s (existing run %s is %s). Returning existing run.", workspaceID, operation, existingRun.ID, existingRun.Status)
+					jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, &existingRun))
+					return
+				}
 			}
 		}
 	}
@@ -839,9 +892,17 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	create := func() error { return h.runRepo.Create(run) }
 	if fetching != nil {
 		// The fetching version and the run are created in one transaction: neither exists alone.
-		create = func() error { return h.runRepo.CreateWithVersionContext(c.Request.Context(), fetching, run) }
+		create = func() error {
+			return h.runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
+				tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
+			})
+		}
 	}
 	if err := create(); err != nil {
+		if errors.Is(err, repository.ErrCaptureLinkChanged) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workspace's repository changed while creating the run. Try again.")
+			return
+		}
 		// If creation fails due to duplicate (race condition), try to get the existing run
 		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
 			recentRuns, err2 := h.runRepo.ListByWorkspaceAndOperationAndConfigVersion(workspaceID, operation, configVersionID, 1)
@@ -955,12 +1016,23 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 	}
 
 	version, err := h.stateVersionRepo.GetByRunID(run)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		apierror.Internal(c, "Reading run state version", err)
+		return
+	}
 	if err != nil || version == nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this run")
 		return
 	}
 
-	outputs := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
+	if !processVersion(c, h.stateService, version, nil) {
+		return
+	}
+	outputs, err := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
+	if err != nil {
+		apierror.Internal(c, "Reading run outputs", err)
+		return
+	}
 	jsonapi.WriteDocument(c, http.StatusOK, outputs)
 }
 
@@ -1875,7 +1947,7 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs)
+	formattedRuns := h.runCollection(c, runs, workspace.Project.OrganizationID)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, runListMeta{
 		PaginationMeta:      jsonapi.NewPaginationMeta(page, perPage, total),
@@ -2142,7 +2214,7 @@ func (h *RunHandlerV2) ListByOrganization(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs)
+	formattedRuns := h.runCollection(c, runs, org.ID)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -2176,7 +2248,7 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs)
+	formattedRuns := h.runCollection(c, runs, org.ID)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(1, limit, total))
 }
@@ -2196,120 +2268,9 @@ func (h *RunHandlerV2) sameRunConfiguration(existing *models.Run, configVersionI
 	return err == nil && !cv.Speculative
 }
 
-// AutoCancelConflictingRuns cancels previous runs that conflict with a new run being created
-// This is a centralized function that can be used by both UI-triggered and VCS-triggered run creation
-// TFE-compatible: Auto-cancel previous pending/running/planned runs based on operation type
-// Cancellation behavior:
-//   - Plan-only runs: Cancel other plan-only runs (pending/running/planned) for better UX - users don't want to wait for old plan-only runs
-//     Plan-only runs CANNOT alter state, so they can run completely independently from plan-and-apply runs
-//     Multiple plan-only runs can run in parallel, but cancelling old ones when starting new ones improves UX
-//   - Plan-and-apply runs: Cancel other plan-and-apply runs (pending/running/planned) to prevent state corruption
-//     Plan-and-apply runs WILL alter state, so only one should run at a time
-//     Plan-and-apply runs do NOT cancel plan-only runs (they're separate operations)
-//   - Destroy runs: Cancel ALL other runs (plan-only, plan-and-apply, and other destroy runs) to prevent state conflicts
-//     Destroy runs will remove infrastructure, so any other run that reads or modifies state should be cancelled
-//     This prevents confusion and ensures destroy operations have exclusive access to the workspace state
-//
-// This ensures state integrity while allowing plan-only runs to run independently from plan-and-apply runs
-func AutoCancelConflictingRuns(runRepo *repository.RunRepository, workspaceID string, operation models.RunOperation) {
-	existingRuns, _, err := runRepo.ListByWorkspace(workspaceID, 100, 0)
-	if err != nil {
-		logger.Warnf("Failed to list existing runs for auto-cancel: %v", err)
-		return
-	}
-
-	for _, existingRun := range existingRuns {
-		// Skip if run is not in a cancellable state
-		if existingRun.Status != models.RunStatusPending &&
-			existingRun.Status != models.RunStatusPlanned {
-			continue
-		}
-
-		// Determine if this existing run should be cancelled based on the new run's operation
-		shouldCancel := false
-		switch operation {
-		case models.RunOperationPlanOnly:
-			// Plan-only runs: Only cancel other plan-only runs (for UX - don't wait for old plan-only runs)
-			// Do NOT cancel plan-and-apply runs - they're completely separate operations
-			if existingRun.Operation == models.RunOperationPlanOnly {
-				shouldCancel = true
-				logger.Infof("Auto-cancelling previous plan-only run %s for workspace %s (new plan-only run being created)", existingRun.ID, workspaceID)
-			}
-		case models.RunOperationPlanAndApply:
-			// Plan-and-apply runs: Only cancel other plan-and-apply runs (to prevent state corruption)
-			// Do NOT cancel plan-only runs - they're separate operations that cannot alter state
-			if existingRun.Operation == models.RunOperationPlanAndApply {
-				shouldCancel = true
-				logger.Infof("Auto-cancelling previous plan-and-apply run %s for workspace %s (new plan-and-apply run being created)", existingRun.ID, workspaceID)
-			}
-		case models.RunOperationDestroy:
-			// Destroy runs: Cancel ALL other runs (plan-only, plan-and-apply, and other destroy runs)
-			// Destroy operations will remove infrastructure, so any other run that reads or modifies state should be cancelled
-			// This prevents state conflicts and ensures destroy operations have exclusive access to the workspace
-			shouldCancel = true
-			logger.Infof("Auto-cancelling run %s (operation: %s) for workspace %s (new destroy run being created)", existingRun.ID, existingRun.Operation, workspaceID)
-		}
-
-		if shouldCancel {
-			// AUD-140: guarded transition rather than a whole-record Save on the
-			// list snapshot - a run that the runner completes (to applied/planned,
-			// writing state/plan output) between the SELECT and this write must not
-			// be clobbered back to cancelled. The conditional UPDATE no-ops on any
-			// run that already advanced out of the cancellable set.
-			now := time.Now()
-			if _, err := runRepo.TransitionStatus(
-				existingRun.ID,
-				[]models.RunStatus{models.RunStatusPending, models.RunStatusPlanned},
-				models.RunStatusCancelled,
-				map[string]any{"completed_at": now},
-			); err != nil {
-				logger.Warnf("Failed to cancel previous plan run %s: %v", existingRun.ID, err)
-			}
-		}
-	}
+// AutoCancelSupersededSpeculativeRuns is tfservice.AutoCancelSupersededSpeculativeRuns.
+func AutoCancelSupersededSpeculativeRuns(runRepo *repository.RunRepository, versionRepo *repository.ConfigurationVersionRepository, workspaceID, sourceBranch string, prNumber int) {
+	tfservice.AutoCancelSupersededSpeculativeRuns(runRepo, versionRepo, workspaceID, sourceBranch, prNumber)
 }
 
-// AutoCancelSupersededSpeculativeRuns cancels pending speculative (PR) runs on the workspace that
-// a newer commit to the SAME branch/PR has superseded (tfe_organization
-// speculative_plan_management_enabled - the org-level default is on).
-//
-// This is deliberately narrower than AutoCancelConflictingRuns' plan-only arm: that cancels EVERY
-// plan-only run on the workspace, which would kill another open PR's still-relevant plan. Here a
-// run is superseded only when its configuration version is speculative AND belongs to the same
-// pull request number as the incoming commit, or to the same source branch when the delivery
-// carries no number (see RunRepository.ListSupersedable). The version
-// repository is unused: the match is one query, so callers inside a capture transaction pass
-// their transaction-bound repositories unchanged.
-func AutoCancelSupersededSpeculativeRuns(
-	runRepo *repository.RunRepository,
-	_ *repository.ConfigurationVersionRepository,
-	workspaceID, sourceBranch string,
-	prNumber int,
-) {
-	if sourceBranch == "" && prNumber == 0 {
-		return // nothing to match on - never fall back to cancelling all speculative runs
-	}
-	// Every matching run, not a page of the history: a pending run behind many newer runs is
-	// still superseded.
-	existingRuns, err := runRepo.ListSupersedable(workspaceID, sourceBranch, prNumber)
-	if err != nil {
-		logger.Warnf("Failed to list existing runs for speculative auto-cancel: %v", err)
-		return
-	}
-	for _, existingRun := range existingRuns {
-		// AUD-140: guarded transition - a run that completes between the SELECT and this write
-		// must not be clobbered back to cancelled.
-		now := time.Now()
-		if _, err := runRepo.TransitionStatus(
-			existingRun.ID,
-			[]models.RunStatus{models.RunStatusPending, models.RunStatusPlanned},
-			models.RunStatusCancelled,
-			map[string]any{"completed_at": now},
-		); err != nil {
-			logger.Warnf("Failed to cancel superseded speculative run %s: %v", existingRun.ID, err)
-		} else {
-			logger.Infof("Auto-cancelled superseded speculative run %s for workspace %s (newer commit on branch %q / PR #%d)",
-				existingRun.ID, workspaceID, sourceBranch, prNumber)
-		}
-	}
-}
+func (h *RunHandlerV2) SetStateService(s *state.Service) { h.stateService = s }

@@ -5,12 +5,22 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/executor/cachedesc"
 	"github.com/michielvha/stackweaver/core/models"
@@ -25,7 +35,89 @@ import (
 // pool's or organization's cache is ever named.
 
 // maxDescriptorFileBytes bounds the lock or requirements file a descriptor is read from.
-const maxDescriptorFileBytes = 1 << 20
+const maxDescriptorFileBytes = cachedesc.MaxLockFileBytes
+
+func describeProviderLock(input *models.RunnerPlanInput) *runnercontract.ProviderLockAssignment {
+	mode := input.ProviderLockMode
+	if mode == "" {
+		mode = settings.ProviderLockUpdate
+	}
+	return &runnercontract.ProviderLockAssignment{
+		Mode: mode, Level: input.ProviderLockLevel, LockFileSHA256: hex.EncodeToString(input.LockDigest),
+	}
+}
+
+func (h *RunnerAgentHandler) checkProviderLockCapability(c *gin.Context, run *models.Run, assignment *runnercontract.ProviderLockAssignment) bool {
+	if assignment == nil || assignment.Mode != settings.ProviderLockReadonly || runnerCan(c, runnercontract.CapabilityProviderLockReadonly) {
+		return true
+	}
+	name := "assigned launcher"
+	if run.RunnerID != nil {
+		name = run.RunnerID.String()
+		if runner, err := h.runnerRepo.GetByID(*run.RunnerID); err == nil {
+			name = runner.Name
+		}
+	}
+	jsonapi.WriteError(c, http.StatusConflict, "Provider lock", fmt.Sprintf("Please upgrade launcher %s to run with a read-only provider lock file.", name))
+	return false
+}
+
+func (h *RunnerAgentHandler) prepareProviderLock(c *gin.Context, run *models.Run, tarball []byte, input *models.RunnerPlanInput, response *runnercontract.TofuArtifacts) bool {
+	if run.Status != models.RunStatusPlanning {
+		return h.checkProviderLockCapability(c, run, response.ProviderLock)
+	}
+	stored, found, err := repository.NewRunRepository(h.db).RunnerPlanInput(c.Request.Context(), run.ID, input.Attempt)
+	if err != nil {
+		writeRunnerPlanError(c, err)
+		return false
+	}
+	if found {
+		response.ProviderLock = describeProviderLock(&stored)
+		return h.checkProviderLockCapability(c, run, response.ProviderLock)
+	}
+	ws := &run.Workspace
+	mode := settings.EffectiveProviderLockMode(providerLockDefault(os.Getenv), ws.Project.Organization.ProviderLockMode, ws.Project.ProviderLockMode, ws.ProviderLockMode)
+	input.ProviderLockMode, input.ProviderLockLevel = mode.Value, string(mode.Level)
+	response.ProviderLock = describeProviderLock(input)
+	if !h.checkProviderLockCapability(c, run, response.ProviderLock) {
+		return false
+	}
+	if len(tarball) == 0 {
+		input.CommittedProviders = map[string]models.ProviderLockSelection{}
+		return true
+	}
+	lockPath := path.Join(strings.Trim(ws.WorkingDirectory, "/"), cachedesc.LockFileName)
+	files, err := cachedesc.ReadFromTarGz(bytes.NewReader(tarball), []string{lockPath}, maxDescriptorFileBytes)
+	if errors.Is(err, cachedesc.ErrFileTooLarge) {
+		err = errors.New("the committed lock file exceeds 1 MiB")
+	}
+	if err == nil {
+		data, present := files[lockPath]
+		if present {
+			digest := sha256.Sum256(data)
+			input.LockDigest, input.LockSizeBytes = digest[:], int64(len(data))
+			response.ProviderLock = describeProviderLock(input)
+		}
+		input.CommittedProviders, err = cachedesc.ParseLockSelections(data)
+	}
+	if err == nil && mode.Value == settings.ProviderLockReadonly {
+		err = validateCommittedLock(input.CommittedProviders)
+	}
+	if err != nil && mode.Value == settings.ProviderLockReadonly {
+		jsonapi.WriteError(c, http.StatusConflict, "Provider lock", err.Error())
+		return false
+	}
+	return true
+}
+
+func validateCommittedLock(providers map[string]models.ProviderLockSelection) error {
+	for _, source := range slices.Sorted(maps.Keys(providers)) {
+		if len(providers[source].Hashes) == 0 {
+			return fmt.Errorf("provider %s has no hashes in the committed lock file", source)
+		}
+	}
+	return nil
+}
 
 var gitCommitPin = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -108,14 +200,17 @@ func (h *RunnerAgentHandler) runCacheDescriptor(run *models.Run, version string,
 // runCacheDescriptorFor reads a run's version and configuration and resolves its descriptor, for
 // the job token, which has neither at hand.
 func (h *RunnerAgentHandler) runCacheDescriptorFor(ctx context.Context, run *models.Run) *runnercontract.CacheDescriptor {
-	version := settings.EffectiveTofuVersion(&run.Workspace, repository.InstallationTofuVersion(h.db))
+	version, err := repository.NewRunRepository(h.db).EngineVersionForRun(ctx, run)
+	if err != nil {
+		logger.Warnf("Reading the OpenTofu version of run %s for its cache entries: %v", run.ID, err)
+	}
 	var tarball []byte
 	if run.ConfigurationVersionID != nil && h.storageClient != nil {
 		if data, err := h.configTarball(ctx, run); err == nil {
 			tarball = data
 		}
 	}
-	return h.runCacheDescriptor(run, version.Value, tarball)
+	return h.runCacheDescriptor(run, version, tarball)
 }
 
 // ansibleCacheDescriptor resolves an Ansible job's entries from the Galaxy requirements of its

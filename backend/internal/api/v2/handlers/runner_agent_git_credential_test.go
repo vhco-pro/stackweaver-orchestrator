@@ -162,8 +162,9 @@ func TestBrokerServesOnlyTheWorkspacesGrants(t *testing.T) {
 	}
 	t.Cleanup(func() { b.db.Where("id = ?", otherOrg.ID).Delete(&models.Organization{}) })
 	foreign := b.credential(t, otherOrg.ID, models.GitCredentialKindHTTPSToken, "foreign.example.com", "", "tok-foreign")
+	loaded := *foreign
 	foreign.Global = true
-	if err := b.repo.Update(t.Context(), foreign); err != nil {
+	if err := b.repo.Update(t.Context(), &loaded, foreign, b.cipher.Decrypt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,8 +188,9 @@ func TestBrokerServesOnlyTheWorkspacesGrants(t *testing.T) {
 func TestBrokerMintsOneRepositoryToken(t *testing.T) {
 	b := setupBrokerFixture(t)
 	app := b.credential(t, b.orgA, models.GitCredentialKindGitHubApp, "github.com", "acme", "")
+	loaded := *app
 	app.Global = true
-	if err := b.repo.Update(t.Context(), app); err != nil {
+	if err := b.repo.Update(t.Context(), &loaded, app, b.cipher.Decrypt); err != nil {
 		t.Fatal(err)
 	}
 	code, a := b.ask(t, "https", "github.com", "acme/modules.git")
@@ -242,8 +244,9 @@ func TestBrokerRevocationAppliesToTheNextRequest(t *testing.T) {
 func TestBrokerWindowClosesPerAttempt(t *testing.T) {
 	b := setupBrokerFixture(t)
 	c := b.credential(t, b.orgA, models.GitCredentialKindHTTPSToken, "git.example.com", "", "tok")
+	loaded := *c
 	c.Global = true
-	if err := b.repo.Update(t.Context(), c); err != nil {
+	if err := b.repo.Update(t.Context(), &loaded, c, b.cipher.Decrypt); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := b.ask(t, "https", "git.example.com", "acme/repo"); code != http.StatusOK {
@@ -301,8 +304,9 @@ func TestBrokerPlacement(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := b.credential(t, b.orgA, models.GitCredentialKindHTTPSToken, "git.example.com", "", "tok")
+			loaded := *c
 			c.Global = true
-			if err := b.repo.Update(t.Context(), c); err != nil {
+			if err := b.repo.Update(t.Context(), &loaded, c, b.cipher.Decrypt); err != nil {
 				t.Fatal(err)
 			}
 			code, a := b.ask(t, "https", "git.example.com", "acme/repo")
@@ -324,8 +328,9 @@ func TestBrokerRefusesGuardedApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := b.credential(t, b.orgA, models.GitCredentialKindHTTPSToken, "git.example.com", "", "tok")
+	loaded := *c
 	c.Global = true
-	if err := b.repo.Update(t.Context(), c); err != nil {
+	if err := b.repo.Update(t.Context(), &loaded, c, b.cipher.Decrypt); err != nil {
 		t.Fatal(err)
 	}
 	if code, a := b.ask(t, "https", "git.example.com", "acme/repo"); code != http.StatusConflict || a.Reason != runnercontract.GitCredentialWindowClosed || a.Password != "" {

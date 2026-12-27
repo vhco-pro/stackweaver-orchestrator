@@ -175,6 +175,7 @@
         "canceled-at": null,
         "configuration-version-source": "tfe-api",
         "created-at": "\u003ctimestamp\u003e",
+        "engine-version": null,
         "has-changes": false,
         "is-destroy": false,
         "message": "Recorded by the golden write harness",
@@ -225,6 +226,24 @@
         }
       },
       "type": "runs"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "canceled-at": {
+                "type": "string"
+              },
+              "engine-version": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

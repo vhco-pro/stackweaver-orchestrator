@@ -3,10 +3,13 @@
 package handlers
 
 import (
+	"time"
+
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/vcs"
 )
 
 // Typed organization-membership wire shapes (#760).
@@ -36,6 +39,12 @@ type OrgMembershipResource struct {
 	Type          string                      `json:"type"`
 	Attributes    OrgMembershipAttributes     `json:"attributes"`
 	Relationships *OrgMembershipRelationships `json:"relationships"`
+}
+
+// OrganizationInvitationAttributes is the pending membership's personal account view.
+type OrganizationInvitationAttributes struct {
+	CreatedAt        string `json:"created-at"`
+	OrganizationName string `json:"organization-name"`
 }
 
 // IncludedUserAttributes is the sideloaded user payload; email and name may be empty (admin
@@ -230,9 +239,14 @@ type VCSConnectionAttributes struct {
 	TokenExpiresAt *string `json:"token_expires_at"`
 	CreatedAt      string  `json:"created_at"`
 	UpdatedAt      string  `json:"updated_at"`
+	// HealthStatus sums up how the connection's provider calls go; GET /vcs-connections/:id/health
+	// has the detail. It is new, so it takes the hyphenated spelling.
+	HealthStatus models.VCSHealthStatus `json:"health-status"`
+	Capabilities []string               `json:"capabilities"`
+	*GitConnectionReadAttributes
 }
 
-// vcsConnectionResource builds the shared shape.
+// vcsConnectionResource builds the shared shape. The connection must have been read with its health.
 func vcsConnectionResource(conn *models.VCSConnection, orgID uuid.UUID) jsonapi.Resource[VCSConnectionAttributes] {
 	return jsonapi.Resource[VCSConnectionAttributes]{
 		ID:   conn.ID.String(),
@@ -245,6 +259,8 @@ func vcsConnectionResource(conn *models.VCSConnection, orgID uuid.UUID) jsonapi.
 			TokenExpiresAt: jsonapi.FormatTimePtr(conn.TokenExpiresAt),
 			CreatedAt:      jsonapi.FormatTime(conn.CreatedAt),
 			UpdatedAt:      jsonapi.FormatTime(conn.UpdatedAt),
+			HealthStatus:   conn.Health.Status(time.Now()),
+			Capabilities:   vcs.Capabilities(conn),
 		},
 		Relationships: WorkspaceOnlyRelationshipsNamed{Organization: jsonapi.ToOne(orgID.String(), "organizations")},
 	}
@@ -305,8 +321,9 @@ type ProjectAttributes struct {
 	DefaultExecutionMode        string                   `json:"default-execution-mode"`
 	SettingOverwrites           ProjectSettingOverwrites `json:"setting-overwrites"`
 	// Stackweaver extensions: the project's level of the level rule (empty or zero inherits).
-	TofuVersion string `json:"tofu-version"`
-	RunTimeout  int    `json:"run-timeout"`
+	TofuVersion      string `json:"tofu-version"`
+	RunTimeout       int    `json:"run-timeout"`
+	ProviderLockMode string `json:"provider-lock-mode"`
 	// The project's run images, one per engine, and identity binding (#933, D6, D8); null inherits.
 	TofuRunImageID    *string `json:"tofu-run-image-id"`
 	AnsibleRunImageID *string `json:"ansible-run-image-id"`
@@ -768,18 +785,22 @@ type UserTokenListAttributes struct {
 }
 
 // WebhookEventAttributes is the attribute block of a webhook-events resource: one delivery
-// received from a VCS provider.
+// received from a VCS provider, or one change a poll found. Source is "webhook" or "poll".
 type WebhookEventAttributes struct {
-	EventType    string  `json:"event-type"`
-	Provider     string  `json:"provider"`
-	Repository   string  `json:"repository"`
-	Branch       string  `json:"branch"`
-	Commit       string  `json:"commit"`
-	Status       string  `json:"status"`
-	ResponseCode int     `json:"response-code"`
-	Message      string  `json:"message"`
-	DeliveredAt  string  `json:"delivered-at"`
-	ProcessedAt  *string `json:"processed-at"`
+	Source           string                        `json:"source"`
+	EventType        string                        `json:"event-type"`
+	Provider         string                        `json:"provider"`
+	Repository       string                        `json:"repository"`
+	Branch           string                        `json:"branch"`
+	Commit           string                        `json:"commit"`
+	Status           string                        `json:"status"`
+	ResponseCode     int                           `json:"response-code"`
+	Message          string                        `json:"message"`
+	DeliveredAt      string                        `json:"delivered-at"`
+	ProcessedAt      *string                       `json:"processed-at"`
+	ComparisonResult string                        `json:"comparison-result,omitempty"`
+	ComparisonReason string                        `json:"comparison-reason,omitempty"`
+	ComparisonCounts *models.ComparisonEventCounts `json:"comparison-counts,omitempty"`
 }
 
 // TofuVersionAttributes is the terraform-versions attribute block. deprecated-reason is a

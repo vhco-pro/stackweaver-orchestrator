@@ -188,7 +188,7 @@ func setupTeamAuthzFixture(t *testing.T) *teamAuthzFixture {
 	userRepo := repository.NewUserRepository(db)
 	authService := auth.NewService(userRepo)
 	rbacService := rbac.NewServiceWithTeams(orgRepo, teamRepo, repository.NewProjectRepository(db))
-	h := NewTeamMemberHandlerV2(teamRepo, orgRepo, userRepo, authService, rbacService)
+	h := NewTeamMemberHandlerV2(teamRepo, orgRepo, authService, rbacService)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

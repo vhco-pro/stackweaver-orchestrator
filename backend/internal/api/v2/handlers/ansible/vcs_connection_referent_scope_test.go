@@ -371,3 +371,56 @@ func TestInventoryVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 		}
 	}
 }
+
+func TestGenericGitAnsibleSourceRequiresBranch(t *testing.T) {
+	f := setupVCSConnectionScope(t)
+	conn := models.VCSConnection{ID: uuid.New(), OrganizationID: f.orgID, Provider: models.VCSProviderGit, AccountName: "Git " + uuid.NewString()}
+	if err := f.db.Create(&conn).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Where("id = ?", conn.ID).Delete(&models.VCSConnection{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	for _, resource := range []struct {
+		apiName, typeName, pathKey, path string
+	}{
+		{"playbooks", "ansible-playbooks", "playbook-path", "site.yml"},
+		{"inventories", "ansible-inventories", "inventory-path", "hosts.yml"},
+	} {
+		t.Run(resource.apiName, func(t *testing.T) {
+			createPath := "/api/v2/organizations/" + f.orgName + "/ansible/" + resource.apiName
+			attrs := map[string]any{
+				"name": "generic-git-" + uuid.NewString()[:8], "vcs-repository": "team/infra/network.git",
+				resource.pathKey: resource.path,
+			}
+			if resource.apiName == "inventories" {
+				attrs["inventory-type"] = "vcs"
+			}
+			rels := map[string]string{"project": f.project, "vcs-connection": conn.ID.String()}
+			send := func(method, path string, fields map[string]any, relations map[string]string, want int) []byte {
+				t.Helper()
+				code, raw := f.send(t, method, path, neighbourDocument(t, resource.typeName, fields, relations, nil))
+				if code != want {
+					t.Fatalf("%s %s = %d, want %d: %s", method, path, code, want, raw)
+				}
+				return raw
+			}
+			send(http.MethodPost, createPath, attrs, rels, http.StatusUnprocessableEntity)
+			attrs["vcs-branch"] = "main"
+			attrs["vcs-repository"] = "team/../network.git"
+			send(http.MethodPost, createPath, attrs, rels, http.StatusUnprocessableEntity)
+			attrs["vcs-repository"] = "team/infra/network.git"
+			raw := send(http.MethodPost, createPath, attrs, rels, http.StatusCreated)
+			var answer struct {
+				Data storedAsSentResource `json:"data"`
+			}
+			if err := json.Unmarshal(raw, &answer); err != nil || answer.Data.ID == "" {
+				t.Fatalf("decoding the created resource: %v", err)
+			}
+			send(http.MethodPatch, "/api/v2/ansible/"+resource.apiName+"/"+answer.Data.ID,
+				map[string]any{"vcs-branch": ""}, nil, http.StatusUnprocessableEntity)
+		})
+	}
+}

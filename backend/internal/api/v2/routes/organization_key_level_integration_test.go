@@ -581,7 +581,12 @@ func identityChanges() []identityChange {
 	return []identityChange{
 		{check: checkOwner, route: "PATCH /api/v2/organizations/:name"},
 		{
+			// Without a team: the recorded invitation names a secret one, which this grant does not show.
 			check: checkMembership, route: "POST /api/v2/organizations/:name/organization-memberships",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/organization-memberships"),
+					document("organization-memberships", map[string]any{"email": "key-level@example.com"}))
+			},
 			access: &models.TeamOrganizationAccess{ManageMembership: true},
 		},
 		{

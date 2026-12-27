@@ -73,3 +73,24 @@ func TestUploadState_TakesAStateFromAnApplyOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadState_ConflictingLineage(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, svc := f.jobDataRouter(t)
+	run := f.seedApplyingRun(t)
+	serial := 0
+	current := &models.StateVersion{WorkspaceID: run.WorkspaceID, Version: 1, Serial: &serial, Lineage: "other"}
+	if err := f.db.Create(current).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("workspace_id = ?", run.WorkspaceID).Delete(&models.StateVersion{}) })
+	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "apply"); code != http.StatusOK {
+		t.Fatalf("minting the apply's job token: %d", code)
+	}
+	code, _, body := f.doJobData(t, r, "apply", jobDataCall{
+		method: http.MethodPost, path: "/api/v2/runner/jobs/" + run.ID + "/state", body: f.stateUpload(),
+	})
+	if code != http.StatusConflict || !strings.Contains(body, "lineage") {
+		t.Fatalf("uploading a different lineage: got %d %s, want 409 naming lineage", code, body)
+	}
+}

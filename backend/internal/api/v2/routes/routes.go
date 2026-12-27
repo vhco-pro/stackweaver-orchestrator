@@ -33,6 +33,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
+	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
@@ -72,6 +73,7 @@ type setupConfig struct {
 	runnerIsolation      terraformHandlers.RunnerIsolationAuthority
 	mutationAuthority    handlers.MutationAdmissionAuthority
 	publicationCapacity  *state.PublicationCapacity
+	keyQueues            KeyQueues
 	metrics              *metrics.Metrics
 }
 
@@ -178,7 +180,7 @@ func SetupV2Routes(
 	githubAppManager *vcs.GitHubAppManager,
 	opts ...Option,
 ) *AnsibleRouteServices {
-	var cfg setupConfig
+	cfg := setupConfig{keyQueues: NewKeyQueues()}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -267,16 +269,28 @@ func SetupV2Routes(
 	} else {
 		logger.Infof("Azure DevOps VCS integration disabled (AZURE_DEVOPS_CLIENT_ID/SECRET not set)")
 	}
+	// The provider calls the API makes for a connection show in the connection's health.
+	vcsObserver := vcs.NewObserver(repository.NewVCSConnectionHealthRepository(db).RecordCall)
+	if githubAppManager != nil {
+		githubAppManager.SetObserver(vcsObserver)
+	}
+	if azureDevOpsManager != nil {
+		azureDevOpsManager.SetObserver(vcsObserver)
+	}
 	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, func(conn *models.VCSConnection) error {
 		return repository.NewVCSConnectionRepository(db).UpdateTokens(conn)
 	}, atRestCrypto)
+	gitRemoteRepo := repository.NewGitRemoteRepository(db, atRestCrypto)
+	if err := vcsRegistry.ConfigureGit(gitRemoteRepo, vcsObserver); err != nil {
+		logger.Fatalf("Configuring Generic Git: %v", err)
+	}
 
 	// Repositories
 	orgRepo := repository.NewOrganizationRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 	runRepo := repository.NewRunRepository(db)
-	vcsConnectionRepo := repository.NewVCSConnectionRepository(db)
+	vcsConnectionRepo := repository.NewVCSConnectionRepository(db, svcaudit.New(db))
 
 	// Activity Service (for activity tracking)
 	auditLogRepo := repository.NewAuditLogRepository(db)
@@ -313,9 +327,7 @@ func SetupV2Routes(
 	workspaceHandler := terraformHandlers.NewWorkspaceHandlerV2(workspaceRepo, projectRepo, orgRepo, vcsConnectionRepo, teamRepo, agentPoolRepo, runRepo, authService, activityService, rbacService, vcsRegistry, db)
 	workspaceHandler.SetRunnerIsolationAuthority(cfg.runnerIsolation)
 
-	// User repository for organization memberships
-	userRepo := repository.NewUserRepository(db)
-	orgMembershipHandler := handlers.NewOrganizationMembershipHandlerV2(orgRepo, userRepo, teamRepo, authService, rbacService)
+	orgMembershipHandler := handlers.NewOrganizationMembershipHandlerV2(orgRepo, teamRepo, authService, rbacService)
 
 	// Declare run handler variable - will be initialized after storage is set up
 	var runHandler *terraformHandlers.RunHandlerV2
@@ -373,7 +385,7 @@ func SetupV2Routes(
 		// Team Organization Memberships (TFE-compatible)
 		// TFE uses /api/v2/teams/:id/relationships/organization-memberships
 		// Reference: go-tfe/team_member.go - TeamMembers.Add with OrganizationMembershipIDs
-		teamMemberHandler := handlers.NewTeamMemberHandlerV2(teamRepo, orgRepo, userRepo, authService, rbacService)
+		teamMemberHandler := handlers.NewTeamMemberHandlerV2(teamRepo, orgRepo, authService, rbacService)
 		// GET endpoint for listing organization memberships (frontend-specific)
 		teamsById.GET("/:id/relationships/organization-memberships", teamMemberHandler.ListOrganizationMemberships)
 		teamsById.POST("/:id/relationships/organization-memberships", teamMemberHandler.AddOrganizationMemberships)
@@ -784,6 +796,7 @@ func SetupV2Routes(
 		tfRuns.POST("", runHandler.Create)
 		tfRuns.GET("/:id", runHandler.Get)
 		tfRuns.GET("/:id/placement", runHandler.GetPlacement)
+		tfRuns.GET("/:id/provider-lock", runHandler.GetProviderLock)
 		tfRuns.GET("/:id/plan", runHandler.GetPlan)
 		tfRuns.GET("/:id/outputs", runHandler.GetOutputs)
 		tfRuns.GET("/:id/logs", runHandler.GetLogs)            // Generic endpoint (backward compatible)
@@ -925,6 +938,7 @@ func SetupV2Routes(
 	stateService := state.NewService(stateVersionRepo, stateLockRepo, workspaceRepo, storageClient, stateMaterializer, atRestCrypto)
 	stateService.SetPublicationCapacity(cfg.publicationCapacity)
 	workspaceHandler.SetStateRecoveryService(stateService)
+	runHandler.SetStateService(stateService)
 	if cfg.stateDisposalContext != nil {
 		go stateService.RunObjectDisposal(cfg.stateDisposalContext)
 	}
@@ -1107,6 +1121,11 @@ func SetupV2Routes(
 	v2.GET("/account/details", accountHandler.Details)
 	v2.PATCH("/account/update", middleware.InteractiveOnly(), accountHandler.Update)
 
+	accountInvitations := handlers.NewAccountInvitationsHandler(orgRepo, authService, svcaudit.New(db))
+	v2.GET("/account/organization-invitations", middleware.InteractiveOnly(), accountInvitations.List)
+	v2.POST("/account/organization-invitations/:id/actions/accept", middleware.InteractiveOnly(), accountInvitations.Accept)
+	v2.POST("/account/organization-invitations/:id/actions/decline", middleware.InteractiveOnly(), accountInvitations.Decline)
+
 	// Organization authentication token: one per org (tfe_organization_token). Org-owner only.
 	orgTokenHandler := handlers.NewOrganizationTokenHandlerV2(tokenAPIKeyService, authService, rbacService, orgRepo)
 	v2.POST("/organizations/:name/authentication-token", orgTokenHandler.Create)
@@ -1160,7 +1179,9 @@ func SetupV2Routes(
 
 	// VCS Connections
 	vcsConnectionHandler := handlers.NewVCSConnectionHandlerV2(vcsConnectionRepo, orgRepo, authService, vcsRegistry, rbacService)
-	vcsConnectionHandler.SetGitCredentialRepository(repository.NewGitCredentialRepository(db))
+	vcsConnectionHandler.SetRemovalQueue(cfg.keyQueues.ConnectionRemovals)
+	vcsConnectionHandler.SetHealth(repository.NewVCSConnectionHealthRepository(db), repository.NewVCSPollRepository(db), vcspoll.SettingsFrom(os.Getenv).Enabled)
+	vcsConnectionHandler.SetGenericGit(gitRemoteRepo, svcaudit.New(db))
 
 	// Initialize Registry Components (needed for webhook handler and publishing routes)
 	moduleRepo := repository.NewModuleRepository(db)
@@ -1187,12 +1208,14 @@ func SetupV2Routes(
 		githubAppManager,
 		modulePublisher,
 	)
+	registryPublishingHandler.SetGenericGit(vcsConnectionHandler)
 
 	// VCS Connections (organization-scoped)
 	orgVCSConnections := v2.Group("/organizations/:name/vcs-connections")
 	{
 		orgVCSConnections.GET("", vcsConnectionHandler.List)
 		orgVCSConnections.POST("", vcsConnectionHandler.Create)
+		orgVCSConnections.POST("/actions/scan-host-keys", vcsConnectionHandler.ScanGitHostKeys)
 		// GitHub App installation initiation routes are added later
 	}
 
@@ -1200,7 +1223,14 @@ func SetupV2Routes(
 	vcsConnections := v2.Group("/vcs-connections")
 	{
 		vcsConnections.GET("/:id", vcsConnectionHandler.Get)
+		vcsConnections.GET("/:id/branches", vcsConnectionHandler.ListGenericGitBranches)
+		vcsConnections.POST("/:id/actions/test", vcsConnectionHandler.TestGenericGit)
+		vcsConnections.PATCH("/:id", vcsConnectionHandler.UpdateGenericGit)
+		vcsConnections.POST("/:id/actions/activate-key", vcsConnectionHandler.ActivateGitKey)
 		vcsConnections.DELETE("/:id", vcsConnectionHandler.Delete)
+		// How provider calls, webhooks and polls go
+		vcsConnections.GET("/:id/health", vcsConnectionHandler.GetHealth)
+		vcsConnections.GET("/:id/poll-states", vcsConnectionHandler.ListPollStates)
 		// Repository and branch listing
 		vcsConnections.GET("/:id/repositories", vcsConnectionHandler.ListRepositories)
 		// Project listing (Azure DevOps only; 501 for providers without a project layer)
@@ -1272,6 +1302,8 @@ func SetupV2Routes(
 				storageClient,
 				workItemService(db, ansibleQueueForWebhook),
 			)
+			appHandler.SetCaptureQueue(cfg.keyQueues.WebhookCaptures, cfg.keyQueues.WaitingDeliveries)
+			appHandler.SetPolling(repository.NewVCSPollRepository(db), repository.NewVCSConnectionHealthRepository(db))
 			// Push events also launch templates that opted into webhook launches
 			appHandler.SetTemplateLauncher(
 				repository.NewAnsibleJobTemplateRepository(db),
@@ -1375,6 +1407,8 @@ func SetupV2Routes(
 				storageClient,
 				workItemService(db, ansibleQueueForADO),
 			)
+			adoHandler.SetCaptureQueue(cfg.keyQueues.WebhookCaptures, cfg.keyQueues.WaitingDeliveries)
+			adoHandler.SetPolling(repository.NewVCSPollRepository(db), repository.NewVCSConnectionHealthRepository(db))
 			// Push events also launch templates that opted into webhook launches
 			adoHandler.SetTemplateLauncher(
 				repository.NewAnsibleJobTemplateRepository(db),
@@ -1382,7 +1416,7 @@ func SetupV2Routes(
 			)
 
 			// Service Hook receiver (Azure DevOps sends push/PR events here)
-			adoWebhook.POST("/webhook", adoHandler.HandleAzureDevOpsWebhook)
+			adoWebhook.POST("/webhook", middleware.MaxBodyBytes(maxAzureDevOpsWebhookBytes), adoHandler.HandleAzureDevOpsWebhook)
 		}
 	}
 
@@ -1607,6 +1641,7 @@ func SetupV2Routes(
 		encryptionKeyBytes,
 		vcsRegistry,
 		vcsConnectionRepo,
+		cfg.keyQueues.InventoryDeletes,
 	)
 
 	// Initialize Ansible Workflow repository and routes
@@ -1656,6 +1691,7 @@ func SetupV2Routes(
 		variableService, storageClient, db,
 	)
 	runnerAgentHandler.SetRBACService(rbacService)
+	runnerAgentHandler.SetReportQueue(cfg.keyQueues.JobReports)
 	runnerAgentHandler.SetMetrics(cfg.metrics)
 	runnerAgentHandler.SetWorkItems(ansible.NewWorkItemRuntime(db, runnerInventoryService, ansibleServices.InventorySources))
 	// A module version from a tag is captured by a module_tag_snapshot work item and published
@@ -1677,8 +1713,6 @@ func SetupV2Routes(
 		runnerAgentHandler.SetOIDCServices(azureOIDCRepo, awsOIDCRepo, gcpOIDCRepo, vaultOIDCRepo, oidcTokenService)
 	}
 
-	// Self-hosted runner state uploads materialize outputs/resources too (State Storage Rework).
-	runnerAgentHandler.SetStateMaterializer(stateMaterializer)
 	// Route self-hosted-runner state reads/writes through the encryption-at-rest chokepoint (#95).
 	runnerAgentHandler.SetStateService(stateService)
 	// AUD-028: stream agent job output through the shared Redis log buffer (O(1) APPEND) when

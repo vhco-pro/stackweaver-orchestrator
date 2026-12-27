@@ -35,20 +35,48 @@
                 "account_type": {
                   "type": "string"
                 },
+                "auth-method": {
+                  "type": "string"
+                },
+                "ca-certificate": {
+                  "type": "string"
+                },
+                "generate-key": {
+                  "type": "boolean"
+                },
+                "known-hosts": {
+                  "type": "string"
+                },
+                "passphrase": {
+                  "type": "string"
+                },
+                "private-key": {
+                  "type": "string"
+                },
                 "provider": {
                   "type": "string"
                 },
                 "refresh_token": {
                   "type": "string"
                 },
+                "test-repository": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string"
+                },
                 "token_expires_at": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "username": {
                   "type": "string"
                 }
               },
               "required": [
-                "access_token",
                 "account_name",
-                "account_type",
                 "provider"
               ]
             },
@@ -71,7 +99,16 @@
       "attributes": {
         "account_name": "acme-platform",
         "account_type": "organization",
+        "capabilities": [
+          "branch-listing",
+          "commit-statuses",
+          "file-browsing",
+          "pull-requests",
+          "repository-listing",
+          "webhooks"
+        ],
         "created_at": "\u003ctimestamp\u003e",
+        "health-status": "unknown",
         "installation_id": "",
         "provider": "azure_devops",
         "token_expires_at": "\u003ctimestamp\u003e",

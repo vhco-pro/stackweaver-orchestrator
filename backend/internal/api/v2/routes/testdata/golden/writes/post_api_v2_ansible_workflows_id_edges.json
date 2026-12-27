@@ -30,6 +30,8 @@
       "properties": {
         "data": {
           "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
           "properties": {
             "attributes": {
               "type": "object",
@@ -71,11 +73,15 @@
               }
             },
             "type": {
-              "type": "string"
+              "type": "string",
+              "description": "Send ansible-workflow-edges. A missing or different type returns 400."
             }
           }
         }
-      }
+      },
+      "required": [
+        "data"
+      ]
     },
     "schema_source": "type",
     "bound_type": "ansible.CreateEdgeRequest"

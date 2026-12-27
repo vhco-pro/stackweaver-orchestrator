@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/workspaces/:id",
+  "case": "invalid-vcs-connection-id",
+  "summary": "An empty string is not a connection ID. Send null to disconnect the repository.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "invalid UUID length: 0",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/vcs-connections/:id",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "test-repository": "team/infra/network.git",
+          "token": "\u003csecret\u003e"
+        },
+        "type": "vcs-connections"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "allowed_projects": {
+                  "type": "array",
+                  "description": "Project limits are unavailable.",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "auth-method": {
+                  "type": "string",
+                  "description": "The authentication method is immutable.",
+                  "nullable": true
+                },
+                "ca-certificate": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "generate-key": {
+                  "type": "boolean"
+                },
+                "known-hosts": {
+                  "type": "string"
+                },
+                "organization_scoped": {
+                  "type": "boolean",
+                  "description": "Project limits are unavailable.",
+                  "nullable": true
+                },
+                "passphrase": {
+                  "type": "string"
+                },
+                "pending-key": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "private-key": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string",
+                  "description": "The provider is immutable.",
+                  "nullable": true
+                },
+                "test-repository": {
+                  "type": "string"
+                },
+                "token": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "The URL is immutable.",
+                  "nullable": true
+                },
+                "username": {
+                  "type": "string"
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.GitConnectionUpdateRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "account_name": "git-https",
+        "account_type": "server",
+        "auth-method": "token",
+        "ca-certificate": "\u003cPEM certificate\u003e\n",
+        "capabilities": [
+          "branch-listing"
+        ],
+        "created_at": "\u003ctimestamp\u003e",
+        "health-status": "unknown",
+        "installation_id": "",
+        "known-hosts": "",
+        "pending-public-key": "",
+        "provider": "git",
+        "public-key": "",
+        "token_expires_at": null,
+        "updated_at": "\u003ctimestamp\u003e",
+        "url": "https://git.example.test",
+        "username": "git",
+        "verified-at": "\u003ctimestamp\u003e"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "organization": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "organizations"
+          }
+        }
+      },
+      "type": "vcs-connections"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "token_expires_at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

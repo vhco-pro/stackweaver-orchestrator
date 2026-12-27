@@ -60,6 +60,21 @@ func subjectFrom(ctx context.Context) (Subject, bool) {
 	return subj, ok
 }
 
+// LockScope names the team or project the request is judged as, empty for a request judged as its
+// user. With the user it is who holds a lock the request takes, so a token holds no lock of the user
+// who minted it, and that user none of the token's.
+func LockScope(ctx context.Context) string {
+	subj, ok := subjectFrom(ctx)
+	switch {
+	case !ok:
+		return ""
+	case subj.kind == subjectTeam:
+		return "team:" + subj.teamID.String()
+	default:
+		return "project:" + subj.projectID.String()
+	}
+}
+
 // SubjectForAPIKey reports the subject an api key is judged as, and false when the key is judged
 // as its owner (a user token, or an organization key with an organization-level scope). It is
 // called once per request, by the authentication that accepts the key; isTeamMember settles there

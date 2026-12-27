@@ -3,11 +3,10 @@
 // The state-version contract under the TFE rules (#858, D7, AC5). Creating a state version takes
 // the document go-tfe's StateVersions.Create sends (StateVersionCreateOptions: type
 // state-versions, md5 and serial required, state base64, a run relationship) and answers the same
-// projection Get answers. It succeeds only while the workspace is locked by the caller, or its
-// state is locked by the run the document names, which is why the Terraform CLI's remote backend
-// locks before it pushes. go-tfe is not a dependency of this module, so the document is a literal
-// in the shape its jsonapi encoder produces; the provider fork's data_source_outputs_test.go is
-// the round trip through real go-tfe.
+// projection Get answers. It succeeds only while the workspace is locked by the caller and no
+// run holds its state, which is why the Terraform CLI's remote backend locks before it pushes. The
+// state of a run comes from its runner, on the runner's own route. The push conflict cases use
+// go-tfe to encode the request and decode the response.
 //
 // Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Cleanup is strictly
 // row-scoped (the database may be live). Run with:
@@ -27,17 +26,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	tfe "github.com/hashicorp/go-tfe"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -45,6 +47,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/state"
+	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
 	"gorm.io/gorm"
 )
@@ -111,11 +114,17 @@ func setupStateVersionContract(t *testing.T) *stateVersionFixture {
 }
 
 func stateVersionContractRouter(db *gorm.DB, store *storagetest.Memory) *gin.Engine {
+	workspaceRepo := repository.NewWorkspaceRepository(db)
+	versionRepo := repository.NewStateVersionRepository(db)
+	stateService := state.NewService(versionRepo, repository.NewStateLockRepository(db), workspaceRepo, store, state.NewMaterializer(repository.NewStateVersionOutputRepository(db), repository.NewStateVersionResourceRepository(db), nil), nil)
+	return stateVersionContractRouterWithService(db, store, stateService)
+}
+
+func stateVersionContractRouterWithService(db *gorm.DB, store *storagetest.Memory, stateService *state.Service) *gin.Engine {
 	orgRepo := repository.NewOrganizationRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 	versionRepo := repository.NewStateVersionRepository(db)
-	stateService := state.NewService(versionRepo, repository.NewStateLockRepository(db), workspaceRepo, store, nil, nil)
 	h := NewStateVersionHandlerV2(versionRepo, workspaceRepo, projectRepo,
 		auth.NewService(repository.NewUserRepository(db)),
 		rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo),
@@ -210,6 +219,153 @@ func decodeStateVersion(t *testing.T, raw []byte) stateVersionResource {
 	return doc.Data
 }
 
+func TestStateVersionContract_PushConflicts(t *testing.T) {
+	const lineage = "contract-lineage"
+	push := func(serial int64, lineage, value string, force *bool) tfe.StateVersionCreateOptions {
+		raw := fmt.Sprintf(`{"version":4,"serial":%d,"lineage":%q,"outputs":{"region":{"value":%q,"type":"string"}},"resources":[]}`, serial, lineage, value)
+		sum := md5.Sum([]byte(raw)) //nolint:gosec // see the import
+		return tfe.StateVersionCreateOptions{
+			Serial: tfe.Int64(serial), Lineage: tfe.String(lineage), Force: force,
+			MD5: tfe.String(hex.EncodeToString(sum[:])), State: tfe.String(base64.StdEncoding.EncodeToString([]byte(raw))),
+		}
+	}
+	withAttribute := func(input tfe.StateVersionCreateOptions, attr *string) tfe.StateVersionCreateOptions {
+		input.Lineage = attr
+		return input
+	}
+	withSerial := func(input tfe.StateVersionCreateOptions, serial int64) tfe.StateVersionCreateOptions {
+		input.Serial = tfe.Int64(serial)
+		return input
+	}
+	const (
+		storedMD5 = iota
+		storedObject
+		storedDigest
+		missingObject
+	)
+	for _, tc := range []struct {
+		name       string
+		input      tfe.StateVersionCreateOptions
+		wantStatus int
+		detail     string
+		current    int
+	}{
+		{"older serial", push(5, lineage, "a", nil), http.StatusConflict, "incoming state serial is older than the current state version", storedMD5},
+		{"forced restore", push(5, lineage, "a", tfe.Bool(true)), http.StatusCreated, "", storedMD5},
+		{"different lineage", push(8, "other", "a", tfe.Bool(false)), http.StatusConflict, "incoming state lineage differs from the current state version", storedMD5},
+		{"foreign lineage without attribute", withAttribute(push(8, "other", "a", nil), nil), http.StatusConflict, "incoming state lineage differs from the current state version", storedMD5},
+		{"matching lineage without attribute", withAttribute(push(8, lineage, "a", nil), nil), http.StatusCreated, "", storedMD5},
+		{"contradictory lineage", withAttribute(push(8, "other", "a", nil), tfe.String(lineage)), http.StatusConflict, "lineage does not match the state", storedMD5},
+		{"forced contradictory lineage", withAttribute(push(8, "other", "a", tfe.Bool(true)), tfe.String(lineage)), http.StatusConflict, "lineage does not match the state", storedMD5},
+		{"contradictory serial", withSerial(push(7, lineage, "b", nil), 8), http.StatusConflict, "serial does not match the state", storedMD5},
+		{"forced contradictory serial", withSerial(push(3, lineage, "b", tfe.Bool(true)), 8), http.StatusConflict, "serial does not match the state", storedMD5},
+		{"contradictory serial above exact float range", withSerial(push(1<<53, lineage, "b", nil), 1<<53+1), http.StatusConflict, "serial does not match the state", storedMD5},
+		{"attribute only", withAttribute(push(8, "", "a", nil), tfe.String(lineage)), http.StatusCreated, "", storedMD5},
+		{"forced lineage", push(8, "other", "a", tfe.Bool(true)), http.StatusCreated, "", storedMD5},
+		{"same serial different content", push(7, lineage, "b", nil), http.StatusConflict, "incoming state has the same serial as the current state version but a different MD5", storedMD5},
+		{"same state without stored MD5", push(7, lineage, "a", nil), http.StatusCreated, "", storedObject},
+		{"changed state without stored MD5", push(7, lineage, "b", nil), http.StatusConflict, "incoming state has the same serial as the current state version but a different MD5", storedObject},
+		{"same state with object digest", push(7, lineage, "a", nil), http.StatusCreated, "", storedDigest},
+		{"changed state with object digest", push(7, lineage, "b", nil), http.StatusConflict, "incoming state has the same serial as the current state version but a different MD5", storedDigest},
+		{"current object missing", push(7, lineage, "a", nil), http.StatusInternalServerError, "Could not read the current state for comparison. Use force only to replace it intentionally.", missingObject},
+		{"forced replacement with missing current object", push(7, lineage, "a", tfe.Bool(true)), http.StatusCreated, "", missingObject},
+		{"forced replacement", push(7, lineage, "b", tfe.Bool(true)), http.StatusCreated, "", storedMD5},
+		{"same state", push(7, lineage, "a", nil), http.StatusCreated, "", storedMD5},
+		{"empty lineage", push(8, "", "a", nil), http.StatusCreated, "", storedMD5},
+		{"newer serial", push(8, lineage, "b", nil), http.StatusCreated, "", storedMD5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupStateVersionContract(t)
+			f.lockBy(t, &f.owner.ID)
+			var status atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					return // go-tfe probes the API for metadata before creating a version.
+				}
+				rec := httptest.NewRecorder()
+				f.router.ServeHTTP(rec, r)
+				status.Store(int32(rec.Code))
+				w.WriteHeader(rec.Code)
+				if _, err := w.Write(rec.Body.Bytes()); err != nil {
+					t.Errorf("writing state response: %v", err)
+				}
+			}))
+			defer server.Close()
+			client, err := tfe.NewClient(&tfe.Config{
+				Address: server.URL, BasePath: "/", Token: "test", HTTPClient: server.Client(),
+				Headers: http.Header{"X-Test-User": {f.owner.ID.String()}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			initial := push(7, lineage, "a", nil)
+			var firstID string
+			if tc.current != storedMD5 {
+				raw, err := base64.StdEncoding.DecodeString(*initial.State)
+				if err != nil {
+					t.Fatal(err)
+				}
+				serial := 7
+				first := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1, Serial: &serial, Lineage: lineage}
+				if tc.current == storedDigest {
+					publication := uuid.New()
+					digest := sha256.Sum256(raw)
+					first.PublicationID, first.ObjectDigest, first.Size = &publication, digest[:], int64(len(raw))
+				}
+				if err := f.db.Create(first).Error; err != nil {
+					t.Fatal(err)
+				}
+				if tc.current != missingObject {
+					if err := f.store.Put(t.Context(), first.ObjectKey(), raw); err != nil {
+						t.Fatal(err)
+					}
+				}
+				firstID = first.ID
+				initial.MD5 = tfe.String("")
+			} else {
+				first, err := client.StateVersions.Create(t.Context(), f.workspace.ID, initial)
+				if err != nil {
+					t.Fatalf("creating initial state: %v", err)
+				}
+				firstID = first.ID
+			}
+			created, err := client.StateVersions.Create(t.Context(), f.workspace.ID, tc.input)
+			want, wantID, wantVersion := initial, firstID, 1
+			if int(status.Load()) != tc.wantStatus {
+				t.Fatalf("got HTTP %d and go-tfe error %v, want HTTP %d", status.Load(), err, tc.wantStatus)
+			}
+			if tc.wantStatus != http.StatusCreated {
+				if wantError := http.StatusText(tc.wantStatus) + "\n\n" + tc.detail; err == nil || err.Error() != wantError {
+					t.Fatalf("got go-tfe error %v, want %q", err, wantError)
+				}
+			} else {
+				if err != nil || created.Serial != *tc.input.Serial {
+					t.Fatalf("creating state at serial %d: got HTTP %d, version %v, error %v", *tc.input.Serial, status.Load(), created, err)
+				}
+				want, wantID, wantVersion = tc.input, created.ID, 2
+				if want.Lineage == nil {
+					want.Lineage = tfe.String(lineage)
+				}
+			}
+			latest, err := repository.NewStateVersionRepository(f.db).GetLatest(f.workspace.ID)
+			if err != nil || latest.ID != wantID || latest.Version != wantVersion || latest.MD5 != *want.MD5 ||
+				latest.Lineage != *want.Lineage || latest.Serial == nil || *latest.Serial != int(*want.Serial) {
+				t.Fatalf("current version after push: %+v, error %v", latest, err)
+			}
+			raw, err := f.store.Get(t.Context(), latest.ObjectKey())
+			if tc.current == missingObject && tc.wantStatus == http.StatusInternalServerError {
+				if !errors.Is(err, storage.ErrNotFound) {
+					t.Fatalf("reading missing current state: got %v, want object not found", err)
+				}
+				return
+			}
+			if err != nil || base64.StdEncoding.EncodeToString(raw) != *want.State {
+				t.Fatalf("reading current state: got %s, error %v", raw, err)
+			}
+		})
+	}
+}
+
 func TestStateVersionContract(t *testing.T) {
 	f := setupStateVersionContract(t)
 	path := "/workspaces/" + f.workspace.ID + "/state-versions"
@@ -274,13 +430,21 @@ func TestStateVersionContract(t *testing.T) {
 		}
 	})
 
-	t.Run("a state lock held by the named run takes the push", func(t *testing.T) {
-		f.lockBy(t, nil)
+	t.Run("a state lock held by a run refuses the push, whether or not the document names the run", func(t *testing.T) {
 		lock := &models.StateLock{WorkspaceID: f.workspace.ID, LockID: "lock-" + uuid.NewString()[:8], Operation: "apply", LockedBy: &f.runID, ExpiresAt: time.Now().Add(time.Hour)}
 		if err := f.db.Create(lock).Error; err != nil {
 			t.Fatalf("seed the run's state lock: %v", err)
 		}
 		t.Cleanup(func() { f.db.Where("id = ?", lock.ID).Delete(&models.StateLock{}) })
+		for _, holder := range []*uuid.UUID{nil, &f.owner.ID} {
+			f.lockBy(t, holder)
+			conflict(t, f.owner.ID, stateDocument(t, 2, "", f.runID))
+			conflict(t, f.owner.ID, stateDocument(t, 2, "", ""))
+		}
+	})
+
+	t.Run("the caller's push names the run it belongs to", func(t *testing.T) {
+		f.lockBy(t, &f.owner.ID)
 		code, raw := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, 2, "", f.runID))
 		if code != http.StatusCreated {
 			t.Fatalf("got %d %s, want 201", code, raw)
@@ -291,9 +455,6 @@ func TestStateVersionContract(t *testing.T) {
 		if err := json.Unmarshal(decodeStateVersion(t, raw).Relationships["run"], &rel); err != nil || rel.Data.ID != f.runID {
 			t.Errorf("the run relationship does not name the run: %s", raw)
 		}
-		// Without naming the run, the run's lock is another identity's.
-		conflict(t, f.owner.ID, stateDocument(t, 3, "", ""))
-		f.db.Where("id = ?", lock.ID).Delete(&models.StateLock{})
 	})
 
 	t.Run("the list answers the same projection with the standard block", func(t *testing.T) {
@@ -587,12 +748,6 @@ func TestStateVersionContract_RunBelongsToTheWorkspace(t *testing.T) {
 	if code != http.StatusCreated {
 		t.Fatalf("naming the workspace's own run = %d %s, want 201", code, raw)
 	}
-	own := decodeStateVersion(t, raw)
-	// This fixture's state service materializes no outputs, so the row is seeded.
-	if err := f.db.Create(&models.StateVersionOutput{StateVersionID: own.ID, Name: "region", Type: `"string"`, Value: `"eu-west-1"`}).Error; err != nil {
-		t.Fatal(err)
-	}
-
 	// Two rows naming the run: the other workspace's sorts first.
 	stored := &models.StateVersion{ID: "sv-0" + sfx + "0000000", WorkspaceID: sibling.ID, RunID: &f.runID, Version: 1, Status: "finalized"}
 	if err := f.db.Create(stored).Error; err != nil {

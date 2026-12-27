@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -295,10 +296,15 @@ func (h *GitCredentialHandler) Update(c *gin.Context) {
 		unprocessable(c, "data.attributes.kind", "cannot change; create a new credential instead")
 		return
 	}
+	loaded := *cred
 	if !h.apply(c, s, cred, &req, false) {
 		return
 	}
-	if err := h.repo.Update(c.Request.Context(), cred); err != nil {
+	var decrypt func(string) (string, error)
+	if h.cipher != nil {
+		decrypt = h.cipher.Decrypt
+	}
+	if err := h.repo.Update(c.Request.Context(), &loaded, cred, decrypt); err != nil {
 		h.writeWriteError(c, err)
 		return
 	}
@@ -570,9 +576,14 @@ func unprocessable(c *gin.Context, pointer, detail string) {
 }
 
 func (h *GitCredentialHandler) writeWriteError(c *gin.Context, err error) {
+	if apierror.StateMutationConflict(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, repository.ErrGitCredentialNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "The credential, or a workspace, project or SSH key it names, was not found in this organization")
+	case errors.Is(err, repository.ErrGitCredentialConnectionNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "VCS connection not found")
 	case errors.Is(err, repository.ErrGitCredentialWrongKind):
 		unprocessable(c, "data.attributes.id", "names a Git credential that is not an SSH key")
 	case errors.Is(err, repository.ErrGitCredentialNameTaken):

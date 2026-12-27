@@ -221,6 +221,20 @@ func init() {
 
 // The refusals of the two actions on a workflow run (#1602).
 func init() {
+	unsettledJob := func(t *testing.T, w *writeRun) string {
+		t.Helper()
+		job, run := ansibleLaunched(t, w), ansibleGatedRun(t, w)
+		for _, change := range []string{
+			"UPDATE ansible_workflow_jobs SET status = 'running' WHERE id = @run",
+			"UPDATE ansible_workflow_node_jobs SET status = 'running', launched_job_ids = jsonb_build_array(CAST(@job AS text)) WHERE workflow_job_id = @run",
+			"UPDATE ansible_jobs SET status = 'successful', workflow_job_id = @run WHERE id = @job",
+		} {
+			if err := w.db.Exec(change, map[string]any{"job": job, "run": run}).Error; err != nil {
+				t.Fatalf("leaving the job's step unsettled: %v", err)
+			}
+		}
+		return job
+	}
 	canceled := func(t *testing.T, w *writeRun, run string) {
 		t.Helper()
 		w.mustSend(t, w.jsonRequest(t, http.MethodPost, run+"/actions/cancel", nil))
@@ -247,21 +261,35 @@ func init() {
 			},
 		},
 		errorCase{
+			route: "DELETE /api/v2/ansible/jobs/:id", name: "job-unfinished",
+			summary: "The job is pending, running or still stopping after cancellation.", status: http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/jobs/"+ansibleLaunched(t, w), nil)
+			},
+		},
+		errorCase{
+			route: "DELETE /api/v2/ansible/job-templates/:id", name: "jobs-unfinished",
+			summary: "A job of the template is pending, running or still stopping after cancellation.", status: http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				ansibleLaunched(t, w)
+				return w.jsonRequest(t, http.MethodDelete, w.path("/api/v2/ansible/job-templates/:id"), nil)
+			},
+		},
+		errorCase{
 			route: "DELETE /api/v2/ansible/jobs/:id", name: "step-not-settled",
 			summary: "The job has ended, and the step of the workflow run that launched it has yet to take its result. Try again once the step has ended, usually after a few seconds.",
 			status:  http.StatusConflict,
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				job, run := ansibleLaunched(t, w), ansibleGatedRun(t, w)
-				for _, change := range []string{
-					"UPDATE ansible_workflow_jobs SET status = 'running' WHERE id = @run",
-					"UPDATE ansible_workflow_node_jobs SET status = 'running', launched_job_ids = jsonb_build_array(CAST(@job AS text)) WHERE workflow_job_id = @run",
-					"UPDATE ansible_jobs SET status = 'successful', workflow_job_id = @run WHERE id = @job",
-				} {
-					if err := w.db.Exec(change, map[string]any{"job": job, "run": run}).Error; err != nil {
-						t.Fatalf("leave the job's step unsettled: %v", err)
-					}
-				}
-				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/jobs/"+job, nil)
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/jobs/"+unsettledJob(t, w), nil)
+			},
+		},
+		errorCase{
+			route: "DELETE /api/v2/ansible/job-templates/:id", name: "step-not-settled",
+			summary: "A workflow step has yet to collect the result of a job of the template.",
+			status:  http.StatusConflict,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				unsettledJob(t, w)
+				return w.jsonRequest(t, http.MethodDelete, w.path("/api/v2/ansible/job-templates/:id"), nil)
 			},
 		},
 		errorCase{

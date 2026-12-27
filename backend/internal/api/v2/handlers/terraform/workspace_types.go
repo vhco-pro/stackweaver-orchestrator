@@ -3,6 +3,7 @@
 package terraform
 
 import (
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
@@ -12,6 +13,26 @@ import (
 // conditional-heavy in the API: which members appear depends on VCS wiring, locking state,
 // agent pools and StackWeaver extensions, and every conditional below reproduces exactly what
 // the map-based builder emitted - a pointer/omitempty field per conditional `m["k"] = v`.
+
+// VCSRepoRequest represents the TFE-compatible vcs-repo nested attribute
+type VCSRepoRequest struct {
+	Identifier        string  `json:"identifier,omitempty"`
+	Branch            *string `json:"branch,omitempty"`
+	OAuthTokenID      string  `json:"oauth-token-id,omitempty"` //nolint:gosec // G117: reference ID, not a secret
+	GHAInstallationID string  `json:"github-app-installation-id,omitempty"`
+	// IngressSubmodules is a pointer as in go-tfe: an update without it keeps the stored value.
+	IngressSubmodules *bool   `json:"ingress-submodules,omitempty"`
+	TagsRegex         *string `json:"tags-regex,omitempty"`
+}
+
+// WorkspaceVCSUpdateAttributes distinguishes omitted repository settings from explicit clears.
+type WorkspaceVCSUpdateAttributes struct {
+	VCSConnectionID jsonapi.Nullable[uuid.UUID]      `json:"vcs-connection-id,omitempty"`
+	VCSProvider     *string                          `json:"vcs-provider,omitempty"`
+	VCSRepository   *string                          `json:"vcs-repository,omitempty"`
+	VCSBranch       *string                          `json:"vcs-branch,omitempty"`
+	VCSRepo         jsonapi.Nullable[VCSRepoRequest] `json:"vcs-repo,omitempty"`
+}
 
 // WorkspaceVCSRepo mirrors go-tfe's VCSRepo struct: every member always present, plain types.
 type WorkspaceVCSRepo struct {
@@ -114,6 +135,7 @@ type WorkspaceAttributes struct {
 
 	Permissions       WorkspacePermissions       `json:"permissions"`
 	RunTimeout        int                        `json:"run-timeout,omitempty"`
+	ProviderLockMode  string                     `json:"provider-lock-mode"`
 	RunImageID        *string                    `json:"run-image-id"`
 	IdentityBindingID *string                    `json:"identity-binding-id"`
 	SettingOverwrites WorkspaceSettingOverwrites `json:"setting-overwrites"`
@@ -123,6 +145,7 @@ type WorkspaceAttributes struct {
 	ExecutionOverwritten *bool  `json:"execution-overwritten,omitempty"`
 	VCSConnectionID      string `json:"vcs-connection-id,omitempty"`
 	VCSAccountName       string `json:"vcs-account-name,omitempty"`
+	VCSBranch            string `json:"vcs-branch"`
 	AgentPoolName        string `json:"agent-pool-name,omitempty"`
 	LockedAt             string `json:"locked-at,omitempty"`
 }
@@ -242,6 +265,7 @@ type RunPermissions struct {
 // branch, PR, timestamp, error and runner members appear only when set.
 type RunAttributes struct {
 	Status           string              `json:"status"`
+	EngineVersion    *string             `json:"engine-version"`
 	Operation        string              `json:"operation"`
 	IsDestroy        bool                `json:"is-destroy"`
 	PlanOnly         bool                `json:"plan-only"`
@@ -265,6 +289,9 @@ type RunAttributes struct {
 	Committer                  string `json:"committer,omitempty"`
 	PRNumber                   int    `json:"pr-number,omitempty"`
 	SourceBranch               string `json:"source-branch,omitempty"`
+	SourceRepository           string `json:"source-repository,omitempty"`
+	SourceVCSProvider          string `json:"source-vcs-provider,omitempty"`
+	SourceVCSAccountName       string `json:"source-vcs-account-name,omitempty"`
 
 	StartedAt    string `json:"started-at,omitempty"`
 	CompletedAt  string `json:"completed-at,omitempty"`
@@ -389,9 +416,9 @@ type StateVersionAttributes struct {
 // StateVersionRelationships are the workspace, the run that wrote the version (when one did) and
 // its materialized outputs.
 type StateVersionRelationships struct {
-	Workspace jsonapi.Relationship     `json:"workspace"`
-	Run       *jsonapi.Relationship    `json:"run,omitempty"`
-	Outputs   jsonapi.ManyRelationship `json:"outputs"`
+	Workspace jsonapi.Relationship      `json:"workspace"`
+	Run       *jsonapi.Relationship     `json:"run,omitempty"`
+	Outputs   *jsonapi.ManyRelationship `json:"outputs,omitempty"`
 }
 
 // WorkspaceOnlyRelationships is the single-relationship block many TFE resources share.

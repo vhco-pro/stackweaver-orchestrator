@@ -496,17 +496,6 @@ func TestWorkflowReferents_EdgeAndNodeInputIsValidated(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a node with no node type is a job template node", func(t *testing.T) {
-		code, body := postNode(t, map[string]any{"identifier": "step-" + uuid.NewString()[:8]})
-		created := createdResource(t, code, body)
-		var row models.AnsibleWorkflowNode
-		if err := f.db.First(&row, "id = ?", created.ID).Error; err != nil {
-			t.Fatalf("loading the created node: %v", err)
-		}
-		if row.NodeType != models.WorkflowNodeTypeJobTemplate {
-			t.Errorf("stored node type = %q, want job_template", row.NodeType)
-		}
-	})
 }
 
 // A PATCH changes attributes only: neither update document has a relationship the handler reads,

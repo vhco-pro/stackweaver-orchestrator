@@ -5,6 +5,7 @@ package routes_test
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
@@ -16,4 +17,9 @@ func scratchWritingHandler(teams *repository.TeamRepository) gin.HandlerFunc {
 	}
 }
 
-var _ = scratchWritingHandler
+// scratchCountReader reads a workspace's resource count, as no permission check may.
+func scratchCountReader(workspace *models.Workspace) bool {
+	return workspace.ResourceCount > 0
+}
+
+var _, _ = scratchWritingHandler, scratchCountReader

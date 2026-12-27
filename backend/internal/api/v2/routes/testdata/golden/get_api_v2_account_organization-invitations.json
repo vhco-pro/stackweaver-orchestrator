@@ -1,0 +1,14 @@
+{
+  "method": "GET",
+  "path": "/api/v2/account/organization-invitations",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "this endpoint requires an interactive sign-in and cannot be used with an API token",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

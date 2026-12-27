@@ -63,7 +63,7 @@ func (h *StateVersionHandlerV2) serveRecoveryState(c *gin.Context, workspace *mo
 		case current == nil:
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "No state version for this workspace")
 		case targetID == "":
-			jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithOutputs(c, current, repository.NewStateVersionOutputRepository(tx)))
+			h.writeCurrentVersion(c, current, repository.NewStateVersionOutputRepository(tx), tx) //nolint:contextcheck // it uses the request's own context
 		default:
 			if h.stateService == nil {
 				return errors.New("state storage unavailable")
@@ -131,7 +131,7 @@ func (h *StateVersionHandlerV2) preflightRecoveryStateUpload(c *gin.Context, wor
 	return profile, release, true
 }
 
-func (h *StateVersionHandlerV2) publishRecoveryState(c *gin.Context, version *models.StateVersion, raw []byte, stateData map[string]any, profile runnercontract.PublicationProfile) {
+func (h *StateVersionHandlerV2) publishRecoveryState(c *gin.Context, version *models.StateVersion, raw []byte, profile runnercontract.PublicationProfile, release func()) {
 	capacity := h.stateService.PublicationCapacity()
 	if err := capacity.Require(profile, int64(len(raw))); writeStateRecoveryError(c, err) {
 		return
@@ -194,8 +194,11 @@ func (h *StateVersionHandlerV2) publishRecoveryState(c *gin.Context, version *mo
 	if writeStateRecoveryError(c, err) {
 		return
 	}
-	if err := h.stateService.Materialize(stored.ID, stateData); err != nil {
-		_ = h.stateVersionRepo.SetResourcesProcessed(stored.ID, false)
+	raw = nil
+	release()
+	h.stateService.ProcessStoredState(ctx, stored.ID)
+	if refreshed, err := h.stateVersionRepo.WithContext(ctx).GetByID(stored.ID); err == nil {
+		stored = refreshed
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResource(c, stored))
+	h.writeCreatedVersion(c, stored)
 }

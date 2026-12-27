@@ -334,6 +334,8 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 		return
 	}
 	a := req.Data.Attributes
+	// The edit is made on a copy: only what it changes is written (RunTaskRepository.Update).
+	loaded := *t
 	if a.Category != nil && *a.Category != "task" {
 		taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "category must be \"task\"")
 		return
@@ -407,7 +409,14 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 		}
 	}
 
-	if err := h.repo.Update(t); err != nil {
+	var decrypt func(string) (string, error)
+	if h.cryptoService != nil {
+		decrypt = h.cryptoService.Decrypt
+	}
+	if err := h.repo.Update(&loaded, t, decrypt); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		if repository.IsUniqueViolation(err) {
 			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "a run task with this name already exists in the organization")
 			return

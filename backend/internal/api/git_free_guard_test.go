@@ -6,7 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,68 +17,50 @@ import (
 // The API process runs no git (#938, owner decisions Q8 and Q9, AC-23). Every clone of a customer
 // repository happens in an executor, through a work item whose clone source the API resolves
 // within the target's organization; pull-request path filtering reads the changed files from the
-// provider's API. This guard parses the non-test Go files of the API's own trees and of the core
-// services it links, and fails on any exec.Command or exec.CommandContext whose program is the
-// literal "git".
-var gitFreeTrees = []string{"backend/internal/api", "backend/cmd/api", "core/services"}
-
-// gitStillRun names functions, by file and function, allowed to run git. #938 moved every site
-// into the executor, so it is empty: any git call in these trees fails the guard. An entry whose
-// function no longer runs git fails it too, so the list can never hold a stale exception.
-var gitStillRun = map[string]string{}
-
+// provider's API. Check the Go sources selected for the static Linux API and all its dependencies.
 func TestTheAPIRunsNoGit(t *testing.T) {
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatalf("resolving the repository root: %v", err)
 	}
+	const files = `{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}`
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", files, "./backend/cmd/api")
+	cmd.Dir = root
+	cmd.Env = append(cmd.Environ(), "CGO_ENABLED=0", "GOOS=linux")
+	out, err := cmd.Output()
+	if err != nil {
+		if exit, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("listing API sources: %v\n%s", err, exit.Stderr)
+		}
+		t.Fatalf("listing API sources: %v", err)
+	}
+
+	paths := strings.TrimSpace(string(out))
+	if paths == "" {
+		t.Fatal("go list returned no API sources")
+	}
 	var found []string
-	seen := map[string]bool{}
-	for _, tree := range gitFreeTrees {
-		dir := filepath.Join(root, tree)
-		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, path, nil, 0)
-			if err != nil {
-				t.Errorf("parsing %s: %v", path, err)
-				return nil
-			}
-			rel, _ := filepath.Rel(root, path)
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil {
-					continue
-				}
-				for _, line := range gitCalls(fset, fn.Body) {
-					site := rel + "#" + fn.Name.Name
-					if _, listed := gitStillRun[site]; listed {
-						seen[site] = true
-						continue
-					}
-					found = append(found, rel+":"+strconv.Itoa(line)+" ("+fn.Name.Name+")")
-				}
-			}
-			return nil
-		})
+	for path := range strings.SplitSeq(paths, "\n") {
+		if path == "" {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
 		if err != nil {
-			t.Fatalf("walking %s: %v", tree, err)
+			t.Fatalf("parsing %s: %v", path, err)
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			rel = path
+		}
+		for _, line := range gitCalls(fset, file) {
+			found = append(found, rel+":"+strconv.Itoa(line))
 		}
 	}
 	sort.Strings(found)
 	if len(found) > 0 {
 		t.Errorf("the API process runs git at %d place(s); clones belong in an executor work item:\n  %s",
 			len(found), strings.Join(found, "\n  "))
-	}
-	for site, task := range gitStillRun {
-		if !seen[site] {
-			t.Errorf("%s no longer runs git; remove its entry from gitStillRun (%s)", site, task)
-		}
 	}
 }
 

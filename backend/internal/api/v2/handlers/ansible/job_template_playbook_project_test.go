@@ -14,6 +14,7 @@
 package ansible
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -54,6 +55,10 @@ func (f *neighbourScopeFixture) templateRow(t *testing.T, id string) models.Ansi
 	return row
 }
 
+func (f *neighbourScopeFixture) playbookNotFound() string {
+	return fmt.Sprintf("playbook not found in project %q", f.projectName)
+}
+
 func TestJobTemplatePlaybookProject_Create(t *testing.T) {
 	f := setupNeighbourScope(t)
 	sibling, siblingPlaybook := f.addSiblingPlaybook(t)
@@ -63,7 +68,7 @@ func TestJobTemplatePlaybookProject_Create(t *testing.T) {
 		before := f.stored(t)
 		code, body := f.call(t, http.MethodPost, orgTemplates,
 			neighbourDocument(t, "ansible-job-templates", neighbourName(), f.own("playbook", siblingPlaybook.String()), nil))
-		assertBadRequest(t, code, body, "playbook not found")
+		assertBadRequest(t, code, body, f.playbookNotFound())
 		if after := f.stored(t); after != before {
 			t.Errorf("the refused create stored rows: %+v, want %+v", after, before)
 		}
@@ -103,7 +108,7 @@ func TestJobTemplatePlaybookProject_Update(t *testing.T) {
 
 	t.Run("a change to a playbook of another project is refused whole", func(t *testing.T) {
 		code, body := patch(t, siblingPlaybook.String(), "refused")
-		assertBadRequest(t, code, body, "playbook not found")
+		assertBadRequest(t, code, body, f.playbookNotFound())
 		if row := f.templateRow(t, f.template.String()); row.PlaybookID.String() != f.playbook || row.Description == "refused" {
 			t.Errorf("the refused update stored playbook %s and description %q", row.PlaybookID, row.Description)
 		}

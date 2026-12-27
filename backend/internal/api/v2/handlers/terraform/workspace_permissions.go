@@ -44,7 +44,7 @@ type workspacePermissionResolver struct {
 }
 
 // workspaceResponse is formatWorkspaceResponse with the permissions block answered for the caller
-// and terraform-version rendered as the workspace's effective version.
+// and terraform-version rendered as the stored setting or inherited version.
 func (h *WorkspaceHandlerV2) workspaceResponse(c *gin.Context, ws *models.Workspace) *WorkspaceResource {
 	res := formatWorkspaceResponse(ws, h.vcsConnectionRepo)
 	res.Attributes.TerraformVersion = h.versionRenderer().version(ws)
@@ -52,11 +52,9 @@ func (h *WorkspaceHandlerV2) workspaceResponse(c *gin.Context, ws *models.Worksp
 	return res
 }
 
-// workspaceVersionRenderer renders terraform-version on the wire as the workspace's effective
-// OpenTofu version (#1069, D2): its own, else its project's, else its organization's, else the
-// installation default. TFE clients therefore always read a concrete version, and the forked
-// provider's Optional+Computed terraform_version reads back what a configuration that omits it
-// runs. The store keeps "" for a workspace that inherits; that is what a PATCH with null writes.
+// workspaceVersionRenderer returns the workspace's own version setting verbatim.
+// A workspace that inherits reads its project's version, its organization's
+// default or the installation default.
 type workspaceVersionRenderer struct {
 	h            *WorkspaceHandlerV2
 	installation string
@@ -67,10 +65,13 @@ func (h *WorkspaceHandlerV2) versionRenderer() *workspaceVersionRenderer {
 	return &workspaceVersionRenderer{h: h, installation: repository.InstallationTofuVersion(h.db), projects: map[uuid.UUID]*models.Project{}}
 }
 
-// version is ws's effective OpenTofu version. A workspace loaded without its project and the
+// For an inheriting workspace loaded without its project and the
 // project's organization has them read once per project, into a copy, so the caller's model is
 // never changed (a later Save would otherwise write the associations).
 func (r *workspaceVersionRenderer) version(ws *models.Workspace) string {
+	if ws.TofuVersion != "" {
+		return ws.TofuVersion
+	}
 	w := *ws
 	if w.Project.ID != w.ProjectID || w.Project.Organization.ID != w.Project.OrganizationID || w.Project.OrganizationID == uuid.Nil {
 		p, ok := r.projects[w.ProjectID]

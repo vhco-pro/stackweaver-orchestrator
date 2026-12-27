@@ -75,6 +75,9 @@ func TestTofuVersionListings_MetaNamesTheInstallationDefault(t *testing.T) {
 				if _, ok := doc.Meta["pagination"]; !ok {
 					t.Errorf("GET %s lost meta.pagination", path)
 				}
+				if path == "/api/v2/terraform-versions" && string(doc.Meta["workspace-version-constraints"]) != "true" {
+					t.Errorf("GET %s did not advertise workspace version constraints", path)
+				}
 				if len(doc.Data) == 0 {
 					t.Fatalf("GET %s listed no versions", path)
 				}

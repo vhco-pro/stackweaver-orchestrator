@@ -54,11 +54,12 @@ const (
 // the reason the route is named instead of recorded. Every mutating route has exactly one, so
 // the generator, which reads fixtures and nothing else, can account for all of them.
 type writeFixture struct {
-	Method   string              `json:"method"`
-	Path     string              `json:"path"`
-	Request  writeFixtureRequest `json:"request,omitzero"`
-	Status   int                 `json:"status,omitempty"`
-	Response any                 `json:"response,omitempty"`
+	Method            string              `json:"method"`
+	Path              string              `json:"path"`
+	Request           writeFixtureRequest `json:"request,omitzero"`
+	Status            int                 `json:"status,omitempty"`
+	Response          any                 `json:"response,omitempty"`
+	ResponseNullTypes *openapi.Schema     `json:"response_null_types,omitempty"`
 	// ResponseVariants holds other accepted status/response pairs, redacted and normalized
 	// by the same policy as the primary response.
 	ResponseVariants []writeFixtureResponse `json:"response_variants,omitempty"`
@@ -70,8 +71,9 @@ type writeFixture struct {
 }
 
 type writeFixtureResponse struct {
-	Status   int `json:"status"`
-	Response any `json:"response"`
+	Status            int             `json:"status"`
+	Response          any             `json:"response"`
+	ResponseNullTypes *openapi.Schema `json:"response_null_types,omitempty"`
 }
 
 // writeFixtureNamed is why a route was not recorded: one of the four reasons, and what this

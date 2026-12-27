@@ -28,6 +28,20 @@
       }
     }
   },
+  "/api/v2/account/organization-invitations": {
+    "read": 403,
+    "write": 403,
+    "admin": 403,
+    "body": {
+      "errors": [
+        {
+          "detail": "this endpoint requires an interactive sign-in and cannot be used with an API token",
+          "status": "403",
+          "title": "Forbidden"
+        }
+      ]
+    }
+  },
   "/api/v2/activities": {
     "read": 200,
     "write": 200,
@@ -2692,7 +2706,18 @@
     "write": 200,
     "admin": 200,
     "body": {
-      "data": [],
+      "data": [
+        {
+          "attributes": {
+            "installation-id": "\u003cinteger\u003e",
+            "installation-type": "organization",
+            "installation-url": "https://github.com/organizations/golden-recording/settings/installations/1",
+            "name": "golden-recording"
+          },
+          "id": "1",
+          "type": "github-app-installations"
+        }
+      ],
       "meta": {
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -2863,6 +2888,7 @@
               "can-update-ssh-keys": true,
               "can-view-explorer": true
             },
+            "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "send-passing-statuses-for-untriggered-speculative-plans": false,
             "session-remember": null,
@@ -2956,6 +2982,7 @@
             "can-update-ssh-keys": true,
             "can-view-explorer": true
           },
+          "provider-lock-mode": "inherit",
           "run-timeout": "\u003cinteger\u003e",
           "send-passing-statuses-for-untriggered-speculative-plans": false,
           "session-remember": null,
@@ -8701,6 +8728,7 @@
             "identity-binding-id": null,
             "is-unified": false,
             "name": "data",
+            "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "setting-overwrites": {
               "default-agent-pool": false,
@@ -8740,6 +8768,7 @@
             "identity-binding-id": null,
             "is-unified": false,
             "name": "payments",
+            "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "setting-overwrites": {
               "default-agent-pool": false,
@@ -8779,6 +8808,7 @@
             "identity-binding-id": null,
             "is-unified": false,
             "name": "platform",
+            "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "setting-overwrites": {
               "default-agent-pool": false,
@@ -8840,6 +8870,7 @@
           "job-templates-count": "\u003cinteger\u003e",
           "name": "data",
           "playbooks-count": "\u003cinteger\u003e",
+          "provider-lock-mode": "inherit",
           "run-timeout": "\u003cinteger\u003e",
           "setting-overwrites": {
             "default-agent-pool": false,
@@ -9364,6 +9395,7 @@
             "canceled-at": "\u003ctimestamp\u003e",
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9425,6 +9457,7 @@
             "canceled-at": "\u003ctimestamp\u003e",
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": true,
             "message": "",
@@ -9486,6 +9519,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "error-message": "Error: creating resource: timeout while waiting for state to become 'available'",
             "has-changes": false,
             "is-destroy": false,
@@ -9548,6 +9582,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "error-message": "Error: creating resource: timeout while waiting for state to become 'available'",
             "has-changes": false,
             "is-destroy": false,
@@ -9610,6 +9645,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9671,6 +9707,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9732,6 +9769,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9793,6 +9831,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9854,6 +9893,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9915,6 +9955,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -9976,6 +10017,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10037,6 +10079,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10098,6 +10141,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10159,6 +10203,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10220,6 +10265,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10281,6 +10327,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10343,6 +10390,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": true,
             "message": "",
@@ -10404,6 +10452,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": true,
             "is-destroy": false,
             "message": "Golden recording: a drift check that found drift",
@@ -10464,6 +10513,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": true,
             "is-destroy": false,
             "message": "Golden recording: a stored plan",
@@ -10523,6 +10573,7 @@
             "auto-apply": false,
             "canceled-at": null,
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10597,6 +10648,7 @@
             "canceled-at": "\u003ctimestamp\u003e",
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10658,6 +10710,7 @@
             "canceled-at": "\u003ctimestamp\u003e",
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": true,
             "message": "",
@@ -10719,6 +10772,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "error-message": "Error: creating resource: timeout while waiting for state to become 'available'",
             "has-changes": false,
             "is-destroy": false,
@@ -10781,6 +10835,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "error-message": "Error: creating resource: timeout while waiting for state to become 'available'",
             "has-changes": false,
             "is-destroy": false,
@@ -10843,6 +10898,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10904,6 +10960,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -10965,6 +11022,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11026,6 +11084,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11087,6 +11146,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11148,6 +11208,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11209,6 +11270,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11270,6 +11332,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11331,6 +11394,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11392,6 +11456,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11453,6 +11518,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11514,6 +11580,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -11576,6 +11643,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": true,
             "message": "",
@@ -11637,6 +11705,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": true,
             "is-destroy": false,
             "message": "Golden recording: a drift check that found drift",
@@ -11697,6 +11766,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": true,
             "is-destroy": false,
             "message": "Golden recording: a stored plan",
@@ -11756,6 +11826,7 @@
             "auto-apply": false,
             "canceled-at": null,
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -12617,7 +12688,38 @@
     "write": 200,
     "admin": 200,
     "body": {
-      "data": [],
+      "data": [
+        {
+          "attributes": {
+            "account_name": "golden-recording",
+            "account_type": "organization",
+            "capabilities": [
+              "branch-listing",
+              "commit-statuses",
+              "file-browsing",
+              "pull-requests",
+              "repository-listing",
+              "webhooks"
+            ],
+            "created_at": "\u003ctimestamp\u003e",
+            "health-status": "healthy",
+            "installation_id": "1",
+            "provider": "github",
+            "token_expires_at": "\u003ctimestamp\u003e",
+            "updated_at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            }
+          },
+          "type": "vcs-connections"
+        }
+      ],
       "meta": {
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -12626,7 +12728,12 @@
           "prev-page": null,
           "total-count": "\u003cinteger\u003e",
           "total-pages": "\u003cinteger\u003e"
-        }
+        },
+        "supported-providers": [
+          "azure_devops",
+          "git",
+          "github"
+        ]
       }
     }
   },
@@ -12635,7 +12742,25 @@
     "write": 200,
     "admin": 200,
     "body": {
-      "data": [],
+      "data": [
+        {
+          "attributes": {
+            "branch": "main",
+            "commit": "1111111111111111111111111111111111111111",
+            "delivered-at": "\u003ctimestamp\u003e",
+            "event-type": "push",
+            "message": "Golden recording: a change a poll found",
+            "processed-at": "\u003ctimestamp\u003e",
+            "provider": "github",
+            "repository": "golden-recording/infra",
+            "response-code": "\u003cinteger\u003e",
+            "source": "poll",
+            "status": "success"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "webhook-events"
+        }
+      ],
       "meta": {
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -12811,6 +12936,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -12826,6 +12952,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -12900,6 +13027,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -12915,6 +13043,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -12986,6 +13115,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13001,6 +13131,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13072,6 +13203,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13087,6 +13219,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13158,6 +13291,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13173,6 +13307,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13244,6 +13379,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13259,6 +13395,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13497,6 +13634,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13512,6 +13650,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13586,6 +13725,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13601,6 +13741,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13672,6 +13813,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13687,6 +13829,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13758,6 +13901,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13773,6 +13917,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13844,6 +13989,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13859,6 +14005,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -13930,6 +14077,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
             "run-image-id": null,
@@ -13945,6 +14093,7 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
+            "vcs-branch": "",
             "vcs-repo": null,
             "working-directory": ""
           },
@@ -14186,6 +14335,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -14201,6 +14351,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -14268,6 +14419,7 @@
             "can-update": false,
             "can-update-variable": false
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -14283,6 +14435,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -14409,6 +14562,7 @@
               "rps": "\u003cinteger\u003e"
             },
             "mirror": null,
+            "provider-lock-mode-default": "update",
             "run-timeout-default": "\u003cinteger\u003e",
             "run-timeout-max": "\u003cinteger\u003e",
             "runner-rate-limit": {
@@ -14447,6 +14601,7 @@
           "job-templates-count": "\u003cinteger\u003e",
           "name": "data",
           "playbooks-count": "\u003cinteger\u003e",
+          "provider-lock-mode": "inherit",
           "run-timeout": "\u003cinteger\u003e",
           "setting-overwrites": {
             "default-agent-pool": false,
@@ -15095,6 +15250,7 @@
           "canceled-at": "\u003ctimestamp\u003e",
           "completed-at": "\u003ctimestamp\u003e",
           "created-at": "\u003ctimestamp\u003e",
+          "engine-version": null,
           "has-changes": false,
           "is-destroy": false,
           "message": "",
@@ -15158,6 +15314,7 @@
           "canceled-at": "\u003ctimestamp\u003e",
           "completed-at": "\u003ctimestamp\u003e",
           "created-at": "\u003ctimestamp\u003e",
+          "engine-version": null,
           "has-changes": false,
           "is-destroy": false,
           "message": "",
@@ -15366,6 +15523,53 @@
           }
         },
         "type": "plans"
+      }
+    }
+  },
+  "/api/v2/runs/:id/provider-lock": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": {
+        "attributes": {
+          "apply": {
+            "covered": false,
+            "providers": [
+              {
+                "configured-source": "registry",
+                "hashes": [
+                  "zh:abcd"
+                ],
+                "in-committed-lock": false,
+                "installed": true,
+                "source-address": "registry.opentofu.org/example/test",
+                "version": "1.0.0"
+              }
+            ]
+          },
+          "level": "organization",
+          "lock-file-present": false,
+          "lock-file-sha256": "",
+          "mode": "update",
+          "plan": {
+            "covered": false,
+            "providers": [
+              {
+                "configured-source": "registry",
+                "hashes": [
+                  "zh:abcd"
+                ],
+                "in-committed-lock": false,
+                "installed": true,
+                "source-address": "registry.opentofu.org/example/test",
+                "version": "1.0.0"
+              }
+            ]
+          }
+        },
+        "id": "\u003cid\u003e",
+        "type": "provider-locks"
       }
     }
   },
@@ -17298,7 +17502,8 @@
           "prev-page": null,
           "total-count": "\u003cinteger\u003e",
           "total-pages": "\u003cinteger\u003e"
-        }
+        },
+        "workspace-version-constraints": true
       }
     }
   },
@@ -17346,6 +17551,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -17361,6 +17567,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -17428,6 +17635,7 @@
             "can-update": false,
             "can-update-variable": false
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -17443,6 +17651,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -17659,6 +17868,43 @@
     }
   },
   "/api/v2/vcs-connections/:id": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": {
+        "attributes": {
+          "account_name": "golden-recording",
+          "account_type": "organization",
+          "capabilities": [
+            "branch-listing",
+            "commit-statuses",
+            "file-browsing",
+            "pull-requests",
+            "repository-listing",
+            "webhooks"
+          ],
+          "created_at": "\u003ctimestamp\u003e",
+          "health-status": "healthy",
+          "installation_id": "1",
+          "provider": "github",
+          "token_expires_at": "\u003ctimestamp\u003e",
+          "updated_at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "organization": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "organizations"
+            }
+          }
+        },
+        "type": "vcs-connections"
+      }
+    }
+  },
+  "/api/v2/vcs-connections/:id/branches": {
     "read": 404,
     "write": 404,
     "admin": 404,
@@ -17670,6 +17916,65 @@
           "title": "Not Found"
         }
       ]
+    }
+  },
+  "/api/v2/vcs-connections/:id/health": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": {
+        "attributes": {
+          "last-error-at": "\u003ctimestamp\u003e",
+          "last-error-class": "server",
+          "last-error-status": "\u003cinteger\u003e",
+          "last-poll-at": "\u003ctimestamp\u003e",
+          "last-success-at": "\u003ctimestamp\u003e",
+          "last-webhook-at": "\u003ctimestamp\u003e",
+          "poll-target-count": "\u003cinteger\u003e",
+          "polling-enabled": true,
+          "rate-limit": "\u003cinteger\u003e",
+          "rate-observed-at": "\u003ctimestamp\u003e",
+          "rate-remaining": "\u003cinteger\u003e",
+          "rate-reset-at": "\u003ctimestamp\u003e",
+          "status": "healthy"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "vcs-connection-health"
+      }
+    }
+  },
+  "/api/v2/vcs-connections/:id/poll-states": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "advanced-by": "poll",
+            "branch": "main",
+            "commit": "1111111111111111111111111111111111111111",
+            "consecutive-failures": "\u003cinteger\u003e",
+            "last-error-class": "server",
+            "next-poll-at": "\u003ctimestamp\u003e",
+            "observed-at": "\u003ctimestamp\u003e",
+            "repository": "golden-recording/infra"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "vcs-poll-states"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
     }
   },
   "/api/v2/vcs-connections/:id/projects": {
@@ -17860,6 +18165,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -17875,6 +18181,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -17942,6 +18249,7 @@
             "can-update": false,
             "can-update-variable": false
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -17957,6 +18265,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -18082,6 +18391,10 @@
             "level": "deployment",
             "value": null
           },
+          "provider-lock-mode": {
+            "level": "deployment",
+            "value": "update"
+          },
           "run-image-id": {
             "level": "deployment",
             "value": null
@@ -18092,6 +18405,7 @@
           },
           "tofu-version": {
             "level": "workspace",
+            "setting": null,
             "value": "1.13.12"
           }
         },
@@ -18236,6 +18550,7 @@
             "canceled-at": "\u003ctimestamp\u003e",
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -18297,6 +18612,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -18358,6 +18674,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -18436,6 +18753,7 @@
             "canceled-at": "\u003ctimestamp\u003e",
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -18497,6 +18815,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",
@@ -18558,6 +18877,7 @@
             "canceled-at": null,
             "completed-at": "\u003ctimestamp\u003e",
             "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
             "has-changes": false,
             "is-destroy": false,
             "message": "",

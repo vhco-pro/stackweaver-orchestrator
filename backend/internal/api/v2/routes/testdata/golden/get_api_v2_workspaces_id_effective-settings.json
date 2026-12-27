@@ -17,6 +17,10 @@
           "level": "deployment",
           "value": null
         },
+        "provider-lock-mode": {
+          "level": "deployment",
+          "value": "update"
+        },
         "run-image-id": {
           "level": "deployment",
           "value": null
@@ -27,11 +31,88 @@
         },
         "tofu-version": {
           "level": "workspace",
+          "setting": null,
           "value": "1.13.12"
         }
       },
       "id": "\u003cid\u003e",
       "type": "effective-settings"
     }
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "agent-pool-id": {
+            "level": "deployment",
+            "value": null
+          },
+          "execution-mode": {
+            "level": "deployment",
+            "value": "remote"
+          },
+          "identity-binding-id": {
+            "level": "deployment",
+            "value": null
+          },
+          "provider-lock-mode": {
+            "level": "deployment",
+            "value": "update"
+          },
+          "run-image-id": {
+            "level": "deployment",
+            "value": null
+          },
+          "run-timeout": {
+            "level": "deployment",
+            "value": 7200
+          },
+          "tofu-version": {
+            "level": "workspace",
+            "setting": "~\u003e 1.9.0",
+            "value": "1.9.4"
+          }
+        },
+        "id": "\u003cid\u003e",
+        "type": "effective-settings"
+      }
+    },
+    {
+      "data": {
+        "attributes": {
+          "agent-pool-id": {
+            "level": "deployment",
+            "value": null
+          },
+          "execution-mode": {
+            "level": "deployment",
+            "value": "remote"
+          },
+          "identity-binding-id": {
+            "level": "deployment",
+            "value": null
+          },
+          "provider-lock-mode": {
+            "level": "deployment",
+            "value": "update"
+          },
+          "run-image-id": {
+            "level": "deployment",
+            "value": null
+          },
+          "run-timeout": {
+            "level": "deployment",
+            "value": 7200
+          },
+          "tofu-version": {
+            "level": "workspace",
+            "setting": "~\u003e 99.0",
+            "value": null
+          }
+        },
+        "id": "\u003cid\u003e",
+        "type": "effective-settings"
+      }
+    }
+  ]
 }

@@ -52,15 +52,8 @@ func withLockedSession(ctx context.Context, db *gorm.DB, fn func(conn *gorm.DB) 
 				return fmt.Errorf("preparing the migration session: %w", err)
 			}
 		}
-		var got bool
-		if err := conn.Raw(`SELECT pg_try_advisory_lock(hashtextextended(?, 0))`, lockKey).Scan(&got).Error; err != nil {
-			return fmt.Errorf("taking the migration lock: %w", err)
-		}
-		if !got {
-			logger.Info("Waiting for another process to finish migrating the database")
-			if err := conn.Exec(`SELECT pg_advisory_lock(hashtextextended(?, 0))`, lockKey).Error; err != nil {
-				return fmt.Errorf("waiting for the migration lock: %w", err)
-			}
+		if err := takeLock(ctx, conn); err != nil {
+			return err
 		}
 		defer unlock(ctx, sqlConn)
 		if err := checkLockHeld(conn); err != nil {
@@ -68,6 +61,32 @@ func withLockedSession(ctx context.Context, db *gorm.DB, fn func(conn *gorm.DB) 
 		}
 		return fn(conn)
 	})
+}
+
+// lockPollInterval is how often a migrator that found the lock taken asks for it again.
+const lockPollInterval = 500 * time.Millisecond
+
+// takeLock takes the migration lock, asking again until it is free or ctx ends. It never waits inside
+// a statement: CREATE INDEX CONCURRENTLY, which the holder may be running, waits for every statement
+// open in the database, so a blocking pg_advisory_lock here would deadlock with it.
+func takeLock(ctx context.Context, conn *gorm.DB) error {
+	for waiting := false; ; waiting = true {
+		var got bool
+		if err := conn.Raw(`SELECT pg_try_advisory_lock(hashtextextended(?, 0))`, lockKey).Scan(&got).Error; err != nil {
+			return fmt.Errorf("taking the migration lock: %w", err)
+		}
+		if got {
+			return nil
+		}
+		if !waiting {
+			logger.Info("Waiting for another process to finish migrating the database")
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for the migration lock: %w", ctx.Err())
+		case <-time.After(lockPollInterval):
+		}
+	}
 }
 
 // checkLockHeld fails with ErrSessionAffinity when the current backend does not hold the lock.

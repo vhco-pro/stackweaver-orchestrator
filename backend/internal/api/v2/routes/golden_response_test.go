@@ -56,11 +56,13 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	ginjson "github.com/gin-gonic/gin/codec/json"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/routes"
 	v2handlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	ansibleHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -191,6 +193,11 @@ var goldenQueryParam = regexp.MustCompile(`:([a-z_]+)`)
 var goldenParamOverrides = map[string]map[string]string{
 	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {"schedule_id": "recording_moved_schedule_id"},
 	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {"schedule_id": "recording_moved_schedule_id"},
+	// Only the routes that read the connection from the database: the repository reads would ask
+	// its provider, so they keep their not-found path.
+	"GET /api/v2/vcs-connections/:id":             {"id": "recording_vcs_connection_id"},
+	"GET /api/v2/vcs-connections/:id/health":      {"id": "recording_vcs_connection_id"},
+	"GET /api/v2/vcs-connections/:id/poll-states": {"id": "recording_vcs_connection_id"},
 }
 
 // goldenVariants records a route again with other parameter overrides, for members the main
@@ -199,6 +206,7 @@ var goldenParamOverrides = map[string]map[string]string{
 // be both: a stored zone that no longer loads reads as UTC, which has no clock changes, and the
 // list form answers one id per request here, because normalise writes every id key as <uuid>.
 var goldenVariants = map[string][]map[string]string{
+	"GET /api/v2/runs/:id/provider-lock": {{"id": "recording_unknown_provider_coverage_run_id"}},
 	// The schedule resource's optional members appear only on schedules in particular states
 	// (seedScheduleStates): a window, a failed run in the last 24 hours, a playbook sync with its
 	// work item, a workflow with its failed run, one whose launch was refused, one whose runs are
@@ -566,8 +574,73 @@ func seedPlanAndAssessment(t *testing.T, db *gorm.DB) {
 	} {
 		run.WorkspaceID, run.Operation, run.Status = workspace.ID, models.RunOperationPlanOnly, models.RunStatusPlannedAndFinished
 		run.PlanOutput, run.CompletedAt = plan, &finished
+		run.Attempt = 2
 		if err := db.Create(run).Error; err != nil {
 			t.Fatalf("seed %s: %v", run.Message, err)
+		}
+		input := models.RunnerPlanInput{RunID: run.ID, WorkspaceID: run.WorkspaceID, Attempt: 1, ProviderLockMode: "update", ProviderLockLevel: "organization", CommittedProviders: map[string]models.ProviderLockSelection{}}
+		if run.Assessment {
+			input.CommittedProviders = nil // The handout could not read the lock file.
+		}
+		if err := db.Create(&input).Error; err != nil {
+			t.Fatalf("seeding provider lock assignment: %v", err)
+		}
+		report := models.RunProviderLockObservation{RunID: run.ID, Phase: "plan", Attempt: 1, Observation: []byte(`{"providers":[]}`)}
+		if run.Message == goldenPlanRunMessage {
+			report.Observation = []byte(`{"initialized":true,"providers":[{"source_address":"registry.opentofu.org/example/test","version":"1.0.0","hashes":["zh:abcd"],"installed":true,"configured_source":"registry"}]}`)
+		}
+		if err := db.Create(&report).Error; err != nil {
+			t.Fatalf("seeding provider lock report: %v", err)
+		}
+		report.Phase, report.Attempt = "apply", 2
+		if err := db.Create(&report).Error; err != nil {
+			t.Fatalf("seeding apply provider lock report: %v", err)
+		}
+	}
+}
+
+// recordingVCSAccount names the VCS connection seedVCSConnection adds.
+const recordingVCSAccount = "golden-recording"
+
+// seedVCSConnection gives the connection reads something to answer: a connection whose health holds
+// a value for every member and whose one branch was moved by a poll, with the event of that poll.
+// Its rate budget stays plentiful, so its status does not depend on the wall clock.
+func seedVCSConnection(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var org models.Organization
+	if err := db.Order("name, id").First(&org).Error; err != nil {
+		t.Fatalf("no seeded organization for the VCS connection: %v", err)
+	}
+	at := time.Date(2026, time.March, 29, 12, 0, 0, 0, time.UTC)
+	failed, reset, limit, remaining := at.Add(-time.Hour), at.Add(time.Hour), 5000, 4200
+	conn := models.VCSConnection{
+		ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub,
+		AccountName: recordingVCSAccount, AccountType: "organization", InstallationID: "1", TokenExpiresAt: &reset,
+	}
+	target := models.VCSPollTarget{
+		ID: uuid.New(), OrganizationID: org.ID, VCSConnectionID: conn.ID, Repository: recordingVCSAccount + "/infra",
+		NextPollAt: at, LastPolledAt: &at, LastErrorClass: models.VCSErrorServer, LastErrorAt: &failed,
+	}
+	for _, row := range []any{
+		&conn, &target,
+		&models.VCSRefCheckpoint{
+			TargetID: target.ID, Branch: "main", Commit: strings.Repeat("1", 40), Dispatched: true,
+			ObservedAt: &at, AdvancedBy: models.VCSChangeSourcePoll,
+		},
+		&models.VCSConnectionHealth{
+			VCSConnectionID: conn.ID, OrganizationID: org.ID,
+			RateLimit: &limit, RateRemaining: &remaining, RateResetAt: &reset, RateObservedAt: &at,
+			LastSuccessAt: &at, LastErrorClass: models.VCSErrorServer, LastErrorStatus: 502, LastErrorAt: &failed,
+			LastWebhookAt: &at, LastPollAt: &at,
+		},
+		&models.WebhookEvent{
+			OrganizationID: &org.ID, EventType: "push", Provider: string(models.VCSProviderGitHub),
+			Repository: target.Repository, Branch: "main", Commit: strings.Repeat("1", 40), Status: "success",
+			Message: "Golden recording: a change a poll found", DeliveredAt: at, ProcessedAt: &at, Source: models.VCSChangeSourcePoll,
+		},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
 		}
 	}
 }
@@ -728,6 +801,8 @@ type goldenFixture struct {
 	Body   any    `json:"body"`
 	// Variants are the normalised bodies of the route's goldenVariants, in their order.
 	Variants []any `json:"variants,omitempty"`
+	// NullTypes are written to the route manifest beside the other facts taken from the code.
+	NullTypes []*openapi.Schema `json:"-"`
 }
 
 var (
@@ -1058,6 +1133,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	seedInventoryCredential(t, db)
 	seedCredentialType(t, db)
 	seedPlanAndAssessment(t, db)
+	seedVCSConnection(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database
 	// by apikey.Service with no Zitadel involvement, so the harness can exercise the same
@@ -1390,6 +1466,7 @@ func resolvePrefixParams(t *testing.T, db *gorm.DB) map[string]map[string]string
 	// adds (#1387). Keyed by the full route, so GET /plans/:id stays at its not-found path.
 	for route, message := range map[string]string{
 		"/api/v2/plans/:id/changes":      goldenPlanRunMessage,
+		"/api/v2/runs/:id/provider-lock": goldenPlanRunMessage,
 		"/api/v2/assessment-results/:id": goldenAssessmentRunMessage,
 	} {
 		if id, ok := runIDByMessage(db, message); ok {
@@ -1451,9 +1528,16 @@ func resolveNamedParams(db *gorm.DB) map[string]string {
 			p[param] = id
 		}
 	}
+	var connID string
+	if err := db.Raw(`SELECT id::text FROM vcs_connections WHERE account_name = ?`, recordingVCSAccount).Scan(&connID).Error; err == nil && connID != "" {
+		p["recording_vcs_connection_id"] = connID
+	}
 	var withCredential string
 	if err := db.Raw(`SELECT id::text FROM ansible_inventories WHERE name = ?`, credentialInventory).Scan(&withCredential).Error; err == nil && withCredential != "" {
 		p["recording_credential_inventory_id"] = withCredential
+	}
+	if id, ok := runIDByMessage(db, goldenAssessmentRunMessage); ok {
+		p["recording_unknown_provider_coverage_run_id"] = id
 	}
 	for param, name := range map[string]string{"recording_history_job_id": historySchedule + "-run", "recording_step_job_id": workflowSchedule + "-step"} {
 		var id string
@@ -1652,7 +1736,9 @@ func (h *goldenHarness) capture(t *testing.T, router http.Handler, method, route
 	key := method + " " + routePath
 	got := h.captureWith(t, router, method, routePath, goldenParamOverrides[key])
 	for _, variant := range goldenVariants[key] {
-		got.Variants = append(got.Variants, h.captureWith(t, router, method, routePath, variant).Body)
+		alternate := h.captureWith(t, router, method, routePath, variant)
+		got.Variants = append(got.Variants, alternate.Body)
+		got.NullTypes = append(got.NullTypes, alternate.NullTypes...)
 	}
 	return got
 }
@@ -1699,12 +1785,21 @@ func (h *goldenHarness) captureWith(t *testing.T, router http.Handler, method, r
 	if _, timeSensitive := timeSensitiveRoutes[method+" "+routePath]; timeSensitive {
 		normalised = blankTimeVarying(normalised)
 	}
-	return goldenFixture{
+	got := goldenFixture{
 		Method: method,
 		Path:   routePath,
 		Status: status,
 		Body:   normalised,
 	}
+	if codec, ok := ginjson.API.(*responseTypeCodec); ok {
+		value := codec.take(raw)
+		if status >= 200 && status < 300 && len(raw) != 0 {
+			if types := responseNullTypes(t, body, value); types != nil {
+				got.NullTypes = []*openapi.Schema{types}
+			}
+		}
+	}
+	return got
 }
 
 // --- tests ------------------------------------------------------------------
@@ -1794,6 +1889,21 @@ func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoin
 func TestGoldenResponses(t *testing.T) {
 	h := setupGoldenHarness(t)
 	seedGoldenRunLogs(t, h.families["runs"])
+	observeResponseTypes(t)
+	nullTypes := map[string][]*openapi.Schema{}
+	raw, err := os.ReadFile(filepath.Join(goldenDir, "routes.json"))
+	switch {
+	case err == nil:
+		var manifest routeManifest
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			t.Fatalf("decoding the route manifest: %v", err)
+		}
+		for _, route := range manifest.Routes {
+			nullTypes[route.Method+" "+route.Path] = route.ResponseNullTypes
+		}
+	case !*updateGolden || !os.IsNotExist(err):
+		t.Fatalf("reading the route manifest: %v", err)
+	}
 
 	routes := h.router.Routes()
 	sort.Slice(routes, func(i, j int) bool {
@@ -1825,6 +1935,44 @@ func TestGoldenResponses(t *testing.T) {
 				router, requested = buildGoldenOIDCRouter(t, h.db, endpoint)
 			}
 			got := h.capture(t, router, rt.Method, rt.Path)
+			if route == "GET /api/v2/runs/:id" {
+				run := &models.Run{ID: h.families["runs"]}
+				t.Cleanup(func() {
+					if err := h.db.Model(run).UpdateColumn("engine_version", "").Error; err != nil {
+						t.Error(err)
+					}
+				})
+				if err := h.db.Model(run).UpdateColumn("engine_version", "1.9.2").Error; err != nil {
+					t.Fatal(err)
+				}
+				variant := h.capture(t, router, rt.Method, rt.Path)
+				if variant.Status != http.StatusOK {
+					t.Fatalf("run with a decided engine version = HTTP %d, want 200", variant.Status)
+				}
+				got.Variants = append(got.Variants, variant.Body)
+			}
+			if route == "GET /api/v2/workspaces/:id/effective-settings" {
+				var workspace models.Workspace
+				if err := h.db.Select("id", "tofu_version").Take(&workspace, "id = ?", h.families["workspaces"]).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := h.db.Model(&workspace).UpdateColumn("tofu_version", workspace.TofuVersion).Error; err != nil {
+						t.Error(err)
+					}
+				})
+				// Record both nullable members with a value and with null.
+				for _, setting := range []string{"~> 1.9.0", "~> 99.0"} {
+					if err := h.db.Model(&models.Workspace{}).Where("id = ?", workspace.ID).UpdateColumn("tofu_version", setting).Error; err != nil {
+						t.Fatal(err)
+					}
+					variant := h.captureWith(t, router, rt.Method, rt.Path, nil)
+					if variant.Status != http.StatusOK {
+						t.Fatalf("effective settings for %q = %d, want 200", setting, variant.Status)
+					}
+					got.Variants = append(got.Variants, variant.Body)
+				}
+			}
 			if useOIDCFixture {
 				observed := requested.Load()
 				if !observed || got.Status != http.StatusOK {
@@ -1845,6 +1993,7 @@ func TestGoldenResponses(t *testing.T) {
 				if err := os.WriteFile(path, append(buf, '\n'), 0o644); err != nil {
 					t.Fatalf("write fixture: %v", err)
 				}
+				nullTypes[route] = got.NullTypes
 				return
 			}
 
@@ -1875,12 +2024,23 @@ func TestGoldenResponses(t *testing.T) {
 				wantJSON, _ := json.MarshalIndent(want.Variants, "", "  ")
 				t.Errorf("variant bodies changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
 			}
+			gotTypes, err := json.Marshal(got.NullTypes)
+			if err != nil {
+				t.Fatalf("marshalling observed response types: %v", err)
+			}
+			wantTypes, err := json.Marshal(nullTypes[route])
+			if err != nil {
+				t.Fatalf("marshalling committed response types: %v", err)
+			}
+			if string(gotTypes) != string(wantTypes) {
+				t.Errorf("response null types changed\nwant %s\n got %s", wantTypes, gotTypes)
+			}
 		})
 		captured++
 	}
 
 	if *updateGolden {
-		writeRouteManifest(t, routes)
+		writeRouteManifest(t, routes, nullTypes)
 	}
 
 	if captured == 0 {
@@ -1894,16 +2054,16 @@ func TestGoldenResponses(t *testing.T) {
 // envelope, which this migration replaces with a single type - but it does not pin the
 // resource payload, so the list is written down rather than left to be discovered.
 //
-// Shrinking this list is how Ansible-workflow, VCS-connection, task and registry-provider
-// payload coverage improves; it needs the seeder to create those resources, not a change here.
+// Shrinking this list is how Ansible-workflow, task and registry-provider payload coverage
+// improves; it needs the seeder to create those resources, not a change here.
 // Every entry here is a deliberate honesty boundary, not a backlog (#758). Each of these
 // resources implies an artefact the seeder cannot create: a state version implies a completed
-// apply with state in object storage, a configuration version an uploaded archive, a VCS
-// connection an OAuth token from a real provider, and a plan a runner execution with output in
-// storage. A row without the artefact produces a payload no real deployment serves, and a
-// fixture pinning a fiction is worse than one pinning a 404 - it reads as coverage.
+// apply with state in object storage, a configuration version an uploaded archive, and a plan a
+// runner execution with output in storage. A row without the artefact produces a payload no real
+// deployment serves, and a fixture pinning a fiction is worse than one pinning a 404 - it reads
+// as coverage. A VCS connection is seeded only for the reads the database answers alone
+// (seedVCSConnection); the ones that ask the provider keep their not-found path.
 var unseededFamilies = []string{
-	"vcs-connections",
 	"state-versions",
 	"state-version-outputs",
 	"configuration-versions",
@@ -1928,7 +2088,6 @@ func TestGoldenFamiliesResolve(t *testing.T) {
 	// stale honesty boundary - either the seeder grew support and the list was not updated, or
 	// the entry never belonged. Both mean the 404 fixtures under it are hiding real coverage.
 	unseedableTables := map[string]string{
-		"vcs-connections":        "vcs_connections",
 		"state-versions":         "state_versions",
 		"state-version-outputs":  "state_version_outputs",
 		"configuration-versions": "configuration_versions",
@@ -2246,6 +2405,8 @@ type routeManifestEntry struct {
 	// unread, so its parameters are whatever the system behind it accepts.
 	Query          []string `json:"query,omitempty"`
 	QueryForwarded bool     `json:"query_forwarded,omitempty"`
+	// ResponseNullTypes come from the Go values that produced the successful recordings.
+	ResponseNullTypes []*openapi.Schema `json:"response_null_types,omitempty"`
 }
 
 // backendModuleDir is the backend module's root, from this package's directory.
@@ -2291,20 +2452,22 @@ func routeQueries(t *testing.T, routes gin.RoutesInfo) map[string]routeQuery {
 	return out
 }
 
-func writeRouteManifest(t *testing.T, routes gin.RoutesInfo) {
+func writeRouteManifest(t *testing.T, routes gin.RoutesInfo, nullTypes map[string][]*openapi.Schema) {
 	t.Helper()
 	queries := routeQueries(t, routes)
 	m := routeManifest{}
 	for _, rt := range routes {
-		q := queries[rt.Method+" "+rt.Path]
+		key := rt.Method + " " + rt.Path
+		q := queries[key]
 		m.Routes = append(m.Routes, routeManifestEntry{
-			Method:         rt.Method,
-			Path:           rt.Path,
-			Excluded:       goldenExclusions[rt.Method+" "+rt.Path],
-			Mutating:       !safeMethods[rt.Method],
-			Handler:        rt.Handler,
-			Query:          q.Names,
-			QueryForwarded: q.Forwarded,
+			Method:            rt.Method,
+			Path:              rt.Path,
+			Excluded:          goldenExclusions[key],
+			Mutating:          !safeMethods[rt.Method],
+			Handler:           rt.Handler,
+			Query:             q.Names,
+			QueryForwarded:    q.Forwarded,
+			ResponseNullTypes: nullTypes[key],
 		})
 	}
 	sort.Slice(m.Routes, func(i, j int) bool {

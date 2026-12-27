@@ -174,8 +174,12 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		}
 	default:
 		projectID, err = adHocLaunchProject(h.projectRepo, inventory)
-		if err != nil {
+		if errors.Is(err, errNoDefaultProject) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", errNoDefaultProject.Error())
+			return
+		}
+		if err != nil {
+			apierror.Internal(c, "Could not resolve the inventory's project", err)
 			return
 		}
 	}
@@ -219,7 +223,8 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 			return
 		}
 		if !usable {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Credential not found in this project")
+			answeredProjectReferent(c, &ansible.ProjectReferentError{Resource: "credential", ProjectID: projectID},
+				h.projectRepo, h.rbacService, user.ID, "the command's project")
 			return
 		}
 		credentialIDs = append(credentialIDs, id)
@@ -263,7 +268,9 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 	// extra variables to its own rules, since it is what a relaunch goes through too, with no
 	// handler in front of it; launchAccepted answers its refusals. Anything else is logged and
 	// answered with an operator-authored message.
-	if answeredRefusedFields(c, err, attributePointer) || !launchAccepted(c, err, "Failed to launch ad hoc command") {
+	if answeredRefusedFields(c, err, attributePointer) ||
+		answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, "the command's project") ||
+		!launchAccepted(c, err, "Failed to launch ad hoc command") {
 		return
 	}
 

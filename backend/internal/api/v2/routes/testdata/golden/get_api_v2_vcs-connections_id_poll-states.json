@@ -1,0 +1,33 @@
+{
+  "method": "GET",
+  "path": "/api/v2/vcs-connections/:id/poll-states",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "advanced-by": "poll",
+          "branch": "main",
+          "commit": "1111111111111111111111111111111111111111",
+          "consecutive-failures": 0,
+          "last-error-class": "server",
+          "next-poll-at": "\u003ctimestamp\u003e",
+          "observed-at": "\u003ctimestamp\u003e",
+          "repository": "golden-recording/infra"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "vcs-poll-states"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 20,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
+	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
@@ -28,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/notification"
 	"github.com/michielvha/stackweaver/core/services/runtask"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/services/vcs/gitremote"
 	"github.com/michielvha/stackweaver/core/services/wakeup"
 	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/redis/go-redis/v9"
@@ -74,6 +76,9 @@ func main() {
 	// Initialize logger first (reads LOG_LEVEL from environment)
 	logLevel := os.Getenv("LOG_LEVEL")
 	logger.Init(logLevel)
+	if _, err := gitremote.PrivateHostsFromEnv(); err != nil {
+		logger.Fatalf("Configuring Generic Git: %v", err)
+	}
 
 	// The audit schema is process-wide and fixed by its first read, so it is set before any query.
 	if err := configureAuditSchema(os.Getenv); err != nil {
@@ -85,21 +90,14 @@ func main() {
 		logger.Fatalf("Invalid time limit settings: %v", err)
 	}
 
-	// Initialize GitHub App Manager and status service for PR status checks. A configured
+	// Initialize GitHub App Manager. A configured
 	// key file that cannot be used stops the orchestrator here, before anything is contacted.
-	var statusService *vcs.GitHubStatusService
 	githubAppManager, err := vcs.NewGitHubAppManager()
 	if errors.Is(err, vcs.ErrGitHubAppKeyFile) {
 		logger.Fatalf("Refusing to start: %v", err)
 	}
 	if err != nil {
 		logger.Warnf("Failed to initialize GitHub App Manager: %v (GitHub PR status checks will be disabled)", err)
-	} else if githubAppManager != nil && githubAppManager.IsEnabled() {
-		appService := githubAppManager.GetService()
-		if appService != nil {
-			statusService = vcs.NewGitHubStatusService(appService)
-			logger.Info("GitHub status check service initialized for PR status checks")
-		}
 	}
 
 	// Initialize queue. A malformed or refused Redis setting, or an unusable certificate file,
@@ -145,10 +143,25 @@ func main() {
 	runTriggerRepo := repository.NewRunTriggerRepository(db)
 	vcsConnectionRepo := repository.NewVCSConnectionRepository(db)
 	ansibleJobRepo := repository.NewAnsibleJobRepository(db)
+	vcsObserver := vcs.NewObserver(repository.NewVCSConnectionHealthRepository(db).RecordCall)
+	// The status service calls GitHub for a connection too, so it is created with the observer in place.
+	var statusService *vcs.GitHubStatusService
+	if githubAppManager != nil {
+		githubAppManager.SetObserver(vcsObserver)
+	}
+	if githubAppManager != nil && githubAppManager.IsEnabled() {
+		if appService := githubAppManager.GetService(); appService != nil {
+			statusService = vcs.NewGitHubStatusService(appService)
+			logger.Info("GitHub status check service initialized for PR status checks")
+		}
+	}
 
 	// Initialize Azure DevOps Manager and status service for PR status checks
 	var adoStatusService *vcs.AzureDevOpsStatusService
 	azureDevOpsManager, adoErr := vcs.NewAzureDevOpsManager()
+	if azureDevOpsManager != nil {
+		azureDevOpsManager.SetObserver(vcsObserver)
+	}
 	if adoErr != nil {
 		logger.Warnf("Failed to initialize Azure DevOps Manager: %v (ADO PR status checks will be disabled)", adoErr)
 	} else if azureDevOpsManager != nil && azureDevOpsManager.IsEnabled() {
@@ -187,6 +200,9 @@ func main() {
 	var notifCrypto *crypto.CryptoService
 	if kb := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")); len(kb) > 0 {
 		notifCrypto, _ = crypto.NewCryptoService(kb)
+	}
+	if err := vcsRegistry.ConfigureGit(repository.NewGitRemoteRepository(db, notifCrypto), vcsObserver); err != nil {
+		logger.Fatalf("Configuring Generic Git: %v", err)
 	}
 	notificationSvc := notification.NewService(repository.NewNotificationConfigurationRepository(db), notifCrypto, os.Getenv("STACKWEAVER_APP_URL"))
 
@@ -416,6 +432,21 @@ func main() {
 		}
 	}()
 
+	// Poll the repositories behind VCS connections, for what no webhook delivered.
+	pollSettings := vcspoll.SettingsFrom(os.Getenv)
+	poller := newVCSPoller(db, redisQueue, vcsRegistry, statusService, adoStatusService, pollSettings)
+	wg.Go(func() {
+		if pollSettings.Enabled {
+			logger.Infof("Orchestrator started - polling VCS repositories every %s", pollSettings.Interval)
+		} else {
+			logger.Info("Orchestrator started - VCS polling is disabled")
+		}
+		poller.Run(ctx)
+	})
+
+	// Delete ended job tokens past their retention, every hour.
+	wg.Go(func() { runJobTokenSweep(ctx, repository.NewAPIKeyRepository(db)) })
+
 	// Wait for interrupt
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
@@ -571,11 +602,16 @@ func requestFetchingConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.C
 		if ws.VCSConnectionID == nil || ws.VCSRepository == "" {
 			return nil
 		}
-		converted, err := convertToFetching(db, run)
+		err := db.Transaction(func(tx *gorm.DB) error {
+			return repository.AttachFetchingVersion(tx, run)
+		})
+		if errors.Is(err, repository.ErrCaptureLinkChanged) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
-		cvID = converted
+		cvID = run.ConfigurationVersionID
 	}
 	var cv models.ConfigurationVersion
 	if err := db.Select("id", "status").First(&cv, "id = ?", *cvID).Error; err != nil {
@@ -586,47 +622,6 @@ func requestFetchingConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.C
 	}
 	_, err := ansible.NewWorkItemService(db, rdb).RequestConfigurationSnapshot(ctx, run)
 	return err
-}
-
-// convertToFetching gives a VCS run with no configuration version a fetching one for its branch
-// head, in one transaction, and returns the version the run names afterwards.
-func convertToFetching(db *gorm.DB, run *models.Run) (*string, error) {
-	var attached string
-	err := db.Transaction(func(tx *gorm.DB) error {
-		cv := &models.ConfigurationVersion{
-			WorkspaceID: run.WorkspaceID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs",
-			Speculative: run.Operation == models.RunOperationPlanOnly,
-		}
-		if err := tx.Create(cv).Error; err != nil {
-			return fmt.Errorf("creating the configuration version of run %s: %w", run.ID, err)
-		}
-		res := tx.Model(&models.Run{}).Where("id = ? AND configuration_version_id IS NULL", run.ID).Update("configuration_version_id", cv.ID)
-		if res.Error != nil {
-			return fmt.Errorf("attaching the configuration version of run %s: %w", run.ID, res.Error)
-		}
-		if res.RowsAffected == 1 {
-			attached = cv.ID
-			return nil
-		}
-		// Another process converted the run first: drop this version and use the run's.
-		if err := tx.Delete(&models.ConfigurationVersion{}, "id = ?", cv.ID).Error; err != nil {
-			return err
-		}
-		var current models.Run
-		if err := tx.Select("id", "configuration_version_id").First(&current, "id = ?", run.ID).Error; err != nil {
-			return err
-		}
-		if current.ConfigurationVersionID == nil {
-			return fmt.Errorf("run %s lost its configuration version while it was converted", run.ID)
-		}
-		attached = *current.ConfigurationVersionID
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	run.ConfigurationVersionID = &attached
-	return &attached, nil
 }
 
 // processRunTriggers fires tfe_run_trigger links: for each newly-applied run that hasn't been

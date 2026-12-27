@@ -17,11 +17,13 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
+	"github.com/michielvha/stackweaver/backend/internal/executor/cachedesc"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/runtask"
+	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
@@ -130,6 +132,10 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 	}
 	if !foundInput {
 		writeRunnerPlanError(c, repository.ErrClaimConflict)
+		return
+	}
+	if input.ProviderLockMode == settings.ProviderLockReadonly && !cachedesc.PlanMatchesLock(bytes.NewReader(plan), int64(len(plan)), input.CommittedProviders) {
+		jsonapi.WriteError(c, http.StatusConflict, "Provider lock", "The saved plan was not made with the committed lock file.")
 		return
 	}
 	artifact, found, err := repo.RunnerPlanArtifact(ctx, run.ID, attempt)
@@ -294,7 +300,7 @@ func (h *RunnerAgentHandler) DownloadPlan(c *gin.Context) {
 // or its plan phase stored none.
 //
 //nolint:nilnil // A non-apply phase or an apply without a saved plan has no descriptor.
-func (h *RunnerAgentHandler) planDescriptor(ctx context.Context, run *models.Run) (*runnercontract.PlanDescriptor, error) {
+func (h *RunnerAgentHandler) planDescriptor(ctx context.Context, run *models.Run, assignment **runnercontract.ProviderLockAssignment) (*runnercontract.PlanDescriptor, error) {
 	if run.Status != models.RunStatusApplying || h.storageClient == nil {
 		return nil, nil
 	}
@@ -303,6 +309,7 @@ func (h *RunnerAgentHandler) planDescriptor(ctx context.Context, run *models.Run
 		return nil, err
 	}
 	if found {
+		*assignment = describeProviderLock(&artifact.Input)
 		return &runnercontract.PlanDescriptor{
 			Path: planFilePath(run.ID), SizeBytes: artifact.SizeBytes, SHA256: hex.EncodeToString(artifact.Digest),
 			StateInput: describeRunnerPlanInput(&artifact.Input), InvocationSHA256: artifact.InvocationSHA256, EngineSHA256: artifact.EngineSHA256,

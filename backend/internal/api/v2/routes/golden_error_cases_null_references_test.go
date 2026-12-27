@@ -6,10 +6,10 @@ package routes_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
-	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 )
 
 // The nulls an update refuses under a condition (#1660). The request schema marks these members
@@ -20,13 +20,23 @@ const (
 	nullInventoryConnectionSummary = "The inventory is of type vcs, which needs its connection. On any other type a null vcs-connection clears it."
 	nullInventoryProjectSummary    = "The inventory belongs to a project, which cannot change. A null project is accepted on an inventory outside a project."
 	nullInventoryInputsSummary     = "A null input-inventory-ids is refused on every type of inventory. Leave the member out to keep the inputs."
-	nullWorkspaceConnectionSummary = "The workspace has a VCS connection, and an update cannot disconnect it. A null is accepted on a workspace without a connection."
 )
 
 // nullData is doc with the relationship sent as null.
 func nullData(doc map[string]any, name string) map[string]any {
 	doc["data"].(map[string]any)["relationships"] = map[string]any{name: map[string]any{"data": nil}}
 	return doc
+}
+
+func invalidWorkspaceConnection(path string) errorCase {
+	return errorCase{
+		route: "PATCH " + path, name: "invalid-vcs-connection-id",
+		summary: "An empty string is not a connection ID. Send null to disconnect the repository.",
+		status:  http.StatusBadRequest,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			return w.jsonRequest(t, http.MethodPatch, w.path(path), document("workspaces", map[string]any{"vcs-connection-id": ""}))
+		},
+	}
 }
 
 func init() {
@@ -39,27 +49,9 @@ func init() {
 			},
 		}
 	}
-	workspace := func(route string) errorCase {
-		return errorCase{
-			route: "PATCH " + route, name: "null-vcs-connection", summary: nullWorkspaceConnectionSummary, status: http.StatusBadRequest,
-			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				id := w.id("workspaces")
-				var project models.Project
-				if err := w.db.First(&project, "id = (SELECT project_id FROM workspaces WHERE id = ?)", id).Error; err != nil {
-					t.Fatalf("read the workspace's project: %v", err)
-				}
-				conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: project.OrganizationID, Provider: models.VCSProviderGitHub, AccountName: "golden-null", AccountType: "organization", InstallationID: "1660"}
-				if err := w.db.Create(conn).Error; err != nil {
-					t.Fatalf("create the connection: %v", err)
-				}
-				if err := w.db.Exec("UPDATE workspaces SET vcs_connection_id = ? WHERE id = ?", conn.ID, id).Error; err != nil {
-					t.Fatalf("connect the workspace: %v", err)
-				}
-				return w.jsonRequest(t, http.MethodPatch, w.path(route), document("workspaces", map[string]any{"vcs-connection-id": nil}))
-			},
-		}
-	}
 	registerErrorCases(
+		invalidWorkspaceConnection("/api/v2/workspaces/:id"),
+		invalidWorkspaceConnection("/api/v2/organizations/:name/workspaces/:workspace_name"),
 		inventory("null-vcs-connection", nullInventoryConnectionSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
 			return newVCSInventory(t, w).id, nullData(document("inventories", map[string]any{}), "vcs-connection")
 		}),
@@ -69,7 +61,42 @@ func init() {
 		inventory("null-input-inventory-ids", nullInventoryInputsSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
 			return newHandWriteInventory(t, w).id, document("inventories", map[string]any{"input-inventory-ids": nil})
 		}),
-		workspace("/api/v2/workspaces/:id"),
-		workspace("/api/v2/organizations/:name/workspaces/:workspace_name"),
 	)
+}
+
+// Record these responses through the same local fixture as the workspace null tests.
+func TestWorkspaceInvalidConnectionErrorCases(t *testing.T) {
+	f := newNullReferences(t)
+	listed := goldenListed(t)
+	for _, member := range f.members {
+		if member.attr != "vcs-connection-id" || member.table != "workspaces" {
+			continue
+		}
+		path := "/api/v2/workspaces/:id"
+		if strings.HasPrefix(member.path, "/api/v2/organizations/") {
+			path = "/api/v2/organizations/:name/workspaces/:workspace_name"
+		}
+		ec := invalidWorkspaceConnection(path)
+		t.Run(member.route, func(t *testing.T) {
+			rec := f.send(t, http.MethodPatch, member.path, member.body(`""`))
+			_, data, err := checkCaseResponse(ec, rec.Code, rec.Body.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			name := errorcases.CaseFileName(http.MethodPatch, path, ec.name)
+			if *updateGolden {
+				if err := writeGoldenCaseFile(name, data); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			committed, err := readGoldenCaseFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := compareCase(ec, name, committed, data, listed); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 }

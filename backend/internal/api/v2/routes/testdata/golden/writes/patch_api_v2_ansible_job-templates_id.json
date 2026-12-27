@@ -363,5 +363,32 @@
       },
       "type": "ansible-job-templates"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "playbook-source-mode": {
+                "type": "string"
+              },
+              "recent-runs": {
+                "items": {
+                  "properties": {
+                    "failed-job-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "retention-days": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

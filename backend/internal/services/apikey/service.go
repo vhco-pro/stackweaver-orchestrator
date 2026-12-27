@@ -358,10 +358,7 @@ func (s *Service) CreateRunnerToken(userID, runnerID, orgID, poolID uuid.UUID, n
 	// Explicit per-permission runner scopes (no wildcards - those are rejected by
 	// the scope validator). GetScopedRunners keys off the "runner" scope type, so
 	// any of these lets the runner-auth middleware recover this runner's id.
-	scopes := models.StringArray{
-		"runner:" + runnerID.String() + ":heartbeat",
-		"runner:" + runnerID.String() + ":jobs",
-	}
+	scopes := runnerScopes(runnerID)
 
 	expiresAt := time.Now().Add(RunnerTokenTTL)
 	apiKey := &models.APIKey{
@@ -714,11 +711,16 @@ func (s *Service) AgentPoolBindingForKey(apiKeyID uuid.UUID) (*uuid.UUID, error)
 	return apiKey.AgentPoolID, nil
 }
 
+// runnerScopes are the scopes of a runner token: every permission a runner scope can carry.
+func runnerScopes(runnerID uuid.UUID) models.StringArray {
+	return models.StringArray{"runner:" + runnerID.String() + ":heartbeat", "runner:" + runnerID.String() + ":jobs"}
+}
+
 // DeleteAPIKeysForRunner removes every token minted for a runner (by its
-// runner:<id>:* scopes). Called when a runner is deregistered/deleted so its
+// runnerScopes). Called when a runner is deregistered/deleted so its
 // credentials cannot outlive it.
 func (s *Service) DeleteAPIKeysForRunner(runnerID uuid.UUID) error {
-	return s.apiKeyRepo.DeleteByScopePrefix("runner:" + runnerID.String() + ":")
+	return s.apiKeyRepo.DeleteByScope(runnerScopes(runnerID)...)
 }
 
 // ListAPIKeys lists a user's org-bound automation keys (kind="org").

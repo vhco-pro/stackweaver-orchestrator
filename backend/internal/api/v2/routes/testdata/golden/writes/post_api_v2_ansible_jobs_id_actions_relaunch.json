@@ -112,5 +112,48 @@
       },
       "type": "ansible-jobs"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "exit-code": {
+                "type": "integer"
+              },
+              "finished-at": {
+                "type": "string"
+              },
+              "placement": {
+                "properties": {
+                  "identity-binding-id": {
+                    "type": "string"
+                  },
+                  "queue-cap": {
+                    "type": "integer"
+                  },
+                  "queue-in-flight": {
+                    "type": "integer"
+                  },
+                  "queue-position": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "runner-id": {
+                "type": "string"
+              },
+              "slice-group-id": {
+                "type": "string"
+              },
+              "started-at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

@@ -92,7 +92,7 @@ func TestOrgTeamReadAuthz(t *testing.T) {
 	rbacService := rbac.NewServiceWithTeams(orgRepo, teamRepo, repository.NewProjectRepository(db))
 
 	orgH := NewOrganizationHandlerV2(orgRepo, teamRepo, repository.NewProjectRepository(db), nil, authService, nil, rbacService, db)
-	memH := NewOrganizationMembershipHandlerV2(orgRepo, userRepo, teamRepo, authService, rbacService)
+	memH := NewOrganizationMembershipHandlerV2(orgRepo, teamRepo, authService, rbacService)
 	teamH := NewTeamHandlerV2(teamRepo, orgRepo, authService, rbacService)
 
 	gin.SetMode(gin.TestMode)

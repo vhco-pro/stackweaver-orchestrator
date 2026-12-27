@@ -44,5 +44,45 @@
       },
       "type": "ansible-workflow-jobs"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "cancel-requested-at": {
+                "type": "string"
+              },
+              "canceled-by": {
+                "type": "string"
+              },
+              "finished-at": {
+                "type": "string"
+              }
+            }
+          },
+          "relationships": {
+            "properties": {
+              "inventory": {
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

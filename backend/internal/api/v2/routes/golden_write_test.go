@@ -443,7 +443,8 @@ type writeRecorder struct {
 	token    string
 	resolve  *goldenHarness
 
-	binds *bindObserver // what the handler behind the recorded request bound
+	binds     *bindObserver // what the handler behind the recorded request bound
+	responses *responseTypeCodec
 
 	// The identity provider: its settings, the one client that holds the owner token, and the
 	// part of a user name that is this run's own.
@@ -766,7 +767,10 @@ func (r *writeRecorder) run(t *testing.T, wc writeCase) (fx writeFixture, body [
 		defer cleanup()
 	}
 	requestStart := time.Now()
+	// Discard any response observed during case preparation.
+	r.responses.take(nil)
 	rec := w.send(req)
+	value := r.responses.take(rec.Body.Bytes())
 	bound := r.binds.bound()
 	t.Logf("%-55s copy and router %s, preparation %s, request %s", wc.route,
 		routerStart.Sub(copyStart).Round(time.Millisecond), requestStart.Sub(routerStart).Round(time.Millisecond),
@@ -786,6 +790,7 @@ func (r *writeRecorder) run(t *testing.T, wc writeCase) (fx writeFixture, body [
 		t.Errorf("%s: %v", wc.route, err)
 		return fx, rec.Body.Bytes(), false
 	}
+	fx.ResponseNullTypes = responseNullTypes(t, fx.Response, value)
 	return fx, rec.Body.Bytes(), true
 }
 
@@ -852,7 +857,9 @@ type recordConfig struct {
 
 // addVariant adds a variant's response, and its request when no recorded one has its media type.
 func (fx *writeFixture) addVariant(variant writeFixture) {
-	fx.ResponseVariants = append(fx.ResponseVariants, writeFixtureResponse{Status: variant.Status, Response: variant.Response})
+	fx.ResponseVariants = append(fx.ResponseVariants, writeFixtureResponse{
+		Status: variant.Status, Response: variant.Response, ResponseNullTypes: variant.ResponseNullTypes,
+	})
 	recorded := func(r writeFixtureRequest) bool { return r.ContentType == variant.Request.ContentType }
 	if variant.Request.ContentType != "" && !recorded(fx.Request) && !slices.ContainsFunc(fx.RequestVariants, recorded) {
 		fx.RequestVariants = append(fx.RequestVariants, variant.Request)
@@ -978,6 +985,7 @@ func (s *slotWorld) seedHarness(t *testing.T) {
 	t.Helper()
 	s.r = newWriteRecorder(t)
 	s.r.binds = observeBinds(t)
+	s.r.responses = observeResponseTypes(t)
 }
 
 func (s *slotWorld) attachIdentity(t *testing.T) {

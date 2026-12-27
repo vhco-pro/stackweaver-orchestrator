@@ -152,4 +152,17 @@ func TestDeleteProviderRemovesOnlyItsOwnFiles(t *testing.T) {
 		del(t, routes["by ID"](private))
 		check(t, "files no provider names any more", shared, false)
 	})
+
+	// Files keep the key they were published under, which carries the organization's name of that time.
+	for name, path := range routes {
+		t.Run(name+", after the organization was renamed", func(t *testing.T) {
+			provider, keys := publish("private", org.Name)
+			org.Name = "renamed-" + uuid.NewString()[:8]
+			if err := db.Model(&models.Organization{}).Where("id = ?", org.ID).Update("name", org.Name).Error; err != nil {
+				t.Fatal(err)
+			}
+			del(t, path(provider))
+			check(t, "the deleted provider", keys, false)
+		})
+	}
 }

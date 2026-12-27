@@ -55,11 +55,11 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 		return err
 	}
 	return withLockedSession(ctx, db, func(conn *gorm.DB) error {
-		m := &migration{conn: conn, pool: db, opts: opts}
 		published, inProgress, err := RecordedVersion(ctx, conn)
 		if err != nil {
 			return err
 		}
+		m := &migration{conn: conn, pool: db, opts: opts, publishedVersion: published}
 		if err := CheckVersion(version, published, inProgress); err != nil {
 			return err
 		}
@@ -134,10 +134,11 @@ type migration struct {
 	conn *gorm.DB
 	// pool is the database pool Migrate was given; the audit integrity step takes a connection of its
 	// own from it, beside the session that holds the migration lock.
-	pool    *gorm.DB
-	opts    Options
-	seed    seedState
-	applied map[string]bool
+	pool             *gorm.DB
+	opts             Options
+	publishedVersion int
+	seed             seedState
+	applied          map[string]bool
 	// afterCommit holds what the running recorded step wants done once its transaction has committed,
 	// such as logging what it removed: a step that rolls back has removed nothing.
 	afterCommit []func()
@@ -218,14 +219,17 @@ const (
 	stepSharedCredentials       = "ansible_shared_credentials"           //nolint:gosec // G101: a step name, not a credential
 	stepProjectOwnedSets        = "project_owned_variable_set_attachments"
 	stepCloudSourceOptions      = "cloud_inventory_source_options"
+	stepResourceCount           = "workspace_latest_resource_count"
 	stepNameAutoMigrate         = "auto_migrate"
 	stepNameCancelLegacySyncs   = "cancel_legacy_syncs"
 	stepNameRewriteSyncWarnings = "rewrite_stored_sync_warnings"
+	stepNameOnlineIndexes       = "online_indexes"
 	stepNameAuditIntegrity      = "audit_integrity"
 	stepWorkspaceNames          = "workspace_names_in_organization"
 	stepLaunchPrompts           = "launch_prompts"
 	stepCredentialDefaults      = "ansible_credential_defaults_to_none" //nolint:gosec // G101: a step name, not a credential
 	stepHostDefaultPort         = "ansible_host_default_port_to_none"
+	stepWorkspaceVCSBranch      = "workspace_vcs_default_branch" //nolint:gosec // G101: a step name, not a credential
 	stepOrphanedWorkItems       = "work_items_without_parent"
 )
 
@@ -238,7 +242,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 			return db.Exec(`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`).Error
 		}},
 		{name: "legacy_composite_indexes", kind: bestEffort, run: rebuildLegacyIndexes},
-		{name: stepNameAutoMigrate, kind: mandatory, run: models.AutoMigrate},
+		{name: stepNameAutoMigrate, kind: mandatory, run: m.migrateModels},
 		{name: stepLaunchPrompts, kind: recorded, run: enableExistingLaunchPrompts},
 		// A workspace name is unique in its organization (#1461). The index cannot be declared on the
 		// model, because AutoMigrate would create it before the duplicates have their new names.
@@ -260,7 +264,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 			}
 			return err
 		}},
-		{name: "email_uniqueness", kind: bestEffort, run: ensureEmailUniqueness},
+		{name: "email_uniqueness", kind: mandatory, run: ensureEmailUniqueness},
 		{name: "organization_name_uniqueness", kind: bestEffort, run: ensureOrganizationNameUniqueness},
 		{name: stepVariableSetsGlobal, kind: recorded, run: backfillVariableSetsGlobal},
 		{name: stepProjectOwnedSets, kind: recorded, run: m.attachProjectOwnedSets},
@@ -304,10 +308,11 @@ func (m *migration) sequence(ctx context.Context) []step {
 		{name: stepCredentialDefaults, kind: recorded, run: clearCredentialDefaults},
 		{name: stepHostDefaultPort, kind: recorded, run: clearHostDefaultPort},
 		{name: stepOrphanedWorkItems, kind: recorded, run: deleteOrphanedWorkItems},
+		{name: stepWorkspaceVCSBranch, kind: recorded, run: workspaceVCSDefaultBranch},
 		{name: "ansible_notification_config_sealed", kind: mandatory, run: m.sealNotificationConfigs},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},
-		{name: "workspace_resource_count", kind: bestEffort, run: initializeResourceCounts},
+		{name: stepResourceCount, kind: recorded, run: initializeResourceCounts},
 		{name: "retired_columns", kind: bestEffort, run: func(db *gorm.DB) error {
 			dropped, err := models.DropRetiredColumns(db)
 			for _, col := range dropped {
@@ -322,6 +327,9 @@ func (m *migration) sequence(ctx context.Context) []step {
 			}
 			return err
 		}},
+		// After every data step, so none of them waits for an index build. A missing index costs speed,
+		// not correctness, so a build that could not finish is logged and tried again on the next start.
+		{name: stepNameOnlineIndexes, kind: bestEffort, run: models.EnsureOnlineIndexes},
 		// The audit integrity step (audit feature 1a, D4 Startup), last: on the first start it renames
 		// an existing audit_logs to audit_logs_legacy and creates the protected trail; on every later
 		// start it checks every audit object and repairs nothing. It runs on a connection of its own,
@@ -368,15 +376,15 @@ func renameDuplicateWorkspaces(db *gorm.DB) error {
 }
 
 func ensureEmailUniqueness(db *gorm.DB) error {
-	// users.email is unique case-insensitively, and only for non-empty values (AUD-020, #798). Rows
-	// that conflict are reported rather than fatal: the membership duplicate-email guard covers them.
+	// Account emails are unique case-insensitively unless existing account conflicts require the
+	// case-sensitive index. Invitation placeholders can share addresses.
 	conflicts, err := models.EnsureEmailUniqueness(db)
 	if err != nil {
 		return err
 	}
 	if len(conflicts) > 0 {
 		logger.Warnf("users.email uniqueness stays case-sensitive: %d address(es) are held by more "+
-			"than one user row and need reconciling first: %s", len(conflicts), strings.Join(conflicts, ", "))
+			"than one account and need reconciling first: %s", len(conflicts), strings.Join(conflicts, ", "))
 	}
 	return nil
 }

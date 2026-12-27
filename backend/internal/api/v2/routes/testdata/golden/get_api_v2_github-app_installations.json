@@ -3,14 +3,25 @@
   "path": "/api/v2/github-app/installations",
   "status": 200,
   "body": {
-    "data": [],
+    "data": [
+      {
+        "attributes": {
+          "installation-id": 1,
+          "installation-type": "organization",
+          "installation-url": "https://github.com/organizations/golden-recording/settings/installations/1",
+          "name": "golden-recording"
+        },
+        "id": "1",
+        "type": "github-app-installations"
+      }
+    ],
     "meta": {
       "pagination": {
         "current-page": 1,
         "next-page": null,
         "page-size": 20,
         "prev-page": null,
-        "total-count": 0,
+        "total-count": 1,
         "total-pages": 1
       }
     }

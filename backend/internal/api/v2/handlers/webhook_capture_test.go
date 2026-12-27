@@ -347,9 +347,9 @@ func TestWebhookCapture_EachPathCreatesAPinnedFetchingVersion(t *testing.T) {
 		speculative bool
 		wantToken   string
 	}{
-		{"GitHub push", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "push", f.githubPush(captureHead)) }, "", false, "ghs-of-" + strconv.FormatInt(f.instA, 10) + "-for-" + strings.TrimPrefix(f.repo, "acme/")},
+		{"GitHub push", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "push", f.githubPush(captureHead)) }, "refs/heads/main", false, "ghs-of-" + strconv.FormatInt(f.instA, 10) + "-for-" + strings.TrimPrefix(f.repo, "acme/")},
 		{"GitHub pull request", func() *models.Workspace { return f.wsApp }, func(t *testing.T) { f.github(t, "pull_request", f.githubPullRequest(captureHead)) }, "refs/pull/7/head", true, "ghs-of-" + strconv.FormatInt(f.instA, 10) + "-for-" + strings.TrimPrefix(f.repo, "acme/")},
-		{"Azure DevOps push", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPush(captureHead)) }, "", false, "ado-token-of-x"},
+		{"Azure DevOps push", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPush(captureHead)) }, "refs/heads/main", false, "ado-token-of-x"},
 		{"Azure DevOps pull request", func() *models.Workspace { return f.wsADO }, func(t *testing.T) { f.azure(t, f.adoPullRequest(captureHead)) }, "refs/heads/feature", true, "ado-token-of-x"},
 	}
 	for _, tc := range cases {

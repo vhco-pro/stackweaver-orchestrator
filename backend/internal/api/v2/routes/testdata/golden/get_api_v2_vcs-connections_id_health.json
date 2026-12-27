@@ -1,0 +1,26 @@
+{
+  "method": "GET",
+  "path": "/api/v2/vcs-connections/:id/health",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "last-error-at": "\u003ctimestamp\u003e",
+        "last-error-class": "server",
+        "last-error-status": 502,
+        "last-poll-at": "\u003ctimestamp\u003e",
+        "last-success-at": "\u003ctimestamp\u003e",
+        "last-webhook-at": "\u003ctimestamp\u003e",
+        "poll-target-count": 1,
+        "polling-enabled": true,
+        "rate-limit": 5000,
+        "rate-observed-at": "\u003ctimestamp\u003e",
+        "rate-remaining": 4200,
+        "rate-reset-at": "\u003ctimestamp\u003e",
+        "status": "healthy"
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "vcs-connection-health"
+    }
+  }
+}

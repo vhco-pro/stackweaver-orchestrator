@@ -50,5 +50,23 @@
       "id": "\u003cuuid\u003e",
       "type": "authentication-tokens"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "last-used-at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

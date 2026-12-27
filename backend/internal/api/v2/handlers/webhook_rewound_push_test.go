@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	terraform "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
+	terraform "github.com/michielvha/stackweaver/backend/internal/services/terraform"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"

@@ -86,3 +86,29 @@ func TestOrgWall_ScheduleUpcomingRoutesByScope(t *testing.T) {
 		}
 	}
 }
+
+// The health routes of a VCS connection are resolved through the connection, so an API key scoped
+// to its organization reaches them and one scoped to another is answered as if there were none, as on
+// every other connection route.
+func TestOrgWall_VCSConnectionHealthRoutesByScope(t *testing.T) {
+	org, other := uuid.New(), uuid.New()
+	for _, name := range []string{"health", "poll-states"} {
+		route := "/api/v2/vcs-connections/:id/" + name
+		if got := WallClass(route); got != "resource:id" {
+			t.Errorf("WallClass(%s) = %q, want resource:id", route, got)
+		}
+		for token, want := range map[uuid.UUID]int{org: http.StatusOK, other: http.StatusNotFound} {
+			code := runWall(t, wallTestCase{
+				route:      route,
+				reqPath:    "/api/v2/vcs-connections/" + uuid.NewString() + "/" + name,
+				tokenKind:  models.APIKeyKindOrg,
+				tokenOrgID: &token,
+				apiKey:     orgKey(token, "read"),
+				resolver:   &fakeResolver{org: org},
+			})
+			if code != want {
+				t.Errorf("%s with a token of the connection's organization (%v): got %d, want %d", route, token == org, code, want)
+			}
+		}
+	}
+}

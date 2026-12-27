@@ -71,7 +71,10 @@ type repositoryHost struct {
 	down  bool
 }
 
-func (h *repositoryHost) GetProvider(*models.VCSConnection) (vcs.ProviderService, error) {
+func (h *repositoryHost) GetProvider(conn *models.VCSConnection) (vcs.ProviderService, error) {
+	if conn.Provider == models.VCSProviderGit {
+		return &vcs.GitProvider{}, nil
+	}
 	return h, nil
 }
 
@@ -890,5 +893,25 @@ func TestInventoryCredential_ApprovedRepository(t *testing.T) {
 	f.assertCredential(t, inv, uuid.Nil)
 	if code, body := f.create(t, owner, nil, attach); code != http.StatusUnprocessableEntity {
 		t.Errorf("creating while the provider is down = %d (%s)", code, body)
+	}
+}
+
+func TestInventoryCredential_GenericGit(t *testing.T) {
+	f := setupInventoryCredential(t)
+	f.conn = uuid.New()
+	conn := &models.VCSConnection{ID: f.conn, OrganizationID: f.org.ID, Provider: models.VCSProviderGit, AccountName: "invcred-" + f.conn.String()[:8]}
+	if err := f.db.Create(conn).Error; err != nil {
+		t.Fatalf("storing a Generic Git connection: %v", err)
+	}
+	inv := f.vcsInventory(t, &f.p.ID, nil).ID
+	attach := map[string]uuid.UUID{"credential": f.byType[models.CredentialTypeAWSAccessKey]}
+	code, body := f.patch(t, f.owner.ID.String(), inv, nil, attach)
+	const detail = "A Generic Git connection can't approve a repository for a credential. Use an identity binding or connect through the GitHub or Azure DevOps integration."
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), detail) {
+		t.Errorf("attaching a credential on Generic Git = %d (%s), want 422 with %q", code, body, detail)
+	}
+	stored := f.stored(t, inv)
+	if stored.CredentialID != nil || stored.CredentialRepositoryID != "" {
+		t.Errorf("the refused write stored credential %v with repository approval %q", stored.CredentialID, stored.CredentialRepositoryID)
 	}
 }

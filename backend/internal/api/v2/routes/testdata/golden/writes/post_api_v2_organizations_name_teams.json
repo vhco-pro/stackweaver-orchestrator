@@ -158,5 +158,20 @@
       },
       "type": "teams"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "sso-team-id": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

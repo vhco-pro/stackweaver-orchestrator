@@ -38,6 +38,8 @@
       "properties": {
         "data": {
           "type": "object",
+          "description": "Required. Omitting data or sending null returns 400.",
+          "nullable": true,
           "properties": {
             "attributes": {
               "type": "object",
@@ -55,13 +57,15 @@
                   "type": "string"
                 },
                 "identifier": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. A blank identifier returns 422."
                 },
                 "limit": {
                   "type": "string"
                 },
                 "node-type": {
-                  "type": "string"
+                  "type": "string",
+                  "description": "Required. Omission returns 422. Use job_template, inventory_sync or approval."
                 },
                 "position-x": {
                   "type": "number"
@@ -142,11 +146,15 @@
               }
             },
             "type": {
-              "type": "string"
+              "type": "string",
+              "description": "Send ansible-workflow-nodes. A missing or different type returns 400."
             }
           }
         }
-      }
+      },
+      "required": [
+        "data"
+      ]
     },
     "schema_source": "type",
     "bound_type": "ansible.CreateNodeRequest"

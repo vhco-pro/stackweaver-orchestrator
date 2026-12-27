@@ -97,6 +97,36 @@
           "playbook-snapshot"
         ],
         "pending_jobs": []
+      },
+      "response_null_types": {
+        "properties": {
+          "active_claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "integer"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "job_type": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "run_type": {
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
       }
     },
     {

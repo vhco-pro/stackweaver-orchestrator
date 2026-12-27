@@ -37,6 +37,8 @@ import (
 )
 
 type runAuthzFixture struct {
+	db          *gorm.DB
+	handler     *RunHandlerV2
 	router      *gin.Engine
 	runID       string
 	workspaceID string       // org A workspace holding runID
@@ -127,7 +129,7 @@ func setupRunAuthzFixture(t *testing.T) *runAuthzFixture {
 	router.GET("/organizations/:name/runs/queue", h.GetQueue)
 	router.GET("/workspaces/:id/runs", h.ListByWorkspace)
 
-	return &runAuthzFixture{router: router, runID: runA.ID, workspaceID: wsA.ID, orgName: orgA.Name, owner: owner, outsider: outsider}
+	return &runAuthzFixture{db: db, handler: h, router: router, runID: runA.ID, workspaceID: wsA.ID, orgName: orgA.Name, owner: owner, outsider: outsider}
 }
 
 func runAuthzReq(t *testing.T, f *runAuthzFixture, method, path string, asUser uuid.UUID) int {

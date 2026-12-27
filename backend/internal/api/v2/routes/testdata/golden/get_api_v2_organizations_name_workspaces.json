@@ -44,6 +44,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -59,6 +60,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -133,6 +135,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -148,6 +151,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -219,6 +223,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -234,6 +239,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -305,6 +311,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -320,6 +327,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -391,6 +399,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -406,6 +415,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },
@@ -477,6 +487,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
           "run-image-id": null,
@@ -492,6 +503,7 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
+          "vcs-branch": "",
           "vcs-repo": null,
           "working-directory": ""
         },

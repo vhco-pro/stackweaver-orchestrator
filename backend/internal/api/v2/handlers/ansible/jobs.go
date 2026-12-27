@@ -608,7 +608,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", clash.Error())
 		return
 	}
-	if !referentsAccepted(c, err, "Failed to launch job") {
+	if answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, "the playbook's project") || !referentsAccepted(c, err, "Failed to launch job") {
 		return
 	}
 
@@ -656,9 +656,10 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	if freshLaunchRefused(c, err, attributePointer("source-mode")) || answeredRefusedFields(c, err, attributePointer) {
 		return
 	}
-	// A credential or pool the job may not name answers 400 with the service's sentence, an
-	// identity its pool does not offer 422. AUD-063: any other service error is logged, not echoed.
-	if answeredRefusedFields(c, err, attributePointer) || !launchAccepted(c, err, "Failed to launch job") {
+	// A credential or pool the job may not name answers 400, an identity its pool does not offer 422.
+	if answeredRefusedFields(c, err, attributePointer) ||
+		answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, "the playbook's project") ||
+		!launchAccepted(c, err, "Failed to launch job") {
 		return
 	}
 
@@ -806,7 +807,9 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 	}
 
 	// Relaunching an ad hoc job runs an ad hoc command, so it takes what Run Command takes.
+	projectDescription := "the playbook's project"
 	if existingJob.JobType == models.AnsibleJobTypeAdHoc {
+		projectDescription = "the command's project"
 		if !authorizeAdHoc(c, h.authService, h.rbacService, user.ID, existingJob.ProjectID, &existingJob.Inventory, len(existingJob.Credentials) > 0, "Job not found") {
 			return
 		}
@@ -861,7 +864,7 @@ func (h *JobHandler) Relaunch(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return
 	}
-	if !launchAccepted(c, err, "Failed to relaunch job") {
+	if answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, projectDescription) || !launchAccepted(c, err, "Failed to relaunch job") {
 		return
 	}
 
@@ -909,6 +912,10 @@ func (h *JobHandler) Delete(c *gin.Context) {
 	}
 
 	err = h.jobService.DeleteJob(id)
+	if errors.Is(err, repository.ErrJobUnfinished) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Wait for the job to finish before deleting it. A user with permission to execute the job can cancel it. After cancellation, wait for the execution to stop.")
+		return
+	}
 	if errors.Is(err, repository.ErrJobStepUnsettled) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workflow step of this job has yet to take the job's result. Try again in a moment.")
 		return
@@ -1175,7 +1182,9 @@ func (h *JobHandler) LaunchFromTemplate(c *gin.Context) {
 		}
 		return attributePointer(field)
 	}
-	if answeredRefusedFields(c, err, sentPointer) || !launchAccepted(c, err, "Failed to launch job from template") {
+	if answeredRefusedFields(c, err, sentPointer) ||
+		answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, "the playbook's project") ||
+		!launchAccepted(c, err, "Failed to launch job from template") {
 		return
 	}
 

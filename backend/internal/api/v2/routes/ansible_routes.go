@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/keyqueue"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	ansibleHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
@@ -130,6 +131,7 @@ func SetupAnsibleRoutes(
 	encryptionKey []byte,
 	vcsRegistry *vcs.ProviderRegistry,
 	vcsConnectionRepo *repository.VCSConnectionRepository,
+	inventoryDeletes *keyqueue.Queue,
 ) *AnsibleRouteServices {
 	// Initialize Ansible Services
 	credentialService := ansible.NewCredentialService(credentialRepo, encryptionKey)
@@ -266,6 +268,7 @@ func SetupAnsibleRoutes(
 	// Initialize new handlers
 	inventorySourceHandler := ansibleHandlers.NewInventorySourceHandler(inventorySourceService, inventoryService, authService, rbacService, workItems)
 	inventorySourceHandler.SetLevelRefs(levelrefs.New(db))
+	inventoryHandler.SetDeleteQueue(inventoryDeletes)
 	inventoryHandler.SetLevelRefs(levelrefs.New(db))
 	playbookHandler.SetLevelRefs(levelrefs.New(db))
 	// The snapshot-file route reads published snapshots from the repository's object storage.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -76,10 +77,10 @@ func checkWorkflowPermission(ctx context.Context, service *rbac.Service, userID 
 // ============================================================================
 
 type CreateWorkflowRequest struct {
-	Data struct {
-		Type       string `json:"type"`
+	Data *struct {
+		Type       string `json:"type" doc:"Send ansible-workflows. A missing or different type returns 400."`
 		Attributes struct {
-			Name                 string `json:"name"`
+			Name                 string `json:"name" doc:"Required. Supply a nonblank workflow name."`
 			Description          string `json:"description"`
 			AllowSimultaneous    bool   `json:"allow-simultaneous"`
 			AskVariablesOnLaunch bool   `json:"ask-variables-on-launch"`
@@ -101,7 +102,14 @@ type CreateWorkflowRequest struct {
 				} `json:"data"`
 			} `json:"inventory"`
 		} `json:"relationships"`
-	} `json:"data"`
+	} `json:"data" binding:"required" doc:"Required. Omitting data or sending null returns 400."`
+}
+
+func (r *CreateWorkflowRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
 }
 
 // UpdateWorkflowRequest is the PATCH document of a workflow. Every attribute is a pointer because
@@ -125,11 +133,11 @@ type UpdateWorkflowRequest struct {
 }
 
 type CreateNodeRequest struct {
-	Data struct {
-		Type       string `json:"type"`
+	Data *struct {
+		Type       string `json:"type" doc:"Send ansible-workflow-nodes. A missing or different type returns 400."`
 		Attributes struct {
-			NodeType               string  `json:"node-type"`
-			Identifier             string  `json:"identifier"`
+			NodeType               string  `json:"node-type" doc:"Required. Omission returns 422. Use job_template, inventory_sync or approval."`
+			Identifier             string  `json:"identifier" doc:"Required. A blank identifier returns 422."`
 			PositionX              float64 `json:"position-x"`
 			PositionY              float64 `json:"position-y"`
 			ExtraVars              string  `json:"extra-vars"`
@@ -164,7 +172,14 @@ type CreateNodeRequest struct {
 				} `json:"data"`
 			} `json:"inventory-source"`
 		} `json:"relationships"`
-	} `json:"data"`
+	} `json:"data" binding:"required" doc:"Required. Omitting data or sending null returns 400."`
+}
+
+func (r *CreateNodeRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
 }
 
 // UpdateNodeRequest is the PATCH document of a workflow node, with the same pointer rule as
@@ -209,7 +224,7 @@ type nodeSourceModeProbe struct {
 
 const nodeSourceModeDetail = "source-mode is not a workflow node attribute; a node's job runs the playbook with the playbook's own source mode"
 
-// bindNodeWrite binds a node create or update document into req. On a body that cannot be bound, or one
+// bindNodeWrite binds a node update document into req. On a body that cannot be bound, or one
 // that names a source mode, it writes the 400 itself and returns false.
 func bindNodeWrite(c *gin.Context, req any) bool {
 	var probe nodeSourceModeProbe
@@ -219,6 +234,10 @@ func bindNodeWrite(c *gin.Context, req any) bool {
 			return false
 		}
 	}
+	return nodeSourceModeAccepted(c, probe)
+}
+
+func nodeSourceModeAccepted(c *gin.Context, probe nodeSourceModeProbe) bool {
 	if probe.Data.Attributes.SourceMode == nil {
 		return true
 	}
@@ -302,8 +321,8 @@ func promptsAccepted(c *gin.Context, err error, pointer func(field string) strin
 }
 
 type CreateEdgeRequest struct {
-	Data struct {
-		Type       string `json:"type"`
+	Data *struct {
+		Type       string `json:"type" doc:"Send ansible-workflow-edges. A missing or different type returns 400."`
 		Attributes struct {
 			Condition string `json:"condition"` // on_success, on_failure, always
 		} `json:"attributes"`
@@ -319,7 +338,14 @@ type CreateEdgeRequest struct {
 				} `json:"data"`
 			} `json:"target-node"`
 		} `json:"relationships"`
-	} `json:"data"`
+	} `json:"data" binding:"required" doc:"Required. Omitting data or sending null returns 400."`
+}
+
+func (r *CreateEdgeRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
 }
 
 // ============================================================================
@@ -399,8 +425,7 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 	}
 
 	var req CreateWorkflowRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	if !jsonapi.BindDocument(c, &req, "ansible-workflows") {
 		return
 	}
 
@@ -746,7 +771,29 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 	}
 
 	var req CreateNodeRequest
-	if !bindNodeWrite(c, &req) {
+	// Keep the bytes read by the binder so the source-mode check can read the same document.
+	var body bytes.Buffer
+	originalBody := c.Request.Body
+	c.Request.Body = io.NopCloser(io.TeeReader(originalBody, &body))
+	bound := jsonapi.BindDocument(c, &req, "ansible-workflow-nodes")
+	c.Request.Body = originalBody
+	if !bound {
+		return
+	}
+	var probe nodeSourceModeProbe
+	if err := json.NewDecoder(&body).Decode(&probe); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return
+	}
+	if !nodeSourceModeAccepted(c, probe) {
+		return
+	}
+	if req.Data.Attributes.NodeType == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "node-type", "node-type is required")
+		return
+	}
+	if strings.TrimSpace(req.Data.Attributes.Identifier) == "" {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "identifier", "identifier is required")
 		return
 	}
 
@@ -1178,8 +1225,7 @@ func (h *WorkflowHandler) CreateEdge(c *gin.Context) {
 	}
 
 	var req CreateEdgeRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+	if !jsonapi.BindDocument(c, &req, "ansible-workflow-edges") {
 		return
 	}
 

@@ -13,9 +13,11 @@ import (
 // and saying why the run stopped is what lets its reader act on it, so it stays readable.
 func TestFormatRunResponse_ProtectedDeliveryKeepsServerErrors(t *testing.T) {
 	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
+	const changed = "The workspace's repository changed after this run was requested."
 	const generic = "Execution failed. Private diagnostics are available to authorized readers."
 	for msg, want := range map[string]string{
-		models.RunErrorUnreadEmptyApplyPlan:         models.RunErrorUnreadEmptyApplyPlan,
+		changed:                             changed,
+		models.RunErrorUnreadEmptyApplyPlan: models.RunErrorUnreadEmptyApplyPlan,
 		"provider said: secret value s3cr3t leaked": generic,
 	} {
 		run := &models.Run{ID: "run-err", WorkspaceID: "ws-err", Status: models.RunStatusErrored, ErrorMessage: msg}

@@ -88,6 +88,56 @@
         "plan_json": {
           "type": "string"
         },
+        "provider_lock": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "after_sha256": {
+              "type": "string"
+            },
+            "after_size_bytes": {
+              "type": "integer"
+            },
+            "before_sha256": {
+              "type": "string"
+            },
+            "before_size_bytes": {
+              "type": "integer"
+            },
+            "initialized": {
+              "type": "boolean"
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "configured_source": {
+                    "type": "string"
+                  },
+                  "hashes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "installed": {
+                    "type": "boolean"
+                  },
+                  "source_address": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "recap": {
+          "type": "string"
+        },
         "resource_additions": {
           "type": "integer"
         },
@@ -124,6 +174,27 @@
             },
             "commit_subject": {
               "type": "string"
+            },
+            "comparison": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "author": {
+                  "type": "string"
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "string"
+                }
+              }
             },
             "inventory": {},
             "manifest": {

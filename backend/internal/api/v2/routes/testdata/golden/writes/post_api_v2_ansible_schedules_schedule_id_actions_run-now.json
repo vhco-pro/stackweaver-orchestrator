@@ -79,6 +79,44 @@
       "type": "schedules"
     }
   },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "latest-failure": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  }
+                }
+              },
+              "recent-runs": {
+                "items": {
+                  "properties": {
+                    "finished-at": {
+                      "type": "string"
+                    },
+                    "scheduled-for": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "response_variants": [
     {
       "status": 200,
@@ -137,6 +175,32 @@
             }
           },
           "type": "schedules"
+        }
+      },
+      "response_null_types": {
+        "properties": {
+          "data": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "latest-failure": {
+                    "type": "object",
+                    "properties": {
+                      "created-at": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -210,6 +274,44 @@
             }
           },
           "type": "schedules"
+        }
+      },
+      "response_null_types": {
+        "properties": {
+          "data": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "latest-failure": {
+                    "type": "object",
+                    "properties": {
+                      "created-at": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "recent-runs": {
+                    "items": {
+                      "properties": {
+                        "finished-at": {
+                          "type": "string"
+                        },
+                        "scheduled-for": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }

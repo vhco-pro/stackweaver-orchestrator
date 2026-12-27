@@ -450,7 +450,8 @@ func applyBindingAttributes(b *models.IdentityBinding, name, mechanism, sa *stri
 	if sa != nil {
 		b.ServiceAccount = strings.TrimSpace(*sa)
 	}
-	if ann != nil {
+	// An absent map is rendered as empty, so an empty echo should leave it alone.
+	if ann != nil && (len(*ann) > 0 || len(b.Annotations) > 0) {
 		b.Annotations = models.JSONB{}
 		for k, v := range *ann {
 			b.Annotations[k] = v
@@ -514,20 +515,23 @@ func (h *IdentityBindingHandler) Update(c *gin.Context) {
 		return
 	}
 	a := req.Data.Attributes
-	if b.DeclaredExternally && (a.Mechanism != nil || a.ServiceAccount != nil || a.Annotations != nil || a.PerJobSA != nil || a.Reference != nil) {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("the binding's ServiceAccount is declared outside Stackweaver (%s); change it where it is declared", b.ExternalManager))
-		return
-	}
-	saBefore, refBefore := b.ServiceAccount, b.Reference
+	loaded := *b
 	applyBindingAttributes(b, a.Name, a.Mechanism, a.ServiceAccount, a.Annotations, a.PerJobSA, a.Reference, a.AzureSubscriptionID)
 	if attribute, reason := validateBinding(b); reason != "" {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", attribute, reason)
 		return
 	}
-	if (b.ServiceAccount != saBefore || b.Reference != refBefore) && h.clash(c, b) {
+	if (b.ServiceAccount != loaded.ServiceAccount || b.Reference != loaded.Reference) && h.clash(c, b) {
 		return
 	}
-	if err := h.bindings.Update(b); err != nil {
+	if err := h.bindings.Update(&loaded, b); err != nil {
+		if loaded.DeclaredExternally && errors.Is(err, repository.ErrExternallyManaged) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("the binding's ServiceAccount is declared outside Stackweaver (%s); change it where it is declared", loaded.ExternalManager))
+			return
+		}
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}

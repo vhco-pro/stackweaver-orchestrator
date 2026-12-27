@@ -59,6 +59,28 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountHandlerV2).Details-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/account/organization-invitations",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountInvitationsHandler).List-fm",
+      "query": [
+        "page[number]",
+        "page[size]"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/account/organization-invitations/:id/actions/accept",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountInvitationsHandler).Accept-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/account/organization-invitations/:id/actions/decline",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountInvitationsHandler).Decline-fm"
+    },
+    {
       "method": "PATCH",
       "path": "/api/v2/account/update",
       "mutating": true,
@@ -290,7 +312,58 @@
       "method": "GET",
       "path": "/api/v2/ansible/credentials/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "ssh-port": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "credential-type": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "project": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -326,7 +399,36 @@
       "method": "GET",
       "path": "/api/v2/ansible/hosts/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*HostHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*HostHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "relationships": {
+                  "properties": {
+                    "enabled-by-source": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -359,7 +461,64 @@
       "method": "GET",
       "path": "/api/v2/ansible/inventories/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*InventoryHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*InventoryHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "last-sync-at": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "credential": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "last-sync-at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -383,7 +542,28 @@
       "method": "GET",
       "path": "/api/v2/ansible/inventories/:id/effective-settings",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetInventory-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetInventory-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -409,6 +589,37 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "relationships": {
+                    "properties": {
+                      "enabled-by-source": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -443,6 +654,31 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "last-sync-at": {
+                        "type": "string"
+                      },
+                      "run-image-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -471,7 +707,30 @@
       "method": "GET",
       "path": "/api/v2/ansible/inventory-sources/:source_id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*InventorySourceHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*InventorySourceHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "last-sync-at": {
+                      "type": "string"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -489,7 +748,35 @@
       "method": "GET",
       "path": "/api/v2/ansible/inventory-sources/:source_id/effective-settings",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetInventorySource-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetInventorySource-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "run-image-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -507,7 +794,42 @@
       "method": "GET",
       "path": "/api/v2/ansible/job-templates/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).GetTemplate-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).GetTemplate-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "playbook-source-mode": {
+                      "type": "string"
+                    },
+                    "recent-runs": {
+                      "items": {
+                        "properties": {
+                          "failed-job-id": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "retention-days": {
+                      "type": "integer"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -549,7 +871,42 @@
       "method": "GET",
       "path": "/api/v2/ansible/job-templates/:id/effective-settings",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetJobTemplate-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetJobTemplate-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "identity-binding-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "run-image-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -609,7 +966,129 @@
       "method": "GET",
       "path": "/api/v2/ansible/jobs/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*JobHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*JobHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "exit-code": {
+                      "type": "integer"
+                    },
+                    "placement": {
+                      "properties": {
+                        "identity-binding-id": {
+                          "type": "string"
+                        },
+                        "queue-cap": {
+                          "type": "integer"
+                        },
+                        "queue-in-flight": {
+                          "type": "integer"
+                        },
+                        "queue-position": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "runner-id": {
+                      "type": "string"
+                    },
+                    "slice-group-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "exit-code": {
+                      "type": "integer"
+                    },
+                    "inventory-sync-warnings": {
+                      "items": {
+                        "properties": {
+                          "last-successful-sync-at": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "placement": {
+                      "properties": {
+                        "identity-binding-id": {
+                          "type": "string"
+                        },
+                        "queue-cap": {
+                          "type": "integer"
+                        },
+                        "queue-in-flight": {
+                          "type": "integer"
+                        },
+                        "queue-position": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "runner-id": {
+                      "type": "string"
+                    },
+                    "slice-group-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "exit-code": {
+                      "type": "integer"
+                    },
+                    "placement": {
+                      "properties": {
+                        "identity-binding-id": {
+                          "type": "string"
+                        },
+                        "queue-cap": {
+                          "type": "integer"
+                        },
+                        "queue-in-flight": {
+                          "type": "integer"
+                        },
+                        "queue-position": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "runner-id": {
+                      "type": "string"
+                    },
+                    "slice-group-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "POST",
@@ -682,7 +1161,27 @@
       "method": "GET",
       "path": "/api/v2/ansible/playbooks/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).GetPlaybook-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*PlaybookHandler).GetPlaybook-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "cached-at": {
+                      "type": "string"
+                    },
+                    "last-sync-at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -718,7 +1217,156 @@
       "method": "GET",
       "path": "/api/v2/ansible/schedules/:schedule_id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "latest-failure": {
+                      "type": "object",
+                      "properties": {
+                        "created-at": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "recent-runs": {
+                      "items": {
+                        "properties": {
+                          "finished-at": {
+                            "type": "string"
+                          },
+                          "scheduled-for": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "latest-failure": {
+                      "type": "object",
+                      "properties": {
+                        "created-at": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "last-workflow-job": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "latest-failure": {
+                      "type": "object",
+                      "properties": {
+                        "created-at": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "latest-failure": {
+                      "type": "object",
+                      "properties": {
+                        "created-at": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -751,6 +1399,50 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*ScheduleHandler).UpcomingRuns-fm",
       "query": [
         "count"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "meta": {
+              "properties": {
+                "upcoming-runs": {
+                  "properties": {
+                    "runs": {
+                      "items": {
+                        "properties": {
+                          "adjustment": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "meta": {
+              "properties": {
+                "upcoming-runs": {
+                  "properties": {
+                    "runs": {
+                      "items": {
+                        "properties": {
+                          "adjustment": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -763,7 +1455,174 @@
       "method": "GET",
       "path": "/api/v2/ansible/workflow-jobs/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).GetWorkflowJob-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*WorkflowHandler).GetWorkflowJob-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "cancel-requested-at": {
+                      "type": "string"
+                    },
+                    "canceled-by": {
+                      "type": "string"
+                    },
+                    "launched-by": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "inventory": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "relaunched-from": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "cancel-requested-at": {
+                      "type": "string"
+                    },
+                    "canceled-by": {
+                      "type": "string"
+                    },
+                    "launched-by": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "inventory": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "relaunched-from": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "cancel-requested-at": {
+                      "type": "string"
+                    },
+                    "canceled-by": {
+                      "type": "string"
+                    },
+                    "launched-by": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "inventory": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "relaunched-from": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "POST",
@@ -839,6 +1698,65 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "cancel-requested-at": {
+                        "type": "string"
+                      },
+                      "canceled-by": {
+                        "type": "string"
+                      },
+                      "launched-by": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "inventory": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "relaunched-from": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -869,7 +1787,24 @@
       "method": "GET",
       "path": "/api/v2/assessment-results/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetAssessmentResult-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetAssessmentResult-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "error-msg": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "DELETE",
@@ -932,7 +1867,36 @@
       "method": "GET",
       "path": "/api/v2/git-credentials/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "relationships": {
+                  "properties": {
+                    "vcs-connection": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -994,7 +1958,27 @@
       "method": "GET",
       "path": "/api/v2/identity-bindings/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*IdentityBindingHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*IdentityBindingHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "object-present": {
+                      "type": "boolean"
+                    },
+                    "reported-at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -1084,6 +2068,37 @@
         "page[number]",
         "page[size]",
         "per_page"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "ansible-run-image-id": {
+                        "type": "string"
+                      },
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "session-remember": {
+                        "type": "integer"
+                      },
+                      "session-timeout": {
+                        "type": "integer"
+                      },
+                      "tofu-run-image-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1103,7 +2118,36 @@
       "method": "GET",
       "path": "/api/v2/organizations/:name",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*OrganizationHandlerV2).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*OrganizationHandlerV2).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "ansible-run-image-id": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "session-remember": {
+                      "type": "integer"
+                    },
+                    "session-timeout": {
+                      "type": "integer"
+                    },
+                    "tofu-run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -1137,6 +2181,42 @@
       "query": [
         "since",
         "until"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "ansible_jobs": {
+                      "properties": {
+                        "previous": {
+                          "properties": {
+                            "success_rate": {
+                              "type": "number"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "runs": {
+                      "properties": {
+                        "previous": {
+                          "properties": {
+                            "success_rate": {
+                              "type": "number"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1210,6 +2290,59 @@
         "filter[type]",
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "ssh-port": {
+                        "type": "integer"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "credential-type": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "project": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1226,6 +2359,47 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "last-sync-at": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "credential": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1243,6 +2417,46 @@
         "filter[playbook-id]",
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "playbook-source-mode": {
+                        "type": "string"
+                      },
+                      "recent-runs": {
+                        "items": {
+                          "properties": {
+                            "failed-job-id": {
+                              "type": "string"
+                            },
+                            "finished-at": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "retention-days": {
+                        "type": "integer"
+                      },
+                      "run-image-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1262,6 +2476,59 @@
         "filter[schedule-id]",
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "exit-code": {
+                        "type": "integer"
+                      },
+                      "finished-at": {
+                        "type": "string"
+                      },
+                      "inventory-sync-warnings": {
+                        "items": {
+                          "properties": {
+                            "last-successful-sync-at": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "placement": {
+                        "properties": {
+                          "identity-binding-id": {
+                            "type": "string"
+                          },
+                          "queue-cap": {
+                            "type": "integer"
+                          },
+                          "queue-in-flight": {
+                            "type": "integer"
+                          },
+                          "queue-position": {
+                            "type": "integer"
+                          }
+                        }
+                      },
+                      "runner-id": {
+                        "type": "string"
+                      },
+                      "slice-group-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1278,6 +2545,50 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "exit-code": {
+                        "type": "integer"
+                      },
+                      "finished-at": {
+                        "type": "string"
+                      },
+                      "placement": {
+                        "properties": {
+                          "identity-binding-id": {
+                            "type": "string"
+                          },
+                          "queue-cap": {
+                            "type": "integer"
+                          },
+                          "queue-in-flight": {
+                            "type": "integer"
+                          },
+                          "queue-position": {
+                            "type": "integer"
+                          }
+                        }
+                      },
+                      "runner-id": {
+                        "type": "string"
+                      },
+                      "slice-group-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1312,6 +2623,28 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "cached-at": {
+                        "type": "string"
+                      },
+                      "last-sync-at": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1342,6 +2675,67 @@
         "filter[job-template-id]",
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "latest-failure": {
+                        "type": "object",
+                        "properties": {
+                          "created-at": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "recent-runs": {
+                        "items": {
+                          "properties": {
+                            "finished-at": {
+                              "type": "string"
+                            },
+                            "scheduled-for": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "last-workflow-job": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1361,6 +2755,29 @@
         "end-date-time",
         "start-date-time",
         "timezone"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "meta": {
+              "properties": {
+                "upcoming-runs": {
+                  "properties": {
+                    "runs": {
+                      "items": {
+                        "properties": {
+                          "adjustment": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1442,6 +2859,28 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "archived-at": {
+                        "type": "string"
+                      },
+                      "archived-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1466,7 +2905,38 @@
       "method": "GET",
       "path": "/api/v2/organizations/:name/git-credentials",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).List-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*GitCredentialHandler).List-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "relationships": {
+                    "properties": {
+                      "vcs-connection": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "POST",
@@ -1489,6 +2959,28 @@
         "filter[inventory]",
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "object-present": {
+                        "type": "boolean"
+                      },
+                      "reported-at": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1514,6 +3006,25 @@
         "page[number]",
         "page[size]",
         "q"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "role": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1532,6 +3043,53 @@
         "page[number]",
         "page[size]",
         "per_page"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "ansible-run-image-id": {
+                        "type": "string"
+                      },
+                      "auto-destroy-activity-duration": {
+                        "type": "string"
+                      },
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "tofu-run-image-id": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "default-agent-pool": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1550,7 +3108,52 @@
       "method": "GET",
       "path": "/api/v2/organizations/:name/projects/:project_name",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*ProjectHandlerV2).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*ProjectHandlerV2).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "ansible-run-image-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "tofu-run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "default-agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -1652,6 +3255,25 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunImageHandler).List-fm",
       "query": [
         "filter[kind]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "registry-credential-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1673,6 +3295,25 @@
         "page[size]",
         "q",
         "sort"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "drain-requested-at": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1691,6 +3332,28 @@
         "page[number]",
         "page[size]",
         "per_page"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "canceled-at": {
+                        "type": "string"
+                      },
+                      "engine-version": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1735,6 +3398,25 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "sso-team-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1753,7 +3435,24 @@
       "method": "GET",
       "path": "/api/v2/organizations/:name/teams/:teamName",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamHandlerV2).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamHandlerV2).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "sso-team-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -1858,6 +3557,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).Create-fm"
     },
     {
+      "method": "POST",
+      "path": "/api/v2/organizations/:name/vcs-connections/actions/scan-host-keys",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).ScanGitHostKeys-fm"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/organizations/:name/vcs-connections/azure-devops/install",
       "mutating": false,
@@ -1913,6 +3618,38 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "placement": {
+                        "properties": {
+                          "identity-binding-id": {
+                            "type": "string"
+                          },
+                          "queue-cap": {
+                            "type": "integer"
+                          },
+                          "queue-in-flight": {
+                            "type": "integer"
+                          },
+                          "queue-position": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1928,6 +3665,112 @@
         "page[size]",
         "search[exclude-tags]",
         "search[tags]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "agent-pool-id": {
+                        "type": "string"
+                      },
+                      "auto-destroy-activity-duration": {
+                        "type": "string"
+                      },
+                      "auto-destroy-at": {
+                        "type": "string"
+                      },
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "locked-reason": {
+                        "type": "string"
+                      },
+                      "run-image-id": {
+                        "type": "string"
+                      },
+                      "vcs-repo": {
+                        "type": "object",
+                        "properties": {
+                          "branch": {
+                            "type": "string"
+                          },
+                          "display-identifier": {
+                            "type": "string"
+                          },
+                          "github-app-installation-id": {
+                            "type": "string"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "ingress-submodules": {
+                            "type": "boolean"
+                          },
+                          "oauth-token-id": {
+                            "type": "string"
+                          },
+                          "repository-http-url": {
+                            "type": "string"
+                          },
+                          "service-provider": {
+                            "type": "string"
+                          },
+                          "tags": {
+                            "type": "boolean"
+                          },
+                          "tags-regex": {
+                            "type": "string"
+                          },
+                          "webhook-url": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "relationships": {
+                    "properties": {
+                      "agent-pool": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "current-assessment-result": {
+                        "properties": {
+                          "data": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -1952,6 +3795,110 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetByOrganizationAndName-fm",
       "query": [
         "include"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "auto-destroy-at": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "locked-reason": {
+                      "type": "string"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    },
+                    "vcs-repo": {
+                      "type": "object",
+                      "properties": {
+                        "branch": {
+                          "type": "string"
+                        },
+                        "display-identifier": {
+                          "type": "string"
+                        },
+                        "github-app-installation-id": {
+                          "type": "string"
+                        },
+                        "identifier": {
+                          "type": "string"
+                        },
+                        "ingress-submodules": {
+                          "type": "boolean"
+                        },
+                        "oauth-token-id": {
+                          "type": "string"
+                        },
+                        "repository-http-url": {
+                          "type": "string"
+                        },
+                        "service-provider": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "boolean"
+                        },
+                        "tags-regex": {
+                          "type": "string"
+                        },
+                        "webhook-url": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "current-assessment-result": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -2001,7 +3948,74 @@
       "method": "GET",
       "path": "/api/v2/platform/settings",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*PlatformSettingsHandlerV2).Show-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*PlatformSettingsHandlerV2).Show-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "deployment": {
+                      "properties": {
+                        "mirror": {
+                          "type": "object",
+                          "properties": {
+                            "galaxy-servers": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "has-token": {
+                                    "type": "boolean"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            },
+                            "has-ca-certificates": {
+                              "type": "boolean"
+                            },
+                            "http-proxy": {
+                              "type": "string"
+                            },
+                            "https-proxy": {
+                              "type": "string"
+                            },
+                            "no-proxy": {
+                              "type": "string"
+                            },
+                            "pip-index-url": {
+                              "type": "string"
+                            },
+                            "pip-trusted-host": {
+                              "type": "string"
+                            },
+                            "provider-network-mirror": {
+                              "type": "string"
+                            },
+                            "tofu-releases-url": {
+                              "type": "string"
+                            },
+                            "tofu-version-index-url": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "DELETE",
@@ -2016,6 +4030,51 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*ProjectHandlerV2).GetByID-fm",
       "query": [
         "include"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "ansible-run-image-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "tofu-run-image-id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "default-agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -2153,7 +4212,30 @@
       "method": "GET",
       "path": "/api/v2/pull-secrets/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*PullSecretHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*PullSecretHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "object-present": {
+                      "type": "boolean"
+                    },
+                    "registry-credential-id": {
+                      "type": "string"
+                    },
+                    "reported-at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -2183,7 +4265,24 @@
       "method": "GET",
       "path": "/api/v2/run-images/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunImageHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunImageHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "registry-credential-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -2408,7 +4507,24 @@
       "method": "GET",
       "path": "/api/v2/runners/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerHandlerV2).GetByID-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerHandlerV2).GetByID-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "drain-requested-at": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
@@ -2432,7 +4548,24 @@
       "method": "GET",
       "path": "/api/v2/runs/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "engine-version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "POST",
@@ -2537,13 +4670,76 @@
       "method": "GET",
       "path": "/api/v2/runs/:id/placement",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPlacement-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPlacement-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "queue-cap": {
+                      "type": "integer"
+                    },
+                    "queue-in-flight": {
+                      "type": "integer"
+                    },
+                    "queue-position": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
       "path": "/api/v2/runs/:id/plan",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetPlan-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/runs/:id/provider-lock",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetProviderLock-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "apply": {
+                      "properties": {
+                        "covered": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "lock-file-present": {
+                      "type": "boolean"
+                    },
+                    "plan": {
+                      "properties": {
+                        "covered": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -2667,7 +4863,10 @@
       "method": "GET",
       "path": "/api/v2/state-versions/:id/download",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).Download-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).Download-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "GET",
@@ -2837,6 +5036,23 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamHandlerV2).GetByID-fm",
       "query": [
         "include"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "sso-team-id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -2885,7 +5101,26 @@
       "method": "GET",
       "path": "/api/v2/teams/:id/relationships/organization-memberships",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamMemberHandlerV2).ListOrganizationMemberships-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamMemberHandlerV2).ListOrganizationMemberships-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "role": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "POST",
@@ -2918,6 +5153,110 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetByID-fm",
       "query": [
         "include"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "auto-destroy-at": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "locked-reason": {
+                      "type": "string"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    },
+                    "vcs-repo": {
+                      "type": "object",
+                      "properties": {
+                        "branch": {
+                          "type": "string"
+                        },
+                        "display-identifier": {
+                          "type": "string"
+                        },
+                        "github-app-installation-id": {
+                          "type": "string"
+                        },
+                        "identifier": {
+                          "type": "string"
+                        },
+                        "ingress-submodules": {
+                          "type": "boolean"
+                        },
+                        "oauth-token-id": {
+                          "type": "string"
+                        },
+                        "repository-http-url": {
+                          "type": "string"
+                        },
+                        "service-provider": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "boolean"
+                        },
+                        "tags-regex": {
+                          "type": "string"
+                        },
+                        "webhook-url": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "current-assessment-result": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -3023,6 +5362,53 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).Get-fm"
     },
     {
+      "method": "PATCH",
+      "path": "/api/v2/vcs-connections/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).UpdateGenericGit-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/vcs-connections/:id/actions/activate-key",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).ActivateGitKey-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/vcs-connections/:id/actions/test",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).TestGenericGit-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/:id/branches",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).ListGenericGitBranches-fm",
+      "query": [
+        "page",
+        "page[number]",
+        "page[size]",
+        "per_page",
+        "repository"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/:id/health",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).GetHealth-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/vcs-connections/:id/poll-states",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).ListPollStates-fm",
+      "query": [
+        "page[number]",
+        "page[size]"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/v2/vcs-connections/:id/projects",
       "mutating": false,
@@ -3106,7 +5492,37 @@
       "method": "GET",
       "path": "/api/v2/work-items/:id",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*WorkItemHandler).Get-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*WorkItemHandler).Get-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "placement": {
+                      "properties": {
+                        "identity-binding-id": {
+                          "type": "string"
+                        },
+                        "queue-cap": {
+                          "type": "integer"
+                        },
+                        "queue-in-flight": {
+                          "type": "integer"
+                        },
+                        "queue-position": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "DELETE",
@@ -3121,6 +5537,110 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).GetByID-fm",
       "query": [
         "include"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "type": "string"
+                    },
+                    "auto-destroy-activity-duration": {
+                      "type": "string"
+                    },
+                    "auto-destroy-at": {
+                      "type": "string"
+                    },
+                    "identity-binding-id": {
+                      "type": "string"
+                    },
+                    "locked-reason": {
+                      "type": "string"
+                    },
+                    "run-image-id": {
+                      "type": "string"
+                    },
+                    "vcs-repo": {
+                      "type": "object",
+                      "properties": {
+                        "branch": {
+                          "type": "string"
+                        },
+                        "display-identifier": {
+                          "type": "string"
+                        },
+                        "github-app-installation-id": {
+                          "type": "string"
+                        },
+                        "identifier": {
+                          "type": "string"
+                        },
+                        "ingress-submodules": {
+                          "type": "boolean"
+                        },
+                        "oauth-token-id": {
+                          "type": "string"
+                        },
+                        "repository-http-url": {
+                          "type": "string"
+                        },
+                        "service-provider": {
+                          "type": "string"
+                        },
+                        "tags": {
+                          "type": "boolean"
+                        },
+                        "tags-regex": {
+                          "type": "string"
+                        },
+                        "webhook-url": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "relationships": {
+                  "properties": {
+                    "agent-pool": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "current-assessment-result": {
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -3201,7 +5721,10 @@
       "method": "GET",
       "path": "/api/v2/workspaces/:id/current-state-version",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).CurrentStateVersion-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).CurrentStateVersion-fm",
+      "query": [
+        "include"
+      ]
     },
     {
       "method": "GET",
@@ -3222,7 +5745,49 @@
       "method": "GET",
       "path": "/api/v2/workspaces/:id/effective-settings",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetWorkspace-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetWorkspace-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "agent-pool-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "identity-binding-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "run-image-id": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "tofu-version": {
+                      "properties": {
+                        "setting": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -3346,6 +5911,28 @@
         "search[basic]",
         "search[commit]",
         "search[user]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "canceled-at": {
+                        "type": "string"
+                      },
+                      "engine-version": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {

@@ -120,6 +120,7 @@ func (h *GitCredentialHandler) UpdateSSHKey(c *gin.Context) {
 	if !jsonapi.BindDocument(c, &req, SSHKeyTypeTFE) {
 		return
 	}
+	loaded := *cred
 	if req.Data.Attributes.Name != nil {
 		cred.Name = *req.Data.Attributes.Name
 	}
@@ -127,7 +128,7 @@ func (h *GitCredentialHandler) UpdateSSHKey(c *gin.Context) {
 		unprocessable(c, "data.attributes", err.Error())
 		return
 	}
-	if err := h.repo.Update(c.Request.Context(), cred); err != nil {
+	if err := h.repo.Update(c.Request.Context(), &loaded, cred, nil); err != nil {
 		h.writeWriteError(c, err)
 		return
 	}

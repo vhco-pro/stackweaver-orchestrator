@@ -140,6 +140,36 @@
         "poll_interval_seconds": 10,
         "runner_api_key": "\u003csecret\u003e",
         "runner_id": "\u003cuuid\u003e"
+      },
+      "response_null_types": {
+        "properties": {
+          "active_claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "integer"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "job_type": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "run_type": {
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
       }
     },
     {
@@ -157,6 +187,36 @@
         "runner_api_key": "\u003csecret\u003e",
         "runner_id": "\u003cuuid\u003e",
         "status": "re-registered"
+      },
+      "response_null_types": {
+        "properties": {
+          "active_claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attempt": {
+                  "type": "integer"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "job_type": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "run_type": {
+                  "type": "string"
+                },
+                "timeout_seconds": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
       }
     },
     {

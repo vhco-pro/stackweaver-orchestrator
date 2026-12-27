@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/ansible/job-templates/:id",
+  "case": "jobs-unfinished",
+  "summary": "A job of the template is pending, running or still stopping after cancellation.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Cannot delete job template: 1 of its job(s) have not finished. Wait for the jobs to finish. A user with permission to execute a job can cancel it. After cancellation, wait for the execution to stop.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

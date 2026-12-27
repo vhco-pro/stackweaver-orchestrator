@@ -11,8 +11,10 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
@@ -49,6 +51,31 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		apierror.Internal(c, failure, err)
 	}
 	return false
+}
+
+// answeredProjectReferent describes the scope checked without looking up the refused reference.
+func answeredProjectReferent(c *gin.Context, err error, projects *repository.ProjectRepository, permissions *rbac.Service, userID uuid.UUID, projectDescription string) bool {
+	refusal, ok := errors.AsType[*ansible.ProjectReferentError](err)
+	if !ok {
+		return false
+	}
+	if refusal.Resource == "playbook" {
+		projectDescription = "the template's project"
+	}
+	ctx := c.Request.Context()
+	projectID := refusal.ProjectID
+	readable, err := permissions.CheckResourcePermission(ctx, userID, rbac.ResourceTypeProject, projectID.String(), rbac.PermissionProjectRead, &projectID)
+	if err == nil && readable {
+		if project, err := projects.WithContext(ctx).GetByID(projectID); err == nil {
+			projectDescription = fmt.Sprintf("project %q", project.Name)
+		}
+	}
+	detail := refusal.Error() + " in " + projectDescription
+	if refusal.Resource == "credential" {
+		detail = "credential not found among the credentials of the organization or of " + projectDescription
+	}
+	jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, detail)
+	return true
 }
 
 // answeredDeletedParent answers 409 when err refuses a sync or capture because its project or organization

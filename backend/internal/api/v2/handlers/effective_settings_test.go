@@ -32,7 +32,7 @@ func TestWorkspaceEffectiveSettings(t *testing.T) {
 			Organization: models.Organization{DefaultTofuVersion: "1.8.0", RunTimeout: 1800},
 		},
 	}
-	got := workspaceEffectiveSettings(ws, settings.TimeoutLimits{Default: 7200}, "1.13.1")
+	got := workspaceEffectiveSettings(ws, settings.TimeoutLimits{Default: 7200}, settings.TofuVersionDecision{Version: "1.8.0", Level: settings.LevelOrganization})
 
 	if got.ExecutionMode == nil || got.ExecutionMode.Value != "agent" || level(got, func(s EffectiveSettingsAttributes) *string { return s.ExecutionMode.Level }) != "project" {
 		t.Fatalf("execution-mode = %+v", got.ExecutionMode)
@@ -40,7 +40,7 @@ func TestWorkspaceEffectiveSettings(t *testing.T) {
 	if got.AgentPoolID == nil || got.AgentPoolID.Value == nil || *got.AgentPoolID.Value != pool.String() {
 		t.Fatalf("agent-pool-id = %+v", got.AgentPoolID)
 	}
-	if got.TofuVersion == nil || got.TofuVersion.Value != "1.8.0" || *got.TofuVersion.Level != "organization" {
+	if got.TofuVersion == nil || got.TofuVersion.Value == nil || *got.TofuVersion.Value != "1.8.0" || *got.TofuVersion.Level != "organization" {
 		t.Fatalf("tofu-version = %+v", got.TofuVersion)
 	}
 	if got.RunTimeout == nil || got.RunTimeout.Value != 1200 || *got.RunTimeout.Level != "project" {
@@ -50,9 +50,9 @@ func TestWorkspaceEffectiveSettings(t *testing.T) {
 
 // A workspace whose levels set no version reads the installation default at the deployment level.
 // It used to read empty with a null level; #1069 (D2) gave the version a deployment level.
-func TestWorkspaceEffectiveSettingsInstallationVersion(t *testing.T) {
-	got := workspaceEffectiveSettings(&models.Workspace{}, settings.TimeoutLimits{Default: 7200}, "1.13.1")
-	if got.TofuVersion == nil || got.TofuVersion.Value != "1.13.1" || got.TofuVersion.Level == nil || *got.TofuVersion.Level != "deployment" {
+func TestWorkspaceEffectiveSettingsDeploymentVersion(t *testing.T) {
+	got := workspaceEffectiveSettings(&models.Workspace{}, settings.TimeoutLimits{Default: 7200}, settings.TofuVersionDecision{Version: "1.13.1", Level: settings.LevelDeployment})
+	if got.TofuVersion == nil || got.TofuVersion.Value == nil || *got.TofuVersion.Value != "1.13.1" || got.TofuVersion.Level == nil || *got.TofuVersion.Level != "deployment" {
 		t.Fatalf("an unset version must read as the installation default from deployment, got %+v", got.TofuVersion)
 	}
 	if got.RunTimeout.Value != 7200 || *got.RunTimeout.Level != "deployment" {
@@ -104,7 +104,7 @@ func TestEffectiveSettingsDeploymentDefaults(t *testing.T) {
 	t.Setenv(settings.EnvRunTimeoutDefault, "5000")
 	t.Setenv(settings.EnvSyncTimeout, "1500")
 	h := NewEffectiveSettingsHandlerV2(nil, nil, nil, nil, nil, nil, nil, nil)
-	if got := workspaceEffectiveSettings(&models.Workspace{}, h.runLimits, "1.13.1").RunTimeout; got.Value != 5000 || *got.Level != "deployment" {
+	if got := workspaceEffectiveSettings(&models.Workspace{}, h.runLimits, settings.TofuVersionDecision{Version: "1.13.1", Level: settings.LevelDeployment}).RunTimeout; got.Value != 5000 || *got.Level != "deployment" {
 		t.Errorf("workspace run-timeout = %+v, want 5000 from deployment", got)
 	}
 	project := &models.Project{}
@@ -118,7 +118,8 @@ func TestEffectiveSettingsDeploymentDefaults(t *testing.T) {
 
 // TestEffectiveSettingsWireShape pins the JSON:API attribute names the UI and the provider read.
 func TestEffectiveSettingsWireShape(t *testing.T) {
-	b, err := json.Marshal(effectiveSettingsResource("ws-abc", workspaceEffectiveSettings(&models.Workspace{}, settings.TimeoutLimits{Default: 7200}, "1.13.1")))
+	t.Setenv(settings.EnvProviderLockModeDefault, "readonly")
+	b, err := json.Marshal(effectiveSettingsResource("ws-abc", workspaceEffectiveSettings(&models.Workspace{}, settings.TimeoutLimits{Default: 7200}, settings.TofuVersionDecision{Version: "1.13.1", Level: settings.LevelDeployment})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +133,10 @@ func TestEffectiveSettingsWireShape(t *testing.T) {
 	}
 	if doc.Type != "effective-settings" || doc.ID != "ws-abc" {
 		t.Fatalf("type/id = %s/%s", doc.Type, doc.ID)
+	}
+	var mode EffectiveSetting[string]
+	if err := json.Unmarshal(doc.Attributes["provider-lock-mode"], &mode); err != nil || mode.Value != "readonly" || mode.Level == nil || *mode.Level != "deployment" {
+		t.Errorf("provider-lock-mode = %s", doc.Attributes["provider-lock-mode"])
 	}
 	for _, k := range []string{"execution-mode", "agent-pool-id", "tofu-version", "run-timeout", "run-image-id", "identity-binding-id"} {
 		if _, ok := doc.Attributes[k]; !ok {

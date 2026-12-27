@@ -75,7 +75,7 @@ func testStockOpenTofuSourceRecovery(t *testing.T, reconcile bool) {
 	versions := repository.NewStateVersionRepository(f.db)
 	teams := repository.NewTeamRepository(f.db)
 	access := rbac.NewServiceWithTeams(organizations, teams, projects)
-	stateSvc := state.NewService(versions, repository.NewStateLockRepository(f.db), workspaces, f.store, nil, nil)
+	stateSvc := state.NewService(versions, repository.NewStateLockRepository(f.db), workspaces, f.store, state.NewMaterializer(repository.NewStateVersionOutputRepository(f.db), repository.NewStateVersionResourceRepository(f.db), nil), nil)
 	const original = `{"version":4,"terraform_version":"1.0.0","serial":1,"lineage":"legacy-source-lineage","outputs":{"fixture":{"value":"original","type":"string"}},"resources":[]}`
 	serial := 1
 	stateVersion := &models.StateVersion{WorkspaceID: workspace.ID, Version: 1, Serial: &serial, Lineage: "legacy-source-lineage"}

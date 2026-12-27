@@ -44,6 +44,11 @@ func (f *workItemRunnerFixture) captures(t *testing.T, conn uuid.UUID) map[strin
 			t.Errorf("removing the run's work items: %v", err)
 		}
 	})
+	if err := f.db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+		return repository.AttachFetchingVersion(tx, run)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	workspace, err := f.items.RequestConfigurationSnapshot(t.Context(), run)
 	if err != nil {
 		t.Fatal(err)
@@ -268,6 +273,10 @@ func TestCaptureArtifacts_RepositoryThatIsNoName(t *testing.T) {
 			if err := f.db.Model(&models.Workspace{}).Where("id = (SELECT workspace_id FROM runs WHERE id = ?)", *c.item.RunID).Update("vcs_repository", pasted).Error; err != nil {
 				t.Fatal(err)
 			}
+			// This fixture represents a capture admitted with the malformed value already stored.
+			if err := f.db.Model(&models.ConfigurationVersion{}).Where("id = (SELECT configuration_version_id FROM runs WHERE id = ?)", *c.item.RunID).Update("vcs_repository", pasted).Error; err != nil {
+				t.Fatal(err)
+			}
 		case "playbook":
 			if err := f.db.Model(&models.AnsiblePlaybook{}).Where("id = ?", *c.item.PlaybookID).Update("vcs_repository", pasted).Error; err != nil {
 				t.Fatal(err)
@@ -327,5 +336,61 @@ func TestCaptureArtifacts_SettingTurnedOffWhileTheProviderAnswers(t *testing.T) 
 	}
 	if got := f.reload(t, c.item.ID); got.Status != models.WorkItemStatusFailed || !strings.Contains(got.ErrorMessage, "stored credential") {
 		t.Errorf("work item = %s %q, want failed with the stored-credential reason", got.Status, got.ErrorMessage)
+	}
+}
+
+func TestCaptureArtifacts_EmptyBranchDependsOnCaptureKind(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	_, conn := f.githubApp(t)
+	runner := f.hostedRunner(t)
+	_, run := f.storedWorkspaceNaming(t, conn.ID)
+	if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Update("vcs_branch", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		return repository.AttachFetchingVersion(tx, run)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := f.items.RequestConfigurationSnapshot(t.Context(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", workspace.ID).Delete(&models.WorkItem{}) })
+	f.claimHosted(t, runner, workspace, "branch-workspace")
+
+	pb := f.seedPlaybook(t, playbookSpec{})
+	if err := f.db.Model(pb).Updates(map[string]any{"vcs_connection_id": conn.ID, "vcs_branch": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	pb.VCSConnectionID, pb.VCSBranch = &conn.ID, ""
+	playbook, err := f.items.RequestPlaybookSnapshot(t.Context(), pb, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", playbook.ID).Delete(&models.WorkItem{}) })
+	f.claimHosted(t, runner, playbook, "branch-playbook")
+
+	inv, inventory := f.syncOnPoolA(t, conn.ID, "branch-inventory")
+	if err := f.db.Model(inv).Update("vcs_branch", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key, want string
+		item      *models.WorkItem
+	}{
+		{"branch-workspace", "", workspace},
+		{"branch-playbook", "main", playbook},
+		{"branch-inventory", "main", inventory},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			rec, art := f.artifacts(t, tc.key, tc.item.ID)
+			if rec.Code != http.StatusOK || art.Clone == nil {
+				t.Fatalf("capture artifacts = %d: %s", rec.Code, rec.Body.String())
+			}
+			if art.Clone.Branch != tc.want {
+				t.Errorf("clone branch = %q, want %q", art.Clone.Branch, tc.want)
+			}
+		})
 	}
 }

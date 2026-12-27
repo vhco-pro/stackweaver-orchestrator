@@ -46,5 +46,23 @@
       },
       "type": "ansible-playbooks"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "cached-at": {
+                "type": "string"
+              },
+              "last-sync-at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

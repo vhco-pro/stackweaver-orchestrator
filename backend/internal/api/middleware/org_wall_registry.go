@@ -142,6 +142,10 @@ var wallRegistry = map[string]routeEntry{
 	// lets through here the route then denies: an account update acts on the signed-in person.
 	"/api/v2/account/update": agnostic(),
 
+	"/api/v2/account/organization-invitations":                     agnostic(),
+	"/api/v2/account/organization-invitations/:id/actions/accept":  agnostic(),
+	"/api/v2/account/organization-invitations/:id/actions/decline": agnostic(),
+
 	// --- organizations ---
 	// List + create carry no single target org (create has no parent).
 	"/api/v2/organizations":                            orgListCreate(),
@@ -290,6 +294,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/runs/:id":                       resource("id", rRun),
 	"/api/v2/work-items/:id":                 resource("id", rWorkItem),
 	"/api/v2/runs/:id/placement":             resource("id", rRun),
+	"/api/v2/runs/:id/provider-lock":         resource("id", rRun),
 	"/api/v2/runs/:id/plan":                  resource("id", rRun),
 	"/api/v2/runs/:id/task-stages":           resource("id", rRun),
 	"/api/v2/runs/:id/outputs":               resource("id", rRun),
@@ -341,6 +346,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/varsets/:id/relationships/vars/:variable_id":                     varset(),
 
 	// --- VCS connections ---
+	"/api/v2/organizations/:name/vcs-connections/actions/scan-host-keys":                          orgByName(),
 	"/api/v2/organizations/:name/vcs-connections":                                                 orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/github/install":                                  orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/github/installations/:installation_id":           orgByName(),
@@ -349,7 +355,12 @@ var wallRegistry = map[string]routeEntry{
 	// The organization is in the signed state, not the URL: CompleteAzureDevOpsInstallation holds
 	// the token to it with AuthorizeTokenOrgAdmin and then asks for manage-vcs-settings.
 	"/api/v2/vcs-connections/azure-devops/callback":                         agnostic(),
+	"/api/v2/vcs-connections/:id/branches":                                  resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/actions/activate-key":                      resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/actions/test":                              resource("id", rVCSConnection),
 	"/api/v2/vcs-connections/:id":                                           resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/health":                                    resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/poll-states":                               resource("id", rVCSConnection),
 	"/api/v2/vcs-connections/:id/repositories":                              resource("id", rVCSConnection),
 	"/api/v2/vcs-connections/:id/projects":                                  resource("id", rVCSConnection),
 	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/branches":        resource("id", rVCSConnection),

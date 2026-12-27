@@ -120,6 +120,10 @@
                 "project-id": {
                   "nullable": true
                 },
+                "provider-lock-mode": {
+                  "type": "string",
+                  "description": "Use inherit or readonly."
+                },
                 "queue-all-runs": {
                   "type": "boolean",
                   "nullable": true
@@ -194,7 +198,8 @@
                   "nullable": true,
                   "properties": {
                     "branch": {
-                      "type": "string"
+                      "type": "string",
+                      "nullable": true
                     },
                     "github-app-installation-id": {
                       "type": "string"
@@ -210,7 +215,8 @@
                       "type": "string"
                     },
                     "tags-regex": {
-                      "type": "string"
+                      "type": "string",
+                      "nullable": true
                     }
                   }
                 },
@@ -320,6 +326,7 @@
           "can-update": true,
           "can-update-variable": true
         },
+        "provider-lock-mode": "inherit",
         "queue-all-runs": false,
         "resource-count": 0,
         "run-image-id": null,
@@ -339,6 +346,7 @@
         ],
         "trigger-prefixes": [],
         "updated-at": "\u003ctimestamp\u003e",
+        "vcs-branch": "",
         "vcs-repo": null,
         "working-directory": "environments/production"
       },
@@ -361,6 +369,93 @@
         }
       },
       "type": "workspaces"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "agent-pool-id": {
+                "type": "string"
+              },
+              "auto-destroy-activity-duration": {
+                "type": "string"
+              },
+              "auto-destroy-at": {
+                "type": "string"
+              },
+              "identity-binding-id": {
+                "type": "string"
+              },
+              "locked-reason": {
+                "type": "string"
+              },
+              "run-image-id": {
+                "type": "string"
+              },
+              "vcs-repo": {
+                "type": "object",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "display-identifier": {
+                    "type": "string"
+                  },
+                  "github-app-installation-id": {
+                    "type": "string"
+                  },
+                  "identifier": {
+                    "type": "string"
+                  },
+                  "ingress-submodules": {
+                    "type": "boolean"
+                  },
+                  "oauth-token-id": {
+                    "type": "string"
+                  },
+                  "repository-http-url": {
+                    "type": "string"
+                  },
+                  "service-provider": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "boolean"
+                  },
+                  "tags-regex": {
+                    "type": "string"
+                  },
+                  "webhook-url": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "relationships": {
+            "properties": {
+              "agent-pool": {
+                "properties": {
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -29,6 +29,7 @@ import (
 var (
 	errInvalidRunnerJobID     = errors.New("invalid runner job ID")
 	errUpgradeAdmissionPaused = errors.New("launcher admission paused for upgrade")
+	errClaimOrganizationBusy  = errors.New("job organization is busy")
 )
 
 func (h *RunnerAgentHandler) activeClaims(ctx context.Context, runnerID uuid.UUID) []runnercontract.ActiveClaim {
@@ -104,6 +105,19 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 		scoped := *h
 		scoped.db = tx
 		scoped.jobExecRepo = repository.NewRunnerJobExecutionRepository(tx)
+		// Keep the organization first, but leave time for the launcher to retry if a delete holds it.
+		lockCtx, cancel := context.WithTimeout(ctx, time.Second)
+		guard := scoped
+		guard.db = tx.WithContext(lockCtx)
+		err := guard.lockJobOrganization(id)
+		timedOut := errors.Is(lockCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+		cancel()
+		if err != nil {
+			if timedOut {
+				return errClaimOrganizationBusy
+			}
+			return err
+		}
 		switch kind {
 		case models.JobTypeAnsibleJob:
 			job, created, err := repository.NewAnsibleJobRepository(tx).ClaimAttempt(ctx, jobID, runnerID, settings.RunTimeoutLimits(os.Getenv), req)
@@ -190,6 +204,8 @@ func placementColumns(current models.JobPlacement, report *runnercontract.Placem
 
 func writeRunnerClaimError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, errClaimOrganizationBusy):
+		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The job organization is busy. Retry the claim.")
 	case errors.Is(err, errUpgradeAdmissionPaused):
 		jsonapi.WriteCodedError(c, http.StatusServiceUnavailable, "runner-upgrade-admission-paused",
 			"Service Unavailable", "New launcher work is paused during this upgrade. Retry after cutover.")

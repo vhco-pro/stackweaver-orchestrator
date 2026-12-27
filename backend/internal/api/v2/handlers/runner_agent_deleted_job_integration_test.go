@@ -8,13 +8,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/executor"
 	"github.com/michielvha/stackweaver/backend/internal/launcher"
 	"github.com/michielvha/stackweaver/core/models"
@@ -33,9 +36,10 @@ func (f *claimRouteFixture) execution(t *testing.T, job uuid.UUID) models.Runner
 	return execution
 }
 
+// deleteJob removes the row of a job that may still run, as the delete of its project does.
 func (f *claimRouteFixture) deleteJob(t *testing.T, job uuid.UUID) {
 	t.Helper()
-	if err := repository.NewAnsibleJobRepository(f.db).Delete(job); err != nil {
+	if err := f.db.Delete(&models.AnsibleJob{}, "id = ?", job).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -158,6 +162,43 @@ func TestRunnerCompletion_ADeletedJobKeepsAnotherLaunchersExecution(t *testing.T
 	}
 	if execution := f.execution(t, job); execution.Status != models.JobExecutionStatusRunning || execution.FinishedAt != nil {
 		t.Errorf("the execution is %q, finished %v; want it running", execution.Status, execution.FinishedAt)
+	}
+}
+
+// A completion of an earlier attempt, which arrives after the same launcher claimed the job again and the
+// job was deleted, leaves the execution of the later attempt running. The later attempt's own report
+// settles it. An execution with an unknown attempt stays unsettled.
+func TestRunnerCompletion_ADeletedJobKeepsALaterAttemptsExecution(t *testing.T) {
+	reports := map[string]func(t *testing.T, f *claimRouteFixture, job uuid.UUID, token runnercontract.JobToken){
+		"with the job token": func(t *testing.T, f *claimRouteFixture, job uuid.UUID, token runnercontract.JobToken) {
+			t.Helper()
+			f.report(t, job, token, runnercontract.JobCompleteRequest{Status: "failed"})
+		},
+		"with the launcher's key": func(t *testing.T, f *claimRouteFixture, job uuid.UUID, _ runnercontract.JobToken) {
+			t.Helper()
+			f.do(t, f.token, http.MethodPost, "/jobs/"+job.String()+"/complete", runnercontract.JobCompleteRequest{
+				RunnerID: f.runnerA1.ID.String(), Status: "failed", Attempt: 1, ErrorMessage: "stopped after a restart",
+			})
+		},
+	}
+	for name, report := range reports {
+		for attempt, want := range map[int]models.JobExecutionStatus{
+			2: models.JobExecutionStatusRunning, 1: models.JobExecutionStatusFailed, 0: models.JobExecutionStatusRunning,
+		} {
+			t.Run(fmt.Sprintf("%s, an execution of attempt %d", name, attempt), func(t *testing.T) {
+				f := setupClaimRouteFixture(t)
+				job, token := f.startedAnsibleJob(t)
+				if got := f.execution(t, job).Attempt; got != 1 {
+					t.Errorf("the claim stored attempt %d on its execution, want 1", got)
+				}
+				f.deleteJob(t, job)
+				if err := f.db.Model(&models.RunnerJobExecution{}).Where("job_id = ?", job).Update("attempt", attempt).Error; err != nil {
+					t.Fatal(err)
+				}
+				report(t, f, job, token)
+				f.wantExecution(t, "after the report of attempt 1", job, want)
+			})
+		}
 	}
 }
 
@@ -314,4 +355,92 @@ func TestRunnerCompletion_ADeletedRunIsFinal(t *testing.T) {
 	if err := client.FailWith(ctx, id, token.Token, "killed", runnercontract.JobTokenRequest{Attempt: 1, Phase: "plan", RunType: "plan"}); err != nil {
 		t.Errorf("the launcher keeps the report: %v", err)
 	}
+}
+
+func TestRunnerCompletion_AStaleDeletedJobReportKeepsTheLaterToken(t *testing.T) {
+	f := setupClaimRouteFixture(t)
+	job, first := f.startedAnsibleJob(t)
+	id := job.String()
+	entered, release := make(chan struct{}), make(chan struct{})
+	f.beforeComplete = func(c *gin.Context) {
+		if principal, ok := callingJob(c); ok && principal.Attempt == 1 {
+			close(entered)
+			<-release
+		}
+	}
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	old := make(chan *httptest.ResponseRecorder, 1)
+	go func() { old <- f.report(t, job, first, runnercontract.JobCompleteRequest{Status: "failed"}) }()
+	select {
+	case <-entered:
+	case rec := <-old:
+		t.Fatalf("the first report did not authenticate: HTTP %d %s", rec.Code, rec.Body.String())
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first report did not reach the handler")
+	}
+	if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job).
+		Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil}).Error; err != nil {
+		t.Fatal(err)
+	}
+	start := f.expected(startRouteCases[0])
+	start.Attempt = 2
+	if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/start", start); rec.Code != http.StatusOK {
+		t.Fatalf("starting attempt 2: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/token", runnercontract.JobTokenRequest{Attempt: 2})
+	var second runnercontract.JobToken
+	if rec.Code != http.StatusOK {
+		t.Fatalf("minting the second token: HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &second); err != nil || second.Token == "" {
+		t.Fatalf("reading the second token: %v", err)
+	}
+	f.deleteJob(t, job)
+	close(release)
+	released = true
+	if rec := <-old; rec.Code != http.StatusNotFound {
+		t.Fatalf("the first report answered HTTP %d %s", rec.Code, rec.Body.String())
+	}
+	f.wantExecution(t, "after the first report", job, models.JobExecutionStatusRunning)
+	rec = f.do(t, second.Token, http.MethodPost, "/jobs/"+id+"/complete", runnercontract.JobCompleteRequest{
+		RunnerID: f.runnerA1.ID.String(), Attempt: 2, Status: "failed",
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("the second report answered HTTP %d %s, want job deleted", rec.Code, rec.Body.String())
+	}
+	f.wantExecution(t, "after the second report", job, models.JobExecutionStatusFailed)
+}
+
+// The token of a deleted job is good for the report of its end and nothing else: every request is
+// answered that the job is deleted, which stops the executor.
+func TestDeletedJob_ItsTokenOnlyReportsTheEnd(t *testing.T) {
+	f := setupClaimRouteFixture(t)
+	group := f.router.Group("/api/v2/runner", middleware.RunnerAuth(repository.NewRunnerRepository(f.db), nil))
+	group.GET("/jobs/:id/artifacts", f.handler.GetJobArtifacts)
+	group.GET("/jobs/:id/blob/*name", f.handler.GetJobBlob)
+	job, token := f.startedAnsibleJob(t)
+	f.deleteJob(t, job)
+	at := "/jobs/" + job.String()
+	for _, request := range []struct {
+		method, path string
+		body         any
+	}{
+		{http.MethodGet, at + "/status", nil},
+		{http.MethodGet, at + "/artifacts", nil},
+		{http.MethodGet, at + "/blob/cache/collection/" + strings.Repeat("a", 64), nil},
+		{http.MethodPost, at + "/output", runnercontract.JobOutputRequest{RunnerID: f.runnerA1.ID.String(), Output: "late"}},
+		{http.MethodPost, at + "/events", map[string]any{"event": "runner_output", "stdout": "late"}},
+		{http.MethodPost, at + "/complete", runnercontract.JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Attempt: 1, Status: "canceled"}},
+	} {
+		answer := f.do(t, token.Token, request.method, request.path, request.body)
+		if answer.Code != http.StatusNotFound || !strings.Contains(answer.Body.String(), runnercontract.ErrorCodeJobDeleted) {
+			t.Errorf("%s %s = %d %s, want 404 %s", request.method, request.path, answer.Code, answer.Body, runnercontract.ErrorCodeJobDeleted)
+		}
+	}
+	f.wantExecution(t, "after the report", job, models.JobExecutionStatusCanceled)
 }

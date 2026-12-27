@@ -76,14 +76,22 @@ func NewModulePublisher(
 	}
 }
 
-// CreateModule creates a new module (VCS-connected or standalone)
+// InitialGitTags holds the listing made before creating a Generic Git publishing module.
+type InitialGitTags struct {
+	Names models.TagNames
+	Queue func(*gorm.DB, *models.Module) error
+}
+
+// CreateModule creates a new module (VCS-connected or standalone).
 func (p *ModulePublisher) CreateModule(
+	ctx context.Context,
 	organizationID uuid.UUID,
 	name, provider, description string,
 	vcsConnectionID *uuid.UUID,
 	vcsRepository string,
 	autoPublishTags bool,
 	publishedBy uuid.UUID,
+	initial *InitialGitTags,
 ) (*models.Module, error) {
 	// Validate module name and provider
 	if name == "" || provider == "" {
@@ -108,16 +116,23 @@ func (p *ModulePublisher) CreateModule(
 	}
 
 	if vcsConnectionID != nil {
-		vcsConn, err := p.vcsConnectionRepo.GetByID(*vcsConnectionID)
+		vcsConn, err := p.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(*vcsConnectionID, organizationID)
 		if err != nil {
 			return nil, fmt.Errorf("VCS connection not found: %w", err)
 		}
 		module.VCSConnection = vcsConn
-		module.Source = fmt.Sprintf("https://github.com/%s", vcsRepository) // TODO: Support GitLab
+		if vcsConn.Provider != models.VCSProviderGit {
+			module.Source = fmt.Sprintf("https://github.com/%s", vcsRepository) // TODO: Support GitLab
+		}
 	}
 
-	if err := p.moduleRepo.Create(module); err != nil {
-		return nil, fmt.Errorf("failed to create module: %w", err)
+	if initial != nil {
+		err = p.moduleRepo.CreateWithInitialTags(ctx, module, initial.Names, func(tx *gorm.DB) error { return initial.Queue(tx, module) })
+	} else {
+		err = p.moduleRepo.Create(module)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("creating the module: %w", err)
 	}
 
 	return module, nil
@@ -310,19 +325,10 @@ func (p *ModulePublisher) createTarball(sourceDir, outputPath string) (err error
 			return err
 		}
 
-		// Skip hidden files and directories
-		if strings.HasPrefix(info.Name(), ".") {
+		if unpublishedModulePath(info.Name(), info.IsDir()) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
-			return nil
-		}
-
-		// Skip .git, .terraform, *.tfstate, .terraform.lock.hcl
-		if info.IsDir() && (info.Name() == ".git" || info.Name() == ".terraform") {
-			return filepath.SkipDir
-		}
-		if !info.IsDir() && (strings.HasSuffix(path, ".tfstate") || strings.HasSuffix(path, ".terraform.lock.hcl")) {
 			return nil
 		}
 
@@ -430,6 +436,7 @@ func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error
 	tarReader := tar.NewReader(content)
 
 	entries, written := 0, int64(0)
+	var linkErr error
 	count := func() error {
 		if entries++; entries > p.limits.entries {
 			return fmt.Errorf("%w: it holds more than %d entries", ErrArchiveTooLarge, p.limits.entries)
@@ -469,6 +476,16 @@ func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error
 		}
 
 		switch header.Typeflag {
+		case tar.TypeSymlink, tar.TypeLink:
+			// Unpublished paths can be skipped. Keep checking archive limits
+			// even after finding a link that prevents publication.
+			if linkErr == nil && !unpublishedModulePath(filepath.Clean(safeName), false) {
+				kind := "symbolic link"
+				if header.Typeflag == tar.TypeLink {
+					kind = "hard link"
+				}
+				linkErr = fmt.Errorf("archive entry %q is a %s: module uploads require files and directories", header.Name, kind)
+			}
 		case tar.TypeDir:
 			if err := makeParents(targetPath, count); err != nil {
 				return err
@@ -508,7 +525,19 @@ func (p *ModulePublisher) extractTarball(reader io.Reader, destDir string) error
 
 	// The archive can end before the upload does, and the checksum is at the very end.
 	_, err = io.Copy(io.Discard, content)
-	return err
+	if err != nil {
+		return err
+	}
+	return linkErr
+}
+
+func unpublishedModulePath(name string, isDir bool) bool {
+	for part := range strings.SplitSeq(name, string(filepath.Separator)) {
+		if strings.HasPrefix(part, ".") {
+			return true
+		}
+	}
+	return !isDir && (strings.HasSuffix(name, ".tfstate") || strings.HasSuffix(name, ".terraform.lock.hcl"))
 }
 
 // makeParents makes the directories above path that do not exist, calling count before each.

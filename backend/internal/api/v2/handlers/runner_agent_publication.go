@@ -105,7 +105,7 @@ func (h *RunnerAgentHandler) publishRunnerState(c *gin.Context, hold *models.Run
 			writePublicationError(c, err)
 			return
 		}
-		version := models.StateVersion{Serial: metadata.Serial, Lineage: metadata.Lineage}
+		version := models.StateVersion{ResourcesProcessed: new(bool), Serial: metadata.Serial, Lineage: metadata.Lineage}
 		if run.ConfigurationVersionID != nil {
 			if config, err := h.runConfigurationVersion(run); err == nil {
 				version.CommitHash, version.Committer = config.CommitHash, config.Committer
@@ -124,10 +124,8 @@ func (h *RunnerAgentHandler) publishRunnerState(c *gin.Context, hold *models.Run
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "State publication receipt is unavailable")
 		return
 	}
-	var decoded map[string]any
-	if err := json.Unmarshal(raw, &decoded); err == nil {
-		_ = h.stateService.Materialize(*publication.StateVersionID, decoded)
-	}
+	release()
+	h.stateService.ProcessStoredState(ctx, *publication.StateVersionID)
 	jsonapi.WriteMeta(c, http.StatusOK, runnercontract.StatePublicationReceipt{
 		VersionID: *publication.StateVersionID, Version: publication.StateVersion, PublicationID: publication.ID.String(),
 		SHA256: hex.EncodeToString(publication.Digest), SizeBytes: publication.Size,

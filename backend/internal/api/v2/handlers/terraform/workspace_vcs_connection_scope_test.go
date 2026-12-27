@@ -467,3 +467,56 @@ func TestWorkspaceVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkspaceGenericGitRequiresBranchAndWritesProvider(t *testing.T) {
+	f := setupWorkspaceConnections(t)
+	path := "/api/v2/organizations/" + f.orgName + "/workspaces"
+	providers := []struct {
+		provider               models.VCSProvider
+		installation, expected string
+	}{
+		{models.VCSProviderGit, "", "git"},
+		{models.VCSProviderGitHub, "", "github"},
+		{models.VCSProviderGitHub, "9169991", "github"},
+		{models.VCSProviderAzureDevOps, "", "ado_services"},
+		{models.VCSProviderGitLab, "", "gitlab_hosted"},
+		{models.VCSProviderBitbucket, "", "bitbucket_hosted"},
+		{"unrecognized", "", "github"},
+	}
+	for _, test := range providers {
+		conn := models.VCSConnection{
+			ID: uuid.New(), OrganizationID: f.own.OrganizationID, AccountName: uuid.NewString(),
+			Provider: test.provider, InstallationID: test.installation,
+		}
+		if err := f.db.Create(&conn).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.db.Where("id = ?", conn.ID).Delete(&models.VCSConnection{}).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		name := "git-contract-" + uuid.NewString()[:8]
+		repo := map[string]any{"identifier": "team/infra/network.git", "oauth-token-id": conn.ID.String()}
+		attrs := map[string]any{"name": name, "vcs-repo": repo}
+		if test.provider == models.VCSProviderGit {
+			if w := f.send(t, http.MethodPost, path, attrs); w.Code != http.StatusUnprocessableEntity {
+				t.Errorf("Generic Git create without branch = %d, want 422", w.Code)
+			}
+			repo["branch"] = "main"
+			repo["identifier"] = "team/../network.git"
+			if w := f.send(t, http.MethodPost, path, attrs); w.Code != http.StatusUnprocessableEntity {
+				t.Errorf("Generic Git create with invalid repository = %d, want 422", w.Code)
+			}
+			repo["identifier"] = "team/infra/network.git"
+		}
+		attrs["name"] = name + "-valid"
+		w := f.send(t, http.MethodPost, path, attrs)
+		if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), `"service-provider":"`+test.expected+`"`) {
+			t.Errorf("%s create = %d, want service-provider %q", test.provider, w.Code, test.expected)
+		}
+		if test.provider == models.VCSProviderGit && !strings.Contains(w.Body.String(), `"oauth-token-id":"`+conn.ID.String()+`"`) {
+			t.Error("Generic Git response did not contain the connection ID as oauth-token-id")
+		}
+	}
+}

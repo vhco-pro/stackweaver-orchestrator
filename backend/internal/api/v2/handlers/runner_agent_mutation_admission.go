@@ -142,6 +142,23 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 		refuseWithoutIdentity(c, run.ID, err)
 		return
 	}
+	receipt := runnercontract.MutationAdmissionReceipt{EnvironmentVars: environment}
+	if len(proof.EphemeralVariables) != 0 && h.variableService != nil {
+		values, err := h.variableService.GetVariablesWithMetaForRun(ctx, run.WorkspaceID)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		receipt.Variables = make(map[string]string)
+		for _, name := range proof.EphemeralVariables {
+			if input, ok := values[name]; ok {
+				receipt.Variables[name] = input.Value
+				if input.HCL {
+					receipt.VariablesHCL = append(receipt.VariablesHCL, name)
+				}
+			}
+		}
+	}
 	granted, err := repository.NewRunRepository(h.db).AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
 		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,
 		TimeoutLimits: settings.RunTimeoutLimits(os.Getenv), ReportGrace: apikey.JobTokenGrace,
@@ -155,11 +172,11 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	case err != nil:
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 	default:
-		jsonapi.WriteMeta(c, http.StatusOK, runnercontract.MutationAdmissionReceipt{
-			HoldID: granted.ID.String(), PreparationSHA256: granted.PreparationSHA256,
-			ExecutionDeadline: granted.ExecutionDeadline, ReportDeadline: granted.ReportDeadline,
-			EnvironmentVars: environment,
-		})
+		receipt.HoldID = granted.ID.String()
+		receipt.PreparationSHA256 = granted.PreparationSHA256
+		receipt.ExecutionDeadline = granted.ExecutionDeadline
+		receipt.ReportDeadline = granted.ReportDeadline
+		jsonapi.WriteMeta(c, http.StatusOK, receipt)
 	}
 }
 

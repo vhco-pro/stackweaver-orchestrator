@@ -1,0 +1,69 @@
+{
+  "method": "GET",
+  "path": "/api/v2/runs/:id/provider-lock",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "apply": {
+          "covered": false,
+          "providers": [
+            {
+              "configured-source": "registry",
+              "hashes": [
+                "zh:abcd"
+              ],
+              "in-committed-lock": false,
+              "installed": true,
+              "source-address": "registry.opentofu.org/example/test",
+              "version": "1.0.0"
+            }
+          ]
+        },
+        "level": "organization",
+        "lock-file-present": false,
+        "lock-file-sha256": "",
+        "mode": "update",
+        "plan": {
+          "covered": false,
+          "providers": [
+            {
+              "configured-source": "registry",
+              "hashes": [
+                "zh:abcd"
+              ],
+              "in-committed-lock": false,
+              "installed": true,
+              "source-address": "registry.opentofu.org/example/test",
+              "version": "1.0.0"
+            }
+          ]
+        }
+      },
+      "id": "\u003cid\u003e",
+      "type": "provider-locks"
+    }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "apply": {
+            "covered": null,
+            "providers": []
+          },
+          "level": "organization",
+          "lock-file-present": null,
+          "lock-file-sha256": "",
+          "mode": "update",
+          "plan": {
+            "covered": null,
+            "providers": []
+          }
+        },
+        "id": "\u003cid\u003e",
+        "type": "provider-locks"
+      }
+    }
+  ]
+}

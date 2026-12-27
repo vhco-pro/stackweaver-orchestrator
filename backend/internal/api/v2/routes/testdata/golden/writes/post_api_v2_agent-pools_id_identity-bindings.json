@@ -98,5 +98,23 @@
       },
       "type": "identity-bindings"
     }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "object-present": {
+                "type": "boolean"
+              },
+              "reported-at": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

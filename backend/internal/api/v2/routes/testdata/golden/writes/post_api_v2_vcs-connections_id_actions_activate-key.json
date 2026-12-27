@@ -1,0 +1,55 @@
+{
+  "method": "POST",
+  "path": "/api/v2/vcs-connections/:id/actions/activate-key",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "repository": "team/infra/network.git"
+        },
+        "type": "vcs-connection-tests"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string"
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.GitConnectionActionRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "branch-count": 1,
+        "default-branch": "main",
+        "error-class": "",
+        "status": "ok"
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "vcs-connection-tests"
+    }
+  }
+}

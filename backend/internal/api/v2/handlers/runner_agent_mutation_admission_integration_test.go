@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,11 @@ func (a *admissionTestAuthority) Ready(_ context.Context, _ runnercontract.Mutat
 }
 
 func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
+	testVerifiedMutation(t, nil, false)
+}
+
+func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
+	t.Helper()
 	f := setupAgentPrepFixture(t)
 	pub, secret, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -79,6 +85,7 @@ func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
 	authority := &admissionTestAuthority{key: pub}
 	router, keys := f.jobDataRouterWithMutationAuthority(t, authority)
 	run := f.seedRun(t, f.runnerA1)
+	setEngineWorkspaceVersion(t, f.db, run, "1.9.2")
 	if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "plan-job"); code != http.StatusOK {
 		t.Fatalf("minting plan job token: status %d", code)
 	}
@@ -96,6 +103,7 @@ func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
 	if uploaded.Code != http.StatusOK {
 		t.Fatalf("uploading saved plan: status %d (%s)", uploaded.Code, uploaded.Body.String())
 	}
+	setEngineWorkspaceVersion(t, f.db, run, "1.9.4")
 	f.startSavedPlanApply(t, router, keys, run.ID)
 	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
 		"placement_driver": "docker", "placement_placement_id": "job-attempt-2",
@@ -103,6 +111,15 @@ func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := f.keys["apply-job"]
+	value := "current"
+	if hcl {
+		value = "[42]"
+	}
+	for name, input := range map[string]string{"token": value, "ordinary": "one", "disabled": "two", "shadowed": "three"} {
+		if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "terraform", Key: name, Value: input, HCL: hcl && name == "token"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "env", Key: "SYNTHETIC_PROVIDER_AUTH", Value: "mutation-only", Sensitive: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -120,13 +137,17 @@ func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if assets.Code != http.StatusOK || prep.MutationClaim == nil || prep.MutationClaim.ReporterID != key.ID.String() ||
-		len(prep.EnvironmentVars) != 0 || strings.Contains(assets.Body.String(), "mutation-only") {
+		len(prep.Variables) != 0 || len(prep.EnvironmentVars) != 0 || strings.Contains(assets.Body.String(), "mutation-only") {
 		t.Fatalf("guarded preparation did not return credential-free artifacts: status %d", assets.Code)
+	}
+	if prep.TofuVersion != "1.9.2" {
+		t.Errorf("guarded apply received OpenTofu %q, want the planned version 1.9.2", prep.TofuVersion)
 	}
 	digest := sha256.Sum256([]byte(plan))
 	deadline := time.Now().UTC().Truncate(time.Microsecond).Add(15 * time.Minute)
 	prepared := runnercontract.MutationPreparation{
-		OrganizationID: key.OrganizationID.String(), PoolID: f.runnerA1.AgentPoolID.String(),
+		EphemeralVariables: names,
+		OrganizationID:     key.OrganizationID.String(), PoolID: f.runnerA1.AgentPoolID.String(),
 		LauncherID: f.runnerA1.ID.String(), ReporterID: key.ID.String(), WorkspaceID: run.WorkspaceID,
 		RunID: run.ID, Attempt: 2, RunType: "apply", Driver: "docker", PlacementID: "job-attempt-2",
 		RuntimeIdentity: `{"boot_id":"test-boot","scope_id":"test-scope","container_id":"job-attempt-2"}`, PlanSHA256: hex.EncodeToString(digest[:]),
@@ -154,6 +175,11 @@ func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
 		return rec
 	}
 	matching := sign(prepared)
+	tampered := matching
+	tampered.Preparation = []byte(strings.Replace(string(matching.Preparation), "token", "ordinary", 1))
+	if string(tampered.Preparation) != string(matching.Preparation) {
+		admit(tampered, http.StatusConflict)
+	}
 	forged := sign(prepared)
 	forged.Signature[0] ^= 1
 	admit(forged, http.StatusConflict)
@@ -188,6 +214,13 @@ func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt := response.Meta
+	if slices.Contains(names, "token") {
+		if len(receipt.Variables) != 1 || receipt.Variables["token"] != value || slices.Contains(receipt.VariablesHCL, "token") != hcl || len(receipt.VariablesHCL) > 1 {
+			t.Fatalf("admission returned incorrect variables or HCL keys")
+		}
+	} else if len(receipt.Variables) != 0 || len(receipt.VariablesHCL) != 0 {
+		t.Fatal("admission returned unrequested variables")
+	}
 	var held models.RunnerMutationAttempt
 	if err := f.db.Take(&held, "id = ?", receipt.HoldID).Error; err != nil {
 		t.Fatalf("admission answered before committing the hold: %v", err)

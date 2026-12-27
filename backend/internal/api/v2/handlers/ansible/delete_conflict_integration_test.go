@@ -136,6 +136,7 @@ func setupCredentialDelete(t *testing.T) *credentialDeleteFixture {
 	f.router.DELETE("/ansible/credentials/:id", credentials.Delete)
 	f.router.DELETE("/ansible/inventories/:id", inventories.Delete)
 	f.router.DELETE("/ansible/playbooks/:id", playbooks.DeletePlaybook)
+	f.router.DELETE("/ansible/job-templates/:id", playbooks.DeleteTemplate)
 	templateRepo := repository.NewAnsibleJobTemplateRepository(db)
 	jobs := NewJobHandler(
 		ansiblesvc.NewJobService(
@@ -145,6 +146,7 @@ func setupCredentialDelete(t *testing.T) *credentialDeleteFixture {
 		projectRepo, orgRepo, templateRepo, authService, rbacService,
 	)
 	f.router.GET("/ansible/jobs/:id", jobs.Get)
+	f.router.DELETE("/ansible/jobs/:id", jobs.Delete)
 	f.router.POST("/ansible/jobs/:id/actions/relaunch", jobs.Relaunch)
 	return f
 }

@@ -128,9 +128,15 @@ func (s *MonitorService) markStaleRunners(ctx context.Context) {
 		if err := tx.Exec("SET LOCAL statement_timeout = '5s'").Error; err != nil {
 			return err
 		}
-		runners := repository.NewRunnerRepository(tx)
-		var err error
-		if marked, err = runners.MarkOfflineBefore(observed.Add(-s.threshold)); err != nil {
+		cutoff := observed.Add(-s.threshold)
+		runners, err := repository.NewRunnerRepository(tx).HoldingOrganizations(cutoff)
+		if err != nil {
+			return err
+		}
+		if err := s.budgetError(cycleCtx, observed); err != nil {
+			return err
+		}
+		if marked, err = runners.MarkOfflineBefore(cutoff); err != nil {
 			return err
 		}
 		if err := s.budgetError(cycleCtx, observed); err != nil {
@@ -154,7 +160,7 @@ func (s *MonitorService) markStaleRunners(ctx context.Context) {
 		if err := s.budgetError(cycleCtx, observed); err != nil {
 			return err
 		}
-		lost, err = s.settleLostWork(cycleCtx, tx, observed)
+		lost, err = s.settleLostWork(cycleCtx, tx, runners, observed)
 		return errors.Join(err, s.budgetError(cycleCtx, observed))
 	})
 	if err != nil {
@@ -179,8 +185,9 @@ func (s *MonitorService) markStaleRunners(ctx context.Context) {
 }
 
 // recoverLostSyncs settles the running inventory syncs of lost launchers, each in its own transaction
-// that takes the inventory's sync lock first, then the work item and the runner row, re-queues the
-// item and revokes its job tokens (#1166, D1). It returns how many it settled.
+// that takes the item's organization and its inventory's sync lock first, then the work item and the
+// runner row, re-queues the item and revokes its job tokens (#1166, D1). An item whose organization or
+// inventory is busy is left for the next cycle. It returns how many it settled.
 func (s *MonitorService) recoverLostSyncs(ctx context.Context, started time.Time) int {
 	if s.runRepo == nil || s.revoker == nil {
 		return 0
@@ -196,10 +203,14 @@ func (s *MonitorService) recoverLostSyncs(ctx context.Context, started time.Time
 			break
 		}
 		err := s.runnerRepo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := ansible.LockWorkItemInventory(tx, id); err != nil {
+			runners := repository.NewRunnerRepository(tx)
+			if held, err := runners.HoldWorkItemOrganization(id); err != nil || !held {
 				return err
 			}
-			settled, err := repository.NewRunnerRepository(tx).RecoverLostSync(id)
+			if held, err := ansible.TryLockWorkItemInventory(tx, id); err != nil || !held {
+				return err
+			}
+			settled, err := runners.RecoverLostSync(id)
 			if err != nil || !settled {
 				return err
 			}
@@ -236,11 +247,11 @@ func (s *MonitorService) budgetError(ctx context.Context, started time.Time) err
 // plan re-dispatches as a new attempt, an apply and an Ansible job end with "runner lost", and the
 // state lock and the job tokens of each are released, so an orphan that outlives its launcher can
 // neither complete nor upload state for work now settled or running elsewhere.
-func (s *MonitorService) settleLostWork(ctx context.Context, tx *gorm.DB, started time.Time) (repository.LostLauncherOutcome, error) {
+func (s *MonitorService) settleLostWork(ctx context.Context, tx *gorm.DB, runners *repository.RunnerRepository, started time.Time) (repository.LostLauncherOutcome, error) {
 	if s.runRepo == nil || s.revoker == nil {
 		return repository.LostLauncherOutcome{}, nil
 	}
-	out, err := repository.NewRunnerRepository(tx).ApplyLostLauncherOutcome()
+	out, err := runners.ApplyLostLauncherOutcome()
 	if err != nil {
 		return out, err
 	}

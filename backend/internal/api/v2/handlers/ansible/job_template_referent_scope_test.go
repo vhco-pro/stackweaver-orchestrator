@@ -58,20 +58,20 @@ func (f *neighbourScopeFixture) templateWrites() (orgTemplates, template string,
 		}
 	}
 	return orgTemplates, template, []neighbourWrite{
-		{"a job template naming a credential", create(orgTemplates, "credentials"), f.otherSSH, "credential not found"},
+		{"a job template naming a credential", create(orgTemplates, "credentials"), f.otherSSH, f.credentialNotFound()},
 		{"a job template naming an inventory", create(orgTemplates, "inventory"), f.otherInventory, "inventory not found"},
-		{"a job template naming a playbook", create(orgTemplates, "playbook"), f.otherPlaybook, "playbook not found"},
-		{"a job template update naming a credential", update("credentials"), f.otherSSH, "credential not found"},
+		{"a job template naming a playbook", create(orgTemplates, "playbook"), f.otherPlaybook, f.playbookNotFound()},
+		{"a job template update naming a credential", update("credentials"), f.otherSSH, f.credentialNotFound()},
 		{"a job template update naming an inventory", update("inventory"), f.otherInventory, "inventory not found"},
 		// The next two did refuse another organization's row before, in words an unknown
 		// identifier did not get, which told the caller that the row is there: "Playbook does not
 		// belong to this template's organization" against "Playbook not found", and a 400 for a
 		// credential of another organization against a 404 for one that does not exist.
-		{"a job template update naming a playbook", update("playbook"), f.otherPlaybook, "playbook not found"},
+		{"a job template update naming a playbook", update("playbook"), f.otherPlaybook, f.playbookNotFound()},
 		{"a template credential attach", func(t *testing.T, id string) (int, []byte) {
 			t.Helper()
 			return f.call(t, http.MethodPost, template+"/credentials", `{"data":{"type":"ansible-credentials","id":"`+id+`"}}`)
-		}, f.otherSSH, "credential not found"},
+		}, f.otherSSH, f.credentialNotFound()},
 	}
 }
 

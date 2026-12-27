@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/core/models"
@@ -304,6 +305,7 @@ func (h *AdminTofuVersionsHandler) Update(c *gin.Context) {
 		}
 	}
 
+	loaded := version
 	if req.Data.Attributes.Version != nil {
 		version.Version = *req.Data.Attributes.Version
 	}
@@ -349,7 +351,10 @@ func (h *AdminTofuVersionsHandler) Update(c *gin.Context) {
 		version.ArchsJSON = marshalArchs(validArchs)
 	}
 
-	if err := repository.UpdateExisting(h.db, &version, version.ID, "tofu version"); err != nil {
+	if err := repository.UpdateTofuVersion(h.db.WithContext(c.Request.Context()), &loaded, &version); err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Terraform version not found")
 			return
@@ -507,7 +512,8 @@ func ensureInstallationDefault(db *gorm.DB, getenv func(string) string) {
 // default OpenTofu version (#1069, D4), which TFE's terraform-versions resource has no attribute for.
 type tofuVersionsMeta struct {
 	jsonapi.PaginationMeta
-	InstallationDefaultVersion string `json:"installation-default-version"`
+	InstallationDefaultVersion  string `json:"installation-default-version"`
+	WorkspaceVersionConstraints bool   `json:"workspace-version-constraints,omitempty"`
 }
 
 func (h *AdminTofuVersionsHandler) listMeta(page jsonapi.PaginationMeta) tofuVersionsMeta {
@@ -535,7 +541,9 @@ func (h *AdminTofuVersionsHandler) ListEnabled(c *gin.Context) {
 		data = append(data, formatTerraformVersion(&v))
 	}
 
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, h.listMeta(jsonapi.NewFullPageMeta(len(data))))
+	meta := h.listMeta(jsonapi.NewFullPageMeta(len(data)))
+	meta.WorkspaceVersionConstraints = true
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, meta)
 }
 
 // filterValidArchs returns only archs with non-empty URLs.

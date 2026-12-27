@@ -835,3 +835,16 @@ func TestOrgWall_AgnosticRouteHoldsAnOrganizationKeyToItsScope(t *testing.T) {
 		})
 	}
 }
+
+func TestOrgWall_ProviderLockCrossOrg(t *testing.T) {
+	bound := uuid.New()
+	code := runWall(t, wallTestCase{
+		route:     "/api/v2/runs/:id/provider-lock",
+		reqPath:   "/api/v2/runs/run-123/provider-lock",
+		tokenKind: models.APIKeyKindOrg, tokenOrgID: &bound,
+		resolver: &fakeResolver{org: uuid.New()}, wantStatus: http.StatusNotFound,
+	})
+	if code != http.StatusNotFound {
+		t.Fatal(code)
+	}
+}

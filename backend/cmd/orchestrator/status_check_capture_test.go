@@ -12,6 +12,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +37,7 @@ import (
 
 type adoStatusPost struct {
 	path, auth, state, description string
+	githubContext, targetURL       string
 }
 
 // recordingTransport answers every request with 200 and records the Azure DevOps status posts.
@@ -44,16 +47,26 @@ type recordingTransport struct {
 }
 
 func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && req.URL.Host == "api.github.com" && req.URL.Path == "/app/installations/1/access_tokens" {
+		body := fmt.Sprintf(`{"token":"test-installation-token","expires_at":%q}`, time.Now().Add(time.Hour).Format(time.RFC3339))
+		return &http.Response{StatusCode: http.StatusCreated, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: req}, nil
+	}
 	var body struct {
-		State       string `json:"state"`
-		Description string `json:"description"`
+		State       string          `json:"state"`
+		Description string          `json:"description"`
+		Context     json.RawMessage `json:"context"`
+		TargetURL   string          `json:"target_url"`
 	}
 	if req.Body != nil {
 		data, _ := io.ReadAll(req.Body)
 		_ = json.Unmarshal(data, &body)
 	}
+	var githubContext string
+	if req.URL.Host == "api.github.com" {
+		_ = json.Unmarshal(body.Context, &githubContext)
+	}
 	r.mu.Lock()
-	r.posts = append(r.posts, adoStatusPost{path: req.URL.Host + req.URL.Path, auth: req.Header.Get("Authorization"), state: body.State, description: body.Description})
+	r.posts = append(r.posts, adoStatusPost{path: req.URL.Host + req.URL.Path, auth: req.Header.Get("Authorization"), state: body.State, description: body.Description, githubContext: githubContext, targetURL: body.TargetURL})
 	r.mu.Unlock()
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader([]byte(`{"id":1}`))), Header: http.Header{}, Request: req}, nil
 }
@@ -83,6 +96,7 @@ func TestPRStatus_AzureDevOpsFollowsTheCapture(t *testing.T) {
 	}
 	cv := &models.ConfigurationVersion{
 		WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs", Speculative: true,
+		VCSRepository: ws.VCSRepository, VCSConnectionID: &conn.ID,
 		CommitHash: "abcdefabcdefabcdefabcdefabcdefabcdefabcd", FetchRef: "refs/heads/feature", PRNumber: 7, SourceBranch: "feature",
 	}
 	if err := db.Create(cv).Error; err != nil {
@@ -196,7 +210,7 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 		t.Helper()
 		workspace := &models.Workspace{ProjectID: project.ID, Name: fmt.Sprintf("status-poll-%d", pr), VCSConnectionID: &conn.ID, VCSRepository: "infra/network"}
 		create(workspace, func() any { return workspace.ID })
-		cv := &models.ConfigurationVersion{WorkspaceID: workspace.ID, Speculative: true, CommitHash: commit, PRNumber: pr}
+		cv := &models.ConfigurationVersion{WorkspaceID: workspace.ID, Speculative: true, CommitHash: commit, PRNumber: pr, VCSRepository: workspace.VCSRepository, VCSConnectionID: &conn.ID}
 		create(cv, func() any { return cv.ID })
 		run := &models.Run{WorkspaceID: workspace.ID, ConfigurationVersionID: &cv.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanOnly}
 		create(run, func() any { return run.ID })
@@ -284,6 +298,168 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 	rec.posts = nil
 	poll()
 	wantPost(8, "succeeded", "All 2 workspace plans passed")
+
+	for i, scenario := range []string{"retarget", "reopen"} {
+		t.Run(scenario, func(t *testing.T) {
+			pr := 17 + i
+			old := seed(pr)
+			cv := &models.ConfigurationVersion{}
+			if err := db.First(cv, "id = ?", *old.ConfigurationVersionID).Error; err != nil {
+				t.Fatal(err)
+			}
+			head := uuid.NewString()
+			if err := db.Model(cv).Update("commit_hash", head).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(old).Update("status", models.RunStatusPending).Error; err != nil {
+				t.Fatal(err)
+			}
+			runs := repository.NewRunRepository(db)
+			if _, err := runs.CancelPendingPullRequestRuns(t.Context(), old.WorkspaceID, pr); err != nil {
+				t.Fatal(err)
+			}
+
+			workspaceID := old.WorkspaceID
+			if scenario == "retarget" {
+				next := &models.Workspace{ProjectID: project.ID, Name: "release", VCSBranch: "release"}
+				create(next, func() any { return next.ID })
+				workspaceID = next.ID
+			}
+			nextCV := &models.ConfigurationVersion{WorkspaceID: workspaceID, Speculative: true, CommitHash: head, PRNumber: pr, VCSRepository: "infra/network", VCSConnectionID: &conn.ID}
+			create(nextCV, func() any { return nextCV.ID })
+			next := &models.Run{WorkspaceID: workspaceID, ConfigurationVersionID: &nextCV.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanOnly}
+			create(next, func() any { return next.ID })
+			state, description, ok, err := aggregateCommitStatus(t.Context(), runs, nextCV, conn, org.ID)
+			if err != nil || !ok || state != vcs.StatusStateSuccess || description != "All 1 workspace plans passed" {
+				t.Errorf("aggregate = %s, %q, %t, %v; want one passing workspace plan", state, description, ok, err)
+			}
+
+			// A workspace check for the old base is resolved. A reopened PR's
+			// replacement owns the same workspace check.
+			if err := db.Model(org).Update("aggregated_commit_status_enabled", false).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := db.Model(org).Update("aggregated_commit_status_enabled", true).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			if err := db.First(old, "id = ?", old.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			rec.posts = nil
+			if err := updatePRStatusCheck(t.Context(), &repository.PRStatusRun{Run: *old}, runs, repository.NewWorkspaceRepository(db),
+				repository.NewConfigurationVersionRepository(db), repository.NewVCSConnectionRepository(db),
+				nil, vcs.NewAzureDevOpsStatusService(nil, nil), nil); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "reopen" {
+				if len(rec.posts) != 0 {
+					t.Errorf("old run posted %+v, want the replacement to own the workspace check", rec.posts)
+				}
+			} else {
+				wantPost(pr, "succeeded", "Plan not required")
+			}
+		})
+	}
+
+	t.Run("GitHub pull requests share a workspace check", func(t *testing.T) {
+		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		github := vcs.NewGitHubStatusService(vcs.NewGitHubAppService("1", key))
+		connection := &models.VCSConnection{OrganizationID: org.ID, Provider: models.VCSProviderGitHub, InstallationID: "1"}
+		create(connection, func() any { return connection.ID })
+		workspace := &models.Workspace{ProjectID: project.ID, Name: "shared-check", VCSConnectionID: &connection.ID, VCSRepository: "infra/network"}
+		create(workspace, func() any { return workspace.ID })
+
+		runs := repository.NewRunRepository(db)
+		if err := db.Model(org).Update("aggregated_commit_status_enabled", false).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := db.Model(org).Update("aggregated_commit_status_enabled", true).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		post := func(run *models.Run) {
+			t.Helper()
+			if err := db.First(run, "id = ?", run.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := updatePRStatusCheck(t.Context(), &repository.PRStatusRun{Run: *run}, runs, repository.NewWorkspaceRepository(db),
+				repository.NewConfigurationVersionRepository(db), repository.NewVCSConnectionRepository(db), github, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, scenario := range []struct {
+			name, state, description string
+			pr                       int
+			status                   models.RunStatus
+			storedPlan               string
+		}{
+			{"passing plan", "success", "planned: +3, ~1, -2", 20, models.RunStatusPlanned, plan},
+			{"failed plan", "failure", "Terraform plan failed", 20, models.RunStatusErrored, ""},
+			{"unreadable plan", "error", "Unable to check Terraform plan", 20, models.RunStatusPlanned, corrupt},
+			{"reopened PR with a canceled plan", "success", "Plan not required", 21, models.RunStatusCancelled, ""},
+		} {
+			t.Run(scenario.name, func(t *testing.T) {
+				head := uuid.NewString()
+				addRun := func(pr int, status models.RunStatus) *models.Run {
+					t.Helper()
+					cv := &models.ConfigurationVersion{
+						WorkspaceID: workspace.ID, Speculative: true, CommitHash: head, PRNumber: pr,
+						VCSRepository: workspace.VCSRepository, VCSConnectionID: &connection.ID,
+					}
+					create(cv, func() any { return cv.ID })
+					run := &models.Run{WorkspaceID: workspace.ID, ConfigurationVersionID: &cv.ID, Status: status, Operation: models.RunOperationPlanOnly}
+					create(run, func() any { return run.ID })
+					return run
+				}
+				if scenario.status == models.RunStatusErrored {
+					addRun(19, models.RunStatusPending)
+				}
+				prior := addRun(scenario.pr, scenario.status)
+				rec.posts = nil
+				post(prior)
+				if len(rec.posts) != 1 || rec.posts[0].path != "api.github.com/repos/infra/network/statuses/"+head {
+					t.Fatalf("posts = %+v, want the prior plan's commit status", rec.posts)
+				}
+				if scenario.storedPlan != "" {
+					setPlan(prior, scenario.storedPlan)
+				}
+				closed := addRun(21, models.RunStatusPending)
+				// The dispatcher posts this status when it queues the second plan.
+				if err := github.CreateStatusCheck(t.Context(), connection.InstallationID, "infra", "network", head,
+					"terraform-plan/"+workspace.Name, vcs.StatusStatePending, "Terraform plan is queued", ""); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := runs.CancelPendingPullRequestRuns(t.Context(), workspace.ID, 21); err != nil {
+					t.Fatal(err)
+				}
+				post(closed)
+				last := rec.posts[len(rec.posts)-1]
+				if last.state != scenario.state || last.description != scenario.description {
+					t.Errorf("last status = %s, %q, want %s, %q", last.state, last.description, scenario.state, scenario.description)
+				}
+				if last.path != rec.posts[0].path || last.githubContext != "terraform-plan/"+workspace.Name {
+					t.Errorf("last post = %+v, want the same commit and workspace check", last)
+				}
+				wantRunID := prior.ID
+				if scenario.status == models.RunStatusCancelled {
+					wantRunID = closed.ID
+				}
+				if !strings.HasSuffix(last.targetURL, "/runs/"+wantRunID) {
+					t.Errorf("target_url = %q, want run %s", last.targetURL, wantRunID)
+				}
+				post(closed)
+				if len(rec.posts) != 3 {
+					t.Errorf("got %d posts, want the prior status, queued status, and one restoration", len(rec.posts))
+				}
+			})
+		}
+	})
 
 	t.Run("aggregate lookup error leaves other commits updating", func(t *testing.T) {
 		otherCommit := uuid.NewString()

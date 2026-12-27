@@ -192,12 +192,13 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// lockWaiters counts sessions waiting for the migration lock.
+// lockWaiters counts migrating sessions that asked for the migration lock and do not hold it.
 func lockWaiters(t *testing.T, db *gorm.DB) int {
 	t.Helper()
-	return scalar[int](t, db, `SELECT count(*) FROM pg_locks
-		WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-		  AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0)`, lockKey)
+	return scalar[int](t, db, `SELECT count(*) FROM pg_stat_activity a
+		WHERE a.application_name = ? AND a.datname = current_database() AND a.query LIKE '%pg_try_advisory_lock%'
+		  AND NOT EXISTS (SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND l.locktype = 'advisory' AND l.granted
+		    AND ((l.classid::bigint << 32) | l.objid::bigint) = hashtextextended(?, 0))`, ApplicationName, lockKey)
 }
 
 // The child process: the parent re-executes this test binary with these variables, and the child

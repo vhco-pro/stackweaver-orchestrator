@@ -13,7 +13,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // registryCredentialUse is where a pull Secret or run image sends a registry credential: which
@@ -36,31 +35,6 @@ func runImageCredentialUse(r *models.RunImage) registryCredentialUse {
 		return registryCredentialUse{}
 	}
 	return registryCredentialUse{credential: *r.RegistryCredentialID, registry: imageRegistryHost(r.Image)}
-}
-
-// errCredentialUseChanged reports that a row's credential use is no longer the one its update was
-// judged by.
-var errCredentialUseChanged = errors.New("the registry credential or registry changed meanwhile")
-
-// updateWithCredentialUse runs write in a transaction that locks the row of T named id, only while the
-// row's credential use is still before, the one authorizeRegistryCredentialUse compared against.
-// Otherwise the write would store a use that nobody was checked for.
-func updateWithCredentialUse[T any](db *gorm.DB, id any, before registryCredentialUse, use func(*T) registryCredentialUse, write func(tx *gorm.DB) error) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		var stored T
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "id = ?", id).Error; err != nil {
-			return err
-		}
-		if use(&stored) != before {
-			return errCredentialUseChanged
-		}
-		return write(tx)
-	})
-}
-
-// writeCredentialUseChanged answers an update that errCredentialUseChanged stopped.
-func writeCredentialUseChanged(c *gin.Context) {
-	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "the registry credential or registry was changed by another request; read it again and retry")
 }
 
 // authorizeRegistryCredentialUse checks that the caller may manage the credential a write starts

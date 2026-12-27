@@ -29,9 +29,8 @@ const (
 	jobScopePrefix        = repository.JobScopePrefix
 	jobRunnerScopePrefix  = "job-runner:"
 	jobAttemptScopePrefix = "job-attempt:"
-	// A job's registry token carries registry:read and names its job with this prefix.
-	jobRegistryScopePrefix = repository.JobRegistryScopePrefix
-	registryReadScope      = "registry:read"
+	// A job's registry token carries registry:read and names its job with repository.JobRegistryScope.
+	registryReadScope = "registry:read"
 )
 
 // JobTokenGrace is how long a job token outlives the job's timeout, so an executor finishing at the
@@ -49,7 +48,7 @@ type JobPrincipal struct {
 // jobScopes returns the scopes of a job token for p.
 func jobScopes(p JobPrincipal) models.StringArray {
 	return models.StringArray{
-		jobScopePrefix + string(p.Kind) + ":" + p.JobID + ":*",
+		repository.JobScope(p.Kind, p.JobID),
 		jobRunnerScopePrefix + p.RunnerID.String(),
 		jobAttemptScopePrefix + strconv.Itoa(p.Attempt),
 	}
@@ -88,18 +87,18 @@ func ParseJobPrincipal(scopes []string) (p JobPrincipal, ok bool) {
 	return p, haveJob && haveRunner && haveAttempt
 }
 
+// HasJobToken reports whether a job token was ever minted for the job's attempt, expired, revoked or
+// live. An attempt that holds one but no identity decision started before decisions were recorded
+// (#1113, D3).
+func (s *Service) HasJobToken(kind models.JobType, jobID string, attempt int) (bool, error) {
+	return s.apiKeyRepo.ExistsByScopes(repository.JobScope(kind, jobID), jobAttemptScopePrefix+strconv.Itoa(attempt))
+}
+
 // CreateJobToken mints the job token for principal p of a job in orgID, valid until expiresAt.
 // The token has no owner and the job kind; the caller has authorized the runner's claim.
 //
 // poolID is the agent pool of the launcher the token is minted for, nil for a hosted launcher. It
 // is stored as the token's AgentPoolID, marking the token as minted for a launcher that passed
-// HasJobToken reports whether a job token was ever minted for the job's attempt, expired, revoked or
-// live. An attempt that holds one but no identity decision started before decisions were recorded
-// (#1113, D3).
-func (s *Service) HasJobToken(kind models.JobType, jobID string, attempt int) (bool, error) {
-	return s.apiKeyRepo.ExistsByScopes(jobScopePrefix+string(kind)+":"+jobID+":", jobAttemptScopePrefix+strconv.Itoa(attempt))
-}
-
 // RunnerAuth as it now works; RunnerAuth refuses a customer job token without it.
 func (s *Service) CreateJobToken(orgID uuid.UUID, poolID *uuid.UUID, p JobPrincipal, expiresAt time.Time) (*models.APIKey, string, error) {
 	key, err := GenerateAPIKey()
@@ -144,7 +143,7 @@ func (s *Service) RevokeJobTokensInTransaction(tx *gorm.DB, kind models.JobType,
 // RevokeJobAttemptTokens revokes the job tokens of one attempt of a job, leaving a later attempt's
 // tokens valid (#938): a stale request that finishes nothing must not end the current attempt.
 func (s *Service) RevokeJobAttemptTokens(kind models.JobType, jobID string, attempt int) error {
-	if err := s.apiKeyRepo.ExpireByScopes(jobScopePrefix+string(kind)+":"+jobID+":", jobAttemptScopePrefix+strconv.Itoa(attempt), time.Now().UTC()); err != nil {
+	if err := s.apiKeyRepo.ExpireByScopes(time.Now().UTC(), uuid.Nil, repository.JobScope(kind, jobID), jobAttemptScopePrefix+strconv.Itoa(attempt)); err != nil {
 		return fmt.Errorf("revoking job tokens of attempt %d: %w", attempt, err)
 	}
 	return nil
@@ -188,7 +187,7 @@ func (s *Service) CreateJobRegistryToken(orgID, poolID uuid.UUID, kind models.Jo
 		Kind:           models.APIKeyKindJob,
 		KeyHash:        hash,
 		KeyPrefix:      GetKeyPrefix(key),
-		Scopes:         models.StringArray{registryReadScope, jobRegistryScopePrefix + string(kind) + ":" + jobID},
+		Scopes:         models.StringArray{registryReadScope, repository.JobRegistryScope(kind, jobID)},
 		OrganizationID: &orgID,
 		AgentPoolID:    &poolID,
 		ExpiresAt:      &expiresAt,
@@ -201,7 +200,7 @@ func (s *Service) CreateJobRegistryToken(orgID, poolID uuid.UUID, kind models.Jo
 
 // RevokeJobRegistryTokens deletes a job's registry tokens.
 func (s *Service) RevokeJobRegistryTokens(kind models.JobType, jobID string) error {
-	return s.apiKeyRepo.DeleteByScopePrefix(jobRegistryScopePrefix + string(kind) + ":" + jobID)
+	return s.apiKeyRepo.DeleteByScope(repository.JobRegistryScope(kind, jobID))
 }
 
 // IsJobRegistryTokenFor reports whether key is a job's registry token for orgID, minted with its
