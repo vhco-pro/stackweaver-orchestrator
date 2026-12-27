@@ -315,6 +315,30 @@ func TestReadyzReusesAResultForItsLifetime(t *testing.T) {
 	}
 }
 
+func TestReadyzRecoversAfterAFailedPing(t *testing.T) {
+	p := &fakePinger{err: errors.New("connection refused")}
+	r := NewReadiness(p)
+	var mu sync.Mutex
+	now := time.Unix(1_700_000_000, 0)
+	r.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	srv := newServerFor(t, r)
+
+	resp := do(t, context.Background(), http.MethodGet, srv.URL+"/readyz")
+	if resp.code != http.StatusServiceUnavailable || resp.body != wantUnavailable || p.callCount() != 1 {
+		t.Fatalf("with a failing ping: %d %q after %d pings, want 503 %q after 1", resp.code, resp.body, p.callCount(), wantUnavailable)
+	}
+	p.mu.Lock()
+	p.err = nil
+	p.mu.Unlock()
+	mu.Lock()
+	now = now.Add(ReadinessResultLifetime)
+	mu.Unlock()
+	resp = do(t, context.Background(), http.MethodGet, srv.URL+"/readyz")
+	if resp.code != http.StatusOK || resp.body != wantOK || p.callCount() != 2 {
+		t.Errorf("once the ping succeeds again: %d %q after %d pings, want 200 %q after 2", resp.code, resp.body, p.callCount(), wantOK)
+	}
+}
+
 func TestReadyzOneCallerLeavingKeepsTheSharedCheck(t *testing.T) {
 	p := &fakePinger{gate: make(chan struct{})}
 	srv := newServer(t, p)

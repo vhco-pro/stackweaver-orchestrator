@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/actions/safe-delete",
+  "case": "active-infrastructure",
+  "summary": "The workspace still manages infrastructure; run a destroy operation first before safe-deleting it.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Cannot delete workspace with active infrastructure. Please run a destroy operation first.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

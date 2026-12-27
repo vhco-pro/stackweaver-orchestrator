@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 )
 
 // routeKey is the context key of the route the request log writes.
@@ -24,8 +25,14 @@ func loggedRoute(c *gin.Context) string {
 	return "(no route)"
 }
 
-// keepRoute hands the request log its route, which gin does not pass to a formatter.
-func keepRoute(c *gin.Context) { c.Set(routeKey, loggedRoute(c)) }
+// keepRoute hands the request log its route, which gin does not pass to a formatter, and the metrics
+// the template of the route, when one took the request.
+func keepRoute(c *gin.Context) {
+	c.Set(routeKey, loggedRoute(c))
+	if template := c.FullPath(); template != "" {
+		metrics.KeepRoute(c.Writer, template)
+	}
+}
 
 // requestLog writes one line per request to out (nil means gin's default writer). It skips the
 // probe paths, which the kubelet and Compose call every few seconds, and leaves out the query,

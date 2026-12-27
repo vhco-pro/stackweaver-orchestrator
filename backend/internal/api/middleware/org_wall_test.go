@@ -67,6 +67,7 @@ func (f *fakeResolver) ByAnsibleHostID(string) (uuid.UUID, error)            { r
 func (f *fakeResolver) ByAnsibleGroupID(string) (uuid.UUID, error)           { return f.resolve() }
 func (f *fakeResolver) ByAnsibleInventorySourceID(string) (uuid.UUID, error) { return f.resolve() }
 func (f *fakeResolver) ByAnsibleCredentialID(string) (uuid.UUID, error)      { return f.resolve() }
+func (f *fakeResolver) ByAnsibleCredentialTypeID(string) (uuid.UUID, error)  { return f.resolve() }
 func (f *fakeResolver) ByAnsiblePlaybookID(string) (uuid.UUID, error)        { return f.resolve() }
 func (f *fakeResolver) ByAnsibleJobTemplateID(string) (uuid.UUID, error)     { return f.resolve() }
 func (f *fakeResolver) ByAnsibleJobTemplateVariableID(string) (uuid.UUID, error) {
@@ -475,6 +476,33 @@ func TestOrgWall_ProjectOrTeamScopedTokenHeldToItsLevel(t *testing.T) {
 		})
 		if code != tc.want {
 			t.Errorf("%s with scope %s: got %d, want %d", tc.method, tc.scope, code, tc.want)
+		}
+	}
+}
+
+// A change is held to the level of the scope the key is judged by (rbac.KeyLevel), so a scope it is not
+// judged by lends it nothing.
+func TestOrgWall_MixedScopesHeldToTheLevelTheKeyIsJudgedBy(t *testing.T) {
+	org := uuid.New()
+	team, project := "team:"+uuid.NewString()+":", "project:"+uuid.NewString()+":"
+	for _, tc := range []struct {
+		scopes models.StringArray
+		want   int
+	}{
+		{models.StringArray{team + "write", project + "read"}, http.StatusOK},
+		{models.StringArray{team + "read", project + "write"}, http.StatusForbidden},
+		{models.StringArray{team + "maintain", project + "write"}, http.StatusForbidden},
+		{models.StringArray{"org:" + uuid.NewString() + ":write", project + "write"}, http.StatusForbidden},
+		{models.StringArray{"org:" + org.String() + ":runner:register", team + "admin"}, http.StatusForbidden},
+		{models.StringArray{"platform:admin"}, http.StatusForbidden},
+	} {
+		got := runWall(t, wallTestCase{
+			route: "/api/v2/workspaces/:id", reqPath: "/api/v2/workspaces/ws-1", method: http.MethodPost,
+			tokenKind: models.APIKeyKindOrg, tokenOrgID: &org, resolver: &fakeResolver{org: org},
+			apiKey: &models.APIKey{Kind: models.APIKeyKindOrg, Scopes: tc.scopes, OrganizationID: &org},
+		})
+		if got != tc.want {
+			t.Errorf("a change with %v: got %d, want %d", tc.scopes, got, tc.want)
 		}
 	}
 }

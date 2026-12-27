@@ -21,6 +21,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/services/ansible/jobnames"
 	"github.com/michielvha/stackweaver/core/services/oidc"
 	"github.com/michielvha/stackweaver/core/settings"
 )
@@ -69,10 +70,10 @@ func refuseWithoutIdentity(c *gin.Context, jobID string, err error) {
 
 // The clouds a job can hold an identity for.
 const (
-	cloudAzure = "azure"
-	cloudAWS   = "aws"
-	cloudGCP   = "gcp"
-	cloudVault = "vault"
+	cloudAzure = jobnames.CloudAzure
+	cloudAWS   = jobnames.CloudAWS
+	cloudGCP   = jobnames.CloudGCP
+	cloudVault = jobnames.CloudVault
 )
 
 // boundCloud is the cloud of the identity binding the attempt was admitted with, or "" when it runs

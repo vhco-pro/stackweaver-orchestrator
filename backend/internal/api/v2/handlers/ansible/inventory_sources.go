@@ -532,6 +532,9 @@ func (h *InventorySourceHandler) Sync(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Inventory source is disabled")
 		return
 	}
+	if answeredDeletedParent(c, err) {
+		return
+	}
 	if err != nil {
 		apierror.Internal(c, "Failed to request the sync", err)
 		return

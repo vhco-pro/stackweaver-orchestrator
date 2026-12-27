@@ -50,7 +50,9 @@
                   "additionalProperties": true
                 },
                 "forks": {
-                  "type": "integer"
+                  "type": "integer",
+                  "description": "Parallelism for this command. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f \u003cn\u003e. A negative value answers 400 with a source.pointer to /data/attributes/forks.",
+                  "nullable": true
                 },
                 "limit": {
                   "type": "string"
@@ -77,7 +79,7 @@
       }
     },
     "schema_source": "type",
-    "bound_type": "struct { Data struct { Attributes struct { Module string \"json:\\\"module\\\" binding:\\\"required\\\"\"; ModuleArgs string \"json:\\\"module-args\\\"\"; Limit string \"json:\\\"limit\\\"\"; ProjectID string \"json:\\\"project-id\\\"\"; CredentialID string \"json:\\\"credential-id\\\"\"; AgentPoolID string \"json:\\\"agent-pool-id\\\"\"; Verbosity int \"json:\\\"verbosity\\\"\"; Forks int \"json:\\\"forks\\\"\"; BecomeEnabled bool \"json:\\\"become-enabled\\\"\"; CheckMode ansible.modeSwitch \"json:\\\"check-mode\\\" doc:\\\"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400.\\\"\"; DiffMode ansible.modeSwitch \"json:\\\"diff-mode\\\" doc:\\\"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400.\\\"\"; ExtraVars models.JobExtraVars \"json:\\\"extra-vars\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
+    "bound_type": "struct { Data struct { Attributes struct { Module string \"json:\\\"module\\\" binding:\\\"required\\\"\"; ModuleArgs string \"json:\\\"module-args\\\"\"; Limit string \"json:\\\"limit\\\"\"; ProjectID string \"json:\\\"project-id\\\"\"; CredentialID string \"json:\\\"credential-id\\\"\"; AgentPoolID string \"json:\\\"agent-pool-id\\\"\"; Verbosity int \"json:\\\"verbosity\\\"\"; Forks *int \"json:\\\"forks\\\" doc:\\\"Parallelism for this command. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f \u003cn\u003e. A negative value answers 400 with a source.pointer to /data/attributes/forks.\\\"\"; BecomeEnabled bool \"json:\\\"become-enabled\\\"\"; CheckMode ansible.modeSwitch \"json:\\\"check-mode\\\" doc:\\\"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400.\\\"\"; DiffMode ansible.modeSwitch \"json:\\\"diff-mode\\\" doc:\\\"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400.\\\"\"; ExtraVars models.JobExtraVars \"json:\\\"extra-vars\\\"\" } \"json:\\\"attributes\\\"\" } \"json:\\\"data\\\"\" }"
   },
   "status": 201,
   "response": {

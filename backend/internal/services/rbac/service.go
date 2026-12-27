@@ -846,7 +846,7 @@ func (s *Service) CheckVariablePermission(
 // level is "read" or "write".
 func (s *Service) CheckVariableSetPermission(ctx context.Context, userID uuid.UUID, variableSet *models.VariableSet, level string) (bool, error) {
 	// Owners team shortcut: an organization-owned set below is judged without CheckResourcePermission.
-	if owner, err := s.IsOrgOwner(ctx, userID, variableSet.OrganizationID); err != nil {
+	if owner, err := s.isOrgOwner(ctx, userID, variableSet.OrganizationID); err != nil {
 		return false, err
 	} else if owner {
 		return true, nil
@@ -1044,6 +1044,11 @@ func (s *Service) CheckOrgAnsiblePermission(ctx context.Context, userID, organiz
 // Team-based: User must be in "owners" team OR have team with manage-membership permission, which
 // manage-teams and manage-organization-access include
 func (s *Service) CheckOrgManageMembership(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
+	may, err := s.mayManageMembership(ctx, userID, organizationID)
+	return heldToKeyLevel(ctx, "CheckOrgManageMembership", may), err
+}
+
+func (s *Service) mayManageMembership(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
 	// A project-scoped key holds no organization-level permission.
 	if isProjectSubject(ctx) {
 		return false, nil
@@ -1083,6 +1088,11 @@ func (s *Service) CheckOrgManageMembership(ctx context.Context, userID, organiza
 // Team-based: User must be in "owners" team OR have team with manage-teams permission, which
 // manage-organization-access includes
 func (s *Service) CheckOrgManageTeams(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
+	may, err := s.mayManageTeams(ctx, userID, organizationID)
+	return heldToKeyLevel(ctx, "CheckOrgManageTeams", may), err
+}
+
+func (s *Service) mayManageTeams(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
 	// A project-scoped key holds no organization-level permission.
 	if isProjectSubject(ctx) {
 		return false, nil
@@ -1202,6 +1212,13 @@ func (s *Service) SeesSecretTeams(ctx context.Context, userID, organizationID uu
 // or ManageMembership grants - e.g. managing the owners team's own membership, where
 // anything weaker allows privilege escalation to owner (AUD-003).
 func (s *Service) IsOrgOwner(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
+	may, err := s.isOrgOwner(ctx, userID, organizationID)
+	return heldToKeyLevel(ctx, "IsOrgOwner", may), err
+}
+
+// isOrgOwner is IsOrgOwner without the level of the request's key, for a check that accepts an owner
+// among others and doesn't administer the organization.
+func (s *Service) isOrgOwner(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
 	// A project-scoped key holds no organization-level permission.
 	if isProjectSubject(ctx) {
 		return false, nil
@@ -1353,7 +1370,8 @@ func (s *Service) CheckOrgManageRunTasks(ctx context.Context, userID, organizati
 
 // CheckOrgManageVCSSettings checks if user can manage VCS settings
 func (s *Service) CheckOrgManageVCSSettings(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
-	return s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgManageVCSSettings)
+	may, err := s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgManageVCSSettings)
+	return heldToKeyLevel(ctx, "CheckOrgManageVCSSettings", may), err
 }
 
 // CheckOrgReadProjects checks if user can read projects
@@ -1368,7 +1386,8 @@ func (s *Service) CheckOrgReadWorkspaces(ctx context.Context, userID, organizati
 
 // CheckOrgManageAgentPools checks if user can manage agent pools (create/update/delete)
 func (s *Service) CheckOrgManageAgentPools(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
-	return s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgManageAgentPools)
+	may, err := s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgManageAgentPools)
+	return heldToKeyLevel(ctx, "CheckOrgManageAgentPools", may), err
 }
 
 // CheckOrgManageModules checks if user can manage registry modules (publish/delete)
@@ -1396,6 +1415,7 @@ func (s *Service) CheckOrgReadAnsible(ctx context.Context, userID, organizationI
 // GetEffectivePermissions returns all effective permissions for a user in an organization.
 // This is the union of all permissions from all teams the user is a member of.
 // Used by the /effective-permissions endpoint for frontend permission enforcement.
+// For an organization or team-scoped key it leaves out what needs a higher level than the key has.
 func (s *Service) GetEffectivePermissions(ctx context.Context, userID, organizationID uuid.UUID) (map[Permission]bool, error) {
 	// A project-scoped key holds no organization-level permission.
 	if isProjectSubject(ctx) {
@@ -1421,7 +1441,7 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userID, organizat
 	// Owners get all permissions
 	for _, team := range teams {
 		if team.Name == "owners" {
-			return ownerPermissions(), nil
+			return withinKeyLevel(ctx, ownerPermissions()), nil
 		}
 	}
 
@@ -1447,7 +1467,7 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userID, organizat
 		}
 	}
 
-	return allPermissions, nil
+	return withinKeyLevel(ctx, allPermissions), nil
 }
 
 // memberOfOwnersTeam reports whether one of the user's teams in an organization is its owners

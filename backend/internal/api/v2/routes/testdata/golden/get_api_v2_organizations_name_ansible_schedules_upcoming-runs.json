@@ -71,12 +71,6 @@
                 "at": "\u003ctimestamp\u003e",
                 "utc-offset-seconds": 0,
                 "zone-abbreviation": "UTC"
-              },
-              {
-                "adjustment": null,
-                "at": "\u003ctimestamp\u003e",
-                "utc-offset-seconds": 0,
-                "zone-abbreviation": "UTC"
               }
             ],
             "stored-timezone": "Europe/Removed",

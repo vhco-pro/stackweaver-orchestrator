@@ -3,6 +3,7 @@
 package ansible
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -57,10 +58,11 @@ func formatTemplateCredential(cred *models.AnsibleCredential) jsonapi.Resource[T
 		ID:   cred.ID.String(),
 		Type: "ansible-credentials",
 		Attributes: TemplateCredentialAttributes{
-			Name:           cred.Name,
-			CredentialType: cred.Type,
-			VaultID:        cred.VaultID,
-			Username:       cred.Username,
+			Name:               cred.Name,
+			CredentialType:     cred.Type,
+			CredentialTypeName: customTypeName(cred),
+			VaultID:            cred.VaultID,
+			Username:           cred.Username,
 		},
 	}
 }
@@ -191,6 +193,11 @@ func (h *PlaybookHandler) AttachTemplateCredential(c *gin.Context) {
 	}
 	// Under the template's lock, so the one-per-type check never reads a set an update is replacing.
 	if err := h.templateRepo.AttachCredentialLocked(c.Request.Context(), template.ID, cred); err != nil {
+		var conflict *repository.CredentialSetConflictError
+		if errors.As(err, &conflict) && conflict.Variable != "" {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", conflict.Error())
+			return
+		}
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 		return
 	}

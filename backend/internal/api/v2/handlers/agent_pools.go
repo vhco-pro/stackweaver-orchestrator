@@ -863,7 +863,7 @@ func (h *AgentPoolHandlerV2) JITToken(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "just-in-time tokens cannot be minted on this server")
 		return
 	}
-	if may, err := h.rbacService.CheckOrgManageAgentPools(c.Request.Context(), owner, pool.OrganizationID); err != nil {
+	if may, err := h.rbacService.CheckOrgManageAgentPools(rbac.WithoutKeyLevel(c.Request.Context()), owner, pool.OrganizationID); err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	} else if !may {

@@ -3,8 +3,12 @@
 package ansible
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"reflect"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -98,34 +102,60 @@ type CreateCredentialRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name                string `json:"name" binding:"required"`
-			Description         string `json:"description"`
-			Type                string `json:"credential-type" binding:"required"`
-			Username            string `json:"username"`
-			SSHPrivateKey       string `json:"ssh-private-key"` //nolint:gosec // G117: credential field
-			SSHPassphrase       string `json:"ssh-passphrase"`
-			Password            string `json:"password"`              //nolint:gosec // G117: credential field
-			VaultPassword       string `json:"vault-password"`        //nolint:gosec // G117: credential field
-			BecomePassword      string `json:"become-password"`       //nolint:gosec // G117: credential field
-			AWSAccessKeyID      string `json:"aws-access-key-id"`     //nolint:gosec // G117: credential field
-			AWSSecretAccessKey  string `json:"aws-secret-access-key"` //nolint:gosec // G117: credential field
-			AzureTenantID       string `json:"azure-tenant-id"`
-			AzureClientID       string `json:"azure-client-id"`
-			AzureClientSecret   string `json:"azure-client-secret"` //nolint:gosec // G117: credential field
-			AzureSubscriptionID string `json:"azure-subscription-id"`
-			GCPServiceAccount   string `json:"gcp-service-account"`
+			Name                string  `json:"name" binding:"required"`
+			Description         string  `json:"description"`
+			Type                string  `json:"credential-type" binding:"required"`
+			Username            *string `json:"username" doc:"For an SSH or Machine SSH credential, the user a job logs in as. Absent, null or empty means the credential names nobody: the job then uses the user that its ansible.cfg or its ANSIBLE_REMOTE_USER variable names, and otherwise root, on every connection that takes a login user. A user that a play, a task, a host or a group names wins over all of them. The stored value stays empty."`
+			SSHPrivateKey       string  `json:"ssh-private-key"` //nolint:gosec // G117: credential field
+			SSHPassphrase       string  `json:"ssh-passphrase"`
+			Password            string  `json:"password"`              //nolint:gosec // G117: credential field
+			VaultPassword       string  `json:"vault-password"`        //nolint:gosec // G117: credential field
+			BecomePassword      string  `json:"become-password"`       //nolint:gosec // G117: credential field
+			AWSAccessKeyID      string  `json:"aws-access-key-id"`     //nolint:gosec // G117: credential field
+			AWSSecretAccessKey  string  `json:"aws-secret-access-key"` //nolint:gosec // G117: credential field
+			AzureTenantID       string  `json:"azure-tenant-id"`
+			AzureClientID       string  `json:"azure-client-id"`
+			AzureClientSecret   string  `json:"azure-client-secret"` //nolint:gosec // G117: credential field
+			AzureSubscriptionID string  `json:"azure-subscription-id"`
+			GCPServiceAccount   string  `json:"gcp-service-account"`
 			// Empty, null and 0 mean none, as an absent attribute does.
 			SSHPort       int    `json:"ssh-port"`
 			SSHBecomeUser string `json:"ssh-become-user"`
 			BecomeMethod  string `json:"become-method"`
 			// Empty and null mean no label. Only a vault credential may have one.
-			VaultID vaultIDMember `json:"vault-id"`
+			VaultID       vaultIDMember `json:"vault-id"`
+			Inputs        customInputs  `json:"inputs" doc:"The value of each field of a custom credential, by the field's ID: a string, or true or false."`
+			InputsVersion string        `json:"inputs-version" doc:"The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."`
 		} `json:"attributes"`
 		Relationships struct {
-			Project credentialProject `json:"project"`
+			Project        credentialProject     `json:"project"`
+			CredentialType *jsonapi.Relationship `json:"credential-type"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
+
+// customInputs is the inputs attribute of a write. A value that is no object does not end the decode, so
+// that the refusal can name the attribute.
+type customInputs struct {
+	values    map[string]any
+	notObject bool
+}
+
+func (i *customInputs) UnmarshalJSON(data []byte) error {
+	i.notObject = json.Unmarshal(data, &i.values) != nil
+	return nil
+}
+
+// accepted writes a 422 and returns false when the value is neither an object nor null.
+func (i *customInputs) accepted(c *gin.Context) bool {
+	if i.notObject {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "inputs", "inputs must be an object with a value for each field")
+	}
+	return !i.notObject
+}
+
+// NullableElem states the attribute's shape to the API reference.
+func (customInputs) NullableElem() reflect.Type { return reflect.TypeFor[map[string]any]() }
 
 // UpdateCredentialRequest represents the request to update a credential
 type UpdateCredentialRequest struct {
@@ -134,7 +164,7 @@ type UpdateCredentialRequest struct {
 		Attributes struct {
 			Name                *string `json:"name"`
 			Description         *string `json:"description"`
-			Username            *string `json:"username"`
+			Username            *string `json:"username" doc:"For an SSH or Machine SSH credential, the user a job logs in as. Empty means the credential names nobody: the job then uses the user that its ansible.cfg or its ANSIBLE_REMOTE_USER variable names, and otherwise root, on every connection that takes a login user. A user that a play, a task, a host or a group names wins over all of them. The stored value stays empty. Absent or null leaves the stored value."`
 			SSHPrivateKey       *string `json:"ssh-private-key"` //nolint:gosec // G117: credential field
 			SSHPassphrase       *string `json:"ssh-passphrase"`
 			Password            *string `json:"password"`              //nolint:gosec // G117: credential field
@@ -152,10 +182,14 @@ type UpdateCredentialRequest struct {
 			SSHBecomeUser *string               `json:"ssh-become-user"`
 			BecomeMethod  *string               `json:"become-method"`
 			// Fixed at creation: only null and the stored value are accepted.
-			VaultID vaultIDMember `json:"vault-id"`
+			VaultID       vaultIDMember `json:"vault-id"`
+			Inputs        customInputs  `json:"inputs" doc:"The fields of a custom credential to change. A field left out keeps its value, and null clears one."`
+			InputsVersion string        `json:"inputs-version" doc:"The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."`
 		} `json:"attributes"`
 		Relationships struct {
 			Project credentialProject `json:"project"`
+			// Fixed at creation too. Null is what a built-in credential has.
+			CredentialType jsonapi.RelationshipUpdate `json:"credential-type"`
 		} `json:"relationships"`
 	} `json:"data"`
 }
@@ -218,9 +252,21 @@ func (h *CredentialHandler) List(c *gin.Context) {
 // method, that an empty become user and port mean none, and that a key can be replaced (#1626).
 const capabilityConnectionSettings = "connection-settings"
 
+// CodeCredentialTypeChanged is the JSON:API error code of the 409 for a credential whose inputs-version is not
+// the one its type has. A client reads the type again and asks for the values anew.
+const CodeCredentialTypeChanged = "credential-type-changed" //nolint:gosec // G101: an error code, not a credential
+
 // writeCredentialError answers a failed create or update: 422 at the attribute whose value was refused,
 // and for anything else 500, whose cause goes to the log and not to the client.
 func writeCredentialError(c *gin.Context, err error) {
+	if errors.Is(err, repository.ErrCredentialTypeNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", credentialTypeMissing)
+		return
+	}
+	if errors.Is(err, ansible.ErrCredentialTypeChanged) {
+		jsonapi.WriteCodedError(c, http.StatusConflict, CodeCredentialTypeChanged, jsonapi.TitleConflict, err.Error())
+		return
+	}
 	var refusal *ansible.CredentialAttributeError
 	if errors.As(err, &refusal) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", refusal.Attribute, refusal.Detail)
@@ -281,7 +327,7 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if !req.Data.Attributes.VaultID.accepted(c) {
+	if !req.Data.Attributes.VaultID.accepted(c) || !req.Data.Attributes.Inputs.accepted(c) {
 		return
 	}
 
@@ -291,7 +337,7 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 	case models.CredentialTypeSSH, models.CredentialTypeVault,
 		models.CredentialTypeMachineSSH, models.CredentialTypeAWSAccessKey,
 		models.CredentialTypeAzure, models.CredentialTypeGCP, models.CredentialTypeVMware,
-		models.CredentialTypeRegistry:
+		models.CredentialTypeRegistry, models.CredentialTypeCustom:
 		// Valid
 	default:
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid credential type")
@@ -307,13 +353,26 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 	if !ok {
 		return
 	}
+	customType, ok := jsonapi.RelationshipID(c, req.Data.Relationships.CredentialType, "credential-type", credentialTypeResource)
+	if !ok {
+		return
+	}
+	var credentialTypeID *uuid.UUID
+	if customType != "" {
+		id, err := uuid.Parse(customType)
+		if err != nil {
+			writeCredentialError(c, repository.ErrCredentialTypeNotFound)
+			return
+		}
+		credentialTypeID = &id
+	}
 	input := ansible.CreateCredentialInput{
 		OrganizationID:      org.ID,
 		ProjectID:           projectID,
 		Name:                req.Data.Attributes.Name,
 		Description:         req.Data.Attributes.Description,
 		Type:                credType,
-		Username:            req.Data.Attributes.Username,
+		Username:            deref(req.Data.Attributes.Username),
 		SSHPrivateKey:       req.Data.Attributes.SSHPrivateKey,
 		SSHPassphrase:       req.Data.Attributes.SSHPassphrase,
 		Password:            req.Data.Attributes.Password,
@@ -330,6 +389,9 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
 		BecomeMethod:        req.Data.Attributes.BecomeMethod,
 		VaultID:             req.Data.Attributes.VaultID.Value,
+		CredentialTypeID:    credentialTypeID,
+		Inputs:              req.Data.Attributes.Inputs.values,
+		InputsVersion:       req.Data.Attributes.InputsVersion,
 	}
 	// Before the default project is created below, so that a refusal leaves nothing behind.
 	if err := ansible.CheckCreate(input); err != nil {
@@ -558,13 +620,28 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if !req.Data.Attributes.VaultID.accepted(c) {
+	if !req.Data.Attributes.VaultID.accepted(c) || !req.Data.Attributes.Inputs.accepted(c) {
 		return
 	}
 	if sub := req.Data.Attributes.AzureSubscriptionID; sub != nil && !validSubscriptionID(c, existingCredential.Type, *sub) {
 		return
 	}
 
+	customType, stored := req.Data.Relationships.CredentialType, existingCredential.CredentialTypeID
+	if customType.Clears() && stored != nil {
+		jsonapi.WriteNullRefused(c, "data.relationships.credential-type.data", "the type of a credential cannot be changed")
+		return
+	}
+	if customType.Names() {
+		if got := customType.Data.Value.Type; got != credentialTypeResource {
+			jsonapi.WriteWrongTypeAt(c, "data.relationships.credential-type.data", credentialTypeResource, got)
+			return
+		}
+		if stored == nil || customType.Data.Value.ID != stored.String() {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "credential-type", "The type of a credential cannot be changed. Create a new credential of the type you need.")
+			return
+		}
+	}
 	projectID, ok := h.credentialProjectID(c, existingCredential.OrganizationID, req.Data.Relationships.Project)
 	if !ok {
 		return
@@ -594,6 +671,8 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 		GCPServiceAccount:   req.Data.Attributes.GCPServiceAccount,
 		SSHBecomeUser:       req.Data.Attributes.SSHBecomeUser,
 		BecomeMethod:        req.Data.Attributes.BecomeMethod,
+		Inputs:              req.Data.Attributes.Inputs.values,
+		InputsVersion:       req.Data.Attributes.InputsVersion,
 	}
 	if port := req.Data.Attributes.SSHPort; port.Present {
 		input.SSHPort = &port.Value // 0 for null
@@ -668,6 +747,20 @@ func (h *CredentialHandler) Delete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// customTypeName is the name of a custom credential's type, and empty for a built-in kind and for a type
+// that is not one of the credential's organization.
+func customTypeName(cred *models.AnsibleCredential) string {
+	if !hasOwnType(cred) {
+		return ""
+	}
+	return cred.CustomType.Name
+}
+
+// hasOwnType reports whether the credential came with its type, one of its own organization.
+func hasOwnType(cred *models.AnsibleCredential) bool {
+	return cred.CustomType != nil && cred.CustomType.OrganizationID == cred.OrganizationID
+}
+
 // formatCredentialResponse formats a credential for JSON:API response
 // Note: Sensitive fields are never included in responses
 func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[CredentialAttributes] {
@@ -676,6 +769,9 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 	}
 	if cred.ProjectID != nil {
 		relationships.Project = jsonapi.ToOne(cred.ProjectID.String(), "projects")
+	}
+	if hasOwnType(cred) {
+		relationships.CredentialType = jsonapi.ToOne(cred.CustomType.ID.String(), credentialTypeResource)
 	}
 	// Only a machine credential has connection settings. A row of another type may still hold some, from
 	// before they were refused, which a client could not send back.
@@ -708,6 +804,9 @@ func formatCredentialResponse(cred *models.AnsibleCredential) jsonapi.Resource[C
 			HasVaultPassword:          cred.HasVaultPassword,
 			HasBecomePassword:         cred.HasBecomePassword,
 			AppliesConnectionSettings: cred.AppliesConnectionSettings(),
+			CredentialTypeName:        customTypeName(cred),
+			Inputs:                    json.RawMessage(cred.Inputs),
+			SecretInputsSet:           slices.AppendSeq([]string{}, slices.Values(slices.Sorted(maps.Keys(cred.SecretInputs)))),
 			CreatedAt:                 jsonapi.FormatTime(cred.CreatedAt),
 			UpdatedAt:                 jsonapi.FormatTime(cred.UpdatedAt),
 		},

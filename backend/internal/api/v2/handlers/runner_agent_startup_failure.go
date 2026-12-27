@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -14,46 +15,47 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// failStartedClaim runs only after the same transaction acquired the parent start lock.
-func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.JobType, error) {
+// failStartedClaim ends a claim that did not start, and returns the outcome it stored. It runs only
+// after the same transaction acquired the parent start lock.
+func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.JobType, metrics.ClaimOutcome, error) {
 	now := time.Now()
 	switch {
 	case isWorkItem(id):
 		item, err := repository.NewWorkItemRepository(tx).GetByID(id)
 		if err != nil {
-			return models.JobTypeWorkItem, err
+			return models.JobTypeWorkItem, "", err
 		}
-		_, err = ansible.NewWorkItemRuntime(tx, nil, nil).FinishedContext(tx.Statement.Context, item, models.WorkItemStatusFailed, req.ErrorMessage, nil)
-		return models.JobTypeWorkItem, err
+		stored, err := ansible.NewWorkItemRuntime(tx, nil, nil).FinishedStatus(tx.Statement.Context, item, models.WorkItemStatusFailed, req.ErrorMessage, nil)
+		return models.JobTypeWorkItem, workItemOutcome(stored), err
 	case strings.HasPrefix(id, "run-"):
 		var run models.Run
 		if err := tx.First(&run, "id = ?", id).Error; err != nil {
-			return models.JobTypeTofuRun, err
+			return models.JobTypeTofuRun, "", err
 		}
 		if err := tx.Model(&run).Omit(clause.Associations).Updates(map[string]any{
 			"status": models.RunStatusErrored, "error_message": req.ErrorMessage, "completed_at": now,
 		}).Error; err != nil {
-			return models.JobTypeTofuRun, err
+			return models.JobTypeTofuRun, "", err
 		}
-		return models.JobTypeTofuRun, repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID)
+		return models.JobTypeTofuRun, metrics.ClaimFailed, repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID)
 	default:
 		jobID, err := uuid.Parse(id)
 		if err != nil {
-			return models.JobTypeAnsibleJob, errInvalidRunnerJobID
+			return models.JobTypeAnsibleJob, "", errInvalidRunnerJobID
 		}
 		executions := repository.NewRunnerJobExecutionRepository(tx)
 		exec, err := executions.GetByJobID(jobID)
 		if err != nil {
-			return models.JobTypeAnsibleJob, err
+			return models.JobTypeAnsibleJob, "", err
 		}
 		if err := executions.UpdateStatus(exec.ID, models.JobExecutionStatusFailed, req.ErrorMessage); err != nil {
-			return models.JobTypeAnsibleJob, err
+			return models.JobTypeAnsibleJob, "", err
 		}
 		err = tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).Updates(map[string]any{
 			"status": models.AnsibleJobStatusFailed, "finished_at": now, "error_message": req.ErrorMessage,
 			"hosts_failed": gorm.Expr("CASE WHEN hosts_failed = 0 AND hosts_unreachable = 0 THEN 1 ELSE hosts_failed END"),
 		}).Error
-		return models.JobTypeAnsibleJob, err
+		return models.JobTypeAnsibleJob, metrics.ClaimFailed, err
 	}
 }
 

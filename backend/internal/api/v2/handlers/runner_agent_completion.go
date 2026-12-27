@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
@@ -45,8 +46,9 @@ type completedClaim struct {
 	organization uuid.UUID
 	pool         *uuid.UUID
 	reporter     uuid.UUID
-	deleted      bool // the job's row is gone
-	stopping     bool // the job is over and still runs: nothing was settled, and its token stays valid
+	deleted      bool                 // the job's row is gone
+	outcome      metrics.ClaimOutcome // what the claim ended with, empty when the report ended none
+	stopping     bool                 // the job is over and still runs: nothing was settled, and its token stays valid
 }
 
 func refuseCompletedClaim(c *gin.Context) error {
@@ -117,8 +119,15 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 		if err := keys.RevokeJobTokensExceptReporter(effect.kind, id, time.Now().UTC(), effect.reporter); err != nil {
 			return err
 		}
-		return updateRunnerAfterClaim(tx, principal.RunnerID)
+		err = updateRunnerAfterClaim(tx, principal.RunnerID)
+		if effect.deleted && errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil // the organization's launcher went with the job
+		}
+		return err
 	})
+	if err == nil {
+		h.metrics.CountClaim(effect.kind, effect.outcome)
+	}
 	return effect, err
 }
 
@@ -167,6 +176,31 @@ func executionStatus(reported string, canceled bool) models.JobExecutionStatus {
 	return models.JobExecutionStatusCompleted
 }
 
+// executionOutcome is the outcome of a claim whose execution ended with status.
+func executionOutcome(status models.JobExecutionStatus) metrics.ClaimOutcome {
+	if status == models.JobExecutionStatusCanceled {
+		return metrics.ClaimCanceled
+	}
+	if status == models.JobExecutionStatusFailed {
+		return metrics.ClaimFailed
+	}
+	return metrics.ClaimCompleted
+}
+
+// workItemOutcome is the outcome of a claim whose work item was stored with status, or empty when the
+// report ended none (ansible.WorkItemRuntime.FinishedStatus).
+func workItemOutcome(status string) metrics.ClaimOutcome {
+	switch status {
+	case "":
+		return ""
+	case models.WorkItemStatusCompleted:
+		return metrics.ClaimCompleted
+	case models.WorkItemStatusCanceled:
+		return metrics.ClaimCanceled
+	}
+	return metrics.ClaimFailed
+}
+
 // completeDeletedAnsibleClaim settles the execution of a job that was deleted while it ran. The
 // execution outlives the job's row, and a workflow run waits for its end (StillStopping).
 func (h *RunnerAgentHandler) completeDeletedAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
@@ -185,7 +219,9 @@ func (h *RunnerAgentHandler) completeDeletedAnsibleClaim(c *gin.Context, princip
 		effect.stopping = true
 		return nil
 	}
-	return h.jobExecRepo.UpdateStatus(execution.ID, executionStatus(req.Status, false), req.ErrorMessage)
+	status := executionStatus(req.Status, false)
+	effect.outcome = executionOutcome(status)
+	return h.jobExecRepo.UpdateStatus(execution.ID, status, req.ErrorMessage)
 }
 
 // lockedExecution reads and locks the execution of a job, or returns nil when it has none.
@@ -204,25 +240,30 @@ func lockedExecution(tx *gorm.DB, jobID uuid.UUID) (*models.RunnerJobExecution, 
 // settleStoppedExecution settles the runner's execution of an Ansible job that was deleted, or canceled
 // in the reported attempt, when the launcher reports with its own key that nothing of the job runs: it
 // stopped the placement after a restart, when it has no job token, or never placed it. The job itself is
-// over already, and the report is then answered as one for such a job is.
-func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompleteRequest) error {
+// over already, and the report is then answered as one for such a job is. The outcome is empty when
+// there was nothing to settle.
+func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompleteRequest) (metrics.ClaimOutcome, error) {
 	var job models.AnsibleJob
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "attempt", "runner_id").First(&job, "id = ?", jobID).Error
 	deleted := errors.Is(err, gorm.ErrRecordNotFound)
 	if err != nil && !deleted {
-		return fmt.Errorf("reading the stopped job: %w", err)
+		return "", fmt.Errorf("reading the stopped job: %w", err)
 	}
 	if !deleted && (job.Status != models.AnsibleJobStatusCanceled || job.Attempt != req.Attempt || job.RunnerID == nil || *job.RunnerID != runnerID) {
-		return nil
+		return "", nil
 	}
 	execution, err := lockedExecution(tx, jobID)
 	if err != nil || execution == nil || execution.RunnerID != runnerID || execution.FinishedAt != nil || execution.IsComplete() {
-		return err
+		return "", err
 	}
-	return repository.NewRunnerJobExecutionRepository(tx).UpdateStatus(execution.ID, executionStatus(req.Status, !deleted), req.ErrorMessage)
+	status := executionStatus(req.Status, !deleted)
+	return executionOutcome(status), repository.NewRunnerJobExecutionRepository(tx).UpdateStatus(execution.ID, status, req.ErrorMessage)
 }
 
 func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
+	if err := h.lockJobOrganization(effect.id); err != nil {
+		return err
+	}
 	var job models.AnsibleJob
 	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&job, "id = ?", effect.id).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -268,6 +309,7 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 	}
 	effect.cancelMarker = job.Status == models.AnsibleJobStatusCanceled
 	status := executionStatus(req.Status, effect.cancelMarker)
+	effect.outcome = executionOutcome(status)
 	if err := h.jobExecRepo.UpdateStatus(execution.ID, status, req.ErrorMessage); err != nil {
 		return err
 	}
@@ -466,6 +508,13 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 			}
 		}
 	}
+	effect.outcome = metrics.ClaimCompleted // the run went on or ended well
+	if run.Status == models.RunStatusCancelled {
+		effect.outcome = metrics.ClaimCanceled
+	}
+	if run.Status == models.RunStatusErrored {
+		effect.outcome = metrics.ClaimFailed
+	}
 	// Consume this phase, including a canceled final report. The original identity
 	// remains available to classify a request authenticated before token expiry.
 	run.DispatchedAt = nil
@@ -626,6 +675,9 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 }
 
 func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
+	if err := h.lockJobOrganization(effect.id); err != nil {
+		return err
+	}
 	// The inventory's sync lock comes before the work item (#1166, D1).
 	if err := ansible.LockWorkItemInventory(h.db, effect.id); err != nil {
 		return err
@@ -654,13 +706,14 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 	if h.workItems == nil {
 		return errors.New("work items are not configured")
 	}
-	finished, err := h.workItems.InTx(h.db).FinishedContext(c.Request.Context(), &item, status, req.ErrorMessage, req.WorkResult)
+	stored, err := h.workItems.InTx(h.db).FinishedStatus(c.Request.Context(), &item, status, req.ErrorMessage, req.WorkResult)
 	if err != nil {
 		return err
 	}
-	if !finished {
+	if stored == "" {
 		return refuseCompletedClaim(c)
 	}
+	effect.outcome = workItemOutcome(stored)
 	return nil
 }
 

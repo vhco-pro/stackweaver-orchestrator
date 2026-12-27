@@ -16,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
 )
@@ -67,6 +68,7 @@ type OrgResolver interface {
 	ByAnsibleGroupID(id string) (uuid.UUID, error)
 	ByAnsibleInventorySourceID(id string) (uuid.UUID, error)
 	ByAnsibleCredentialID(id string) (uuid.UUID, error)
+	ByAnsibleCredentialTypeID(id string) (uuid.UUID, error)
 	ByAnsiblePlaybookID(id string) (uuid.UUID, error)
 	ByAnsibleJobTemplateID(id string) (uuid.UUID, error)
 	ByAnsibleJobTemplateVariableID(id string) (uuid.UUID, error)
@@ -577,23 +579,27 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 	return ""
 }
 
-// AuthorizeTokenOrgWrite holds an api-key caller to write scope on orgID, whatever the request's
-// method. It is for a read that hands out something a later request accepts as authority to
-// write, such as the signed state a VCS installation callback accepts in place of a caller: the
-// wall asks only read scope of a GET, so without this a read-only token could obtain what a
-// write takes.
+// AuthorizeTokenOrgAdmin holds an api-key caller to admin scope on orgID, whatever the request's
+// method. It is for connecting an organization to a VCS provider, which starts with reads that hand
+// out something a later request accepts as authority to make the change, the signed state a VCS
+// installation callback takes: the wall asks only read scope of a GET, so without this a narrower
+// token could obtain what the change takes.
 //
-// An org-bound token passes only when it is bound to orgID and its scopes grant write at the
-// organization level (or are unrestricted). A token scoped only to projects or teams holds no
-// organization-level write and is refused. The key owner's permissions are never consulted to
-// let a refused token through: the caller must not fall back on them.
+// An org-bound token passes only when it is bound to orgID and holds the admin level for the
+// organization itself (or is unrestricted). A token scoped only to projects or teams does not and is
+// refused. The key owner's permissions are never consulted to let a refused token through: the caller
+// must not fall back on them.
+//
+// check is the permission check that allows the change. A token refused here is put to it as well, so
+// that a refusal only for the key's level is logged as every other one is (rbac.RequestKey). Its
+// answer is not used.
 //
 // A user-bound token acts as its owner and carries no scopes, so it passes here and the
 // handler's own permission check decides. Non-token identities (JWT, session) pass untouched.
 //
 // Call it once the organization is known and before the handler's permission check. It writes
 // the error response and returns false when the token may not proceed.
-func AuthorizeTokenOrgWrite(c *gin.Context, orgID uuid.UUID) bool {
+func AuthorizeTokenOrgAdmin(c *gin.Context, orgID uuid.UUID, check func(context.Context) (bool, error)) bool {
 	kindVal, isToken := c.Get("token_kind")
 	if !isToken {
 		return true
@@ -606,40 +612,42 @@ func AuthorizeTokenOrgWrite(c *gin.Context, orgID uuid.UUID) bool {
 		denyWall(c, http.StatusNotFound, outsideOrgDetail)
 		return false
 	}
-	apiKey, _ := c.Get("api_key")
-	key, ok := apiKey.(*models.APIKey)
-	if !ok {
-		denyWall(c, http.StatusForbidden, scopeDenied)
-		return false
-	}
-	checker, err := apikey.NewScopeChecker([]string(key.Scopes))
-	if err == nil && checker.IsUnrestricted() {
+	raw, _ := c.Get("api_key")
+	if key, ok := raw.(*models.APIKey); ok && holdsOrgAdmin(key) {
 		return true
 	}
-	if err == nil {
-		if granted, _ := checker.GrantsOrgLevel(orgID, "write"); granted {
-			return true
-		}
-	}
-	logger.Warnf("org-wall: org-bound token scope denies a write on org %s via %s %s", orgID, c.Request.Method, c.FullPath())
+	logger.Warnf("org-wall: org-bound token scope denies administration of org %s via %s %s", orgID, c.Request.Method, c.FullPath())
+	_, _ = check(rbac.AsChange(c.Request.Context()))
 	denyWall(c, http.StatusForbidden, scopeDenied)
 	return false
+}
+
+// holdsOrgAdmin reports whether key holds the admin level for its organization itself, not for a team
+// or a project: it is unrestricted, or an organization scope of it names admin.
+func holdsOrgAdmin(key *models.APIKey) bool {
+	level := rbac.KeyLevel(key)
+	if level == rbac.LevelUnrestricted {
+		return true
+	}
+	return rbac.LevelReaches(level, "admin") && hasOrgScope(key)
+}
+
+func hasOrgScope(key *models.APIKey) bool {
+	checker, err := apikey.NewScopeChecker([]string(key.Scopes))
+	return err == nil && len(checker.GetScopedOrganizations()) > 0
 }
 
 // scopeAllowsMethod reports whether the org-bound token in context may perform
 // the current request's HTTP method within targetOrg (the token has already been
 // confirmed bound to targetOrg by the caller). It enforces the token's coarse
 // scope level and, per AUD-042, fails closed for mutating methods when it cannot
-// affirmatively authorize the request:
+// affirmatively authorize the request.
 //
-//   - malformed/unparseable scopes → deny mutations (allow reads);
-//   - unrestricted (empty or wildcard) scopes → allow (backward compatible);
-//   - an org-level scope for targetOrg → honor it (read < write < admin);
-//   - no org-level scope but a project/team scope → honor that scope's level,
-//     and leave to the handlers which resources it reaches: they judge the
-//     token as its project or team (rbac.Subject), never as its owner;
-//   - no org-level and no project/team scope → deny mutations (allow reads),
-//     rather than defer to a handler that may not check.
+// A mutating method takes the write level of rbac.KeyLevel, the level the permission checks judge
+// the token by; a token that names none, malformed scopes included, makes no change. Which resources
+// a project or team token reaches is left to the handlers, which judge it as its project or team
+// (rbac.Subject), never as its owner. A read is held to the scopes only where they say something
+// about reading: an org-level scope for targetOrg, or else a project or team scope, must name a level.
 func scopeAllowsMethod(c *gin.Context, targetOrg uuid.UUID) bool {
 	return scopeAllowsLevel(c, targetOrg, apikey.CoarseLevelForMethod(c.Request.Method))
 }
@@ -693,26 +701,14 @@ func TokenHoldsOrgAdmin(c *gin.Context, orgID uuid.UUID) bool {
 	if !ok {
 		return false
 	}
-	checker, err := apikey.NewScopeChecker([]string(key.Scopes))
-	if err != nil {
-		return false
-	}
-	if checker.IsUnrestricted() {
-		return true
-	}
-	if granted, hasOrgScope := checker.GrantsOrgLevel(orgID, "admin"); hasOrgScope {
-		return granted
-	}
-	// No organization-level scope: the key is judged as a team or a project. Only a team
+	// Without an organization scope the key is judged as a team or a project. Only a team
 	// authentication token holds the admin level here, and only on its own team, so an admin
 	// scope on an unrelated project or team cannot stand in for it.
-	return key.IsTeamToken && key.TeamID != nil && checker.GrantsTeamLevel(*key.TeamID, "admin")
+	return holdsOrgAdmin(key) || key.IsTeamToken && key.TeamID != nil && rbac.LevelReaches(rbac.KeyLevel(key), "admin")
 }
 
 // scopeAllowsLevel is scopeAllowsMethod for a coarse level ("read", "write" or "admin").
 func scopeAllowsLevel(c *gin.Context, targetOrg uuid.UUID, required string) bool {
-	mutating := required != "read"
-
 	apiKeyVal, ok := c.Get("api_key")
 	if !ok {
 		return true
@@ -721,13 +717,13 @@ func scopeAllowsLevel(c *gin.Context, targetOrg uuid.UUID, required string) bool
 	if !ok {
 		return true
 	}
-	checker, err := apikey.NewScopeChecker([]string(apiKey.Scopes))
-	if err != nil {
-		// Malformed scopes cannot authorize a mutating request.
-		return !mutating
+	// A change takes the level the permission checks judge the key by, so the wall never takes from one
+	// of its scopes what they judge by another.
+	if required != "read" {
+		return rbac.LevelReaches(rbac.KeyLevel(apiKey), required)
 	}
-	// Empty or wildcard scopes are unrestricted by design (backward compatible).
-	if checker.IsUnrestricted() {
+	checker, err := apikey.NewScopeChecker([]string(apiKey.Scopes))
+	if err != nil || checker.IsUnrestricted() {
 		return true
 	}
 	granted, hasOrgScope := checker.GrantsOrgLevel(targetOrg, required)
@@ -736,12 +732,11 @@ func scopeAllowsLevel(c *gin.Context, targetOrg uuid.UUID, required string) bool
 	}
 	// No org-level scope for targetOrg. A token scoped to a project or a team is judged by
 	// the handler's permission checks as that project or team, never as its owner
-	// (rbac.Subject, set by the auth middleware); here it is held only to its scope's level,
-	// so a read-level token cannot write at all. A token with neither has no basis to mutate.
+	// (rbac.Subject, set by the auth middleware); here it is held only to its scope's level.
 	if len(checker.GetScopedProjects()) > 0 || len(checker.GetScopedTeams()) > 0 {
 		return checker.GrantsScopedLevel(required)
 	}
-	return !mutating
+	return true
 }
 
 func denyWall(c *gin.Context, status int, detail string) {

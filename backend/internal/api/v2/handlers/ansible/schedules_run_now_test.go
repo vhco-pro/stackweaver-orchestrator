@@ -16,8 +16,10 @@
 package ansible
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -25,8 +27,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/security/runenv"
+	"gorm.io/gorm"
 )
 
 func TestScheduleRunNow_InventorySourceAnswersWithTheRequestedWorkItem(t *testing.T) {
@@ -86,5 +90,90 @@ func TestScheduleRunNow_InventorySourceAnswersWithTheRequestedWorkItem(t *testin
 
 	if _, err := os.Stat(filepath.Join(record, "ran")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("ansible-inventory ran in the API process (stat error: %v)", err)
+	}
+}
+
+// Run now on a job template schedule whose template keeps being edited across all ten launch
+// attempts answers the same 409 Conflict as a direct template launch, stores no job and records no
+// run on the schedule.
+func TestScheduleRunNow_TemplateChangedAnswersConflict(t *testing.T) {
+	f := setupErrorEnvelope(t)
+
+	var before models.AnsibleSchedule
+	if err := f.db.First(&before, "id = ?", f.scheduleID).Error; err != nil {
+		t.Fatalf("reading the schedule: %v", err)
+	}
+	if before.JobTemplateID == nil {
+		t.Fatal("schedule has no job template")
+	}
+	templateID := *before.JobTemplateID
+
+	// checkTarget reads the template once with preloads, then LaunchUnattended tries ten launches.
+	const edits = 11
+	remaining, n := edits, 0
+	cbName, editing := "test:run-now-edit-template-"+uuid.NewString()[:8], false
+	if err := f.db.Callback().Query().After("gorm:after_query").Register(cbName, func(tx *gorm.DB) {
+		if editing || remaining == 0 || tx.Statement.Table != "ansible_job_templates" || len(tx.Statement.Preloads) == 0 {
+			return
+		}
+		remaining--
+		n++
+		editing = true
+		defer func() { editing = false }()
+		if err := tx.Session(&gorm.Session{NewDB: true, Context: context.Background()}).
+			Model(&models.AnsibleJobTemplate{}).Where("id = ?", templateID).
+			Update("limit", fmt.Sprintf("web%d", n)).Error; err != nil {
+			t.Errorf("editing the template: %v", err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Callback().Query().Remove(cbName); err != nil {
+			t.Error(err)
+		}
+		if remaining != 0 {
+			t.Errorf("%d edits were not made, so Run now read the template less often than expected", remaining)
+		}
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/ansible/schedules/"+f.scheduleID+"/actions/run-now", nil)
+	req.Header.Set("X-Test-User", f.owner.ID.String())
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("run-now = %d, want 409; body: %s", rec.Code, rec.Body.String())
+	}
+	var doc struct {
+		Errors []struct {
+			Status string `json:"status"`
+			Title  string `json:"title"`
+			Detail string `json:"detail"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil || len(doc.Errors) != 1 {
+		t.Fatalf("answer is not a JSON:API error document with one error: %v; body: %s", err, rec.Body.String())
+	}
+	if got := doc.Errors[0]; got.Status != "409" || got.Title != "Conflict" || got.Detail != templateChangedDetail {
+		t.Errorf("error = %+v, want status 409, title Conflict, detail %q", got, templateChangedDetail)
+	}
+
+	var jobs int64
+	if err := f.db.Model(&models.AnsibleJob{}).Where("schedule_id = ?", f.scheduleID).Count(&jobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 0 {
+		t.Errorf("refused Run now stored %d job(s), want 0", jobs)
+	}
+
+	var after models.AnsibleSchedule
+	if err := f.db.First(&after, "id = ?", f.scheduleID).Error; err != nil {
+		t.Fatalf("reading the schedule after Run now: %v", err)
+	}
+	if after.RunCount != before.RunCount || after.LastRunStatus != before.LastRunStatus ||
+		after.LastRunAt != nil || after.LastJobID != nil {
+		t.Errorf("refused Run now recorded a run: count=%d status=%q lastAt=%v lastJob=%v, want unchanged (count=%d status=%q)",
+			after.RunCount, after.LastRunStatus, after.LastRunAt, after.LastJobID, before.RunCount, before.LastRunStatus)
 	}
 }

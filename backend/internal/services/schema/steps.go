@@ -518,3 +518,17 @@ func clearHostDefaultPort(db *gorm.DB) error {
 	}
 	return nil
 }
+
+// deleteOrphanedWorkItems removes the work items that organizations, projects and workspaces left behind when
+// they were deleted before their deletes removed them (#1497). The table has no foreign key to them. A run
+// goes only with its workspace, so a missing run is a deleted workspace. A work item that names no project or
+// no run has none by design, and is not judged by it.
+func deleteOrphanedWorkItems(db *gorm.DB) error {
+	if err := db.Exec(`DELETE FROM work_items w
+		WHERE NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = w.organization_id)
+		OR (w.project_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = w.project_id))
+		OR (w.run_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = w.run_id))`).Error; err != nil {
+		return fmt.Errorf("deleting orphaned work items: %w", err)
+	}
+	return nil
+}

@@ -20,7 +20,8 @@ type GitCredentialAccess struct {
 // GitCredentialAccess follows TFE's SSH key rules: managing needs manage VCS settings (owners hold
 // it), reading needs that or admin on at least one of the organization's workspaces, which
 // workspaces lists; write access to a workspace is not enough. A project-scoped key is a member but
-// holds neither.
+// holds neither. A change with an organization's or a team's key needs that key at admin, as every
+// change CheckOrgManageVCSSettings allows does.
 func (s *Service) GitCredentialAccess(ctx context.Context, userID, orgID uuid.UUID, workspaces []models.Workspace) (GitCredentialAccess, error) {
 	member, err := s.inOrg(ctx, userID, orgID)
 	if err != nil || !member {
@@ -30,7 +31,7 @@ func (s *Service) GitCredentialAccess(ctx context.Context, userID, orgID uuid.UU
 	if isProjectSubject(ctx) {
 		return access, nil
 	}
-	if access.Write, err = s.checkOrgPermission(ctx, userID, orgID, PermissionOrgManageVCSSettings); err != nil {
+	if access.Write, err = s.CheckOrgManageVCSSettings(ctx, userID, orgID); err != nil {
 		return GitCredentialAccess{}, err
 	}
 	if access.Write {

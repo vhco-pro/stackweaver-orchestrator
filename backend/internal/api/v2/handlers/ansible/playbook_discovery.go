@@ -55,18 +55,19 @@ func playbookNameCandidates(filePath, repository, requested string) []string {
 	return candidates
 }
 
-// enqueueInitialSync marks a VCS-backed playbook as syncing and requests its
-// initial sync as a work item. Failures are recorded on the playbook rather than returned:
+// enqueueInitialSync requests the initial sync of a VCS-backed playbook as a work item, which shows
+// the playbook as syncing. Failures are recorded on the playbook rather than returned:
 // creation already succeeded and the playbook stays usable (cached-mode runs
 // auto-sync on cache miss).
 func (h *PlaybookHandler) enqueueInitialSync(playbook *models.AnsiblePlaybook) {
 	if playbook.VCSConnectionID == nil || playbook.VCSRepository == "" || h.workItems == nil {
 		return
 	}
-	h.setSyncStatus(playbook, "syncing", "")
 	if _, err := h.workItems.RequestPlaybookSnapshot(context.Background(), playbook, "manual"); err != nil {
 		h.setSyncStatus(playbook, "pending", "Auto-sync could not be requested: "+err.Error())
+		return
 	}
+	playbook.LastSyncStatus, playbook.LastSyncError = "syncing", ""
 }
 
 // setSyncStatus records a sync status on the playbook row and on the struct the response is

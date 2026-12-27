@@ -5,7 +5,6 @@ package routes
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,10 +13,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/michielvha/stackweaver/backend/internal/api/health"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/core/queue"
 	"golang.org/x/time/rate"
-	"gorm.io/gorm"
 )
 
 const testOrigin = "https://app.example.test"
@@ -159,21 +158,26 @@ func TestProbePathsStayOutOfTheRequestLog(t *testing.T) {
 	}
 }
 
-// TestMainPoolIsTheHandlesPool checks that /readyz pings the database/sql pool under the API's own
-// GORM handle and opens none of its own.
-func TestMainPoolIsTheHandlesPool(t *testing.T) {
-	sqlDB, err := sql.Open("pgx", "postgres://readiness@127.0.0.1:1/none?sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	// A handle over that pool, as repository.NewDatabase builds one, without connecting.
-	gdb := &gorm.DB{Config: &gorm.Config{ConnPool: sqlDB}}
-	pool, err := mainPool(gdb)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := pool.(*sql.DB); !ok || got != sqlDB {
-		t.Errorf("readiness pings %T %p, want the handle's own *sql.DB %p", pool, pool, sqlDB)
+// TestSetupRoutesPingsItsProbe checks that /readyz answers from the probe SetupRoutes is given, and
+// fails without one.
+func TestSetupRoutesPingsItsProbe(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("STORAGE_BACKEND", "disabled")
+	t.Setenv("DEV_INSECURE_KEY", "1")
+	for _, tc := range []struct {
+		name  string
+		probe health.Pinger
+		want  int
+	}{
+		{"a probe that answers", stubPinger{}, http.StatusOK},
+		{"a probe that fails", stubPinger{err: errors.New("down")}, http.StatusServiceUnavailable},
+		{"no probe", nil, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _ := SetupRoutes(nil, tc.probe, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, nil)
+			if w := serve(r, http.MethodGet, "/readyz"); w.Code != tc.want {
+				t.Errorf("/readyz answered %d, want %d", w.Code, tc.want)
+			}
+		})
 	}
 }

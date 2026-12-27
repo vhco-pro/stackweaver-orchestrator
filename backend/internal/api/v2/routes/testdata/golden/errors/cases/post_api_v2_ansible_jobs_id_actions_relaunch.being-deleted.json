@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/jobs/:id/actions/relaunch",
+  "case": "being-deleted",
+  "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

@@ -42,6 +42,7 @@ var (
 	rAnsibleGroup           = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsibleGroupID(v) }
 	rAnsibleInventorySource = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsibleInventorySourceID(v) }
 	rAnsibleCredential      = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsibleCredentialID(v) }
+	rAnsibleCredentialType  = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsibleCredentialTypeID(v) }
 	rAnsiblePlaybook        = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsiblePlaybookID(v) }
 	rAnsibleJobTemplate     = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsibleJobTemplateID(v) }
 	rAnsibleJobTemplateVar  = func(r OrgResolver, v string) (uuid.UUID, error) { return r.ByAnsibleJobTemplateVariableID(v) }
@@ -346,7 +347,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/vcs-connections/github/installations/:installation_id/authorize": orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/azure-devops/install":                            orgByName(),
 	// The organization is in the signed state, not the URL: CompleteAzureDevOpsInstallation holds
-	// the token to it with AuthorizeTokenOrgWrite and then asks for manage-vcs-settings.
+	// the token to it with AuthorizeTokenOrgAdmin and then asks for manage-vcs-settings.
 	"/api/v2/vcs-connections/azure-devops/callback":                         agnostic(),
 	"/api/v2/vcs-connections/:id":                                           resource("id", rVCSConnection),
 	"/api/v2/vcs-connections/:id/repositories":                              resource("id", rVCSConnection),
@@ -437,8 +438,10 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/ansible/inventory-sources/:source_id/actions/sync":       resource("source_id", rAnsibleInventorySource),
 
 	// --- ansible: credentials ---
-	"/api/v2/organizations/:name/ansible/credentials": orgByName(),
-	"/api/v2/ansible/credentials/:id":                 resource("id", rAnsibleCredential),
+	"/api/v2/organizations/:name/ansible/credentials":      orgByName(),
+	"/api/v2/ansible/credentials/:id":                      resource("id", rAnsibleCredential),
+	"/api/v2/organizations/:name/ansible/credential-types": orgByName(),
+	"/api/v2/ansible/credential-types/:id":                 resource("id", rAnsibleCredentialType),
 
 	// --- ansible: org-wall gap closure (#615) - routes added without
 	// classification; the fail-closed wall 403'd every api-key token here. ---

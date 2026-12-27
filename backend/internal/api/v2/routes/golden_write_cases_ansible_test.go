@@ -428,6 +428,52 @@ func init() {
 	)
 }
 
+// Write cases for the credential types an organization defines (#991).
+func init() {
+	registerWriteCases(
+		writeCase{
+			route: "POST /api/v2/organizations/:name/ansible/credential-types",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/credential-types"),
+					document("ansible-credential-types", map[string]any{
+						"name":        "golden-write-type",
+						"description": "Recorded by the golden write harness",
+						"inputs": map[string]any{
+							"fields": []any{
+								map[string]any{"id": "username", "label": "Username", "type": "string"},
+								map[string]any{"id": "password", "label": "Password", "type": "string", "secret": true},
+							},
+							"required": []any{"username", "password"},
+						},
+						"injectors": map[string]any{
+							"env":        map[string]any{"THIRD_PARTY_USER": "{{ username }}"},
+							"extra_vars": map[string]any{"third_party_password": "{{ password }}"},
+						},
+					}))
+			},
+		},
+		writeCase{
+			route: "PATCH /api/v2/ansible/credential-types/:id",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/credential-types/:id"),
+					document("ansible-credential-types", map[string]any{
+						"description": "Updated by the golden write harness",
+						"injectors":   map[string]any{"env": map[string]any{"MONITORING_TOKEN": "{{ token }}"}},
+					}))
+			},
+		},
+		writeCase{
+			route: "DELETE /api/v2/ansible/credential-types/:id",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				// The seeded type is in use, so this deletes one of its own.
+				id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/credential-types"),
+					document("ansible-credential-types", map[string]any{"name": "golden-unused-type"}))
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/credential-types/"+id, nil)
+			},
+		},
+	)
+}
+
 // ansiblePlaybookRepository is the repository the playbook cases name. Nothing clones it: a
 // playbook's sync is queued for a runner and the recorder has none.
 const ansiblePlaybookRepository = "stackweaver-demo/ansible-playbooks"

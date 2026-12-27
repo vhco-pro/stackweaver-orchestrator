@@ -60,7 +60,7 @@ func TestRedisConsumersChild(t *testing.T) {
 		return
 	}
 	start := time.Now()
-	routes.SetupRoutes(nil, nil, prepared, nil, nil, nil, nil, nil, manager, nil)
+	routes.SetupRoutes(nil, nil, nil, prepared, nil, nil, nil, nil, nil, manager, nil)
 	fmt.Printf("SETUP %d\n", time.Since(start).Milliseconds())
 }
 

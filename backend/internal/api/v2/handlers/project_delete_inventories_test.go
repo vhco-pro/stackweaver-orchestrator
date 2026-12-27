@@ -142,6 +142,12 @@ func TestProjectDelete_WithOwnedResources(t *testing.T) {
 				if code != http.StatusConflict {
 					t.Fatalf("deleting a project that owns %s = %d (%s), want 409", rows[i].named, code, body)
 				}
+				if strings.Contains(string(body), "Delete what it owns") {
+					t.Errorf("409 detail still gives blanket delete advice: %s", body)
+				}
+				if !strings.Contains(string(body), "Move those resources where supported, or delete them, before deleting the project.") {
+					t.Errorf("409 detail does not advise moving where supported or deleting: %s", body)
+				}
 				for j, r := range rows {
 					if named := strings.Contains(string(body), r.named); named != (j >= i) {
 						t.Errorf("with %d kinds left the answer names %s: %v (%s)", len(rows)-i, r.named, named, body)
@@ -229,7 +235,7 @@ func TestProjectDelete_WithInventories_RecordsOnlyADelete(t *testing.T) {
 }
 
 // Two deletes of one project race: the second runs to completion just before the first takes its
-// project lock. One answers 204 and records the deletion; the other removed no row, answers 404 and
+// first lock, the one that keeps new work items out. One answers 204 and records the deletion; the other removed no row, answers 404 and
 // records nothing (AC-23).
 func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 	f := setupOrgVersionFixture(t)
@@ -258,8 +264,8 @@ func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 			var raced atomic.Bool
 			secondCode := make(chan int, 1)
 			cb := "test:delete-before-project-lock-" + uuid.NewString()[:8]
-			if err := f.db.Callback().Query().Before("gorm:query").Register(cb, func(tx *gorm.DB) {
-				if _, locking := tx.Statement.Clauses["FOR"]; !locking || tx.Statement.Table != "projects" {
+			if err := f.db.Callback().Raw().Before("gorm:raw").Register(cb, func(tx *gorm.DB) {
+				if !strings.Contains(tx.Statement.SQL.String(), "stackweaver.work_item_parent:") {
 					return
 				}
 				if raced.CompareAndSwap(false, true) {
@@ -270,9 +276,9 @@ func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, "")
-			_ = f.db.Callback().Query().Remove(cb)
+			_ = f.db.Callback().Raw().Remove(cb)
 			if !raced.Load() {
-				t.Fatal("the delete never took its project lock")
+				t.Fatal("the delete never took its first lock")
 			}
 			if second := <-secondCode; second != http.StatusNoContent {
 				t.Errorf("the delete that ran first = %d, want 204", second)

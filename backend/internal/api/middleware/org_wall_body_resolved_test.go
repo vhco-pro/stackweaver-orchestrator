@@ -132,8 +132,9 @@ func TestAuthorizeBodyResolvedOrg(t *testing.T) {
 			tokenOrgID: &orgA,
 			targetOrg:  orgA,
 			apiKey: &models.APIKey{
-				Kind:   models.APIKeyKindOrg,
-				Scopes: models.StringArray{"org:" + orgA.String() + ":read"},
+				Kind:           models.APIKeyKindOrg,
+				OrganizationID: &orgA,
+				Scopes:         models.StringArray{"org:" + orgA.String() + ":read"},
 			},
 			resolver:      &fakeResolver{},
 			wantStatus:    http.StatusForbidden,
@@ -145,8 +146,9 @@ func TestAuthorizeBodyResolvedOrg(t *testing.T) {
 			tokenOrgID: &orgA,
 			targetOrg:  orgA,
 			apiKey: &models.APIKey{
-				Kind:   models.APIKeyKindOrg,
-				Scopes: models.StringArray{"org:" + orgA.String() + ":write"},
+				Kind:           models.APIKeyKindOrg,
+				OrganizationID: &orgA,
+				Scopes:         models.StringArray{"org:" + orgA.String() + ":write"},
 			},
 			resolver:      &fakeResolver{},
 			wantStatus:    http.StatusOK,

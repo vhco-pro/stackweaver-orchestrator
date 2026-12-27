@@ -72,6 +72,7 @@ import (
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -500,6 +501,35 @@ func seedInventoryCredential(t *testing.T, db *gorm.DB) {
 		VCSRepository: "stackweaver-demo/inventories", VCSBranch: "main", InventoryPath: "aws/fleet.aws_ec2.yml", CredentialID: &credential.ID,
 	}).Error; err != nil {
 		t.Fatalf("seed the inventory with a credential: %v", err)
+	}
+}
+
+// seedCredentialType adds a credential type with one injector of each kind and a credential of it (#991),
+// so their recordings show both documents and the values filled. The secret is no sealed value: nothing
+// opens it here.
+func seedCredentialType(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var first models.AnsibleInventory
+	if err := db.Order("name, id").First(&first).Error; err != nil {
+		t.Fatalf("no seeded inventory: %v", err)
+	}
+	credentialType := models.AnsibleCredentialType{
+		OrganizationID: first.OrganizationID, Name: "Monitoring service", Description: "An address, a token and a client certificate.",
+		Inputs: datatypes.JSON(`{"fields":[{"id":"address","label":"Address","type":"string"},` +
+			`{"id":"token","label":"Token","type":"string","secret":true},` +
+			`{"id":"certificate","label":"Client certificate","type":"string","secret":true,"multiline":true}],"required":["address","token"]}`),
+		Injectors: datatypes.JSON(`{"env":{"MONITORING_ADDRESS":"{{ address }}","MONITORING_CERTIFICATE":"{{ tower.filename }}"},` +
+			`"extra_vars":{"monitoring_token":"{{ token }}"},"file":{"template":"{{ certificate }}"}}`),
+	}
+	if err := db.Create(&credentialType).Error; err != nil {
+		t.Fatalf("seed the credential type: %v", err)
+	}
+	if err := db.Create(&models.AnsibleCredential{
+		OrganizationID: first.OrganizationID, Name: "zz-monitoring", Description: "A credential of an organization's own type.",
+		Type: models.CredentialTypeCustom, CredentialTypeID: &credentialType.ID,
+		Inputs: datatypes.JSON(`{"address":"https://monitoring.example.test"}`), SecretInputs: models.JobSecretVars{"token": "not-sealed"},
+	}).Error; err != nil {
+		t.Fatalf("seed the custom credential: %v", err)
 	}
 }
 
@@ -979,8 +1009,13 @@ func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth
 	// thing the previous hand-rolled router had to add explicitly. Without it a panicking handler
 	// aborts the binary and discards every fixture recorded so far, instead of producing the 500
 	// a real client sees.
+	// /readyz has a recording, so the harness gives it a pool that answers.
+	probe, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
 	router, _ := routes.SetupRoutes(
-		db, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy,
+		db, probe, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy,
 	)
 	return router
 }
@@ -1021,6 +1056,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	seedImageCollections(t, db)
 	seedCaptureManifests(t, db)
 	seedInventoryCredential(t, db)
+	seedCredentialType(t, db)
 	seedPlanAndAssessment(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database
@@ -1116,6 +1152,7 @@ var familyTables = map[string]string{ //nolint:gosec // route families and table
 	"task-result-outcomes":        "task_results",
 	"notification-configurations": "notification_configurations",
 	"credentials":                 "ansible_credentials",
+	"credential-types":            "ansible_credential_types",
 	"inventory-sources":           "ansible_inventory_sources",
 	"inventory-syncs":             "ansible_inventory_syncs",
 	"workflows":                   "ansible_workflows",
@@ -1750,7 +1787,7 @@ func buildGoldenOIDCRouter(t *testing.T, db *gorm.DB, endpoint goldenOIDCEndpoin
 
 	// The OIDC proxy has no storage or Redis dependency.
 	t.Setenv("STORAGE_BACKEND", "disabled")
-	router, _ := routes.SetupRoutes(db, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, proxy)
+	router, _ := routes.SetupRoutes(db, nil, nil, queue.Prepared{}, nil, nil, nil, nil, nil, nil, proxy)
 	return router, requested
 }
 

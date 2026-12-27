@@ -14,6 +14,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/handlers"
 	"github.com/michielvha/stackweaver/backend/internal/api/health"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	v2handlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
@@ -32,12 +33,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// SetupRoutes builds the API's router. redisQueue is the client the API's Redis startup wait
+// SetupRoutes builds the API's router. probe is the database connection /readyz pings, which nothing
+// else gets; nil makes readiness fail. redisQueue is the client the API's Redis startup wait
 // verified, which serves the terraform login exchange; nil registers no exchange route. redisConfig
 // is the configuration the API prepared at startup, from which the other Redis consumers build their
 // clients.
 func SetupRoutes(
 	db *gorm.DB,
+	probe health.Pinger,
 	redisQueue *queue.RedisQueue,
 	redisConfig queue.Prepared,
 	authService *auth.Service,
@@ -49,9 +52,8 @@ func SetupRoutes(
 	authProxy *v2handlers.AuthProxy,
 	v2opts ...v2routes.Option,
 ) (*gin.Engine, *v2routes.AnsibleRouteServices) {
-	readiness, err := mainPool(db)
-	if err != nil {
-		logger.Errorf("Getting the main database pool for /readyz: %v", err)
+	if probe == nil {
+		probe = failingPinger{err: errNoProbe}
 	}
 	origins := middleware.OriginPolicyFromEnv()
 	if authService != nil {
@@ -60,7 +62,7 @@ func SetupRoutes(
 	r := newBaseRouter(baseRouterConfig{
 		Origins:   origins,
 		Limiter:   middleware.NewIPRateLimiter(rateLimitFromEnv("RATE_LIMIT", 100, 200)),
-		Readiness: readiness,
+		Readiness: probe,
 	})
 
 	// ==========================================
@@ -270,7 +272,7 @@ func setupAuthProxyRoutes(r *gin.Engine, proxy *v2handlers.AuthProxy, origins mi
 var probePaths = []string{"/livez", "/readyz", "/health"}
 
 // baseRouterConfig is what the router's base needs: the origin allowlist, the per-address limiter,
-// the pool /readyz pings, and where the request log goes (nil means gin's default writer).
+// the connection /readyz pings, and where the request log goes (nil means gin's default writer).
 type baseRouterConfig struct {
 	Origins   middleware.OriginPolicy
 	Limiter   *middleware.IPRateLimiter
@@ -330,6 +332,15 @@ func newBaseRouter(cfg baseRouterConfig) *gin.Engine {
 	return r
 }
 
+// Measured is the router with every request but the probes' counted and timed in m, or the router
+// itself without m.
+func Measured(r *gin.Engine, m *metrics.Metrics) http.Handler {
+	if m == nil {
+		return r
+	}
+	return m.MeasureHTTP(r, probePaths...)
+}
+
 // probeHandlers adapts the health package's handlers to gin as named methods, so the route
 // inventory resolves each probe route to a function.
 type probeHandlers struct {
@@ -340,21 +351,9 @@ type probeHandlers struct {
 func (p probeHandlers) serveLivez(c *gin.Context)  { p.livez.ServeHTTP(c.Writer, c.Request) }
 func (p probeHandlers) serveReadyz(c *gin.Context) { p.readiness.ServeHTTP(c.Writer, c.Request) }
 
-// mainPool is the database/sql pool under the API's main GORM handle, which /readyz pings. When it
-// cannot be had, readiness reports the error on every request.
-func mainPool(db *gorm.DB) (health.Pinger, error) {
-	if db == nil {
-		return failingPinger{err: errNoPool}, errNoPool
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		return failingPinger{err: err}, err
-	}
-	return sqlDB, nil
-}
+var errNoProbe = errors.New("no database connection for the readiness probe")
 
-var errNoPool = errors.New("no database handle")
-
+// failingPinger stands in for a probe connection that could not be prepared.
 type failingPinger struct{ err error }
 
 func (f failingPinger) PingContext(context.Context) error { return f.err }

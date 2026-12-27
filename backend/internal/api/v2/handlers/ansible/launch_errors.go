@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
 
@@ -20,7 +21,8 @@ import (
 // pool the launch may not use, a referent of another organization or another refused input is 400
 // with the service's sentence, an identity binding the pool does not offer is 422 with its sentence,
 // a disabled template, one whose playbook belongs to another project, one edited during the
-// launch and a relaunch of a provisioning callback's job are 409, and anything else
+// launch and a relaunch of a provisioning callback's job are 409, a project or organization that is being
+// deleted or was deleted is 409 or 404 (answeredDeletedParent), and anything else
 // is logged and answered with failure. It returns true when err is nil.
 func launchAccepted(c *gin.Context, err error, failure string) bool {
 	switch {
@@ -42,10 +44,29 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", runImageUnavailableDetail)
 	case errors.Is(err, ansible.ErrJobPlaybookDeleted):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobPlaybookDeletedDetail)
+	case answeredDeletedParent(c, err):
 	default:
 		apierror.Internal(c, failure, err)
 	}
 	return false
+}
+
+// answeredDeletedParent answers 409 when err refuses a sync or capture because its project or organization
+// is being deleted, which can still be refused, and 404 naming what is gone when that, or what was to be
+// synced, was deleted. It reports false, and writes nothing, for any other error.
+func answeredDeletedParent(c *gin.Context, err error) bool {
+	var gone *repository.WorkItemGoneError
+	switch {
+	case errors.As(err, &gone):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The "+gone.Resource+" was deleted")
+	case errors.Is(err, repository.ErrWorkItemParentDeleting):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The project or organization is being deleted. Try again if it still exists afterwards.")
+	case errors.Is(err, repository.ErrWorkItemParentGone):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The project or organization was deleted")
+	default:
+		return false
+	}
+	return true
 }
 
 const (
@@ -110,7 +131,8 @@ const templateChangedDetail = "The job template was changed while the job was la
 func launchRefusalIsSafeToEcho(err error) bool {
 	return errors.Is(err, ansible.ErrIdentityNotOffered) || errors.Is(err, ansible.ErrPoolNotFound) ||
 		errors.Is(err, ansible.ErrPoolNotUsable) || errors.Is(err, ansible.ErrTemplateDisabled) ||
-		errors.Is(err, ansible.ErrTemplatePlaybookProject) || errors.Is(err, ansible.ErrTemplateChanged)
+		errors.Is(err, ansible.ErrTemplatePlaybookProject) || errors.Is(err, ansible.ErrTemplateChanged) ||
+		errors.Is(err, repository.ErrWorkItemParentDeleting) || errors.Is(err, repository.ErrWorkItemParentGone)
 }
 
 // unreadMember names the first member of data.attributes or data.relationships in raw that the

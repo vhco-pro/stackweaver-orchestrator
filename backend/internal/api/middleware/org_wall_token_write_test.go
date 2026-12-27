@@ -3,6 +3,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,9 +13,9 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 )
 
-// AuthorizeTokenOrgWrite asks write scope of an api-key caller whatever the method, and never
+// AuthorizeTokenOrgAdmin asks admin scope of an api-key caller whatever the method, and never
 // lets the key owner's permissions stand in for a scope the key does not carry.
-func TestAuthorizeTokenOrgWrite(t *testing.T) {
+func TestAuthorizeTokenOrgAdmin(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	org := uuid.New()
 	elsewhere := uuid.New()
@@ -36,14 +37,17 @@ func TestAuthorizeTokenOrgWrite(t *testing.T) {
 			c.Set("token_kind", models.APIKeyKindUser)
 			c.Set("api_key", &models.APIKey{Kind: models.APIKeyKindUser})
 		}, true},
-		{"a write-scoped key", orgKey(org, "org:"+org.String()+":write"), true},
+		{"a write-scoped key", orgKey(org, "org:"+org.String()+":write"), false},
 		{"an admin-scoped key", orgKey(org, "org:"+org.String()+":admin"), true},
 		{"an unrestricted key", orgKey(org), true},
 		{"a read-only key", orgKey(org, "org:"+org.String()+":read"), false},
 		{"a key scoped only to a team", orgKey(org, "team:"+uuid.NewString()+":admin"), false},
-		{"a key scoped only to a project", orgKey(org, "project:"+uuid.NewString()+":write"), false},
+		{"a key scoped only to a project", orgKey(org, "project:"+uuid.NewString()+":admin"), false},
 		{"a key bound to another organization", orgKey(elsewhere, "org:"+elsewhere.String()+":admin"), false},
 		{"a key with a malformed scope", orgKey(org, "org:not-a-uuid:write"), false},
+		{"a key with an unknown permission", orgKey(org, "org:"+org.String()+":maintain"), false},
+		{"a registration key with a team's admin scope", orgKey(org, "org:"+org.String()+":runner:register", "team:"+uuid.NewString()+":admin"), false},
+		{"a key with only a platform scope", orgKey(org, "platform:admin"), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,8 +55,8 @@ func TestAuthorizeTokenOrgWrite(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			tc.identity(c)
-			if got := AuthorizeTokenOrgWrite(c, org); got != tc.want {
-				t.Fatalf("AuthorizeTokenOrgWrite = %v, want %v", got, tc.want)
+			if got := AuthorizeTokenOrgAdmin(c, org, func(context.Context) (bool, error) { return true, nil }); got != tc.want {
+				t.Fatalf("AuthorizeTokenOrgAdmin = %v, want %v", got, tc.want)
 			}
 			refusal := http.StatusForbidden
 			if tc.name == "a key bound to another organization" {

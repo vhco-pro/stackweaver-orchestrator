@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
@@ -123,7 +125,12 @@ type RunnerAgentHandler struct {
 	modulePublisher *registry.ModulePublisher
 	// pauseRegistration holds new launcher registration and work admission during staged upgrades.
 	pauseRegistration bool
+	// metrics counts the claims that reports end; nil while metrics are off (SetMetrics).
+	metrics *metrics.Metrics
 }
+
+// SetMetrics sets where the handler counts the claims that reports end.
+func (h *RunnerAgentHandler) SetMetrics(m *metrics.Metrics) { h.metrics = m }
 
 // SetModulePublisher sets the publisher of module versions captured from a tag.
 func (h *RunnerAgentHandler) SetModulePublisher(p *registry.ModulePublisher) { h.modulePublisher = p }
@@ -265,7 +272,7 @@ func registrationKeyVerdict(c *gin.Context, rbacService *rbac.Service, orgID uui
 	if key.UserID == nil || rbacService == nil {
 		return http.StatusForbidden, refused
 	}
-	may, err := rbacService.CheckOrgManageAgentPools(c.Request.Context(), *key.UserID, orgID)
+	may, err := rbacService.CheckOrgManageAgentPools(rbac.WithoutKeyLevel(c.Request.Context()), *key.UserID, orgID)
 	if err != nil {
 		return http.StatusInternalServerError, "the key owner's agent pool permission could not be read"
 	}
@@ -970,8 +977,8 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 	}
 
 	// Handle stdout - parse as JSONL from ansible.posix.jsonl callback
-	var eventData map[string]interface{}
-	if err := json.Unmarshal([]byte(line), &eventData); err != nil {
+	eventData, err := ansible.DecodeEventLine(line)
+	if err != nil {
 		// Not JSON - store as raw output event
 		event := &models.AnsibleJobEvent{
 			JobID:  jobID,
@@ -1064,30 +1071,11 @@ func (h *RunnerAgentHandler) storePhaseState(c *gin.Context, runID string, ps *r
 // JobEventRequest is runnercontract.JobEventRequest, the shared runner wire contract.
 type JobEventRequest = runnercontract.JobEventRequest
 
-// runnerJobEvents is the closed set of events a runner may record through JobEvents:
-// the playbook-preparation rows the platform runner writes straight to the database.
-// Everything else, in particular the runner_on_* and v2_playbook_on_stats rows that
-// drive host counters and the task tree, is derived server-side from the streamed
-// output and must not be forgeable through this endpoint.
-var runnerJobEvents = []string{
-	"ansible_cfg",
-	"credential_defaults",
-	"galaxy_cache_seeded",
-	"galaxy_install",
-	"galaxy_install_failed",
-	"galaxy_install_complete",
-	"image_collection",
-	"image_collection_failed",
-	"galaxy_servers",
-	"playbook_source",
-	"workload_identity",
-}
-
 // maxJobEventTaskLen is the width of AnsibleJobEvent.Task.
 const maxJobEventTaskLen = 500
 
-// JobEvents records a playbook-preparation event for an Ansible job on behalf of the
-// self-hosted runner executing it. The row takes the job's next counter, so it stays
+// JobEvents records an event of an Ansible job that is not one of its play, on behalf of the runner
+// executing it. The row takes the job's next counter, so it stays
 // in sequence with the output streamed through JobOutput.
 // POST /api/v2/runner/jobs/:id/events
 func (h *RunnerAgentHandler) JobEvents(c *gin.Context) {
@@ -1126,9 +1114,9 @@ func (h *RunnerAgentHandler) JobEvents(c *gin.Context) {
 		return
 	}
 
-	if !slices.Contains(runnerJobEvents, req.Event) {
+	if !slices.Contains(runnercontract.JobEvents, req.Event) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request",
-			fmt.Sprintf("event %q cannot be recorded by a launcher; allowed: %s", req.Event, strings.Join(runnerJobEvents, ", ")))
+			fmt.Sprintf("event %q cannot be recorded by a launcher; allowed: %s", req.Event, strings.Join(runnercontract.JobEvents, ", ")))
 		return
 	}
 
@@ -1272,15 +1260,26 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 	}
 	if jobID, err := uuid.Parse(id); err == nil {
 		// Committed apart: the claim below is refused for a job that is over, which undoes what it did.
+		var stopped metrics.ClaimOutcome
 		if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
-			return settleStoppedExecution(tx, jobID, runner.ID, req)
+			var err error
+			stopped, err = settleStoppedExecution(tx, jobID, runner.ID, req)
+			return err
 		}); err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
 		}
+		h.metrics.CountClaim(models.JobTypeAnsibleJob, stopped)
 	}
+	var kind models.JobType
+	var outcome metrics.ClaimOutcome
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		expected := runnercontract.JobStartRequest{RunnerID: req.RunnerID, Attempt: req.Attempt, Phase: req.Phase}
+		scoped := *h
+		scoped.db = tx
+		if err := scoped.lockJobOrganization(id); err != nil {
+			return err
+		}
 		// A failed start ends a work item through its terminal path, so the inventory's sync lock comes
 		// before the claim's lock (#1166, D1).
 		if isWorkItem(id) {
@@ -1300,8 +1299,6 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 				return repository.ErrInvalidClaim
 			}
 		}
-		scoped := *h
-		scoped.db = tx
 		scoped.apiKeyService = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 		// The call below starts a claim that is still waiting; only a started one can be unplaced.
 		if req.Unplaced && !slices.ContainsFunc(scoped.activeClaims(c.Request.Context(), runner.ID), func(claim runnercontract.ActiveClaim) bool {
@@ -1313,11 +1310,12 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 			return err
 		}
 		if req.Unplaced {
-			kind, requeued, err := requeueUnplacedClaim(tx, id, req)
+			requeuedKind, requeued, err := requeueUnplacedClaim(tx, id, req)
 			if err != nil {
 				return err
 			}
 			if requeued {
+				kind, outcome = requeuedKind, metrics.ClaimRequeued
 				keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 				if err := keys.RevokeJobTokens(kind, id); err != nil {
 					return err
@@ -1334,7 +1332,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		if message != "" {
 			req.ErrorMessage = message
 		}
-		kind, err := failStartedClaim(tx, id, req)
+		kind, outcome, err = failStartedClaim(tx, id, req)
 		if err != nil {
 			return err
 		}
@@ -1361,6 +1359,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		writeRunnerClaimError(c, err)
 		return
 	}
+	h.metrics.CountClaim(kind, outcome)
 	h.wakeCallersPool(c)
 	response.Status(c, http.StatusOK, "completed")
 }
@@ -1865,37 +1864,32 @@ func (h *RunnerAgentHandler) GetJobStatus(c *gin.Context) {
 }
 
 // ansibleJobCredentials returns the credentials a job's artifacts are built from. When it
-// cannot, it answers the request and reports false.
+// cannot, it answers the request and reports false; failure is then why the job cannot run, or empty.
 //
 // It reads the set through ansible.JobCredentials, the point-of-use check the platform runner
 // makes too: a job whose stored set names a credential outside the job's organization gets none
-// of them. Such a job is failed here and the runner is told 409 with the same sentence a missing
+// of them. Such a job fails and the runner is told 409 with the same sentence a missing
 // credential gets, so that it neither receives another organization's secret nor runs the job
 // without a credential the job names. A lookup that fails for any other reason answers 500 and
 // leaves the job as it is.
-func (h *RunnerAgentHandler) ansibleJobCredentials(c *gin.Context, job *models.AnsibleJob) ([]models.AnsibleCredential, bool) {
+func (h *RunnerAgentHandler) ansibleJobCredentials(c *gin.Context, job *models.AnsibleJob) (credentials []models.AnsibleCredential, failure string, ok bool) {
 	if h.credentialRepo == nil {
 		// No credential is ever decrypted without the repository, so there is no set to read.
-		return nil, true
+		return nil, "", true
 	}
 	credentials, err := ansible.JobCredentials(c.Request.Context(), h.ansibleJobRepo, job.ID)
 	if err == nil {
-		return credentials, true
+		return credentials, "", true
 	}
 	if !errors.Is(err, ansible.ErrInvalidInput) {
 		logger.Errorf("Reading the credentials of job %s: %v", job.ID, err)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		return nil, false
+		return nil, "", false
 	}
-	message := "reading the job's credentials: " + err.Error()
-	logger.Warnf("Job %s is not handed to runner: %s", job.ID, message)
-	job.Status = models.AnsibleJobStatusFailed
-	job.ErrorMessage = message
-	if updateErr := h.ansibleJobRepo.UpdateColumns(job, "status", "error_message"); updateErr != nil {
-		logger.Warnf("Failed to mark job %s failed: %v", job.ID, updateErr)
-	}
-	jsonapi.WriteError(c, http.StatusConflict, "Conflict", message)
-	return nil, false
+	failure = "reading the job's credentials: " + err.Error()
+	logger.Warnf("Job %s is not handed to runner: %s", job.ID, failure)
+	jsonapi.WriteError(c, http.StatusConflict, "Conflict", failure)
+	return nil, failure, false
 }
 
 // wireJobType is the job type an executor is served: the stored one, except for an ad hoc command in
@@ -2056,11 +2050,16 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		//
 		// The job's own credential set, snapshotted at launch - not the template's live set, so an
 		// edit to the template cannot change what an already-dispatched job authenticates with.
-		credentials, ok := h.ansibleJobCredentials(c, job)
+		credentials, failure, ok := h.ansibleJobCredentials(c, job)
 		if !ok {
+			jobFailure = failure
 			return
 		}
-		var decryptedPassword string
+		if job.JobType == models.AnsibleJobTypeAdHoc && slices.ContainsFunc(credentials, isCustom) {
+			jobFailure = ansible.AdHocCustomCredential
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+			return
+		}
 		if h.credentialRepo != nil && h.cryptoService != nil {
 			decrypt := func(v string) string {
 				if v == "" {
@@ -2083,9 +2082,6 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 					if err != nil {
 						refuseWithoutIdentity(c, jobIDStr, err)
 						return
-					}
-					if cred.Type == models.CredentialTypeMachineSSH && credArtifact.Password != "" {
-						decryptedPassword = credArtifact.Password
 					}
 					response.Credential = credArtifact
 				case models.CredentialTypeVault:
@@ -2139,6 +2135,8 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 					}
 				case models.CredentialTypeRegistry:
 					// Never served to a job: only the launcher pulls a run image with it (#933, D6).
+				case models.CredentialTypeCustom:
+					// Handed over below, once every variable of the job is known.
 				}
 			}
 			// Without a client ID the job would fall back to the organization's Azure identity, or its
@@ -2185,29 +2183,6 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				}
 			}
 			if err == nil {
-				// If we have a Machine SSH credential with a password, inject it into the inventory
-				if decryptedPassword != "" {
-					if injected, err := injectPasswordIntoInventory(inventoryJSON, decryptedPassword); err == nil {
-						inventoryJSON = injected
-					}
-				}
-				// If we have a credential with a username, inject ansible_user so the runner uses it
-				// (avoids falling back to the runner process user e.g. "iac" in Docker)
-				if h.credentialRepo != nil {
-					for i := range credentials {
-						cred := &credentials[i]
-						if cred.Username == "" {
-							continue
-						}
-						if cred.Type != models.CredentialTypeSSH && cred.Type != models.CredentialTypeMachineSSH {
-							continue
-						}
-						if injected, err := injectUserIntoInventory(inventoryJSON, cred.Username); err == nil {
-							inventoryJSON = injected
-						}
-						break
-					}
-				}
 				response.InventoryContent = inventoryJSON
 			}
 		}
@@ -2267,13 +2242,25 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		// Workload identity: the platform-minted per-run tokens for Azure, AWS, GCP and Vault, the same
 		// four an OpenTofu run's artifacts carry (#933, D2, D8, AC37).
 		// A job never starts without an identity its organization configured.
+		builtIn := maps.Clone(response.EnvironmentVars)
 		environment, minted, err := h.ansibleWorkloadIdentityEnv(job, response.EnvironmentVars)
 		identityMinted = minted
 		if err != nil {
 			refuseWithoutIdentity(c, jobIDStr, err)
 			return
 		}
-		response.EnvironmentVars = withSubscription(environment, "AZURE_SUBSCRIPTION_ID", job.Placement.AzureSubscription(job.Attempt),
+		if response.CustomCredentials, err = customCredentials(credentials, environment, builtIn, boundCloud(job.Placement, job.Attempt), h.openSecret); err != nil {
+			logger.Warnf("Job %s is not handed to its runner: %v", job.ID, err)
+			jobFailure = err.Error()
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+			return
+		}
+		// A credential that sets the subscription wins over the binding's (#991, D5).
+		subscription := job.Placement.AzureSubscription(job.Attempt)
+		if setsVariable(credentials, "AZURE_SUBSCRIPTION_ID") {
+			subscription = ""
+		}
+		response.EnvironmentVars = withSubscription(environment, "AZURE_SUBSCRIPTION_ID", subscription,
 			"AZURE_SUBSCRIPTION_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID")
 		if response.ImageCollections = attemptImageCollections(job.Placement, job.Attempt); len(response.ImageCollections) > 0 {
 			response.JobImage = h.attemptImageName(job.Placement)
@@ -2299,8 +2286,14 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			writeAssignedSnapshotError(c, err)
 			return false
 		}
+		// A handout that fails the job writes to it below. It locks the job for that at once: two requests of
+		// one claim that both held it FOR SHARE would wait for each other.
+		strength := "SHARE"
+		if jobFailure != "" {
+			strength = "UPDATE"
+		}
 		var current models.AnsibleJob
-		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Preload("Project").First(&current, "id = ?", prepared.ID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: strength}).Preload("Project").First(&current, "id = ?", prepared.ID).Error; err != nil {
 			writeRunnerJobReadError(c, err)
 			return false
 		}
@@ -2707,86 +2700,6 @@ func (h *RunnerAgentHandler) runOffer(run *models.Run) PendingJob {
 		WorkspaceName: workspaceName,
 		RunType:       runType,
 	}
-}
-
-// injectPasswordIntoInventory adds ansible_password to all hosts in the inventory JSON.
-// This matches the behavior of the platform-managed runner's password injection.
-func injectPasswordIntoInventory(inventoryJSON, password string) (string, error) {
-	var inventory map[string]interface{}
-	if err := json.Unmarshal([]byte(inventoryJSON), &inventory); err != nil {
-		return "", fmt.Errorf("failed to parse inventory JSON: %w", err)
-	}
-
-	// Iterate through all groups in the inventory
-	for _, groupData := range inventory {
-		groupMap, ok := groupData.(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		// Check if this group has a "hosts" field
-		if hosts, exists := groupMap["hosts"]; exists {
-			hostsMap, ok := hosts.(map[string]interface{})
-			if !ok {
-				continue
-			}
-
-			// Add ansible_password to each host
-			for hostName, hostVars := range hostsMap {
-				if hostVars == nil {
-					hostsMap[hostName] = map[string]interface{}{
-						"ansible_password": password,
-					}
-				} else if hostVarsMap, ok := hostVars.(map[string]interface{}); ok {
-					hostVarsMap["ansible_password"] = password
-				}
-			}
-		}
-	}
-
-	modifiedJSON, err := json.MarshalIndent(inventory, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal inventory JSON: %w", err)
-	}
-
-	return string(modifiedJSON), nil
-}
-
-// injectUserIntoInventory adds ansible_user to all hosts in the inventory JSON so the
-// self-hosted runner uses the credential username instead of the process user (e.g. iac).
-func injectUserIntoInventory(inventoryJSON, username string) (string, error) {
-	var inventory map[string]interface{}
-	if err := json.Unmarshal([]byte(inventoryJSON), &inventory); err != nil {
-		return "", fmt.Errorf("failed to parse inventory JSON: %w", err)
-	}
-
-	for _, groupData := range inventory {
-		groupMap, ok := groupData.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if hosts, exists := groupMap["hosts"]; exists {
-			hostsMap, ok := hosts.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			for hostName, hostVars := range hostsMap {
-				if hostVars == nil {
-					hostsMap[hostName] = map[string]interface{}{
-						"ansible_user": username,
-					}
-				} else if hostVarsMap, ok := hostVars.(map[string]interface{}); ok {
-					hostVarsMap["ansible_user"] = username
-				}
-			}
-		}
-	}
-
-	modifiedJSON, err := json.MarshalIndent(inventory, "", "  ")
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal inventory JSON: %w", err)
-	}
-	return string(modifiedJSON), nil
 }
 
 // UploadState handles state file uploads from self-hosted runners.

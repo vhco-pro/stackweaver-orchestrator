@@ -274,3 +274,22 @@ func TestWebhook_InventoryVCSConnectionOfAnotherOrganization(t *testing.T) {
 		}
 	})
 }
+
+// A push whose playbook was deleted after the delivery was matched to it asks for no sync, and says so
+// instead of recording a failure on a playbook that is gone (#1497).
+func TestWebhookSync_DeletedMeanwhile(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	h := &VCSAppInstallationHandlerV2{workItems: coreansible.NewWorkItemService(f.db, nil)}
+	stored := f.storedPlaybookNaming(t, playbookSpec{}, f.seedOtherConnection(t))
+	if err := f.db.Delete(&models.AnsiblePlaybook{}, "id = ?", stored.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if item, err := h.requestPlaybookSync(stored); !errors.Is(err, repository.ErrWorkItemParentGone) {
+		t.Errorf("the push of a deleted playbook returned %v, %v, want ErrWorkItemParentGone", item, err)
+	}
+	var synced ansibleTally
+	h.syncPushedPlaybooks([]models.AnsiblePlaybook{*stored}, "acme/playbooks", "main", "", deliveryAttribution{}, tallies{}, &synced)
+	if synced.playbooks != 0 || len(synced.failedPlaybooks) != 0 {
+		t.Errorf("a deleted playbook was counted: %+v", synced)
+	}
+}

@@ -394,9 +394,17 @@ func (s *Service) establishAPIKey(c *gin.Context, apiKey *models.APIKey) error {
 	}
 	// A token scoped to a team or a project is judged as that team or project by every permission
 	// check, not as its owner, whose id stays in user_id for attribution only. See rbac.Subject.
+	ctx := c.Request.Context()
 	if scoped {
-		c.Request = c.Request.WithContext(rbac.WithSubject(c.Request.Context(), subj))
+		ctx = rbac.WithSubject(ctx, subj)
 	}
+	// The key's level goes with every key, also one that is judged as its owner.
+	c.Request = c.Request.WithContext(rbac.WithRequestKey(ctx, rbac.RequestKey{
+		ID:      apiKey.ID,
+		Level:   rbac.KeyLevel(apiKey),
+		Route:   c.Request.Method + " " + c.FullPath(),
+		Changes: apikey.CoarseLevelForMethod(c.Request.Method) != "read",
+	}))
 	return nil
 }
 

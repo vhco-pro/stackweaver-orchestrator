@@ -105,7 +105,9 @@
                   "additionalProperties": true
                 },
                 "forks": {
-                  "type": "integer"
+                  "type": "integer",
+                  "description": "Parallelism for jobs launched from this template. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f \u003cn\u003e. A negative value answers 422 with a source.pointer to /data/attributes/forks.",
+                  "nullable": true
                 },
                 "identity-binding-id": {
                   "type": "string",

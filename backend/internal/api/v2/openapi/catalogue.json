@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "cbcf022dc1f26605bead4c68e002eb1e88386a0e6880b36286acdb6b187cfe37",
+  "fingerprint": "897f62a76f3bb226d19d16aff27121ed3df8a47da5922ef72ccb053668584bd0",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -526,6 +526,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/get-api-v2-ansible-collections-search-dd1396"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-ansible-credential-types-id",
+      "method": "GET",
+      "path": "/api/v2/ansible/credential-types/{id}",
+      "summary": "GET /api/v2/ansible/credential-types/:id",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-credential-types-response"
         }
       },
       "pagination": [],
@@ -2112,6 +2138,48 @@
         }
       },
       "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-ansible-credential-types",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/ansible/credential-types",
+      "summary": "GET /api/v2/organizations/:name/ansible/credential-types",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "page[number]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Which page to return, 1-based."
+        },
+        {
+          "name": "page[size]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-credential-types-collection"
+        }
+      },
+      "pagination": [
+        "page"
+      ],
       "credentials": [
         "api-token"
       ],
@@ -6009,6 +6077,16 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v2/ansible/credential-types/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/ansible/credential-types/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v2/ansible/credentials/{id}",
       "reason": "not a read"
     },
@@ -6451,6 +6529,11 @@
       "method": "GET",
       "path": "/api/v2/organizations/{name}/ansible-config/effective",
       "reason": "no recorded success"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/{name}/ansible/credential-types",
+      "reason": "not a read"
     },
     {
       "method": "POST",
@@ -8786,6 +8869,310 @@
         }
       }
     },
+    "ansible-credential-types-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "credential-count": {
+                    "type": "integer"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "injectors": {
+                    "type": "object",
+                    "properties": {
+                      "env": {
+                        "type": "object",
+                        "properties": {
+                          "MONITORING_ADDRESS": {
+                            "type": "string"
+                          },
+                          "MONITORING_CERTIFICATE": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "extra_vars": {
+                        "type": "object",
+                        "properties": {
+                          "monitoring_token": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "file": {
+                        "type": "object",
+                        "properties": {
+                          "template": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inputs": {
+                    "type": "object",
+                    "properties": {
+                      "fields": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "multiline": {
+                              "type": "boolean"
+                            },
+                            "secret": {
+                              "type": "boolean"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "required": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "inputs-version": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ansible-credential-types-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "created-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "credential-count": {
+                  "type": "integer"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "injectors": {
+                  "type": "object",
+                  "properties": {
+                    "env": {
+                      "type": "object",
+                      "properties": {
+                        "MONITORING_ADDRESS": {
+                          "type": "string"
+                        },
+                        "MONITORING_CERTIFICATE": {
+                          "type": "string"
+                        },
+                        "MONITORING_TOKEN": {
+                          "type": "string"
+                        },
+                        "THIRD_PARTY_USER": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "extra_vars": {
+                      "type": "object",
+                      "properties": {
+                        "monitoring_token": {
+                          "type": "string"
+                        },
+                        "third_party_password": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "file": {
+                      "type": "object",
+                      "properties": {
+                        "template": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "inputs": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "multiline": {
+                            "type": "boolean"
+                          },
+                          "secret": {
+                            "type": "boolean"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "required": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "inputs-version": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "updated-at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "organization": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "ansible-credentials-collection": {
       "type": "object",
       "properties": {
@@ -8819,6 +9206,9 @@
                   "credential-type": {
                     "type": "string"
                   },
+                  "credential-type-name": {
+                    "type": "string"
+                  },
                   "description": {
                     "type": "string"
                   },
@@ -8837,8 +9227,24 @@
                   "has-vault-password": {
                     "type": "boolean"
                   },
+                  "inputs": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "address": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "name": {
                     "type": "string"
+                  },
+                  "secret-inputs-set": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
                   },
                   "ssh-become-user": {
                     "type": "string"
@@ -8866,6 +9272,24 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential-type": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -8980,6 +9404,9 @@
                 "credential-type": {
                   "type": "string"
                 },
+                "credential-type-name": {
+                  "type": "string"
+                },
                 "description": {
                   "type": "string"
                 },
@@ -8998,8 +9425,18 @@
                 "has-vault-password": {
                   "type": "boolean"
                 },
+                "inputs": {
+                  "nullable": true
+                },
                 "name": {
                   "type": "string"
+                },
+                "secret-inputs-set": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
                 },
                 "ssh-become-user": {
                   "type": "string"
@@ -9027,6 +9464,14 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "credential-type": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "nullable": true
+                    }
+                  }
+                },
                 "organization": {
                   "type": "object",
                   "properties": {

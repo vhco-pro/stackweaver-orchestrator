@@ -14,14 +14,20 @@
 package handlers
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics/metricstest"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -204,5 +210,63 @@ func TestLongPoll_TheRunnerIsSeenWhenTheWaitEnds(t *testing.T) {
 	}
 	if after := stamp(); after.Sub(before) < 1500*time.Millisecond {
 		t.Fatalf("last heartbeat moved %s, want it stamped when the wait ended, at least 1.5 s later", after.Sub(before))
+	}
+}
+
+// A launcher that goes away during its long poll got no answer, and the metrics do not call it one: gin
+// writes a 200 for the handler that returned without a status, into a connection nobody reads.
+func TestLongPoll_ALostLauncherIsNotCountedAsAnswered(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, _, hub := f.longPollRouter(t, 20*time.Second)
+	m := metrics.New()
+	srv := httptest.NewServer(m.MeasureHTTP(r))
+	t.Cleanup(srv.Close)
+	body, err := json.Marshal(runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), Status: "online", AvailableCapacity: 100, WaitSeconds: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v2/runner/heartbeat", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Key", "a1")
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		if res, err := srv.Client().Do(req); err == nil {
+			_ = res.Body.Close()
+			t.Errorf("the heartbeat was answered %d before its launcher left", res.StatusCode)
+		}
+	}()
+	waitUntil(t, "the heartbeat waits", func() bool { return hub.Waiting() == 1 })
+	leave()
+	<-gone
+
+	var counted map[string]float64
+	waitUntil(t, "the heartbeat is counted", func() bool {
+		counted = map[string]float64{}
+		for _, series := range metricstest.Scrape(t, m.Handler())["stackweaver_http_requests_total"].GetMetric() {
+			for _, l := range series.GetLabel() {
+				if l.GetName() == "code" {
+					counted[l.GetValue()] += series.GetCounter().GetValue()
+				}
+			}
+		}
+		return len(counted) > 0
+	})
+	if want := map[string]float64{"499": 1}; !maps.Equal(counted, want) {
+		t.Errorf("the requests by code are %v, want %v", counted, want)
+	}
+}
+
+func waitUntil(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not in 5s: %s", what)
+		}
 	}
 }

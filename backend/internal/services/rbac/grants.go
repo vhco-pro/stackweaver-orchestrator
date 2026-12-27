@@ -265,7 +265,7 @@ func (s *Service) ReadableProjects(ctx context.Context, userID, orgID uuid.UUID,
 // WorkItemVisibility is what the caller can read of orgID's work items, each target judged as its own
 // read is. An owner reads them all.
 func (s *Service) WorkItemVisibility(ctx context.Context, userID, orgID uuid.UUID) (v repository.WorkItemVisibility, err error) {
-	if v.All, err = s.IsOrgOwner(ctx, userID, orgID); err != nil || v.All {
+	if v.All, err = s.isOrgOwner(ctx, userID, orgID); err != nil || v.All {
 		return v, err
 	}
 	c, err := s.callerGrants(ctx, userID, orgID)
