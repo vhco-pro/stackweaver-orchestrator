@@ -15,6 +15,7 @@ package health
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"io"
 	"net"
 	"net/http"
@@ -29,7 +30,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/dbconn"
 	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/repository"
 )
 
 // withApplicationName returns dsn with application_name set, so pg_stat_activity can count this
@@ -191,6 +194,73 @@ func TestReadinessRunsOnePingAtATime(t *testing.T) {
 	}
 }
 
+// countedPinger counts the pings that reach the pool under it.
+type countedPinger struct {
+	pool  Pinger
+	calls atomic.Int64
+}
+
+func (c *countedPinger) PingContext(ctx context.Context) error {
+	c.calls.Add(1)
+	return c.pool.PingContext(ctx)
+}
+
+// TestReadinessOnItsOwnConnection holds every connection of a request pool. Readiness on a handle of
+// its own still answers from a fresh ping, while readiness on the held pool answers 503.
+func TestReadinessOnItsOwnConnection(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	const requestConnections = 3
+	open := func(limit int) *sql.DB {
+		t.Helper()
+		gdb, err := dbtest.Open(t, dsn, nil)
+		if err != nil {
+			t.Fatalf("opening the database: %v", err)
+		}
+		pool, err := gdb.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.SetMaxOpenConns(limit)
+		return pool
+	}
+	requests, probe := open(requestConnections), &countedPinger{pool: open(1)}
+
+	ctx := t.Context()
+	for range requestConnections {
+		tx, err := requests.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("holding a connection: %v", err)
+		}
+		// Runs before the handles close, so no hold outlives the test.
+		t.Cleanup(func() { _ = tx.Rollback() })
+		if _, err := tx.ExecContext(ctx, "SELECT 1"); err != nil {
+			t.Fatalf("using a held connection: %v", err)
+		}
+	}
+
+	if code, elapsed := readyzStatus(t, newServer(t, probe).URL); code != http.StatusOK {
+		t.Errorf("/readyz on its own connection answered %d after %v while the request pool was held, want 200", code, elapsed)
+	}
+	if got := probe.calls.Load(); got != 1 {
+		t.Errorf("%d pings on the probe's connection, want 1", got)
+	}
+
+	// The control: on the held pool the same handler runs into its deadline.
+	code, elapsed := readyzStatus(t, newServer(t, requests).URL)
+	if code != http.StatusServiceUnavailable {
+		t.Errorf("/readyz on the held request pool answered %d, want 503", code)
+	}
+	if elapsed < ReadinessTimeout {
+		t.Errorf("/readyz on the held request pool answered after %v, want the %v deadline", elapsed, ReadinessTimeout)
+	}
+	if got := requests.Stats().InUse; got != requestConnections {
+		t.Errorf("%d request connections in use at the end, want all %d", got, requestConnections)
+	}
+}
+
 // startFaultProxy builds scripts/faultproxy and runs it in front of upstream. It returns the proxy's
 // listen address and a function that switches its mode and reads the mode back.
 func startFaultProxy(t *testing.T, upstream string) (string, func(mode string)) {
@@ -312,4 +382,61 @@ func TestReadinessOnAOneConnectionPool(t *testing.T) {
 	if elapsed > 2500*time.Millisecond {
 		t.Errorf("/readyz under refuse answered after %v, want within 2.5s", elapsed)
 	}
+}
+
+// TestReadinessRecoversOnTheProbesHandle: the handle the API gives readiness (repository.OpenProbe)
+// loses its connection and the server refuses a new one. Once connections pass again, the same handler
+// answers 200 on a new one.
+func TestReadinessRecoversOnTheProbesHandle(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parsing TEST_DATABASE_URL: %v", err)
+	}
+	listen, setMode := startFaultProxy(t, u.Host)
+	u.Host = listen
+	connector, err := dbconn.Connector(u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &countedConnector{Connector: connector}
+	probe := repository.OpenProbe(repository.Config{ConnMaxLifetime: 5 * time.Minute}, counted)
+	t.Cleanup(func() { _ = probe.Close() })
+	srv := newServer(t, probe)
+
+	for _, step := range []struct {
+		mode   string
+		code   int
+		opened int64
+	}{
+		{"pass", http.StatusOK, 1},
+		{"refuse", http.StatusServiceUnavailable, 1},
+		{"pass", http.StatusOK, 2},
+	} {
+		setMode(step.mode)
+		outliveResult()
+		if code, _ := readyzStatus(t, srv.URL); code != step.code {
+			t.Fatalf("/readyz under %s answered %d, want %d", step.mode, code, step.code)
+		}
+		if got := counted.opened.Load(); got != step.opened {
+			t.Errorf("under %s the probe has opened %d connections, want %d", step.mode, got, step.opened)
+		}
+	}
+}
+
+// countedConnector counts the connections it opened.
+type countedConnector struct {
+	driver.Connector
+	opened atomic.Int64
+}
+
+func (c *countedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err == nil {
+		c.opened.Add(1)
+	}
+	return conn, err
 }

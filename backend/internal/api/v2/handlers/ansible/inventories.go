@@ -1283,6 +1283,9 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 		if h.workItems != nil {
 			observed := inventory.SyncStatusVersion
 			if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
+				if answeredDeletedParent(c, err) {
+					return
+				}
 				if recErr := h.workItems.RecordFileSyncFailure(c.Request.Context(), inventory.ID, "Failed to request the sync: "+err.Error(),
 					ansible.WebhookSyncFailure, ansible.ObservedVersion(observed)); recErr != nil {
 					logger.Warnf("recording the failed rebuild request of inventory %s: %v", inventory.ID, recErr)
@@ -1303,6 +1306,9 @@ func (h *InventoryHandler) SyncInventory(c *gin.Context) {
 		if _, err := h.workItems.RequestInventorySync(c.Request.Context(), inventory, "manual"); err != nil {
 			if reason, refused := ansible.FileSyncRefusal(err); refused {
 				jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", reason)
+				return
+			}
+			if answeredDeletedParent(c, err) {
 				return
 			}
 			logger.Warnf("requesting a sync of inventory %s: %v", inventory.ID, err)

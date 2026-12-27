@@ -288,7 +288,7 @@ type CreateJobTemplateRequest struct {
 			Tags          string                    `json:"tags"`
 			SkipTags      string                    `json:"skip-tags"`
 			Verbosity     int                       `json:"verbosity"`
-			Forks         int                       `json:"forks"`
+			Forks         *int                      `json:"forks" doc:"Parallelism for jobs launched from this template. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 422 with a source.pointer to /data/attributes/forks."`
 			BecomeEnabled bool                      `json:"become-enabled"`
 			DiffMode      bool                      `json:"diff-mode"`
 			// JobType is run or check, run when empty; the two flags default to off (#1376).
@@ -367,7 +367,7 @@ type UpdateJobTemplateRequest struct {
 			Tags          *string                    `json:"tags,omitempty"`
 			SkipTags      *string                    `json:"skip-tags,omitempty"`
 			Verbosity     *int                       `json:"verbosity,omitempty"`
-			Forks         *int                       `json:"forks,omitempty"`
+			Forks         *int                       `json:"forks,omitempty" doc:"Parallelism for jobs launched from this template. 0 clears the override so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. Omitting forks or sending null keeps the stored value. A positive integer sets the override. A negative value answers 422 with a source.pointer to /data/attributes/forks."`
 			BecomeEnabled *bool                      `json:"become-enabled,omitempty"`
 			DiffMode      *bool                      `json:"diff-mode,omitempty"`
 			// JobType and the two ask-on-launch flags (#1376).
@@ -939,23 +939,21 @@ func (h *PlaybookHandler) SyncPlaybook(c *gin.Context) {
 		return
 	}
 
-	// Update sync status to syncing
-	if err := h.playbookRepo.UpdateSyncStatus(playbook.ID, "syncing", ""); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update sync status")
-		return
-	}
-	playbook.LastSyncStatus, playbook.LastSyncError = "syncing", ""
-
-	// Request the snapshot work item
+	// The request's transaction shows the playbook as syncing. While the project is being deleted nothing
+	// failed: the caller is told to ask again, and the last sync stays what it is.
 	if h.workItems != nil {
 		if _, err := h.workItems.RequestPlaybookSnapshot(c.Request.Context(), playbook, "manual"); err != nil {
-			// Revert status when the sync cannot be requested
-			h.setSyncStatus(playbook, "failed", "Failed to request the sync: "+err.Error())
-
+			if !errors.Is(err, repository.ErrWorkItemParentDeleting) {
+				h.setSyncStatus(playbook, "failed", "Failed to request the sync: "+err.Error())
+			}
+			if answeredDeletedParent(c, err) {
+				return
+			}
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to request the sync")
 			return
 		}
 	}
+	playbook.LastSyncStatus, playbook.LastSyncError = "syncing", ""
 
 	jsonapi.WriteDocument(c, http.StatusAccepted, h.playbookResponse(c.Request.Context(), playbook))
 }
@@ -1235,6 +1233,14 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "timeout-seconds", detail)
 		return
 	}
+	forks := 0
+	if req.Data.Attributes.Forks != nil {
+		forks = *req.Data.Attributes.Forks
+	}
+	if forks < 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "forks", "forks must be 0 or greater")
+		return
+	}
 	if len(credentialIDs) > 0 && !authorizeCredentialUse(c, h.rbacService, user.ID, &projectID) {
 		return
 	}
@@ -1258,7 +1264,7 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		Tags:              req.Data.Attributes.Tags,
 		SkipTags:          req.Data.Attributes.SkipTags,
 		Verbosity:         req.Data.Attributes.Verbosity,
-		Forks:             req.Data.Attributes.Forks,
+		Forks:             forks,
 		BecomeEnabled:     req.Data.Attributes.BecomeEnabled,
 		DiffMode:          req.Data.Attributes.DiffMode,
 		JobType:           jobType,
@@ -1280,9 +1286,6 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	template.AskSkipTagsOnLaunch = req.Data.Attributes.AskSkipTagsOnLaunch
 	template.AskSourceModeOnLaunch = req.Data.Attributes.AskSourceModeOnLaunch
 
-	if template.Forks == 0 {
-		template.Forks = 5
-	}
 	if !h.applyTemplateLevelRefs(c, template, org.ID, req.Data.Attributes.RunImageID, req.Data.Attributes.IdentityBindingID) {
 		return
 	}
@@ -1539,6 +1542,10 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "timeout-seconds", detail)
 			return
 		}
+	}
+	if attrs.Forks != nil && *attrs.Forks < 0 {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "forks", "forks must be 0 or greater")
+		return
 	}
 	var newPlaybookID, newInventoryID, newPoolID *uuid.UUID
 	clearPool := false

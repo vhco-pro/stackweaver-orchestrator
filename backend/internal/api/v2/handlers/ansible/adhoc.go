@@ -109,7 +109,7 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 				CredentialID  string              `json:"credential-id"`
 				AgentPoolID   string              `json:"agent-pool-id"`
 				Verbosity     int                 `json:"verbosity"`
-				Forks         int                 `json:"forks"`
+				Forks         *int                `json:"forks" doc:"Parallelism for this command. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 400 with a source.pointer to /data/attributes/forks."`
 				BecomeEnabled bool                `json:"become-enabled"`
 				CheckMode     modeSwitch          `json:"check-mode" doc:"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400."`
 				DiffMode      modeSwitch          `json:"diff-mode" doc:"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400."`
@@ -238,6 +238,11 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		agentPoolID = &id
 	}
 
+	forks := 0
+	if attrs.Forks != nil {
+		forks = *attrs.Forks
+	}
+
 	job, err := h.jobService.LaunchAdHoc(c.Request.Context(), ansible.LaunchAdHocInput{
 		ProjectID:     projectID,
 		InventoryID:   inventoryID,
@@ -245,7 +250,7 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		ModuleArgs:    attrs.ModuleArgs,
 		Limit:         attrs.Limit,
 		Verbosity:     attrs.Verbosity,
-		Forks:         attrs.Forks,
+		Forks:         forks,
 		CredentialIDs: credentialIDs,
 		AgentPoolID:   agentPoolID,
 		BecomeEnabled: attrs.BecomeEnabled,
@@ -258,7 +263,7 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 	// extra variables to its own rules, since it is what a relaunch goes through too, with no
 	// handler in front of it; launchAccepted answers its refusals. Anything else is logged and
 	// answered with an operator-authored message.
-	if !launchAccepted(c, err, "Failed to launch ad hoc command") {
+	if answeredRefusedFields(c, err, attributePointer) || !launchAccepted(c, err, "Failed to launch ad hoc command") {
 		return
 	}
 

@@ -105,6 +105,79 @@ func init() {
 	)
 }
 
+// The credential type 422 (#991): the documents are checked when they are saved, and the source names the
+// member.
+func init() {
+	const name, summary = "invalid-credential-type", "The type's name, inputs or injectors are not valid; the source names the member."
+	refused := map[string]any{"injectors": map[string]any{"env": map[string]any{"ANSIBLE_CONFIG": "{{ token }}"}}}
+	registerErrorCases(
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/credential-types", name: name, summary: summary, status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/credential-types"),
+					document("ansible-credential-types", map[string]any{"name": "golden-refused", "injectors": refused["injectors"]}))
+			},
+		},
+		errorCase{
+			route: "PATCH /api/v2/ansible/credential-types/:id", name: name, summary: summary, status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/credential-types/:id"), document("ansible-credential-types", refused))
+			},
+		},
+		errorCase{
+			route: "PATCH /api/v2/ansible/credential-types/:id", name: "credential-type-in-use", status: http.StatusConflict,
+			summary: "Credentials use the type, so its inputs cannot change.",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/credential-types/:id"),
+					document("ansible-credential-types", map[string]any{"inputs": map[string]any{}}))
+			},
+		},
+		errorCase{
+			route: "DELETE /api/v2/ansible/credential-types/:id", name: "credential-type-in-use", status: http.StatusConflict,
+			summary: "Credentials use the type, so it cannot be deleted.",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodDelete, w.path("/api/v2/ansible/credential-types/:id"), nil)
+			},
+		},
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/credentials", name: "invalid-custom-inputs", status: http.StatusUnprocessableEntity,
+			summary: "An input of a custom credential is unknown, missing or not valid for its field; the source names the field.",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/credentials"),
+					related(document("ansible-credentials", map[string]any{
+						"name": "golden-refused", "credential-type": "custom", "inputs": map[string]any{"address": "https://monitoring.example.test"},
+					}), "credential-type", "ansible-credential-types", w.id("credential-types")))
+			},
+		},
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/credentials", name: "credential-type-changed", status: http.StatusConflict,
+			summary: "The inputs of the credential type changed after inputs-version was read, so the values may be meant for other fields. Nothing is stored.",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/credentials"),
+					related(document("ansible-credentials", map[string]any{
+						"name": "golden-refused", "credential-type": "custom", "inputs-version": "0000000000000000",
+						"inputs": map[string]any{"address": "https://monitoring.example.test"},
+					}), "credential-type", "ansible-credential-types", w.id("credential-types")))
+			},
+		},
+		errorCase{
+			route: "PATCH /api/v2/ansible/credentials/:id", name: "credential-type-changed", status: http.StatusConflict,
+			summary: "The inputs of the credential type changed after inputs-version was read, so the values may be meant for other fields. Nothing is stored.",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				credential := dataID(t, w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/credentials"),
+					related(document("ansible-credentials", map[string]any{
+						"name": "golden-custom", "credential-type": "custom",
+						"inputs": map[string]any{"address": "https://monitoring.example.test", "token": "golden-write-token"},
+					}), "credential-type", "ansible-credential-types", w.id("credential-types")))))
+				return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/credentials/"+credential,
+					document("ansible-credentials", map[string]any{
+						"inputs-version": "0000000000000000", "inputs": map[string]any{"address": "https://monitoring.example.org"},
+					}))
+			},
+		},
+	)
+}
+
 // The refusals of launch prompts (#1118): the seeded template and workflow prompt for nothing, so a
 // value that changes one of theirs is refused where the request holds it.
 func init() {
@@ -327,4 +400,45 @@ func ansibleStored(t *testing.T, w *writeRun, statement string, values ...any) {
 	if err := w.db.Exec(statement, values...).Error; err != nil {
 		t.Fatalf("preparing the refusal: %v", err)
 	}
+}
+
+// The negative forks refusals (#1607): job template writes answer 422 and direct launches and Run
+// Command answer 400, each with a source.pointer to /data/attributes/forks.
+func init() {
+	const name = "negative-forks"
+	const summary = "Forks must be 0 or greater; the source names the attribute."
+	registerErrorCases(
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/job-templates", name: name, summary: summary, status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				doc := document("ansible-job-templates", map[string]any{"name": "golden-refused", "forks": -1})
+				related(doc, "playbook", "ansible-playbooks", w.id("playbooks"))
+				related(doc, "inventory", "ansible-inventories", w.id("inventories"))
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/job-templates"), doc)
+			},
+		},
+		errorCase{
+			route: "PATCH /api/v2/ansible/job-templates/:id", name: name, summary: summary, status: http.StatusUnprocessableEntity,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/job-templates/:id"),
+					document("ansible-job-templates", map[string]any{"forks": -1}))
+			},
+		},
+		errorCase{
+			route: "POST /api/v2/organizations/:name/ansible/jobs", name: name, summary: summary, status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				doc := document("ansible-jobs", map[string]any{"name": "golden-refused", "forks": -1})
+				related(doc, "playbook", "ansible-playbooks", w.id("playbooks"))
+				related(doc, "inventory", "ansible-inventories", w.id("inventories"))
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/jobs"), doc)
+			},
+		},
+		errorCase{
+			route: "POST /api/v2/ansible/inventories/:id/actions/run-command", name: name, summary: summary, status: http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/inventories/:id/actions/run-command"),
+					document("ansible-jobs", map[string]any{"module": "ping", "forks": -1}))
+			},
+		},
+	)
 }

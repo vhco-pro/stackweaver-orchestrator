@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/organizations/:name/projects/:project_name",
+  "case": "owns-resources",
+  "summary": "The project still owns resources named in the error detail (workspaces, Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration); move them where supported or delete them before retrying.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The project still owns workspaces. Move those resources where supported, or delete them, before deleting the project.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

@@ -1,5 +1,5 @@
-version: 37
-inputs: 915ef7044550c5f69ef3f32e46674510db5b81032d567afe77ceeaf91de1f88c
+version: 38
+inputs: 175427a38329b44bb16be5da11e5551f5b37000acff53f53786a15704d149822
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -33,6 +33,14 @@ column ansible_configs.workspace_id character varying(20) nullable=YES
 column ansible_constructed_inputs.constructed_id uuid nullable=NO
 column ansible_constructed_inputs.input_id uuid nullable=NO
 column ansible_constructed_inputs.position bigint nullable=YES default 0
+column ansible_credential_types.created_at timestamp with time zone nullable=YES
+column ansible_credential_types.description text nullable=NO default ''::text
+column ansible_credential_types.id uuid nullable=NO default uuid_generate_v4()
+column ansible_credential_types.injectors jsonb nullable=NO default jsonb_build_object()
+column ansible_credential_types.inputs jsonb nullable=NO default jsonb_build_object()
+column ansible_credential_types.name character varying(255) nullable=NO
+column ansible_credential_types.organization_id uuid nullable=NO
+column ansible_credential_types.updated_at timestamp with time zone nullable=YES
 column ansible_credentials.aws_access_key_id text nullable=YES
 column ansible_credentials.aws_secret_access_key text nullable=YES
 column ansible_credentials.azure_client_id character varying(100) nullable=YES
@@ -42,13 +50,16 @@ column ansible_credentials.azure_tenant_id character varying(100) nullable=YES
 column ansible_credentials.become_method character varying(32) nullable=NO default ''::character varying
 column ansible_credentials.become_password text nullable=YES
 column ansible_credentials.created_at timestamp with time zone nullable=YES
+column ansible_credentials.credential_type_id uuid nullable=YES
 column ansible_credentials.description text nullable=YES
 column ansible_credentials.gcp_service_account text nullable=YES
 column ansible_credentials.id uuid nullable=NO default uuid_generate_v4()
+column ansible_credentials.inputs jsonb nullable=YES
 column ansible_credentials.name character varying(255) nullable=NO
 column ansible_credentials.organization_id uuid nullable=NO
 column ansible_credentials.password text nullable=YES
 column ansible_credentials.project_id uuid nullable=YES
+column ansible_credentials.secret_inputs jsonb nullable=YES
 column ansible_credentials.ssh_become_user character varying(100) nullable=YES default ''::character varying
 column ansible_credentials.ssh_passphrase text nullable=YES
 column ansible_credentials.ssh_port bigint nullable=YES default 0
@@ -216,7 +227,7 @@ column ansible_job_templates.description text nullable=YES
 column ansible_job_templates.diff_mode boolean nullable=YES default false
 column ansible_job_templates.disabled boolean nullable=YES default false
 column ansible_job_templates.extra_vars jsonb nullable=YES default jsonb_build_object()
-column ansible_job_templates.forks bigint nullable=YES default 5
+column ansible_job_templates.forks bigint nullable=YES default 0
 column ansible_job_templates.host_config_key character varying(64) nullable=YES
 column ansible_job_templates.id uuid nullable=NO default uuid_generate_v4()
 column ansible_job_templates.identity_binding_id uuid nullable=YES
@@ -256,7 +267,7 @@ column ansible_jobs.error_message text nullable=YES
 column ansible_jobs.exit_code bigint nullable=YES
 column ansible_jobs.extra_vars jsonb nullable=YES default jsonb_build_object()
 column ansible_jobs.finished_at timestamp with time zone nullable=YES
-column ansible_jobs.forks bigint nullable=YES default 5
+column ansible_jobs.forks bigint nullable=YES default 0
 column ansible_jobs.has_warnings boolean nullable=YES default false
 column ansible_jobs.hosts_changed bigint nullable=YES default 0
 column ansible_jobs.hosts_failed bigint nullable=YES default 0
@@ -1528,7 +1539,11 @@ index CREATE INDEX idx_ansible_configs_organization_id ON public.ansible_configs
 index CREATE INDEX idx_ansible_configs_project_id ON public.ansible_configs USING btree (project_id)
 index CREATE INDEX idx_ansible_configs_workspace_id ON public.ansible_configs USING btree (workspace_id)
 index CREATE UNIQUE INDEX ansible_constructed_inputs_pkey ON public.ansible_constructed_inputs USING btree (constructed_id, input_id)
+index CREATE UNIQUE INDEX ansible_credential_types_pkey ON public.ansible_credential_types USING btree (id)
+index CREATE UNIQUE INDEX idx_credential_type_owner ON public.ansible_credential_types USING btree (id, organization_id)
+index CREATE UNIQUE INDEX idx_org_credential_type ON public.ansible_credential_types USING btree (organization_id, name)
 index CREATE UNIQUE INDEX ansible_credentials_pkey ON public.ansible_credentials USING btree (id)
+index CREATE INDEX idx_ansible_credentials_credential_type_id ON public.ansible_credentials USING btree (credential_type_id)
 index CREATE INDEX idx_ansible_credentials_organization_id ON public.ansible_credentials USING btree (organization_id)
 index CREATE INDEX idx_ansible_credentials_project_id ON public.ansible_credentials USING btree (project_id)
 index CREATE UNIQUE INDEX idx_org_credential ON public.ansible_credentials USING btree (organization_id, name)
@@ -1903,8 +1918,11 @@ constraint ansible_configs fk_ansible_configs_project FOREIGN KEY (project_id) R
 constraint ansible_configs fk_ansible_configs_updated_by FOREIGN KEY (updated_by_id) REFERENCES users(id)
 constraint ansible_constructed_inputs ansible_constructed_inputs_pkey PRIMARY KEY (constructed_id, input_id)
 constraint ansible_credentials ansible_credentials_pkey PRIMARY KEY (id)
+constraint ansible_credentials fk_ansible_credentials_custom_type FOREIGN KEY (credential_type_id, organization_id) REFERENCES ansible_credential_types(id, organization_id)
 constraint ansible_credentials fk_ansible_credentials_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_credentials fk_projects_credentials FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+constraint ansible_credential_types ansible_credential_types_pkey PRIMARY KEY (id)
+constraint ansible_credential_types fk_ansible_credential_types_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_inventories ansible_inventories_pkey PRIMARY KEY (id)
 constraint ansible_inventories fk_ansible_inventories_credential FOREIGN KEY (credential_id) REFERENCES ansible_credentials(id) ON DELETE SET NULL
 constraint ansible_inventories fk_ansible_inventories_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
@@ -2208,6 +2226,7 @@ step ansible_shared_credentials
 step cloud_inventory_source_options
 step ansible_credential_defaults_to_none
 step ansible_host_default_port_to_none
+step work_items_without_parent
 == upgraded
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
@@ -2240,6 +2259,14 @@ column ansible_configs.workspace_id character varying(20) nullable=YES
 column ansible_constructed_inputs.constructed_id uuid nullable=NO
 column ansible_constructed_inputs.input_id uuid nullable=NO
 column ansible_constructed_inputs.position bigint nullable=YES default 0
+column ansible_credential_types.created_at timestamp with time zone nullable=YES
+column ansible_credential_types.description text nullable=NO default ''::text
+column ansible_credential_types.id uuid nullable=NO default uuid_generate_v4()
+column ansible_credential_types.injectors jsonb nullable=NO default jsonb_build_object()
+column ansible_credential_types.inputs jsonb nullable=NO default jsonb_build_object()
+column ansible_credential_types.name character varying(255) nullable=NO
+column ansible_credential_types.organization_id uuid nullable=NO
+column ansible_credential_types.updated_at timestamp with time zone nullable=YES
 column ansible_credentials.aws_access_key_id text nullable=YES
 column ansible_credentials.aws_secret_access_key text nullable=YES
 column ansible_credentials.azure_client_id character varying(100) nullable=YES
@@ -2249,13 +2276,16 @@ column ansible_credentials.azure_tenant_id character varying(100) nullable=YES
 column ansible_credentials.become_method character varying(32) nullable=NO default ''::character varying
 column ansible_credentials.become_password text nullable=YES
 column ansible_credentials.created_at timestamp with time zone nullable=YES
+column ansible_credentials.credential_type_id uuid nullable=YES
 column ansible_credentials.description text nullable=YES
 column ansible_credentials.gcp_service_account text nullable=YES
 column ansible_credentials.id uuid nullable=NO default uuid_generate_v4()
+column ansible_credentials.inputs jsonb nullable=YES
 column ansible_credentials.name character varying(255) nullable=NO
 column ansible_credentials.organization_id uuid nullable=NO
 column ansible_credentials.password text nullable=YES
 column ansible_credentials.project_id uuid nullable=YES
+column ansible_credentials.secret_inputs jsonb nullable=YES
 column ansible_credentials.ssh_become_user character varying(100) nullable=YES default ''::character varying
 column ansible_credentials.ssh_passphrase text nullable=YES
 column ansible_credentials.ssh_port bigint nullable=YES default 0
@@ -2424,7 +2454,7 @@ column ansible_job_templates.description text nullable=YES
 column ansible_job_templates.diff_mode boolean nullable=YES default false
 column ansible_job_templates.disabled boolean nullable=YES default false
 column ansible_job_templates.extra_vars jsonb nullable=YES default jsonb_build_object()
-column ansible_job_templates.forks bigint nullable=YES default 5
+column ansible_job_templates.forks bigint nullable=YES default 0
 column ansible_job_templates.host_config_key character varying(64) nullable=YES
 column ansible_job_templates.id uuid nullable=NO default uuid_generate_v4()
 column ansible_job_templates.identity_binding_id uuid nullable=YES
@@ -2464,7 +2494,7 @@ column ansible_jobs.error_message text nullable=YES
 column ansible_jobs.exit_code bigint nullable=YES
 column ansible_jobs.extra_vars jsonb nullable=YES default jsonb_build_object()
 column ansible_jobs.finished_at timestamp with time zone nullable=YES
-column ansible_jobs.forks bigint nullable=YES default 5
+column ansible_jobs.forks bigint nullable=YES default 0
 column ansible_jobs.has_warnings boolean nullable=YES default false
 column ansible_jobs.hosts_changed bigint nullable=YES default 0
 column ansible_jobs.hosts_failed bigint nullable=YES default 0
@@ -3748,7 +3778,11 @@ index CREATE INDEX idx_ansible_configs_organization_id ON public.ansible_configs
 index CREATE INDEX idx_ansible_configs_project_id ON public.ansible_configs USING btree (project_id)
 index CREATE INDEX idx_ansible_configs_workspace_id ON public.ansible_configs USING btree (workspace_id)
 index CREATE UNIQUE INDEX ansible_constructed_inputs_pkey ON public.ansible_constructed_inputs USING btree (constructed_id, input_id)
+index CREATE UNIQUE INDEX ansible_credential_types_pkey ON public.ansible_credential_types USING btree (id)
+index CREATE UNIQUE INDEX idx_credential_type_owner ON public.ansible_credential_types USING btree (id, organization_id)
+index CREATE UNIQUE INDEX idx_org_credential_type ON public.ansible_credential_types USING btree (organization_id, name)
 index CREATE UNIQUE INDEX ansible_credentials_pkey ON public.ansible_credentials USING btree (id)
+index CREATE INDEX idx_ansible_credentials_credential_type_id ON public.ansible_credentials USING btree (credential_type_id)
 index CREATE INDEX idx_ansible_credentials_organization_id ON public.ansible_credentials USING btree (organization_id)
 index CREATE INDEX idx_ansible_credentials_project_id ON public.ansible_credentials USING btree (project_id)
 index CREATE UNIQUE INDEX idx_org_credential ON public.ansible_credentials USING btree (organization_id, name)
@@ -4128,8 +4162,11 @@ constraint ansible_configs fk_ansible_configs_project FOREIGN KEY (project_id) R
 constraint ansible_configs fk_ansible_configs_updated_by FOREIGN KEY (updated_by_id) REFERENCES users(id)
 constraint ansible_constructed_inputs ansible_constructed_inputs_pkey PRIMARY KEY (constructed_id, input_id)
 constraint ansible_credentials ansible_credentials_pkey PRIMARY KEY (id)
+constraint ansible_credentials fk_ansible_credentials_custom_type FOREIGN KEY (credential_type_id, organization_id) REFERENCES ansible_credential_types(id, organization_id)
 constraint ansible_credentials fk_ansible_credentials_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_credentials fk_projects_credentials FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+constraint ansible_credential_types ansible_credential_types_pkey PRIMARY KEY (id)
+constraint ansible_credential_types fk_ansible_credential_types_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint ansible_inventories ansible_inventories_pkey PRIMARY KEY (id)
 constraint ansible_inventories fk_ansible_inventories_credential FOREIGN KEY (credential_id) REFERENCES ansible_credentials(id) ON DELETE SET NULL
 constraint ansible_inventories fk_ansible_inventories_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
@@ -4435,3 +4472,4 @@ step ansible_shared_credentials
 step cloud_inventory_source_options
 step ansible_credential_defaults_to_none
 step ansible_host_default_port_to_none
+step work_items_without_parent

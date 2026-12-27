@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -446,6 +447,25 @@ func (h *RunnerAgentHandler) jobOrganizationID(jobID string) (uuid.UUID, error) 
 		return uuid.Nil, err
 	}
 	return org.ID, nil
+}
+
+// lockJobOrganization locks the organization row of a job FOR SHARE until h's transaction ends, the first
+// lock of a transaction that ends the job: a deletion of the organization expires the job's token and
+// then deletes the job, and a completion changes them in the other order. When the job or its
+// organization is gone it locks nothing, and the caller finds the job missing.
+func (h *RunnerAgentHandler) lockJobOrganization(jobID string) error {
+	orgID, err := h.jobOrganizationID(jobID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading the organization of job %s: %w", jobID, err)
+	}
+	var held []uuid.UUID
+	if err := h.db.Model(&models.Organization{}).Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", orgID).Pluck("id", &held).Error; err != nil {
+		return fmt.Errorf("locking the organization of job %s: %w", jobID, err)
+	}
+	return nil
 }
 
 // lockLiveOrganization locks the organization row FOR SHARE in tx, the first lock of a credential

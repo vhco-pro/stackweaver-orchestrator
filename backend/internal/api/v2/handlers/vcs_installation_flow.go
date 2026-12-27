@@ -11,6 +11,7 @@ package handlers
 // stay in vcs_app_installation.go, the protocol file the writer guard exempts.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -177,6 +178,20 @@ func (h *VCSAppInstallationHandlerV2) gitHubAuthorizeRedirectURI() string {
 	return h.appURL + gitHubAuthorizedPath
 }
 
+// authorizeConnecting holds a step of connecting orgID to a VCS provider to what the connection takes:
+// an admin key if with a key, and the permission to manage VCS settings. It writes the refusal.
+func (h *VCSAppInstallationHandlerV2) authorizeConnecting(c *gin.Context, orgID uuid.UUID) bool {
+	mayManage := func(ctx context.Context) (bool, error) {
+		user, err := h.authService.GetUserFromContext(c)
+		if err != nil || h.rbacService == nil {
+			return false, err
+		}
+		return h.rbacService.CheckOrgManageVCSSettings(ctx, user.ID, orgID)
+	}
+	return middleware.AuthorizeTokenOrgAdmin(c, orgID, mayManage) &&
+		authorizeManageVCSSettings(c, h.authService, h.rbacService, orgID, "Organization not found")
+}
+
 // AuthorizeInstallation is the second step of connecting a GitHub App installation. GitHub's
 // Setup URL redirect brings the browser back with the installation id and the state the start
 // issued; this takes that state back and answers with GitHub's page for authorizing the App,
@@ -193,11 +208,8 @@ func (h *VCSAppInstallationHandlerV2) AuthorizeInstallation(c *gin.Context) {
 		return
 	}
 	// The state issued below is what the completion accepts, so this read issues the means to a
-	// write, as the start does.
-	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
-		return
-	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
+	// change, as the start does.
+	if !h.authorizeConnecting(c, org.ID) {
 		return
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -250,12 +262,9 @@ func (h *VCSAppInstallationHandlerV2) InitiateInstallation(c *gin.Context) {
 
 	// Starting an installation is the first half of connecting the organization, so it takes
 	// what connecting takes. The state issued below is what CreateConnectionFromInstallation
-	// accepts, so this read issues the means to a write: a token needs write scope here, not
+	// accepts, so this read issues the means to a change: a token needs admin scope here, not
 	// only the read scope the wall asks of a GET.
-	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
-		return
-	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
+	if !h.authorizeConnecting(c, org.ID) {
 		return
 	}
 	user, err := h.authService.GetUserFromContext(c)
@@ -307,12 +316,9 @@ func (h *VCSAppInstallationHandlerV2) InitiateAzureDevOpsInstallation(c *gin.Con
 	}
 
 	// The state issued below is what CompleteAzureDevOpsInstallation accepts from this caller, so
-	// this read issues the means to a write: a token needs write scope here, not only the read
+	// this read issues the means to a change: a token needs admin scope here, not only the read
 	// scope the wall asks of a GET.
-	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
-		return
-	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
+	if !h.authorizeConnecting(c, org.ID) {
 		return
 	}
 

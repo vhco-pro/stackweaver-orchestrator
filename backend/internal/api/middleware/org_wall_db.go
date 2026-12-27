@@ -44,6 +44,7 @@ type dbOrgResolver struct {
 	ansibleInvSync   *repository.AnsibleInventorySyncRepository
 	ansibleNotifTpl  *repository.AnsibleNotificationRepository
 	ansibleCred      *repository.AnsibleCredentialRepository
+	ansibleCredType  *repository.AnsibleCredentialTypeRepository
 	ansiblePlaybook  *repository.AnsiblePlaybookRepository
 	ansibleJobTpl    *repository.AnsibleJobTemplateRepository
 	ansibleJobTplVar *repository.AnsibleJobTemplateVariableRepository
@@ -94,6 +95,7 @@ func NewDBOrgResolver(db *gorm.DB) OrgResolver {
 		ansibleInvSync:   repository.NewAnsibleInventorySyncRepository(db),
 		ansibleNotifTpl:  repository.NewAnsibleNotificationRepository(db),
 		ansibleCred:      repository.NewAnsibleCredentialRepository(db),
+		ansibleCredType:  repository.NewAnsibleCredentialTypeRepository(db),
 		ansiblePlaybook:  repository.NewAnsiblePlaybookRepository(db),
 		ansibleJobTpl:    repository.NewAnsibleJobTemplateRepository(db),
 		ansibleJobTplVar: repository.NewAnsibleJobTemplateVariableRepository(db),
@@ -527,6 +529,18 @@ func (r *dbOrgResolver) ByAnsibleCredentialID(id string) (uuid.UUID, error) {
 		return uuid.Nil, err
 	}
 	return cred.OrganizationID, nil
+}
+
+func (r *dbOrgResolver) ByAnsibleCredentialTypeID(id string) (uuid.UUID, error) {
+	typeID, err := parseRecordID(id)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	credentialType, err := r.ansibleCredType.GetByID(typeID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return credentialType.OrganizationID, nil
 }
 
 func (r *dbOrgResolver) ByAnsiblePlaybookID(id string) (uuid.UUID, error) {

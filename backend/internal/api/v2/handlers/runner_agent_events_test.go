@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -398,5 +399,89 @@ func TestRunnerJobOutput_PhaseStateUpserted(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Phase != "apply" || len(rows[0].Resources) != 1 || rows[0].Resources[0].Status != "completed" {
 		t.Fatalf("phase state rows = %+v, want one apply row with the resource completed", rows)
+	}
+}
+
+// The files of a job's secrets are removed when its play has ended, so what went wrong there is told by a job
+// that may be canceled already. The event is stored and changes nothing about how the job ended.
+func TestRunnerJobEvents_SecretCleanupFailed(t *testing.T) {
+	warning := JobEventRequest{Event: "secret_cleanup_failed", Task: "Secret files", Stderr: "The files with the job's secrets could not all be removed\n"}
+	for _, tc := range []struct {
+		name, reported string
+		canceled       bool
+		want           models.AnsibleJobStatus
+	}{
+		{"a job that completed", "completed", false, models.AnsibleJobStatusSuccessful},
+		{"a job that failed", "failed", false, models.AnsibleJobStatusFailed},
+		{"a canceled job", "canceled", true, models.AnsibleJobStatusCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			r, svc := f.jobTokenRouter()
+			job := f.runningJob(t, f.poolA, f.runnerA1)
+			if err := f.db.Create(&models.RunnerJobExecution{RunnerID: f.runnerA1.ID, JobType: models.JobTypeAnsibleJob, JobID: job.ID, Status: models.JobExecutionStatusRunning}).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { f.db.Where("job_id = ?", job.ID).Delete(&models.RunnerJobExecution{}) })
+			if code, _ := f.mintJobToken(t, r, svc, "a1", job.ID.String(), "job"); code != http.StatusOK {
+				t.Fatalf("minting the job token = %d", code)
+			}
+			if tc.canceled {
+				if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", job.ID).Update("status", models.AnsibleJobStatusCanceled).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := "/api/v2/runner/jobs/" + job.ID.String()
+			if rec := runnerDo(t, r, "job", http.MethodPost, path+"/events", warning); rec.Code != http.StatusOK {
+				t.Fatalf("the event: %d %s, want 200", rec.Code, rec.Body)
+			}
+			if rec := runnerDo(t, r, "job", http.MethodPost, path+"/complete", JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Status: tc.reported, ErrorMessage: warning.Stderr}); rec.Code != http.StatusOK {
+				t.Fatalf("the completion: %d %s, want 200", rec.Code, rec.Body)
+			}
+			var ended models.AnsibleJob
+			if err := f.db.First(&ended, "id = ?", job.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if ended.Status != tc.want || ended.HasWarnings {
+				t.Errorf("the job ended %s (warnings %t), want %s", ended.Status, ended.HasWarnings, tc.want)
+			}
+			if !slices.ContainsFunc(f.jobEvents(t, job.ID), func(e models.AnsibleJobEvent) bool {
+				return e.Event == warning.Event && e.Stderr == warning.Stderr && !e.Failed
+			}) {
+				t.Error("the warning is not among the job's events")
+			}
+		})
+	}
+}
+
+// A large number in a task's result is the same in the stored event as in the line the play printed, and the
+// recap is still counted on the job.
+func TestRunnerJobOutput_KeepsNumbersAsWritten(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	r, svc := f.jobTokenRouter()
+	job := f.runningJob(t, f.poolA, f.runnerA1)
+	if code, _ := f.mintJobToken(t, r, svc, "a1", job.ID.String(), "job"); code != http.StatusOK {
+		t.Fatalf("minting the job token = %d", code)
+	}
+	const result = `{"_event":"v2_runner_on_ok","hosts":{"web":{"account":1234567890123456789,"ratio":0.1}}}`
+	for _, line := range []string{result, `{"_event":"v2_playbook_on_stats","stats":{"web":{"ok":3,"changed":2,"failures":0}}}`} {
+		if rec := runnerDo(t, r, "job", http.MethodPost, "/api/v2/runner/jobs/"+job.ID.String()+"/output", map[string]any{"runner_id": f.runnerA1.ID.String(), "output": line, "stream": "stdout"}); rec.Code != http.StatusOK {
+			t.Fatalf("the output: %d %s, want 200", rec.Code, rec.Body)
+		}
+	}
+	var account, ratio string
+	if err := f.db.Raw(`SELECT event_data #>> '{hosts,web,account}', event_data #>> '{hosts,web,ratio}' FROM ansible_job_events WHERE job_id = ? AND host = 'web'`, job.ID).
+		Row().Scan(&account, &ratio); err != nil {
+		t.Fatal(err)
+	}
+	if account != "1234567890123456789" || ratio != "0.1" {
+		t.Errorf("stored %s and %s, want the numbers of %s", account, ratio, result)
+	}
+	var counted models.AnsibleJob
+	if err := f.db.First(&counted, "id = ?", job.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if counted.HostsTotal != 1 || counted.HostsOk != 3 || counted.HostsChanged != 2 {
+		t.Errorf("the recap counts %d hosts, %d ok and %d changed, want 1, 3 and 2", counted.HostsTotal, counted.HostsOk, counted.HostsChanged)
 	}
 }

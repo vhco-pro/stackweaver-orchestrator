@@ -85,6 +85,23 @@ func main() {
 		logger.Fatalf("Invalid time limit settings: %v", err)
 	}
 
+	// Initialize GitHub App Manager and status service for PR status checks. A configured
+	// key file that cannot be used stops the orchestrator here, before anything is contacted.
+	var statusService *vcs.GitHubStatusService
+	githubAppManager, err := vcs.NewGitHubAppManager()
+	if errors.Is(err, vcs.ErrGitHubAppKeyFile) {
+		logger.Fatalf("Refusing to start: %v", err)
+	}
+	if err != nil {
+		logger.Warnf("Failed to initialize GitHub App Manager: %v (GitHub PR status checks will be disabled)", err)
+	} else if githubAppManager != nil && githubAppManager.IsEnabled() {
+		appService := githubAppManager.GetService()
+		if appService != nil {
+			statusService = vcs.NewGitHubStatusService(appService)
+			logger.Info("GitHub status check service initialized for PR status checks")
+		}
+	}
+
 	// Initialize queue. A malformed or refused Redis setting, or an unusable certificate file,
 	// stops the orchestrator here, naming the variable, before it contacts the database.
 	redisConfig, err := queue.LoadConfigFromEnv()
@@ -128,19 +145,6 @@ func main() {
 	runTriggerRepo := repository.NewRunTriggerRepository(db)
 	vcsConnectionRepo := repository.NewVCSConnectionRepository(db)
 	ansibleJobRepo := repository.NewAnsibleJobRepository(db)
-
-	// Initialize GitHub App Manager and status service for PR status checks
-	var statusService *vcs.GitHubStatusService
-	githubAppManager, err := vcs.NewGitHubAppManager()
-	if err != nil {
-		logger.Warnf("Failed to initialize GitHub App Manager: %v (GitHub PR status checks will be disabled)", err)
-	} else if githubAppManager != nil && githubAppManager.IsEnabled() {
-		appService := githubAppManager.GetService()
-		if appService != nil {
-			statusService = vcs.NewGitHubStatusService(appService)
-			logger.Info("GitHub status check service initialized for PR status checks")
-		}
-	}
 
 	// Initialize Azure DevOps Manager and status service for PR status checks
 	var adoStatusService *vcs.AzureDevOpsStatusService
@@ -496,22 +500,39 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 			continue
 		}
 
-		// Route the run (#933, D9): the customer pool the level rule resolves, or the
-		// organization's hosted pool when everything resolves to remote. Nothing is enqueued: a
-		// launcher of the pool is offered the run through its heartbeat, and one holding a long
-		// poll is woken for it. Only an unreserved run is re-stamped, so routing never moves a run
-		// a launcher already holds.
-		if err := routeRun(ctx, db, redisQueue.Client(), reloadedRun); err != nil {
-			logger.Errorf("Failed to route run %s: %v", reloadedRun.ID, err)
-		}
-		// A VCS-backed run without a configuration version waits for the configuration_snapshot
-		// work item that captures it (#933, decision 18); the executor never clones.
-		if err := requestRunConfiguration(ctx, db, redisQueue.Client(), reloadedRun); err != nil {
-			logger.Errorf("Failed to request the configuration of run %s: %v", reloadedRun.ID, err)
-		}
+		routeAndConfigure(ctx, db, redisQueue.Client(), reloadedRun)
 	}
 
 	return nil
+}
+
+// routeAndConfigure gives a dispatchable run, read with its workspace and project, its pool and requests the
+// configuration it waits for. The pass serves every organization, so a run whose workspace, project or
+// organization is being deleted is left for the next pass.
+func routeAndConfigure(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.Run) {
+	parents := &models.WorkItem{OrganizationID: run.Workspace.Project.OrganizationID, ProjectID: &run.Workspace.ProjectID, RunID: &run.ID}
+	if err := repository.NewWorkItemRepository(db).CheckParents(ctx, parents); errors.Is(err, repository.ErrWorkItemParentGone) || errors.Is(err, repository.ErrWorkItemParentDeleting) {
+		logger.Infof("Run %s is left as it is: %v", run.ID, err)
+		return
+	} else if err != nil {
+		logger.Errorf("Failed to read what run %s belongs to: %v", run.ID, err)
+		return
+	}
+	// Route the run (#933, D9): the customer pool the level rule resolves, or the
+	// organization's hosted pool when everything resolves to remote. Nothing is enqueued: a
+	// launcher of the pool is offered the run through its heartbeat, and one holding a long
+	// poll is woken for it. Only an unreserved run is re-stamped, so routing never moves a run
+	// a launcher already holds.
+	if err := routeRun(ctx, db, rdb, run); err != nil {
+		logger.Errorf("Failed to route run %s: %v", run.ID, err)
+	}
+	// A VCS-backed run without a configuration version waits for the configuration_snapshot
+	// work item that captures it (#933, decision 18); the executor never clones.
+	if err := requestRunConfiguration(ctx, db, rdb, run); errors.Is(err, repository.ErrWorkItemParentGone) || errors.Is(err, repository.ErrWorkItemParentDeleting) {
+		logger.Infof("Run %s gets no configuration: its workspace, project or organization is being deleted or was deleted", run.ID)
+	} else if err != nil {
+		logger.Errorf("Failed to request the configuration of run %s: %v", run.ID, err)
+	}
 }
 
 // requestRunConfiguration creates the configuration_snapshot work item of a run waiting for its
@@ -519,10 +540,25 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 // all, from before #938 or written by an older API replica during a rolling deploy, is converted
 // first: it gets a fetching version for its branch head, attached only while it still has none,
 // so a run another process converted is left as it is. A run whose capture is already waiting or
-// running keeps it.
+// running keeps it. A run that was deleted since the caller read it is repository.ErrWorkItemParentGone.
 func requestRunConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.Run) error {
+	// The next pass asks again for what a delete refuses.
+	ctx = repository.WithoutParentWait(ctx)
 	// Every query, the upgrade conversion and the capture request included, follows ctx.
 	db = db.WithContext(ctx)
+	err := requestFetchingConfiguration(ctx, db, rdb, run)
+	if err == nil {
+		return nil
+	}
+	var left int64
+	if readErr := db.Model(&models.Run{}).Where("id = ?", run.ID).Count(&left).Error; readErr == nil && left == 0 {
+		return repository.ErrWorkItemParentGone
+	}
+	return err
+}
+
+// requestFetchingConfiguration is requestRunConfiguration for a run that exists. db follows ctx.
+func requestFetchingConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.Client, run *models.Run) error {
 	if run.Status == models.RunStatusApplying {
 		return nil
 	}

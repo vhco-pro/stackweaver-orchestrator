@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	ansibleHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
@@ -71,6 +72,7 @@ type setupConfig struct {
 	runnerIsolation      terraformHandlers.RunnerIsolationAuthority
 	mutationAuthority    handlers.MutationAdmissionAuthority
 	publicationCapacity  *state.PublicationCapacity
+	metrics              *metrics.Metrics
 }
 
 // WithAuditVerifyLimits gives the audit verify routes the API's pool size and server write timeout,
@@ -160,6 +162,11 @@ func WithPlatformAdmin(s *platformadmin.Service) Option {
 // row alone.
 func WithProfileService(s *profile.Service) Option {
 	return func(c *setupConfig) { c.profileService = s }
+}
+
+// WithMetrics makes the runner routes count the claims that reports end. Nil is metrics that are off.
+func WithMetrics(m *metrics.Metrics) Option {
+	return func(c *setupConfig) { c.metrics = m }
 }
 
 // SetupV2Routes registers the /api/v2 routes on r and returns the Ansible services they built,
@@ -1649,6 +1656,7 @@ func SetupV2Routes(
 		variableService, storageClient, db,
 	)
 	runnerAgentHandler.SetRBACService(rbacService)
+	runnerAgentHandler.SetMetrics(cfg.metrics)
 	runnerAgentHandler.SetWorkItems(ansible.NewWorkItemRuntime(db, runnerInventoryService, ansibleServices.InventorySources))
 	// A module version from a tag is captured by a module_tag_snapshot work item and published
 	// from the snapshot it uploads (#938).

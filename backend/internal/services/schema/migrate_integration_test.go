@@ -95,7 +95,7 @@ func TestConcurrentMigrationsMigrateOnce(t *testing.T) {
 			t.Fatalf("migrator %d: %v", i, err)
 		}
 	}
-	for _, s := range append(slices.Clone(markerSteps), stepHostDefaultPort) {
+	for _, s := range append(slices.Clone(markerSteps), stepHostDefaultPort, stepOrphanedWorkItems) {
 		if got := c.get(s); got != 1 {
 			t.Errorf("%s ran %d times, want once", s, got)
 		}

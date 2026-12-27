@@ -2,10 +2,10 @@
 
 // Package health serves the API's probe endpoints and the healthcheck command that probes them.
 //
-// /livez reports that the process answers. /readyz reports whether the API's own database pool can
-// ping Postgres within ReadinessTimeout. Concurrent /readyz requests share one ping, and a finished
-// ping answers for ReadinessResultLifetime, so readiness holds at most one pool connection however
-// many callers probe it. Neither handler logs, and no error text reaches a response.
+// /livez reports that the process answers. /readyz reports whether the API can ping Postgres within
+// ReadinessTimeout on a connection kept for the probe, so a full request pool does not fail it. Concurrent /readyz requests share one ping, and a finished
+// ping answers for ReadinessResultLifetime, so one connection is enough however many callers
+// probe it. Neither handler logs, and no error text reaches a response.
 package health
 
 import (
@@ -22,7 +22,7 @@ const ReadinessTimeout = 2 * time.Second
 // ReadinessResultLifetime is how long a finished ping answers later /readyz requests without a new one.
 const ReadinessResultLifetime = time.Second
 
-// Pinger is the one method readiness needs from the API's main pool; *sql.DB satisfies it.
+// Pinger is the one method readiness needs from the probe's connection; *sql.DB satisfies it.
 type Pinger interface {
 	PingContext(ctx context.Context) error
 }
@@ -32,11 +32,11 @@ var (
 	unavailableBody = []byte(`{"status":"unavailable","failing":["postgres"]}`)
 )
 
-// Readiness answers /readyz from one PingContext call on the pool it holds, shared by every request
+// Readiness answers /readyz from one PingContext call on the probe's connection, shared by every request
 // that arrives while it runs and reused for ReadinessResultLifetime after it ends.
 type Readiness struct {
-	pool Pinger
-	now  func() time.Time
+	probe Pinger
+	now   func() time.Time
 
 	mu     sync.Mutex
 	flight *check    // the ping in progress, or nil
@@ -51,9 +51,10 @@ type check struct {
 	err  error
 }
 
-// NewReadiness returns the /readyz handler for the API's main pool. It opens no pool of its own.
-func NewReadiness(pool Pinger) *Readiness {
-	return &Readiness{pool: pool, now: time.Now}
+// NewReadiness returns the /readyz handler. probe is a handle that serves nothing else
+// (repository.OpenProbe), so requests cannot take its connection.
+func NewReadiness(probe Pinger) *Readiness {
+	return &Readiness{probe: probe, now: time.Now}
 }
 
 // ServeHTTP answers 200 when the ping succeeded and 503 when it failed. A request that leaves before
@@ -85,7 +86,7 @@ func (r *Readiness) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // ping runs one check under ReadinessTimeout and records its outcome for later requests.
 func (r *Readiness) ping(parent context.Context, c *check) {
 	ctx, cancel := context.WithTimeout(parent, ReadinessTimeout)
-	err := r.pool.PingContext(ctx)
+	err := r.probe.PingContext(ctx)
 	cancel()
 	r.mu.Lock()
 	c.err = err

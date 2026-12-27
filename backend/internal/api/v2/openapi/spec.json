@@ -957,6 +957,310 @@
           }
         }
       },
+      "ansible-credential-types-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "credential-count": {
+                      "type": "integer"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "injectors": {
+                      "type": "object",
+                      "properties": {
+                        "env": {
+                          "type": "object",
+                          "properties": {
+                            "MONITORING_ADDRESS": {
+                              "type": "string"
+                            },
+                            "MONITORING_CERTIFICATE": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "extra_vars": {
+                          "type": "object",
+                          "properties": {
+                            "monitoring_token": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "file": {
+                          "type": "object",
+                          "properties": {
+                            "template": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "inputs": {
+                      "type": "object",
+                      "properties": {
+                        "fields": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "multiline": {
+                                "type": "boolean"
+                              },
+                              "secret": {
+                                "type": "boolean"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
+                        "required": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "inputs-version": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "updated-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "organization": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "ansible-credential-types-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "credential-count": {
+                    "type": "integer"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "injectors": {
+                    "type": "object",
+                    "properties": {
+                      "env": {
+                        "type": "object",
+                        "properties": {
+                          "MONITORING_ADDRESS": {
+                            "type": "string"
+                          },
+                          "MONITORING_CERTIFICATE": {
+                            "type": "string"
+                          },
+                          "MONITORING_TOKEN": {
+                            "type": "string"
+                          },
+                          "THIRD_PARTY_USER": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "extra_vars": {
+                        "type": "object",
+                        "properties": {
+                          "monitoring_token": {
+                            "type": "string"
+                          },
+                          "third_party_password": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "file": {
+                        "type": "object",
+                        "properties": {
+                          "template": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inputs": {
+                    "type": "object",
+                    "properties": {
+                      "fields": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "multiline": {
+                              "type": "boolean"
+                            },
+                            "secret": {
+                              "type": "boolean"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "required": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "inputs-version": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "ansible-credentials-collection": {
         "type": "object",
         "properties": {
@@ -990,6 +1294,9 @@
                     "credential-type": {
                       "type": "string"
                     },
+                    "credential-type-name": {
+                      "type": "string"
+                    },
                     "description": {
                       "type": "string"
                     },
@@ -1008,8 +1315,24 @@
                     "has-vault-password": {
                       "type": "boolean"
                     },
+                    "inputs": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "name": {
                       "type": "string"
+                    },
+                    "secret-inputs-set": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
                     },
                     "ssh-become-user": {
                       "type": "string"
@@ -1037,6 +1360,24 @@
                 "relationships": {
                   "type": "object",
                   "properties": {
+                    "credential-type": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
                     "organization": {
                       "type": "object",
                       "properties": {
@@ -1151,6 +1492,9 @@
                   "credential-type": {
                     "type": "string"
                   },
+                  "credential-type-name": {
+                    "type": "string"
+                  },
                   "description": {
                     "type": "string"
                   },
@@ -1169,8 +1513,18 @@
                   "has-vault-password": {
                     "type": "boolean"
                   },
+                  "inputs": {
+                    "nullable": true
+                  },
                   "name": {
                     "type": "string"
+                  },
+                  "secret-inputs-set": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
                   },
                   "ssh-become-user": {
                     "type": "string"
@@ -1198,6 +1552,14 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential-type": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "nullable": true
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -5821,6 +6183,50 @@
           }
         }
       },
+      "delete-api-v2-ansible-credential-types-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-ansible-credential-types-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-ansible-credentials-id-error-404": {
         "type": "object",
         "properties": {
@@ -6578,6 +6984,28 @@
           }
         }
       },
+      "delete-api-v2-organizations-name-projects-project_name-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "delete-api-v2-organizations-name-registry-modules-error-404": {
         "type": "object",
         "properties": {
@@ -6859,6 +7287,28 @@
         }
       },
       "delete-api-v2-projects-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-projects-id-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -15333,6 +15783,127 @@
           "data"
         ]
       },
+      "patch-api-v2-ansible-credential-types-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-credential-types-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-credential-types-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-credential-types-id-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "injectors": {
+                    "type": "object",
+                    "description": "AWX's injectors document: env, extra_vars and file.",
+                    "properties": {
+                      "env": {
+                        "type": "object",
+                        "properties": {
+                          "MONITORING_TOKEN": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inputs": {
+                    "description": "AWX's inputs document: fields and required."
+                  },
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "patch-api-v2-ansible-credentials-id-error-404": {
         "type": "object",
         "properties": {
@@ -15341,6 +15912,31 @@
             "items": {
               "type": "object",
               "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-credentials-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -15434,6 +16030,16 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "inputs": {
+                    "type": "object",
+                    "description": "The fields of a custom credential to change. A field left out keeps its value, and null clears one.",
+                    "nullable": true,
+                    "additionalProperties": true
+                  },
+                  "inputs-version": {
+                    "type": "string",
+                    "description": "The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."
+                  },
                   "name": {
                     "type": "string",
                     "nullable": true
@@ -15460,6 +16066,7 @@
                   },
                   "username": {
                     "type": "string",
+                    "description": "For an SSH or Machine SSH credential, the user a job logs in as. Empty means the credential names nobody: the job then uses the user that its ansible.cfg or its ANSIBLE_REMOTE_USER variable names, and otherwise root, on every connection that takes a login user. A user that a play, a task, a host or a group names wins over all of them. The stored value stays empty. Absent or null leaves the stored value.",
                     "nullable": true
                   },
                   "vault-id": {
@@ -15475,6 +16082,23 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential-type": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "project": {
                     "type": "object",
                     "properties": {
@@ -16265,6 +16889,36 @@
           }
         }
       },
+      "patch-api-v2-ansible-job-templates-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-job-templates-id-request": {
         "type": "object",
         "properties": {
@@ -16333,6 +16987,7 @@
                   },
                   "forks": {
                     "type": "integer",
+                    "description": "Parallelism for jobs launched from this template. 0 clears the override so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. Omitting forks or sending null keeps the stored value. A positive integer sets the override. A negative value answers 422 with a source.pointer to /data/attributes/forks.",
                     "nullable": true
                   },
                   "identity-binding-id": {
@@ -21770,6 +22425,58 @@
                 "detail": {
                   "type": "string"
                 },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-inventories-id-actions-run-command-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-inventories-id-actions-run-command-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
                 "status": {
                   "type": "string"
                 },
@@ -21812,7 +22519,9 @@
                     "additionalProperties": true
                   },
                   "forks": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Parallelism for this command. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f \u003cn\u003e. A negative value answers 400 with a source.pointer to /data/attributes/forks.",
+                    "nullable": true
                   },
                   "limit": {
                     "type": "string"
@@ -21839,6 +22548,28 @@
         }
       },
       "post-api-v2-ansible-inventories-id-actions-sync-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-inventories-id-actions-sync-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -22219,6 +22950,28 @@
           }
         }
       },
+      "post-api-v2-ansible-inventory-sources-source_id-actions-sync-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-job-templates-id-callback-200-response": {
         "type": "object",
         "properties": {
@@ -22504,6 +23257,28 @@
           }
         }
       },
+      "post-api-v2-ansible-job-templates-id-launch-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-job-templates-id-launch-request": {
         "type": "object",
         "properties": {
@@ -22702,6 +23477,28 @@
         }
       },
       "post-api-v2-ansible-playbooks-id-actions-sync-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-playbooks-id-actions-sync-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -23043,6 +23840,28 @@
         }
       },
       "post-api-v2-ansible-schedules-schedule_id-actions-run-now-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-schedules-schedule_id-actions-run-now-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -24013,6 +24832,142 @@
           "data"
         ]
       },
+      "post-api-v2-organizations-name-ansible-credential-types-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ansible-credential-types-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ansible-credential-types-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "injectors": {
+                    "type": "object",
+                    "description": "AWX's injectors document: env, extra_vars and file.",
+                    "properties": {
+                      "env": {
+                        "type": "object",
+                        "properties": {
+                          "THIRD_PARTY_USER": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "extra_vars": {
+                        "type": "object",
+                        "properties": {
+                          "third_party_password": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inputs": {
+                    "type": "object",
+                    "description": "AWX's inputs document: fields and required.",
+                    "properties": {
+                      "fields": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "secret": {
+                              "type": "boolean"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "required": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "name": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "post-api-v2-organizations-name-ansible-credentials-error-404": {
         "type": "object",
         "properties": {
@@ -24021,6 +24976,31 @@
             "items": {
               "type": "object",
               "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ansible-credentials-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -24107,6 +25087,16 @@
                   "gcp-service-account": {
                     "type": "string"
                   },
+                  "inputs": {
+                    "type": "object",
+                    "description": "The value of each field of a custom credential, by the field's ID: a string, or true or false.",
+                    "nullable": true,
+                    "additionalProperties": true
+                  },
+                  "inputs-version": {
+                    "type": "string",
+                    "description": "The inputs-version of the credential type that the values in inputs were given for. When the type has other inputs by now, the answer is 409 and nothing is stored."
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -24126,7 +25116,9 @@
                     "type": "string"
                   },
                   "username": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "For an SSH or Machine SSH credential, the user a job logs in as. Absent, null or empty means the credential names nobody: the job then uses the user that its ansible.cfg or its ANSIBLE_REMOTE_USER variable names, and otherwise root, on every connection that takes a login user. A user that a play, a task, a host or a group names wins over all of them. The stored value stays empty.",
+                    "nullable": true
                   },
                   "vault-id": {
                     "type": "string",
@@ -24144,6 +25136,25 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "credential-type": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "links": {}
+                    }
+                  },
                   "project": {
                     "type": "object",
                     "properties": {
@@ -24567,6 +25578,36 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-job-templates-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-job-templates-request": {
         "type": "object",
         "properties": {
@@ -24618,7 +25659,9 @@
                     "additionalProperties": true
                   },
                   "forks": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Parallelism for jobs launched from this template. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f \u003cn\u003e. A negative value answers 422 with a source.pointer to /data/attributes/forks.",
+                    "nullable": true
                   },
                   "identity-binding-id": {
                     "type": "string",
@@ -24761,7 +25804,59 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-jobs-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-jobs-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ansible-jobs-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -24806,7 +25901,9 @@
                     "additionalProperties": true
                   },
                   "forks": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Parallelism for this job. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f \u003cn\u003e. A negative value answers 400 with a source.pointer to /data/attributes/forks.",
+                    "nullable": true
                   },
                   "job-type": {
                     "type": "string"
@@ -27803,6 +28900,28 @@
         }
       },
       "post-api-v2-organizations-name-workspaces-workspace_name-actions-safe-delete-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-workspaces-workspace_name-actions-safe-delete-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -31091,6 +32210,28 @@
         }
       },
       "post-api-v2-workspaces-id-actions-safe-delete-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-actions-safe-delete-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -41937,6 +43078,218 @@
         }
       }
     },
+    "/api/v2/ansible/credential-types/{id}": {
+      "delete": {
+        "description": "Takes no request body. Answers 409 while a credential uses the type.",
+        "operationId": "delete-api-v2-ansible-credential-types-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-credential-types-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential-type-in-use": {
+                    "summary": "Credentials use the type, so it cannot be deleted.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Credentials use this credential type. Its inputs cannot change and it cannot be deleted until they are deleted.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-ansible-credential-types-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "DELETE /api/v2/ansible/credential-types/:id",
+        "tags": [
+          "ansible/credential-types"
+        ]
+      },
+      "get": {
+        "operationId": "get-api-v2-ansible-credential-types-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-credential-types-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/ansible/credential-types/:id",
+        "tags": [
+          "ansible/credential-types"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-ansible-credential-types-id",
+          "pagination": []
+        }
+      },
+      "patch": {
+        "description": "`inputs` and `injectors` are AWX's documents, with AWX's member names. The caller needs the permission that manages the organization's Ansible credentials. Together they are at most 64 KiB, with at most 50 fields and 10 files. Names of variables are literal, and a type cannot set `ANSIBLE_*`, `STACKWEAVER_*` or another variable that belongs to the platform or that Ansible reads itself. A secret field has no `default` and no `choices`, because everyone who may read the type sees them. A template is not parsed when the type is saved: an error in one fails the job that renders it. A refused member answers 422, and so does one the endpoint does not read. A name the organization already uses answers 409. While a credential uses the type, a change of its `inputs` answers 409 and its injectors can still change.",
+        "operationId": "patch-api-v2-ansible-credential-types-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "description": "Updated by the golden write harness",
+                    "injectors": {
+                      "env": {
+                        "MONITORING_TOKEN": "{{ token }}"
+                      }
+                    }
+                  },
+                  "type": "ansible-credential-types"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-ansible-credential-types-id-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-credential-types-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credential-types-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential-type-in-use": {
+                    "summary": "Credentials use the type, so its inputs cannot change.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Credentials use this credential type. Its inputs cannot change and it cannot be deleted until they are deleted.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credential-types-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-credential-type": {
+                    "summary": "The type's name, inputs or injectors are not valid; the source names the member.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the environment variable ANSIBLE_CONFIG belongs to the platform, and a credential type cannot set it",
+                          "source": {
+                            "pointer": "/data/attributes/injectors/env/ANSIBLE_CONFIG"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credential-types-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "PATCH /api/v2/ansible/credential-types/:id",
+        "tags": [
+          "ansible/credential-types"
+        ]
+      }
+    },
     "/api/v2/ansible/credentials/{id}": {
       "delete": {
         "description": "Takes no request body.",
@@ -42010,7 +43363,7 @@
         }
       },
       "patch": {
-        "description": "`vault-id` applies only to a credential of type `vault`, and cannot be changed after the credential is created. The stored value and null change nothing; for an unlabelled vault and for every other type an empty value changes nothing either. Any other value answers 422, and the request changes nothing.",
+        "description": "A credential of type `custom` has a `credential-type` relationship and holds a value for each field of that type in `inputs`. Send the type's `inputs-version` with them: when the inputs of the type changed since you read it, the answer is 409 with the code `credential-type-changed` and nothing is stored. Without it, the values are checked against the inputs the type has now, where a field may have stopped being a secret. A secret value is stored encrypted and never returned: `secret-inputs-set` lists the secret fields that hold one. An input that is unknown, missing or not valid for its field answers 422 at the field, without the value. A type of another organization answers 404, as one that does not exist does. A field left out keeps its value, and null clears one that is not required. The type cannot be changed. `vault-id` applies only to a credential of type `vault`, and cannot be changed after the credential is created. The stored value and null change nothing; for an unlabelled vault and for every other type an empty value changes nothing either. Any other value answers 422, and the request changes nothing.",
         "operationId": "patch-api-v2-ansible-credentials-id",
         "parameters": [
           {
@@ -42043,7 +43396,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -42065,6 +43418,31 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential-type-changed": {
+                    "summary": "The inputs of the credential type changed after inputs-version was read, so the values may be meant for other fields. Nothing is stored.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "credential-type-changed",
+                          "detail": "the inputs of the credential type changed after these values were given: read the type again and give the values anew",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credentials-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -42970,6 +44348,7 @@
     },
     "/api/v2/ansible/inventories/{id}/actions/run-command": {
       "post": {
+        "description": "A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-inventories-id-actions-run-command",
         "parameters": [
           {
@@ -43021,12 +44400,77 @@
           "400": {
             "content": {
               "application/json": {
+                "examples": {
+                  "negative-forks": {
+                    "summary": "Forks must be 0 or greater; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "forks must be 0 or greater",
+                          "source": {
+                            "pointer": "/data/attributes/forks"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-actions-run-command-error-400"
                 }
               }
             },
             "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "inventory-not-found": {
+                    "summary": "The inventory does not exist.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "resource not found",
+                          "status": "404",
+                          "title": "Not Found"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-actions-run-command-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-actions-run-command-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/inventories/:id/actions/run-command",
@@ -43037,7 +44481,7 @@
     },
     "/api/v2/ansible/inventories/{id}/actions/sync": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. The request waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and requests no sync. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-inventories-id-actions-sync",
         "parameters": [
           {
@@ -43069,6 +44513,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-actions-sync-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/inventories/:id/actions/sync",
@@ -43981,7 +45449,7 @@
     },
     "/api/v2/ansible/inventory-sources/{source_id}/actions/sync": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. The request waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and requests no sync. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-inventory-sources-source_id-actions-sync",
         "parameters": [
           {
@@ -44013,6 +45481,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventory-sources-source_id-actions-sync-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/inventory-sources/:source_id/actions/sync",
@@ -44227,7 +45719,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -44249,6 +45741,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "negative-forks": {
+                    "summary": "Forks must be 0 or greater; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "forks must be 0 or greater",
+                          "source": {
+                            "pointer": "/data/attributes/forks"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-job-templates-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/job-templates/:id",
@@ -44299,7 +45818,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/callback": {
       "post": {
-        "description": "Launches the job template for the host that calls, which is recognised by its address. A new job answers 201. While the job of an earlier call from the same address is unfinished, that job answers 200 and none is created. `limit` names the host the job is meant for, also when the job failed before it started. It is empty while the job waits for the inventory to list the host, and stays empty when the host is never found. A call whose address is not that of exactly one enabled host answers 400, unless a refresh of the inventory can add the host. So does a template whose agent pool does not exist or does not let the project use it. A wrong key, and a template that takes no callbacks, answer 403. A template that is disabled, whose playbook belongs to another project, or whose variables set how its jobs connect answers 409. A template whose agent pool does not offer the job's identity binding answers 422.",
+        "description": "Launches the job template for the host that calls, which is recognised by its address. A new job answers 201. While the job of an earlier call from the same address is unfinished, that job answers 200 and none is created. `limit` names the host the job is meant for, also when the job failed before it started. It is empty while the job waits for the inventory to list the host, and stays empty when the host is never found. A call whose address is not that of exactly one enabled host answers 400, unless a refresh of the inventory can add the host. So does a template whose agent pool does not exist or does not let the project use it. A wrong key, and a template that takes no callbacks, answer 403. A template that is disabled, whose playbook belongs to another project, or whose variables set how its jobs connect answers 409. A template whose agent pool does not offer the job's identity binding answers 422. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-job-templates-id-callback",
         "parameters": [
           {
@@ -44450,6 +45969,18 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
                   "connection-variables": {
                     "summary": "A variable of the template, or of a variable set it uses, sets how its jobs connect.",
                     "value": {
@@ -44553,6 +46084,7 @@
         }
       },
       "post": {
+        "description": "A second credential of one type answers 409, except vault credentials with different vault IDs; each custom credential type is a type of its own. A credential answers 422 when it is of a custom type, or is attached beside one that is, and sets a variable that another credential of the job template or the platform sets; the error names the credentials and the variable.",
         "operationId": "post-api-v2-ansible-job-templates-id-credentials",
         "parameters": [
           {
@@ -44734,7 +46266,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/launch": {
       "post": {
-        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. A `source-mode` other than the playbook's own needs `ask-source-mode-on-launch`. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Every `source-mode` such a caller sends needs `ask-source-mode-on-launch`, also the playbook's own. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch answers 409, and starts no job, when the template or its credentials were changed while it was launched; send it again. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
+        "description": "Launches the job template. The body is optional. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. A `source-mode` other than the playbook's own needs `ask-source-mode-on-launch`. For a caller who may not read the template that value is refused as well, and so are its own `job-type` and `diff-mode` without their flags. Every `source-mode` such a caller sends needs `ask-source-mode-on-launch`, also the playbook's own. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch answers 409, and starts no job, when the template or its credentials were changed while it was launched; send it again. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. A caller who may launch the template and may not edit it cannot send a variable that Ansible reads itself, such as `ansible_host`, or one that holds a template expression: that answers 403, also when the value equals the template's own. ",
         "operationId": "post-api-v2-ansible-job-templates-id-launch",
         "parameters": [
           {
@@ -44822,6 +46354,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-launch-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/job-templates/:id/launch",
@@ -45262,7 +46818,7 @@
     },
     "/api/v2/ansible/jobs/{id}/actions/relaunch": {
       "post": {
-        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored, and with the source mode its launch set, if that was another than the playbook's at the time. A launch that set none, or the playbook's own, follows the playbook's mode now. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. It also answers 409, and starts no job, when the template was changed while the job was launched again; send it again. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. It also answers 403 when it would run a playbook kept cached fresh and the caller may not edit the playbook. No refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it. It also answers 409 for a job a provisioning callback started: the host calls again, or you launch the template.",
+        "description": "Takes no request body. Launches the job again with the limit, tags, skip tags and variables it stored, and with the source mode its launch set, if that was another than the playbook's at the time. A launch that set none, or the playbook's own, follows the playbook's mode now. The variables are resolved again, so a variable set that changed since can give the new job other values. It answers 409 when the job template no longer prompts for a value the job changed. The request holds no launch value, so the error has no `source.pointer`. It also answers 409, and starts no job, when the template was changed while the job was launched again; send it again. A caller who may not edit the template gets 403 when the original launch sent a variable that such a caller cannot send. What the original launch sent decides this, not the values that the template or a variable set gave the job. It also answers 403 when it would run a playbook kept cached fresh and the caller may not edit the playbook. No refusal names a variable. The new job has the original job's run image and takes the playbook's commit anew. It answers 409 when that run image no longer exists or the project may no longer use it. It also answers 409 for a job a provisioning callback started: the host calls again, or you launch the template. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-jobs-id-actions-relaunch",
         "parameters": [
           {
@@ -45299,6 +46855,18 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  },
                   "callback-job": {
                     "summary": "A provisioning callback started the job, so it belongs to the host that called.",
                     "value": {
@@ -45842,7 +47410,7 @@
     },
     "/api/v2/ansible/playbooks/{id}/actions/sync": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. The request waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and requests no sync. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-playbooks-id-actions-sync",
         "parameters": [
           {
@@ -45874,6 +47442,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-playbooks-id-actions-sync-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/playbooks/:id/actions/sync",
@@ -46227,7 +47819,7 @@
     },
     "/api/v2/ansible/schedules/{schedule_id}/actions/run-now": {
       "post": {
-        "description": "Takes no request body. Answers 409 when the job template no longer prompts for a launch value the schedule changes. The request holds no launch value, so the error has no `source.pointer`. A workflow schedule's run queues behind the workflow's runs as a launch does, and also answers 409 when 20 of them wait.",
+        "description": "Takes no request body. Answers 409 when the job template no longer prompts for a launch value the schedule changes. The request holds no launch value, so the error has no `source.pointer`. It also answers 409, starts no job and records no run, when the job template or its set of attached credentials keeps changing while it is launched; send it again. A workflow schedule's run queues behind the workflow's runs as a launch does, and also answers 409 when 20 of them wait. A run waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and records no run. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-ansible-schedules-schedule_id-actions-run-now",
         "parameters": [
           {
@@ -46259,6 +47851,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-schedules-schedule_id-actions-run-now-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/ansible/schedules/:schedule_id/actions/run-now",
@@ -49580,6 +51196,181 @@
         }
       }
     },
+    "/api/v2/organizations/{name}/ansible/credential-types": {
+      "get": {
+        "description": "The credential types the organization defines, by name. The caller needs the organization's Ansible read permission.",
+        "operationId": "get-api-v2-organizations-name-ansible-credential-types",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which page to return, 1-based.",
+            "in": "query",
+            "name": "page[number]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default.",
+            "in": "query",
+            "name": "page[size]",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-credential-types-collection"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/organizations/:name/ansible/credential-types",
+        "tags": [
+          "ansible/credential-types"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-organizations-name-ansible-credential-types",
+          "pagination": [
+            "page"
+          ]
+        }
+      },
+      "post": {
+        "description": "`inputs` and `injectors` are AWX's documents, with AWX's member names. The caller needs the permission that manages the organization's Ansible credentials. Together they are at most 64 KiB, with at most 50 fields and 10 files. Names of variables are literal, and a type cannot set `ANSIBLE_*`, `STACKWEAVER_*` or another variable that belongs to the platform or that Ansible reads itself. A secret field has no `default` and no `choices`, because everyone who may read the type sees them. A template is not parsed when the type is saved: an error in one fails the job that renders it. A refused member answers 422, and so does one the endpoint does not read. A name the organization already uses answers 409. While a credential uses the type, a change of its `inputs` answers 409 and its injectors can still change.",
+        "operationId": "post-api-v2-organizations-name-ansible-credential-types",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "description": "Recorded by the golden write harness",
+                    "injectors": {
+                      "env": {
+                        "THIRD_PARTY_USER": "{{ username }}"
+                      },
+                      "extra_vars": {
+                        "third_party_password": "{{ password }}"
+                      }
+                    },
+                    "inputs": {
+                      "fields": [
+                        {
+                          "id": "username",
+                          "label": "Username",
+                          "type": "string"
+                        },
+                        {
+                          "id": "password",
+                          "label": "Password",
+                          "secret": true,
+                          "type": "string"
+                        }
+                      ],
+                      "required": [
+                        "username",
+                        "password"
+                      ]
+                    },
+                    "name": "golden-write-type"
+                  },
+                  "type": "ansible-credential-types"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-credential-types-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-credential-types-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-credential-types-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-credential-type": {
+                    "summary": "The type's name, inputs or injectors are not valid; the source names the member.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "the environment variable ANSIBLE_CONFIG belongs to the platform, and a credential type cannot set it",
+                          "source": {
+                            "pointer": "/data/attributes/injectors/env/ANSIBLE_CONFIG"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-credential-types-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/ansible/credential-types",
+        "tags": [
+          "ansible/credential-types"
+        ]
+      }
+    },
     "/api/v2/organizations/{name}/ansible/credentials": {
       "get": {
         "operationId": "get-api-v2-organizations-name-ansible-credentials",
@@ -49648,7 +51439,7 @@
         }
       },
       "post": {
-        "description": "`vault-id` applies only to a credential of type `vault`: it is the label of the vault, as in `--vault-id`, and is optional. It is at most 100 ASCII characters, without `@`, a semicolon, control characters, or white space at either end. Leave it out, or send null or an empty value, for an unlabelled vault and for every other type. It cannot be changed after the credential is created. An invalid value, or a value on another type of credential, answers 422.",
+        "description": "A credential of type `custom` has a `credential-type` relationship and holds a value for each field of that type in `inputs`. Send the type's `inputs-version` with them: when the inputs of the type changed since you read it, the answer is 409 with the code `credential-type-changed` and nothing is stored. Without it, the values are checked against the inputs the type has now, where a field may have stopped being a secret. A secret value is stored encrypted and never returned: `secret-inputs-set` lists the secret fields that hold one. An input that is unknown, missing or not valid for its field answers 422 at the field, without the value. A type of another organization answers 404, as one that does not exist does. A field left out takes its default. `vault-id` applies only to a credential of type `vault`: it is the label of the vault, as in `--vault-id`, and is optional. It is at most 100 ASCII characters, without `@`, a semicolon, control characters, or white space at either end. Leave it out, or send null or an empty value, for an unlabelled vault and for every other type. It cannot be changed after the credential is created. An invalid value, or a value on another type of credential, answers 422.",
         "operationId": "post-api-v2-organizations-name-ansible-credentials",
         "parameters": [
           {
@@ -49693,7 +51484,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {
@@ -49716,6 +51507,31 @@
             },
             "description": "Not Found"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "credential-type-changed": {
+                    "summary": "The inputs of the credential type changed after inputs-version was read, so the values may be meant for other fields. Nothing is stored.",
+                    "value": {
+                      "errors": [
+                        {
+                          "code": "credential-type-changed",
+                          "detail": "the inputs of the credential type changed after these values were given: read the type again and give the values anew",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-credentials-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -49728,6 +51544,21 @@
                           "detail": "ssh-become-user must be an account name of at most 100 characters, such as name, DOMAIN\\name or name@domain, made of letters, digits, dots, dashes and underscores",
                           "source": {
                             "pointer": "/data/attributes/ssh-become-user"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "invalid-custom-inputs": {
+                    "summary": "An input of a custom credential is unknown, missing or not valid for its field; the source names the field.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "token is required",
+                          "source": {
+                            "pointer": "/data/attributes/inputs/token"
                           },
                           "status": "422",
                           "title": "Unprocessable Entity"
@@ -50085,7 +51916,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {
@@ -50107,6 +51938,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "negative-forks": {
+                    "summary": "Forks must be 0 or greater; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "forks must be 0 or greater",
+                          "source": {
+                            "pointer": "/data/attributes/forks"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-job-templates-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/job-templates",
@@ -50201,7 +52059,7 @@
         }
       },
       "post": {
-        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. An agent pool that the project may not use answers 400, as a pool that does not exist does. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. ",
+        "description": "Launches a job without a job template, in the project of the playbook the request names. The caller needs, in that project, job template write and job execute, read access to the playbook, and credential use when the request names credentials. Read access to the inventory is checked in the inventory's own project, where the caller also needs job execute when that is another project than the playbook's; an inventory of no project needs organization-level Ansible read. A project-scoped key with write on the playbook's project can launch against an inventory of that project while the key's owner holds these rights there. The `project` relationship is optional: the job runs in the playbook's project. A request that names another project, or whose relationship is neither null data nor one valid identifier of the type `projects`, answers 400. A playbook or an inventory that the caller may not read answers 404, as one that does not exist does. A caller who may read the playbook and lacks job template write or job execute gets 403. A credential of a custom type that sets a variable which another named credential or the platform sets answers 422, naming the credentials and the variable. An agent pool that the project may not use answers 400, as a pool that does not exist does. `source-mode` is the source of this one job; without it, or with null, the playbook's own mode applies. A `cached` job runs the playbook's current snapshot, and waits for a capture of the branch when there is none. A `fresh` job waits for a capture of the branch, or joins one that is already in progress. Any other value answers 400, as does a `source-mode` for a playbook that is not from a repository. A capture that a launch requested becomes the snapshot that later cached jobs run when it succeeds and the playbook is in fresh mode by then, has no current snapshot, or the caller may edit, and so sync, the playbook; otherwise only the jobs that wait for it run it. A capture that fails, or that a newer one overtakes, replaces no snapshot. A fresh launch of a playbook kept cached answers 403 unless the caller may edit the playbook. A launch waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and starts no job. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
         "operationId": "post-api-v2-organizations-name-ansible-jobs",
         "parameters": [
           {
@@ -50267,7 +52125,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "201": {
@@ -50280,6 +52138,33 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "negative-forks": {
+                    "summary": "Forks must be 0 or greater; the source names the attribute.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "forks must be 0 or greater",
+                          "source": {
+                            "pointer": "/data/attributes/forks"
+                          },
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-jobs-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -50289,6 +52174,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "being-deleted": {
+                    "summary": "The project or organization is being deleted. That delete can still be refused, so send the request again.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project or organization is being deleted. Try again if it still exists afterwards.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-jobs-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/jobs",
@@ -52466,7 +54375,7 @@
     },
     "/api/v2/organizations/{name}/projects/{project_name}": {
       "delete": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Answers 409 when the project still owns workspaces, Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete also removes the project's Ansible playbooks (and their stored snapshots), job templates, job history, notification configurations, tag bindings, team access grants and attachment links.",
         "operationId": "delete-api-v2-organizations-name-projects-project_name",
         "parameters": [
           {
@@ -52499,6 +54408,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "owns-resources": {
+                    "summary": "The project still owns resources named in the error detail (workspaces, Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration); move them where supported or delete them before retrying.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project still owns workspaces. Move those resources where supported, or delete them, before deleting the project.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-organizations-name-projects-project_name-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/organizations/:name/projects/:project_name",
@@ -55990,7 +57923,7 @@
     },
     "/api/v2/organizations/{name}/workspaces/{workspace_name}/actions/safe-delete": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Answers 409 when the workspace still manages infrastructure (an applied run with no later destroy, an unreported apply, or a latest state version with managed or unprocessed resources). Run a successful destroy first. Passing `force=true`, or calling this route on a workspace whose saved `force-delete` attribute is true, force-deletes the workspace instead. A workspace admin may force-delete a workspace that no longer manages infrastructure, also when the organization's `allow-force-delete-workspaces` is off. Force-deleting one that still does leaves the real infrastructure running, and requires workspace admin permissions when `allow-force-delete-workspaces` is on, or organization owner permissions when it is off. For the owner's permissions an API key needs the `admin` level: an owner's `write` key answers 403. Every successful force delete removes the workspace's state and run history.",
         "operationId": "post-api-v2-organizations-name-workspaces-workspace_name-actions-safe-delete",
         "parameters": [
           {
@@ -56031,6 +57964,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "active-infrastructure": {
+                    "summary": "The workspace still manages infrastructure; run a destroy operation first before safe-deleting it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-workspaces-workspace_name-actions-safe-delete-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/organizations/:name/workspaces/:workspace_name/actions/safe-delete",
@@ -56223,7 +58180,7 @@
     },
     "/api/v2/projects/{id}": {
       "delete": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Answers 409 when the project still owns workspaces, Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration; the error detail names which kinds are in the way. Move those resources to another project or to organization scope where supported, or delete them, before retrying. A successful delete also removes the project's Ansible playbooks (and their stored snapshots), job templates, job history, notification configurations, tag bindings, team access grants and attachment links.",
         "operationId": "delete-api-v2-projects-id",
         "parameters": [
           {
@@ -56248,6 +58205,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "owns-resources": {
+                    "summary": "The project still owns resources named in the error detail (workspaces, Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration); move them where supported or delete them before retrying.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The project still owns workspaces. Move those resources where supported, or delete them, before deleting the project.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-projects-id-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "DELETE /api/v2/projects/:id",
@@ -64514,7 +66495,7 @@
     },
     "/api/v2/workspaces/{id}/actions/safe-delete": {
       "post": {
-        "description": "Takes no request body.",
+        "description": "Takes no request body. Answers 409 when the workspace still manages infrastructure (an applied run with no later destroy, an unreported apply, or a latest state version with managed or unprocessed resources). Run a successful destroy first. `DELETE /api/v2/workspaces/:id` force-deletes the workspace instead. A workspace admin may force-delete a workspace that no longer manages infrastructure, also when the organization's `allow-force-delete-workspaces` is off. Force-deleting one that still does leaves the real infrastructure running, and requires workspace admin permissions when `allow-force-delete-workspaces` is on, or organization owner permissions when it is off. For the owner's permissions an API key needs the `admin` level: an owner's `write` key answers 403. Every successful force delete removes the workspace's state and run history.",
         "operationId": "post-api-v2-workspaces-id-actions-safe-delete",
         "parameters": [
           {
@@ -64539,6 +66520,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "active-infrastructure": {
+                    "summary": "The workspace still manages infrastructure; run a destroy operation first before safe-deleting it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "Cannot delete workspace with active infrastructure. Please run a destroy operation first.",
+                          "status": "409",
+                          "title": "Conflict"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-actions-safe-delete-error-409"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "POST /api/v2/workspaces/:id/actions/safe-delete",

@@ -264,6 +264,24 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v2/ansible/credential-types/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialTypeHandler).Delete-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/ansible/credential-types/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialTypeHandler).Get-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/ansible/credential-types/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialTypeHandler).Update-fm"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v2/ansible/credentials/:id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialHandler).Delete-fm"
@@ -1166,6 +1184,22 @@
       "path": "/api/v2/organizations/:name/ansible/adhoc-modules",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*AdHocHandler).ListModules-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/ansible/credential-types",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialTypeHandler).List-fm",
+      "query": [
+        "page[number]",
+        "page[size]"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/:name/ansible/credential-types",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible.(*CredentialTypeHandler).Create-fm"
     },
     {
       "method": "GET",

@@ -11,10 +11,12 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
@@ -275,5 +277,150 @@ func TestRequestRunConfiguration_ConvertsRunsFromBeforeTheUpgrade(t *testing.T) 
 	db.Model(&models.ConfigurationVersion{}).Where("workspace_id = ?", ws.ID).Count(&cvs)
 	if cvs != 3 {
 		t.Errorf("%d configuration versions for three runs seen twice, want 3", cvs)
+	}
+}
+
+// A run whose workspace is deleted between the orchestrator's read of it and the request for its capture
+// is told apart from a failure, with or without a configuration version, and gets nothing (#1497).
+func TestRequestRunConfiguration_WorkspaceDeletedMeanwhile(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
+	}
+	db, err := dbtest.Open(t, dsn, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	sfx := uuid.NewString()[:8]
+	org := &models.Organization{ID: uuid.New(), Name: "routegone-" + sfx}
+	proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "routegone-" + sfx}
+	conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitLab, AccessToken: "unused", AccountName: "routegone-" + sfx}
+	ws := &models.Workspace{ProjectID: proj.ID, Name: "routegone-" + sfx, ExecutionMode: "remote", VCSConnectionID: &conn.ID, VCSRepository: "acme/infra", VCSBranch: "main"}
+	for _, obj := range []any{org, models.NewHostedPool(org.ID), proj, conn, ws} {
+		if err := db.Create(obj).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		db.Where("organization_id = ?", org.ID).Delete(&models.WorkItem{})
+		db.Where("id = ?", conn.ID).Delete(&models.VCSConnection{})
+		db.Where("id = ?", proj.ID).Delete(&models.Project{})
+		db.Where("organization_id = ?", org.ID).Delete(&models.AgentPool{})
+		db.Where("id = ?", org.ID).Delete(&models.Organization{})
+	})
+	cv := &models.ConfigurationVersion{WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs"}
+	if err := db.Create(cv).Error; err != nil {
+		t.Fatal(err)
+	}
+	runs := map[string]*models.Run{
+		"with a version":    {WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly, ConfigurationVersionID: &cv.ID},
+		"without a version": {WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly},
+	}
+	for _, r := range runs {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repository.NewWorkspaceRepository(db).Remove(ws.ID); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range runs {
+		if err := requestRunConfiguration(t.Context(), db, nil, r); !errors.Is(err, repository.ErrWorkItemParentGone) {
+			t.Errorf("the run %s returned %v, want ErrWorkItemParentGone", name, err)
+		}
+	}
+	var n int64
+	if db.Model(&models.WorkItem{}).Where("organization_id = ?", org.ID).Count(&n); n != 0 {
+		t.Errorf("%d captures were stored", n)
+	}
+}
+
+// One pass serves every organization, so it waits for the delete of none (#1497): a run of an organization that
+// is being deleted is left for the next pass, and the run after it gets its pool and its capture.
+func TestRouteAndConfigure_WaitsForNoDelete(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
+	}
+	db, err := dbtest.Open(t, dsn, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	seed := func(name string) (*models.Organization, *models.Run) {
+		sfx := name + "-" + uuid.NewString()[:8]
+		org := &models.Organization{ID: uuid.New(), Name: sfx}
+		proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: sfx}
+		conn := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitLab, AccessToken: "unused", AccountName: sfx}
+		ws := &models.Workspace{ProjectID: proj.ID, Name: sfx, ExecutionMode: "remote", VCSConnectionID: &conn.ID, VCSRepository: "acme/infra", VCSBranch: "main"}
+		for _, obj := range []any{org, models.NewHostedPool(org.ID), proj, conn, ws} {
+			if err := db.Create(obj).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		run := &models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
+		if err := db.Create(run).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if _, err := repository.NewOrganizationRepository(db).Remove(org.ID); err != nil {
+				t.Errorf("removing %s: %v", sfx, err)
+			}
+		})
+		return org, run
+	}
+	org, late := seed("routedel")
+	_, prompt := seed("routenext")
+	reload := func(id string) *models.Run {
+		run, err := repository.NewRunRepository(db).GetByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	pass := func() {
+		for _, r := range []*models.Run{late, prompt} {
+			routeAndConfigure(t.Context(), db, nil, reload(r.ID))
+		}
+	}
+
+	// The delete has every lock it takes and has not committed.
+	tx := db.Begin()
+	t.Cleanup(func() { tx.Rollback() })
+	if _, err := repository.NewOrganizationRepository(tx).Remove(org.ID); err != nil {
+		t.Fatal(err)
+	}
+	tries := make(chan struct{}, 1000)
+	dbtest.OnStatement(t, db, "pg_try_advisory_xact_lock_shared", func(*gorm.DB) { tries <- struct{}{} })
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		pass()
+	}()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		tx.Rollback()
+		<-ended
+		t.Fatal("the pass waited for the delete")
+	}
+	if n := len(tries); n > 10 {
+		t.Errorf("the pass tried %d times for the locks of two runs", n)
+	}
+	if run := reload(prompt.ID); run.AgentPoolID == nil || run.ConfigurationVersionID == nil {
+		t.Errorf("the run of the other organization has pool %v and configuration %v, want both", run.AgentPoolID, run.ConfigurationVersionID)
+	}
+	tx.Rollback()
+	if run := reload(late.ID); run.AgentPoolID != nil || run.ConfigurationVersionID != nil {
+		t.Errorf("the run of the organization being deleted got pool %v and configuration %v", run.AgentPoolID, run.ConfigurationVersionID)
+	}
+	pass()
+	if run := reload(late.ID); run.AgentPoolID == nil || run.ConfigurationVersionID == nil {
+		t.Errorf("after the delete was rolled back the run has pool %v and configuration %v, want both", run.AgentPoolID, run.ConfigurationVersionID)
 	}
 }

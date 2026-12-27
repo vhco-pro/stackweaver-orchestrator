@@ -351,25 +351,20 @@ func TestGitHubInstallation_CompletionTakesTheStateItsStartIssued(t *testing.T) 
 	}
 }
 
-// Starting either installation issues a state that a later request accepts in place of asking
-// again. So a start is a write, whatever its method: an organization-bound key needs write scope on the
-// organization to make one, and the permission its owner holds is not consulted to make up for
-// a narrower key. The owner of every key here but one holds manage-vcs-settings in the
-// organization, so a check that fell back on the owner would let them all through.
-func TestVCSInstallation_StartingTakesWriteScope(t *testing.T) {
-	f := setupVCSInstallAuthz(t)
+// Starting either installation, and authorizing a GitHub one, issues a state that a later request
+// accepts in place of asking again. So each is a change, whatever its method: an organization-bound
+// key needs admin scope on the organization to make one, and the permission its owner holds is not
+// consulted to make up for a narrower key. The owner of every key here but one holds
+// manage-vcs-settings in the organization, so a check that fell back on the owner would let them
+// all through.
+func TestVCSInstallation_StartingTakesAdminScope(t *testing.T) {
+	f, _ := setupGitHubAccessRouter(t)
+	acceptAzureDevOpsOAuth(t)
 
-	var manager, member models.User
-	for _, p := range []struct {
-		team string
-		into *models.User
-	}{{"vcs-admins", &manager}, {"members", &member}} {
-		if err := f.h.db.Raw(`
-			SELECT u.* FROM users u JOIN team_members tm ON tm.user_id = u.id
-			JOIN teams t ON t.id = tm.team_id
-			WHERE t.organization_id = ? AND t.name = ? LIMIT 1`, f.org.ID, p.team).Scan(p.into).Error; err != nil || p.into.ID == uuid.Nil {
-			t.Fatalf("find the %s user: %v", p.team, err)
-		}
+	var member models.TeamMember
+	if err := f.h.db.Joins("JOIN teams ON teams.id = team_members.team_id").
+		Where("teams.organization_id = ? AND teams.name = ?", f.org.ID, "members").First(&member).Error; err != nil {
+		t.Fatalf("find the member: %v", err)
 	}
 	var vcsAdmins models.Team
 	if err := f.h.db.Where("organization_id = ? AND name = ?", f.org.ID, "vcs-admins").First(&vcsAdmins).Error; err != nil {
@@ -381,49 +376,92 @@ func TestVCSInstallation_StartingTakesWriteScope(t *testing.T) {
 		repository.NewProjectRepository(f.h.db),
 		repository.NewTeamRepository(f.h.db),
 	)
-	mint := func(t *testing.T, owner uuid.UUID, name, scope string) string {
+	type startKey struct {
+		name  string
+		id    uuid.UUID
+		token string
+		// forLevel marks a key that only its level keeps from starting an installation.
+		forLevel bool
+	}
+	mint := func(name string, owner uuid.UUID, forLevel bool, scopes ...string) startKey {
 		t.Helper()
-		_, token, err := keys.CreateAPIKey(owner, name, []string{scope}, nil)
+		key, token, err := keys.CreateAPIKey(owner, "vcs-start-"+uuid.NewString()[:8], scopes, nil)
 		if err != nil {
-			t.Fatalf("mint %s: %v", name, err)
+			t.Fatalf("mint a key with %v: %v", scopes, err)
 		}
-		return token
+		return startKey{name, key.ID, token, forLevel}
 	}
-	org := f.org.ID.String()
-	readOnly := mint(t, manager.ID, "vcs-start-read", "org:"+org+":read")
-	teamScoped := mint(t, manager.ID, "vcs-start-team", "team:"+vcsAdmins.ID.String()+":admin")
-	writeScoped := mint(t, manager.ID, "vcs-start-write", "org:"+org+":write")
-	memberWrite := mint(t, member.ID, "vcs-start-member-write", "org:"+org+":write")
+	manager, org := f.managerID(t), "org:"+f.org.ID.String()
+	refused := []startKey{
+		mint("a read-only key", manager, true, org+":read"),
+		mint("a write key", manager, true, org+":write"),
+		mint("a key scoped to a team, not the organization", manager, false, "team:"+vcsAdmins.ID.String()+":admin"),
+		mint("an admin key whose owner lacks the permission", member.UserID, false, org+":admin"),
+		mint("a write key whose owner lacks the permission", member.UserID, false, org+":write"),
+	}
+	elsewhere := mint("a write key of another organization", manager, false, "org:"+f.otherOrg.ID.String()+":write")
+	admin := mint("an admin key", manager, false, org+":admin").token
 
-	starts := []vcsInstallRoute{vcsInstallRoutes[0], vcsInstallRoutes[2]}
-	for _, route := range starts {
-		t.Run(route.name, func(t *testing.T) {
-			for _, refused := range []struct{ name, token string }{
-				{"a read-only key", readOnly},
-				{"a key scoped to a team, not the organization", teamScoped},
-				{"a write-scoped key whose owner lacks the permission", memberWrite},
-			} {
-				t.Run(refused.name+" is refused", func(t *testing.T) {
-					rec := f.do(t, route.method, vcsInstallPath(f.org.Name, route.suffix), refused.token)
-					if rec.Code != http.StatusForbidden {
-						t.Fatalf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
-					}
-					if got := providerURL(rec); got != "" {
-						t.Errorf("the refusal carries a provider URL: %s", got)
-					}
-				})
+	const install, authorize = "/vcs-connections/github/install", "/vcs-connections/github/installations/111/authorize"
+	const azureDevOps = "/vcs-connections/azure-devops/install?ado_org=acme"
+	// The person's own token starts the installation the authorize step continues.
+	started, _ := stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, install), f.manager))
+	for _, start := range []struct{ name, suffix, route string }{
+		{"start a GitHub App installation", install, install},
+		{"authorize a GitHub App installation", authorize + "?state=" + url.QueryEscape(started), "/vcs-connections/github/installations/:installation_id/authorize"},
+		{"start an Azure DevOps installation", azureDevOps, "/vcs-connections/azure-devops/install"},
+	} {
+		route := "GET /api/v2/organizations/:name" + start.route
+		refuse := func(t *testing.T, key startKey, status int) {
+			t.Helper()
+			var rec *httptest.ResponseRecorder
+			logged := capturingLog(t, func() { rec = f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, start.suffix), key.token) })
+			if rec.Code != status {
+				t.Errorf("got %d, want %d.\nbody: %s", rec.Code, status, rec.Body.String())
 			}
-			t.Run("a write-scoped key whose owner holds the permission gets past the check", func(t *testing.T) {
-				rec := f.do(t, route.method, vcsInstallPath(f.org.Name, route.suffix), writeScoped)
-				if rec.Code != route.past {
-					t.Fatalf("got %d, want %d (the answer that follows the checks here).\nbody: %s", rec.Code, route.past, rec.Body.String())
+			if got := providerURL(rec); got != "" {
+				t.Errorf("the answer carries a provider URL: %s", got)
+			}
+			if !key.forLevel {
+				if len(logged) > 0 {
+					t.Errorf("a refusal for another reason was logged as one for the level: %v", logged)
 				}
-			})
-		})
+				return
+			}
+			if len(logged) != 1 || logged[0].Level != "WARN" || logged[0].KeyID != key.id.String() || logged[0].Route != route || logged[0].Check != checkVCS {
+				t.Errorf("logged %v, want one warning with key %s, %s and %s", logged, key.id, route, checkVCS)
+			}
+		}
+		for _, key := range refused {
+			t.Run(start.name+"/"+key.name+" is refused", func(t *testing.T) { refuse(t, key, http.StatusForbidden) })
+		}
+		t.Run(start.name+"/"+elsewhere.name+" finds nothing", func(t *testing.T) { refuse(t, elsewhere, http.StatusNotFound) })
 	}
-
 	if n := f.connections(t); n != 0 {
 		t.Errorf("the two organizations hold %d VCS connection(s) after these requests, want none", n)
+	}
+
+	const code = `{"data":{"type":"vcs-connections","attributes":{"code":"code-manager"}}}`
+	t.Run("an admin key completes a GitHub App installation", func(t *testing.T) {
+		state, _ := stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, install), admin))
+		state, _ = stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, authorize+"?state="+url.QueryEscape(state)), admin))
+		rec := f.doBody(t, http.MethodPost, vcsInstallPath(f.org.Name, "/vcs-connections/github/installations/111?state="+url.QueryEscape(state)), admin, code)
+		if rec.Code != http.StatusCreated {
+			t.Errorf("got %d, want 201.\nbody: %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("a write key does not complete the Azure DevOps installation its owner started", func(t *testing.T) {
+		if rec := finishAzureDevOps(t, f, "c", startAzureDevOps(t, f, f.org.Name, "acme", f.manager), refused[1].token); rec.Code != http.StatusForbidden {
+			t.Errorf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
+		}
+	})
+	t.Run("an admin key completes an Azure DevOps installation", func(t *testing.T) {
+		if rec := finishAzureDevOps(t, f, "c", startAzureDevOps(t, f, f.org.Name, "acme", admin), admin); rec.Code != http.StatusCreated {
+			t.Errorf("got %d, want 201.\nbody: %s", rec.Code, rec.Body.String())
+		}
+	})
+	if n := f.connections(t); n != 2 {
+		t.Errorf("the two organizations hold %d VCS connection(s), want the two the admin key completed", n)
 	}
 }
 

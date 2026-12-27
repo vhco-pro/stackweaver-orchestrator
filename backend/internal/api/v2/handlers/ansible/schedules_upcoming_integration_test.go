@@ -121,6 +121,28 @@ func TestScheduleUpcoming_SingleRead(t *testing.T) {
 		}
 	})
 
+	t.Run("an overdue stored cursor is due once and the rest continue from now", func(t *testing.T) {
+		before := time.Now().UTC()
+		cursor := before.Truncate(time.Hour).Add(-5 * time.Hour)
+		f.setTiming(t, f.scheduleID, map[string]any{
+			"cron_expression": "0 * * * *", "timezone": "UTC",
+			"start_date_time": nil, "end_date_time": nil,
+			"next_run_at": cursor, "misfire_grace_seconds": 0, "status": models.ScheduleStatusEnabled,
+		})
+		doc := decodeUpcoming(t, f.get(t, "/ansible/schedules/"+f.scheduleID+"/upcoming-runs?count=3", f.owner.ID))
+		runs := doc.Meta.UpcomingRuns.Runs
+		if len(runs) != 3 || !runs[0].Due || runs[0].At != cursor.Format(time.RFC3339) || runs[1].Due || runs[2].Due {
+			t.Fatalf("runs %+v, want due cursor followed by two non-due runs", runs)
+		}
+		second, err := time.Parse(time.RFC3339, runs[1].At)
+		if err != nil {
+			t.Fatalf("parsing second run %q: %v", runs[1].At, err)
+		}
+		if !second.After(before) {
+			t.Errorf("second run %s is not after %s: missed slots were listed", second, before)
+		}
+	})
+
 	t.Run("a stored zone that no longer loads reads as UTC", func(t *testing.T) {
 		f.setTiming(t, f.scheduleID, map[string]any{"cron_expression": "0 6 * * *", "timezone": "Mars/Olympus_Mons", "next_run_at": nil})
 		doc := decodeUpcoming(t, f.get(t, "/ansible/schedules/"+f.scheduleID+"/upcoming-runs", f.owner.ID))
@@ -144,6 +166,93 @@ func TestScheduleUpcoming_SingleRead(t *testing.T) {
 			t.Errorf("count=%s: %d %s", count, rec.Code, rec.Body.String())
 		}
 	}
+}
+
+func TestScheduleUpcoming_MisfireGrace(t *testing.T) {
+	f := setupErrorEnvelope(t)
+	cursor := time.Date(2027, time.May, 1, 8, 0, 0, 0, time.UTC)
+
+	readBoth := func(t *testing.T, pinned time.Time) (UpcomingJSON, UpcomingJSON) {
+		t.Helper()
+		t.Cleanup(SetUpcomingClock(func() time.Time { return pinned }))
+		singleRec := f.get(t, "/ansible/schedules/"+f.scheduleID+"/upcoming-runs?count=3", f.owner.ID)
+		if singleRec.Code != http.StatusOK {
+			t.Fatalf("single read status %d: %s", singleRec.Code, singleRec.Body.String())
+		}
+		single := decodeUpcoming(t, singleRec).Meta.UpcomingRuns
+
+		until := pinned.Add(6 * time.Hour).Format(time.RFC3339)
+		listPath := "/organizations/" + f.orgName + "/ansible/schedules/upcoming-runs?filter[schedule-id]=" + f.scheduleID + "&until=" + url.QueryEscape(until)
+		listRec := f.get(t, listPath, f.owner.ID)
+		if listRec.Code != http.StatusOK {
+			t.Fatalf("list read status %d: %s", listRec.Code, listRec.Body.String())
+		}
+		var listDoc upcomingListDoc
+		if err := json.Unmarshal(listRec.Body.Bytes(), &listDoc); err != nil {
+			t.Fatalf("decoding list response: %v", err)
+		}
+		list, ok := listDoc.Meta.UpcomingRuns[f.scheduleID]
+		if !ok {
+			t.Fatalf("schedule %s missing from list response %+v", f.scheduleID, listDoc.Meta.UpcomingRuns)
+		}
+		return single, list
+	}
+
+	t.Run("enabled just inside the limit lists the cursor as due on both endpoints", func(t *testing.T) {
+		f.setTiming(t, f.scheduleID, map[string]any{
+			"cron_expression": "0 */2 * * *", "timezone": "UTC",
+			"start_date_time": nil, "end_date_time": nil,
+			"next_run_at": cursor, "misfire_grace_seconds": 3600, "status": models.ScheduleStatusEnabled,
+		})
+		single, list := readBoth(t, cursor.Add(time.Hour-time.Second))
+		for name, got := range map[string]UpcomingJSON{"single": single, "list": list} {
+			if len(got.Runs) < 2 || !got.Runs[0].Due || got.Runs[0].At != cursor.Format(time.RFC3339) || got.Runs[1].Due || got.Runs[1].At != "2027-05-01T10:00:00Z" {
+				t.Errorf("%s runs %+v, want due cursor at 08:00 then 10:00", name, got.Runs)
+			}
+		}
+	})
+
+	t.Run("enabled just outside the limit omits the cursor on both endpoints", func(t *testing.T) {
+		f.setTiming(t, f.scheduleID, map[string]any{
+			"cron_expression": "0 */2 * * *", "timezone": "UTC",
+			"start_date_time": nil, "end_date_time": nil,
+			"next_run_at": cursor, "misfire_grace_seconds": 3600, "status": models.ScheduleStatusEnabled,
+		})
+		single, list := readBoth(t, cursor.Add(time.Hour+time.Second))
+		for name, got := range map[string]UpcomingJSON{"single": single, "list": list} {
+			if len(got.Runs) < 2 || got.Runs[0].Due || got.Runs[0].At != "2027-05-01T10:00:00Z" {
+				t.Errorf("%s runs %+v, want 10:00 first without a due cursor", name, got.Runs)
+			}
+		}
+	})
+
+	t.Run("enabled with limit 0 keeps an overdue cursor due on both endpoints", func(t *testing.T) {
+		f.setTiming(t, f.scheduleID, map[string]any{
+			"cron_expression": "0 */2 * * *", "timezone": "UTC",
+			"start_date_time": nil, "end_date_time": nil,
+			"next_run_at": cursor, "misfire_grace_seconds": 0, "status": models.ScheduleStatusEnabled,
+		})
+		single, list := readBoth(t, cursor.Add(5*time.Hour))
+		for name, got := range map[string]UpcomingJSON{"single": single, "list": list} {
+			if len(got.Runs) < 2 || !got.Runs[0].Due || got.Runs[0].At != cursor.Format(time.RFC3339) || got.Runs[1].Due || got.Runs[1].At != "2027-05-01T14:00:00Z" {
+				t.Errorf("%s runs %+v, want due cursor at 08:00 then 14:00", name, got.Runs)
+			}
+		}
+	})
+
+	t.Run("disabled schedule keeps its overdue cursor even outside the limit", func(t *testing.T) {
+		f.setTiming(t, f.scheduleID, map[string]any{
+			"cron_expression": "0 */2 * * *", "timezone": "UTC",
+			"start_date_time": nil, "end_date_time": nil,
+			"next_run_at": cursor, "misfire_grace_seconds": 3600, "status": models.ScheduleStatusDisabled,
+		})
+		single, list := readBoth(t, cursor.Add(5*time.Hour))
+		for name, got := range map[string]UpcomingJSON{"single": single, "list": list} {
+			if len(got.Runs) < 2 || !got.Runs[0].Due || got.Runs[0].At != cursor.Format(time.RFC3339) || got.Runs[1].Due || got.Runs[1].At != "2027-05-01T14:00:00Z" {
+				t.Errorf("%s runs %+v, want due cursor at 08:00 then 14:00 for disabled preview", name, got.Runs)
+			}
+		}
+	})
 }
 
 func TestScheduleUpcoming_ListForm(t *testing.T) {

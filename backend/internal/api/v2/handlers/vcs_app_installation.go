@@ -260,13 +260,25 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 	if err == nil {
 		return true
 	}
-	logger.Errorf("Error requesting a sync of inventory %s: %v", inv.ID, err)
+	if errors.Is(err, repository.ErrWorkItemParentGone) {
+		logger.Infof("Skipping inventory %s: it was deleted after the push was matched to it", inv.ID)
+		return false
+	}
+	deleting := errors.Is(err, repository.ErrWorkItemParentDeleting)
+	if deleting {
+		logger.Warnf("Inventory %q (%s) gets no sync for this push: its project or organization is being deleted", inv.Name, inv.ID)
+	} else {
+		logger.Errorf("Error requesting a sync of inventory %s: %v", inv.ID, err)
+	}
 	// A queueing that failed or timed out started nothing and records nothing, so it is not counted.
 	if inv.Type == models.InventoryTypeConstructed || ctx.Err() != nil {
 		return false
 	}
 	reason, refused := coreansible.FileSyncRefusal(err)
-	if !refused {
+	switch {
+	case deleting:
+		reason = coreansible.PushedInventoryDeletingReason
+	case !refused:
 		reason = coreansible.FirstSyncRetryReason
 	}
 	recordCtx, recordCancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
@@ -286,7 +298,8 @@ func (h *VCSAppInstallationHandlerV2) requestInventorySync(inv *models.AnsibleIn
 // requestPlaybookSync requests the webhook-triggered snapshot of a playbook, for the source the
 // delivery matched it by. A request that fails is recorded as the playbook's last sync and returned.
 // The error is ErrSyncSourceChanged when the playbook has another source by now: the delivery is not
-// for it, so the caller neither launches its templates nor counts it.
+// for it, so the caller neither launches its templates nor counts it. The same holds for
+// ErrWorkItemParentGone, when the playbook was deleted.
 func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlaybook) (*models.WorkItem, error) {
 	if h.workItems == nil {
 		return nil, nil //nolint:nilnil // without the service nothing is requested, and nothing failed
@@ -295,13 +308,26 @@ func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlay
 	if err == nil {
 		return item, nil
 	}
+	if errors.Is(err, repository.ErrWorkItemParentGone) {
+		logger.Infof("Skipping playbook %s: it was deleted after the push was matched to it", pb.ID)
+		return nil, err
+	}
 	if !errors.Is(err, coreansible.ErrSyncSourceChanged) {
-		logger.Errorf("Error requesting a sync of playbook %s, whose webhook templates do not launch: %v", pb.ID, err)
+		reason := coreansible.PushSyncRetryReason
+		if errors.Is(err, repository.ErrWorkItemParentDeleting) {
+			reason = coreansible.PushedPlaybookDeletingReason
+			logger.Warnf("Playbook %q (%s) gets no sync for this push, and its webhook templates do not launch: its project or organization is being deleted", pb.Name, pb.ID)
+		} else {
+			logger.Errorf("Error requesting a sync of playbook %s, whose webhook templates do not launch: %v", pb.ID, err)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), webhookSyncTimeout)
 		defer cancel()
-		recErr := h.workItems.RecordPlaybookSyncFailure(ctx, pb, coreansible.PushSyncRetryReason)
+		recErr := h.workItems.RecordPlaybookSyncFailure(ctx, pb, reason)
 		if recErr == nil {
 			return nil, err
+		}
+		if errors.Is(recErr, gorm.ErrRecordNotFound) {
+			return nil, repository.ErrWorkItemParentGone // the delete went through
 		}
 		if !errors.Is(recErr, coreansible.ErrSyncSourceChanged) {
 			logger.Errorf("%v", recErr)
@@ -311,6 +337,12 @@ func (h *VCSAppInstallationHandlerV2) requestPlaybookSync(pb *models.AnsiblePlay
 	}
 	logger.Infof("Skipping playbook %s: its source changed after the push was matched to it", pb.ID)
 	return nil, err
+}
+
+// notForDelivery reports whether err says that what a delivery was matched to has another source by now or was
+// deleted, so the delivery is not for it.
+func notForDelivery(err error) bool {
+	return errors.Is(err, coreansible.ErrSyncSourceChanged) || errors.Is(err, repository.ErrWorkItemParentGone)
 }
 
 // syncPushedPlaybooks requests the snapshots of the playbooks a push of repository and branch to commit matched,
@@ -324,7 +356,7 @@ func (h *VCSAppInstallationHandlerV2) syncPushedPlaybooks(matched []models.Ansib
 		playbook := &matched[i]
 		logger.Infof("Triggering sync for playbook: %s (ID: %s)", playbook.Name, playbook.ID)
 		item, err := h.requestPlaybookSync(playbook)
-		if errors.Is(err, coreansible.ErrSyncSourceChanged) {
+		if notForDelivery(err) {
 			continue
 		}
 		org := attribution.tally(reached, playbook.VCSConnectionID)
@@ -411,10 +443,7 @@ func (h *VCSAppInstallationHandlerV2) CompleteAzureDevOpsInstallation(c *gin.Con
 	if !middleware.AuthorizeBodyResolvedOrg(c, h.orgResolver, func(middleware.OrgResolver) (uuid.UUID, error) { return org.ID, nil }) {
 		return
 	}
-	if !middleware.AuthorizeTokenOrgWrite(c, org.ID) {
-		return
-	}
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "Organization not found") {
+	if !h.authorizeConnecting(c, org.ID) {
 		return
 	}
 
@@ -1400,6 +1429,10 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 
 	// Process each module
 	successCount := 0
+	var unqueued []string // the modules whose organization was being deleted
+	// GitHub drops the delivery after 10 seconds, and one organization being deleted can take 2 seconds for each
+	// module. The modules after it are still captured.
+	ctx := context.WithoutCancel(c.Request.Context())
 	for _, module := range modules {
 		if !module.AutoPublishTags {
 			logger.Infof("Module %s/%s/%s has auto-publish disabled, skipping", module.Organization.Name, module.Name, module.Provider)
@@ -1410,11 +1443,21 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 
 		// Queue the tag's capture; the version is published when the capture uploads (#938).
 		if err := h.registryPublisher.PublishFromGitTag(
-			c.Request.Context(),
+			ctx,
 			module.ID,
 			tagName,
 			repositoryFullName,
 		); err != nil {
+			if errors.Is(err, repository.ErrWorkItemParentGone) {
+				logger.Infof("Module %s gets no capture of tag %s: %v", module.ID, tagName, err)
+				continue
+			}
+			if errors.Is(err, repository.ErrWorkItemParentDeleting) {
+				name := module.Name + "/" + module.Provider
+				unqueued = append(unqueued, name)
+				logger.Warnf("Module %s (%s) gets no capture of tag %s, whose version is not published: its organization is being deleted. Redeliver the event if it still exists afterwards", name, module.ID, tagName)
+				continue
+			}
 			// Log error but continue processing other modules
 			logger.Errorf("Failed to queue the capture of module %s/%s/%s at tag %s: %v", module.Organization.Name, module.Name, module.Provider, tagName, err)
 			continue
@@ -1424,7 +1467,11 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 		logger.Infof("Queued the capture of module %s/%s/%s at tag %s", module.Organization.Name, module.Name, module.Provider, tagName)
 	}
 
-	response.Message(c, http.StatusOK, fmt.Sprintf("Tag push event processed: %d module capture(s) queued", successCount))
+	message := fmt.Sprintf("Tag push event processed: %d module capture(s) queued", successCount)
+	if len(unqueued) > 0 {
+		message += fmt.Sprintf("; %d not queued because the organization is being deleted: %s", len(unqueued), strings.Join(unqueued, ", "))
+	}
+	response.Message(c, http.StatusOK, message)
 }
 
 // handleBranchPushEvent handles GitHub branch push events for workspace runs

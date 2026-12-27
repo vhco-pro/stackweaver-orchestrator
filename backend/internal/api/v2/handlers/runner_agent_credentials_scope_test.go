@@ -81,11 +81,11 @@ func TestRunnerJobArtifacts_CredentialOfAnotherOrganization(t *testing.T) {
 			f.db.Where("id = ?", row.ID).Delete(&models.AnsibleCredential{})
 		}
 	})
-	// seedJobWith inserts an ad hoc job of organization A's pool and writes its credential set
+	// seedJobWith inserts a claimed ad hoc job of organization A's pool and writes its credential set
 	// directly: the shape of a job row stored before a launch checked the set.
 	seedJobWith := func(t *testing.T, set ...*models.AnsibleCredential) *models.AnsibleJob {
 		t.Helper()
-		job := f.seedJob(t, nil, nil)
+		job := f.seedJob(t, nil, f.runnerA1)
 		t.Cleanup(func() { f.db.Exec("DELETE FROM ansible_job_credentials WHERE ansible_job_id = ?", job.ID) })
 		for _, credential := range set {
 			if err := f.db.Exec("INSERT INTO ansible_job_credentials (ansible_job_id, ansible_credential_id) VALUES (?, ?)", job.ID, credential.ID).Error; err != nil {

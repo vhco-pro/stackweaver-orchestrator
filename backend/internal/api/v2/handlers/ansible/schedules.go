@@ -866,6 +866,10 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templatePlaybookProjectDetail)
 		return
 	}
+	if errors.Is(err, ansible.ErrTemplateChanged) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", templateChangedDetail)
+		return
+	}
 	if errors.Is(err, ansible.ErrScheduleDeleted) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Schedule not found")
 		return
@@ -889,6 +893,9 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 	var refused *ansible.WorkflowLaunchRefusedError
 	if errors.As(err, &refused) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", refused.Reason.Error())
+		return
+	}
+	if answeredDeletedParent(c, err) {
 		return
 	}
 	if err != nil {

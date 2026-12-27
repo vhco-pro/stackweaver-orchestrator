@@ -1,0 +1,19 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/job-templates/:id",
+  "case": "negative-forks",
+  "summary": "Forks must be 0 or greater; the source names the attribute.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "forks must be 0 or greater",
+        "source": {
+          "pointer": "/data/attributes/forks"
+        },
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

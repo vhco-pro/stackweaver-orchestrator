@@ -255,6 +255,7 @@ func SetupAnsibleRoutes(
 	hostHandler := ansibleHandlers.NewHostHandler(inventoryService, inventoryRepo, authService, rbacService)
 	groupHandler := ansibleHandlers.NewGroupHandler(inventoryService, inventoryRepo, authService, rbacService)
 	credentialHandler := ansibleHandlers.NewCredentialHandler(credentialService, orgRepo, projectRepo, authService, rbacService)
+	credentialTypeHandler := ansibleHandlers.NewCredentialTypeHandler(repository.NewAnsibleCredentialTypeRepository(db), orgRepo, authService, rbacService)
 	agentPoolRepo := repository.NewAgentPoolRepository(db)
 	playbookHandler := ansibleHandlers.NewPlaybookHandler(playbookRepo, templateRepo, jobRepo, scheduleRepo, projectRepo, orgRepo, authService, rbacService, workItems, vcsRegistry, vcsConnectionRepo, jobService)
 	playbookHandler.SetCredentialRepo(credentialRepo)
@@ -357,6 +358,19 @@ func SetupAnsibleRoutes(
 		credentials.GET("/:id", credentialHandler.Get)
 		credentials.PATCH("/:id", credentialHandler.Update)
 		credentials.DELETE("/:id", credentialHandler.Delete)
+	}
+
+	// The credential types an organization defines (#991).
+	orgCredentialTypes := v2.Group("/organizations/:name/ansible/credential-types")
+	{
+		orgCredentialTypes.GET("", credentialTypeHandler.List)
+		orgCredentialTypes.POST("", credentialTypeHandler.Create)
+	}
+	credentialTypes := v2.Group("/ansible/credential-types")
+	{
+		credentialTypes.GET("/:id", credentialTypeHandler.Get)
+		credentialTypes.PATCH("/:id", credentialTypeHandler.Update)
+		credentialTypes.DELETE("/:id", credentialTypeHandler.Delete)
 	}
 
 	// ==========================================

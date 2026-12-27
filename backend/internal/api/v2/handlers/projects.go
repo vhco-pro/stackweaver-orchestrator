@@ -767,7 +767,7 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 }
 
 func writeProjectOwns(c *gin.Context, owns *repository.ProjectOwnsError) {
-	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The project still owns "+strings.Join(owns.Kinds, ", ")+". Delete what it owns before deleting the project.")
+	jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The project still owns "+strings.Join(owns.Kinds, ", ")+". Move those resources where supported, or delete them, before deleting the project.")
 }
 
 // Delete deletes a project by organization name and project name

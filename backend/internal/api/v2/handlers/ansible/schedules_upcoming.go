@@ -134,13 +134,19 @@ func writeUpcomingError(c *gin.Context, err error) {
 }
 
 // storedUpcomingInput is the UpcomingInput for a saved schedule: its timing read as the
-// scheduler reads it, with its cursor.
+// scheduler reads it, with its cursor. Enabled schedules apply their misfire grace so an
+// occurrence the next tick will skip is not listed as due; disabled schedules keep their stored
+// preview.
 func storedUpcomingInput(s *models.AnsibleSchedule, now time.Time) ansible.UpcomingInput {
-	return ansible.UpcomingInput{
+	in := ansible.UpcomingInput{
 		CronExpression: s.CronExpression, Timezone: s.Timezone,
 		StartDateTime: s.StartDateTime, EndDateTime: s.EndDateTime,
 		From: now, Stored: true, Cursor: s.NextRunAt,
 	}
+	if s.Status == models.ScheduleStatusEnabled {
+		in.MisfireGrace = s.MisfireGrace()
+	}
+	return in
 }
 
 // UpcomingRuns answers GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs?count=5: the next

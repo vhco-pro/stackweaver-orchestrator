@@ -829,9 +829,13 @@ type CredentialAttributes struct {
 	HasBecomePassword bool   `json:"has-become-password"`
 	// AppliesConnectionSettings is true for a machine credential with a become user, a become method or
 	// a port, which its jobs offer their play.
-	AppliesConnectionSettings bool   `json:"applies-connection-settings"`
-	CreatedAt                 string `json:"created-at"`
-	UpdatedAt                 string `json:"updated-at"`
+	AppliesConnectionSettings bool `json:"applies-connection-settings"`
+	// CredentialTypeName is empty, Inputs is null and SecretInputsSet is empty on a built-in kind.
+	CredentialTypeName string          `json:"credential-type-name" doc:"The name of a custom credential's type, and empty for a built-in kind."`
+	Inputs             json.RawMessage `json:"inputs" doc:"The values of a custom credential's fields that are not secret, by the field's ID. Null for a built-in kind."`
+	SecretInputsSet    []string        `json:"secret-inputs-set" doc:"The IDs of a custom credential's secret fields that hold a value. The values are never returned."`
+	CreatedAt          string          `json:"created-at"`
+	UpdatedAt          string          `json:"updated-at"`
 }
 
 // CredentialListMeta is the credentials list's meta: its pagination, and what this API's credentials
@@ -846,6 +850,8 @@ type CredentialListMeta struct {
 type CredentialRelationships struct {
 	Organization jsonapi.Relationship `json:"organization"`
 	Project      jsonapi.Relationship `json:"project"`
+	// CredentialType is null for a built-in kind.
+	CredentialType jsonapi.Relationship `json:"credential-type"`
 }
 
 // AdHocModulesAttributes lists the ad-hoc modules an organization may run.
@@ -870,8 +876,10 @@ type CallbackJobAttributes struct {
 type TemplateCredentialAttributes struct {
 	Name           string                `json:"name"`
 	CredentialType models.CredentialType `json:"credential-type"`
-	VaultID        string                `json:"vault-id"`
-	Username       string                `json:"username"`
+	// CredentialTypeName is empty on a built-in kind.
+	CredentialTypeName string `json:"credential-type-name" doc:"The name of a custom credential's type, and empty for a built-in kind."`
+	VaultID            string `json:"vault-id"`
+	Username           string `json:"username"`
 }
 
 // TeamAccessAttributes is the read-only per-team access summary for a job template.

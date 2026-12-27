@@ -137,7 +137,7 @@ type LaunchJobRequest struct {
 			Tags           string              `json:"tags"`
 			SkipTags       string              `json:"skip-tags"`
 			Verbosity      int                 `json:"verbosity"`
-			Forks          int                 `json:"forks"`
+			Forks          *int                `json:"forks" doc:"Parallelism for this job. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 400 with a source.pointer to /data/attributes/forks."`
 			BecomeEnabled  bool                `json:"become-enabled"`
 			DiffMode       bool                `json:"diff-mode"`
 			AnsibleVersion string              `json:"ansible-version"`
@@ -602,7 +602,13 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !referentsAccepted(c, h.jobService.CheckNamedCredentials(c.Request.Context(), projectID, credentialIDs), "Failed to launch job") {
+	err = h.jobService.CheckNamedCredentials(c.Request.Context(), projectID, credentialIDs)
+	var clash *repository.CredentialSetConflictError
+	if errors.As(err, &clash) { // a variable with two owners, as when a job template takes the credentials
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", clash.Error())
+		return
+	}
+	if !referentsAccepted(c, err, "Failed to launch job") {
 		return
 	}
 
@@ -612,6 +618,11 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	}
 
 	createdBy := &user.ID
+
+	forks := 0
+	if req.Data.Attributes.Forks != nil {
+		forks = *req.Data.Attributes.Forks
+	}
 
 	input := ansible.LaunchJobInput{
 		ProjectID:      projectID,
@@ -624,7 +635,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		Tags:           req.Data.Attributes.Tags,
 		SkipTags:       req.Data.Attributes.SkipTags,
 		Verbosity:      req.Data.Attributes.Verbosity,
-		Forks:          req.Data.Attributes.Forks,
+		Forks:          forks,
 		CredentialIDs:  credentialIDs,
 		AgentPoolID:    agentPoolID,
 		BecomeEnabled:  req.Data.Attributes.BecomeEnabled,
@@ -647,7 +658,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 	}
 	// A credential or pool the job may not name answers 400 with the service's sentence, an
 	// identity its pool does not offer 422. AUD-063: any other service error is logged, not echoed.
-	if !launchAccepted(c, err, "Failed to launch job") {
+	if answeredRefusedFields(c, err, attributePointer) || !launchAccepted(c, err, "Failed to launch job") {
 		return
 	}
 

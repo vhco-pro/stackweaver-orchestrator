@@ -527,3 +527,63 @@ func TestAnsibleArtifacts_CredentialByPath(t *testing.T) {
 		t.Errorf("the token of an ended claim = %d %s, want 403", rec.Code, rec.Body)
 	}
 }
+
+// The inventory a job gets is the inventory's own: the machine credential's user and password are
+// defaults that go beside it, so what a host or a group names wins, as in AWX. It is so too for the one
+// host of a provisioning callback.
+func TestAnsibleArtifacts_CredentialLeavesTheInventoryAlone(t *testing.T) {
+	f := setupMachineCredentials(t)
+	host, err := f.inventories.CreateHost(t.Context(), f.inventory, "own-"+uuid.NewString()[:8], "", "192.0.2.7", nil,
+		models.InventoryVariables{"ansible_user": "ubuntu", "ansible_password": "of-the-host"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", host.ID).Delete(&models.AnsibleInventoryHost{}) })
+	other, err := f.inventories.CreateHost(t.Context(), f.inventory, "other-"+uuid.NewString()[:8], "", "192.0.2.8", nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", other.ID).Delete(&models.AnsibleInventoryHost{}) })
+	credential := f.credential(t, models.AnsibleCredential{Type: models.CredentialTypeMachineSSH, Username: "deploy", Password: f.seal(t, "of-the-credential")})
+
+	for _, callback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("callback %v", callback), func(t *testing.T) {
+			job := f.claimedJob(t, credential.ID)
+			want := map[string]map[string]any{
+				host.Name:  {"ansible_host": "192.0.2.7", "ansible_user": "ubuntu", "ansible_password": "of-the-host"},
+				other.Name: {"ansible_host": "192.0.2.8"},
+			}
+			if callback {
+				delete(want, other.Name)
+				if err := f.db.Model(job).Updates(map[string]any{"limit": host.Name, "callback_address": "192.0.2.7"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			rec := f.artifacts(t, job.ID)
+			if got := served(t, rec); got["username"] != "deploy" || got["password"] != "of-the-credential" {
+				t.Errorf("the credential is served as %v, want its user and password", got)
+			}
+			var doc struct {
+				Inventory string `json:"inventory_content"`
+			}
+			var inventory map[string]struct {
+				Hosts map[string]map[string]any `json:"hosts"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(doc.Inventory), &inventory); err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]map[string]any{}
+			for _, group := range inventory {
+				for name, vars := range group.Hosts {
+					got[name] = vars
+				}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("the hosts are served as %v, want %v", got, want)
+			}
+		})
+	}
+}

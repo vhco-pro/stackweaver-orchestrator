@@ -226,6 +226,7 @@ const (
 	stepLaunchPrompts           = "launch_prompts"
 	stepCredentialDefaults      = "ansible_credential_defaults_to_none" //nolint:gosec // G101: a step name, not a credential
 	stepHostDefaultPort         = "ansible_host_default_port_to_none"
+	stepOrphanedWorkItems       = "work_items_without_parent"
 )
 
 // sequence is the migration, in order. Mandatory and recorded steps stop the migration on error;
@@ -302,6 +303,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 		{name: stepCloudSourceOptions, kind: recorded, run: resetCloudSourceOptions},
 		{name: stepCredentialDefaults, kind: recorded, run: clearCredentialDefaults},
 		{name: stepHostDefaultPort, kind: recorded, run: clearHostDefaultPort},
+		{name: stepOrphanedWorkItems, kind: recorded, run: deleteOrphanedWorkItems},
 		{name: "ansible_notification_config_sealed", kind: mandatory, run: m.sealNotificationConfigs},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},

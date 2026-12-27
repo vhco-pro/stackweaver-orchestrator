@@ -13,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -204,7 +205,7 @@ func launcherTokenStands(ctx context.Context, trust *LauncherTrust, key *models.
 	if trust == nil || trust.Permissions == nil || key.UserID == nil || runner.OrganizationID == nil {
 		return false, nil
 	}
-	return trust.Permissions.CheckOrgManageAgentPools(ctx, *key.UserID, *runner.OrganizationID)
+	return trust.Permissions.CheckOrgManageAgentPools(rbac.WithoutKeyLevel(ctx), *key.UserID, *runner.OrganizationID)
 }
 
 // onlyRunnerScopes reports whether every scope is a runner scope. CreateRunnerToken mints launcher

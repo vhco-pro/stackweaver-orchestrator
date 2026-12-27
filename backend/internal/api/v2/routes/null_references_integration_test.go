@@ -128,6 +128,9 @@ func newNullReferences(t *testing.T) *nullReferences {
 	ssh := &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, Name: "ssh", Type: models.CredentialTypeSSH}
 	pull := &models.PullSecret{ID: uuid.New(), OrganizationID: org.ID, AgentPoolID: pool.ID, Name: "pull", SecretName: "pull", Registry: "registry.test"}
 	connection := &models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub, AccountName: "acme", AccountType: "organization", InstallationID: "1"}
+	customType := &models.AnsibleCredentialType{ID: uuid.New(), OrganizationID: org.ID, Name: "monitoring", Inputs: []byte(`{}`), Injectors: []byte(`{}`)}
+	custom := &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, Name: "custom", Type: models.CredentialTypeCustom, CredentialTypeID: &customType.ID}
+	create(customType, custom)
 	create(pool, binding, tofu, ans, registry, aws, ssh, pull, connection)
 
 	workspace := &models.Workspace{ID: "ws-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16], ProjectID: project.ID, Name: "nullref-workspace", ExecutionMode: "remote"}
@@ -291,6 +294,11 @@ func newNullReferences(t *testing.T) *nullReferences {
 		route: "ansible credential", path: at("ansible/credentials/%s", ssh.ID), typ: "credentials", rel: "project",
 		table: "ansible_credentials", column: "project_id", id: ssh.ID, value: project.ID,
 		empty: refusal{http.StatusBadRequest, "Invalid project ID"},
+	})
+	add(referenceMember{
+		route: "custom credential", path: at("ansible/credentials/%s", custom.ID), typ: "credentials", rel: "credential-type",
+		table: "ansible_credentials", column: "credential_type_id", id: custom.ID, value: customType.ID,
+		null: nullOf("data.relationships.credential-type.data"), empty: nullOf("data.relationships.credential-type.data"),
 	})
 	add(referenceMember{
 		route: "workflow node", path: at("ansible/workflow-nodes/%s", node.ID), typ: "ansible-workflow-nodes", rel: "inventory-source",
