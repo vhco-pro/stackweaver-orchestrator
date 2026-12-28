@@ -35,11 +35,3 @@ cosign verify \
 ```
 
 The full verification guide including SBOM extraction, SLSA provenance (live after the Wave-6 visibility flip), and `gitsign verify` for sync commits lives at <https://stackweaver.sh/docs/security/verifying-releases>.
-
-## Trademark
-
-Stackweaver™ is a trademark of VH & Co. The Stackweaver name and word mark identify the official Stackweaver project; the source-code licence does not grant a right to use the mark in product names, hosted services, or company names. See the [Trademark Policy](https://github.com/vhco-pro/.github/blob/main/TRADEMARK.md) for the full terms.
-
-## License
-
-See [LICENSE](LICENSE) for the applicable terms.
