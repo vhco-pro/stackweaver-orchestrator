@@ -8,14 +8,11 @@
 [![Latest Release](https://img.shields.io/github/v/release/vhco-pro/stackweaver-orchestrator?sort=semver)](https://github.com/vhco-pro/stackweaver-orchestrator/releases/latest)
 [![CodeQL](https://github.com/vhco-pro/stackweaver-orchestrator/actions/workflows/codeql.yml/badge.svg)](https://github.com/vhco-pro/stackweaver-orchestrator/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vhco-pro/stackweaver-orchestrator/badge)](https://scorecard.dev/viewer/?uri=github.com/vhco-pro/stackweaver-orchestrator)
-[![License](https://img.shields.io/badge/license-BSL%201.1-blue)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-stackweaver.sh-0ea5e9)](https://stackweaver.sh/docs)
 
-The job scheduler for the [Stackweaver](https://stackweaver.sh) DevOps platform.
+Coordinates OpenTofu runs, Ansible jobs, and sync work across [Stackweaver](https://stackweaver.sh) execution pools.
 
 </div>
-
-This is the public release repository for the Stackweaver Orchestrator. It is published from the Stackweaver source tree on every release. See the [release sync architecture](https://stackweaver.sh/docs/security/sync-architecture) for how releases are built, signed, and mirrored here.
 
 ## Usage
 
@@ -45,4 +42,4 @@ Stackweaver™ is a trademark of VH & Co. The Stackweaver name and word mark ide
 
 ## License
 
-Business Source License 1.1 — see [LICENSE](LICENSE) for details.
+See [LICENSE](LICENSE) for the applicable terms.
