@@ -37,7 +37,7 @@ func TestProcessTaskStages_ResumesARunItsFinishedStageLeftBehind(t *testing.T) {
 	deps := taskStageDeps{
 		runRepo: runs, stageRepo: stages, resultRepo: repository.NewTaskResultRepository(db),
 		taskRepo: repository.NewRunTaskRepository(db), orgRepo: repository.NewOrganizationRepository(db),
-		engine: runtask.NewEngine(runs, stages), progressTimeout: time.Minute, maxDuration: time.Minute,
+		engine: runtask.NewEngine(runs, stages), progressTimeout: time.Minute, maxDuration: time.Minute, lanes: newDeliveryLanes(),
 	}
 	for _, tc := range []struct {
 		name, phase, outcome string

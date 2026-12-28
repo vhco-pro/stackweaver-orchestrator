@@ -3,6 +3,7 @@
 package terraform
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -121,16 +122,14 @@ func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID st
 
 // loadForCaller loads an attachment by :tid, verifies it belongs to the :id workspace, and
 // authorizes the caller.
-func (h *WorkspaceRunTaskHandlerV2) loadForCaller(c *gin.Context, write bool) (*models.WorkspaceTask, bool) {
+func (h *WorkspaceRunTaskHandlerV2) loadForCaller(c *gin.Context, write bool) (*models.WorkspaceTask, *models.Workspace, bool) {
 	wt, err := h.repo.GetByID(c.Param("tid"))
 	if err != nil || wt.WorkspaceID != c.Param("id") {
 		taskError(c, http.StatusNotFound, "Not Found", "Workspace run task not found")
-		return nil, false
+		return nil, nil, false
 	}
-	if _, ok := h.authWorkspace(c, wt.WorkspaceID, write, "Workspace run task not found"); !ok {
-		return nil, false
-	}
-	return wt, true
+	ws, ok := h.authWorkspace(c, wt.WorkspaceID, write, "Workspace run task not found")
+	return wt, ws, ok
 }
 
 // normalizeStages resolves the stages of a write: explicit `stages` wins, else a singular `stage`
@@ -192,9 +191,13 @@ func (h *WorkspaceRunTaskHandlerV2) Create(c *gin.Context) {
 		EnforcementLevel: *a.EnforcementLevel,
 		Stages:           stages,
 	}
-	if err := h.repo.Create(wt); err != nil {
+	if err := h.repo.Create(wt, ws.ProjectID); err != nil {
+		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			writeWorkspaceProjectChanged(c)
+			return
+		}
 		if repository.IsUniqueViolation(err) {
-			taskError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "this task is already attached to the workspace")
+			taskError(c, http.StatusConflict, jsonapi.TitleConflict, "this task is already attached to the workspace")
 			return
 		}
 		taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to attach run task")
@@ -224,7 +227,7 @@ func (h *WorkspaceRunTaskHandlerV2) List(c *gin.Context) {
 
 // Read handles GET /workspaces/:id/tasks/:tid.
 func (h *WorkspaceRunTaskHandlerV2) Read(c *gin.Context) {
-	wt, ok := h.loadForCaller(c, false)
+	wt, _, ok := h.loadForCaller(c, false)
 	if !ok {
 		return
 	}
@@ -233,7 +236,7 @@ func (h *WorkspaceRunTaskHandlerV2) Read(c *gin.Context) {
 
 // Update handles PATCH /workspaces/:id/tasks/:tid.
 func (h *WorkspaceRunTaskHandlerV2) Update(c *gin.Context) {
-	wt, ok := h.loadForCaller(c, true)
+	wt, ws, ok := h.loadForCaller(c, true)
 	if !ok {
 		return
 	}
@@ -258,7 +261,11 @@ func (h *WorkspaceRunTaskHandlerV2) Update(c *gin.Context) {
 	}
 	wt.Stages = stages
 
-	if err := h.repo.Update(&loaded, wt); err != nil {
+	if err := h.repo.Update(&loaded, wt, ws.ProjectID); err != nil {
+		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			writeWorkspaceProjectChanged(c)
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -270,11 +277,15 @@ func (h *WorkspaceRunTaskHandlerV2) Update(c *gin.Context) {
 
 // Delete handles DELETE /workspaces/:id/tasks/:tid.
 func (h *WorkspaceRunTaskHandlerV2) Delete(c *gin.Context) {
-	wt, ok := h.loadForCaller(c, true)
+	wt, ws, ok := h.loadForCaller(c, true)
 	if !ok {
 		return
 	}
-	if err := h.repo.Delete(wt.ID); err != nil {
+	if err := h.repo.Delete(wt.ID, ws.ProjectID); err != nil {
+		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			writeWorkspaceProjectChanged(c)
+			return
+		}
 		taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to detach run task")
 		return
 	}

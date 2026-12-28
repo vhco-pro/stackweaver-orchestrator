@@ -935,6 +935,38 @@ type readAnswer struct {
 	ReadBody any `json:"read_body,omitempty"`
 }
 
+// sameForTeamAccess checks each can-manage-team-access of two documents and then sets the admin key's to
+// the write key's, so that any other difference between the documents still counts.
+func sameForTeamAccess(t *testing.T, write, admin any) {
+	t.Helper()
+	const flag = "can-manage-team-access"
+	switch w := write.(type) {
+	case map[string]any:
+		a, ok := admin.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, value := range w {
+			if key != flag {
+				sameForTeamAccess(t, value, a[key])
+				continue
+			}
+			if value != false {
+				t.Errorf("a write key reads %s %v, want false", flag, value)
+			}
+			if _, ok := a[key].(bool); ok {
+				a[key] = value
+			}
+		}
+	case []any:
+		if a, ok := admin.([]any); ok && len(a) == len(w) {
+			for i := range w {
+				sameForTeamAccess(t, w[i], a[i])
+			}
+		}
+	}
+}
+
 // TestOrganizationKeyLevel_Reads sends every GET the API serves with a key of each level and
 // compares the answers, documents included, with the ones recorded before the rule existed. A write key and an admin key
 // read the same document. Record with -args -update.
@@ -975,6 +1007,8 @@ func TestOrganizationKeyLevel_Reads(t *testing.T) {
 				answer.ReadBody = readBody
 			}
 			got[rt.Path] = answer
+			// Only an admin key may change team access, and the flag says so (team access screens, AC-06).
+			sameForTeamAccess(t, writeBody, adminBody)
 			if !reflect.DeepEqual(writeBody, adminBody) {
 				t.Errorf("a write key reads another document than an admin key\nwrite: %v\nadmin: %v", writeBody, adminBody)
 			}

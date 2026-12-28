@@ -382,6 +382,9 @@ func (h *AnsibleConfigHandler) UpsertByProject(c *gin.Context) {
 	}
 
 	if err := h.configRepo.Upsert(config); err != nil {
+		if apierror.ProjectNotFound(c, err) {
+			return
+		}
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
@@ -493,7 +496,7 @@ func (h *AnsibleConfigHandler) GetEffective(c *gin.Context) {
 	if workspaceID != "" {
 		var inOrg int64
 		if err := h.db.Model(&models.Workspace{}).
-			Joins("JOIN projects ON projects.id = workspaces.project_id").
+			Joins("JOIN projects ON projects.id = workspaces.project_id AND projects.deleted_at IS NULL").
 			Where("workspaces.id = ? AND projects.organization_id = ?", workspaceID, org.ID).
 			Count(&inOrg).Error; err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")

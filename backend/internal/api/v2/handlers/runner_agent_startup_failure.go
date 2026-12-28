@@ -37,6 +37,9 @@ func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.Jo
 		}).Error; err != nil {
 			return models.JobTypeTofuRun, "", err
 		}
+		if err := repository.CloseUsageExecution(tx, []string{models.UsageKindPlan, models.UsageKindApply}, id, req.Attempt); err != nil {
+			return models.JobTypeTofuRun, "", err
+		}
 		return models.JobTypeTofuRun, metrics.ClaimFailed, repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID)
 	default:
 		jobID, err := uuid.Parse(id)
@@ -51,11 +54,13 @@ func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.Jo
 		if err := executions.UpdateStatus(exec.ID, models.JobExecutionStatusFailed, req.ErrorMessage); err != nil {
 			return models.JobTypeAnsibleJob, "", err
 		}
-		err = tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).Updates(map[string]any{
+		if err := tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).Updates(map[string]any{
 			"status": models.AnsibleJobStatusFailed, "finished_at": now, "error_message": req.ErrorMessage,
 			"hosts_failed": gorm.Expr("CASE WHEN hosts_failed = 0 AND hosts_unreachable = 0 THEN 1 ELSE hosts_failed END"),
-		}).Error
-		return models.JobTypeAnsibleJob, metrics.ClaimFailed, err
+		}).Error; err != nil {
+			return models.JobTypeAnsibleJob, "", err
+		}
+		return models.JobTypeAnsibleJob, metrics.ClaimFailed, repository.CloseUsageExecution(tx, []string{models.UsageKindAnsibleJob}, id, req.Attempt)
 	}
 }
 
@@ -89,6 +94,9 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 			Updates(map[string]any{"status": models.RunStatusPending, "runner_id": nil, "dispatched_at": nil, "started_at": nil}).Error; err != nil {
 			return "", false, err
 		}
+		if err := repository.CloseUsageExecution(tx, []string{models.UsageKindPlan, models.UsageKindApply}, id, req.Attempt); err != nil {
+			return "", false, err
+		}
 		return models.JobTypeTofuRun, true, repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID)
 	default:
 		jobID, err := uuid.Parse(id)
@@ -110,8 +118,11 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 		if err := executions.UpdateStatus(execution.ID, models.JobExecutionStatusFailed, req.ErrorMessage); err != nil {
 			return "", false, err
 		}
-		return models.JobTypeAnsibleJob, true, tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).
-			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil}).Error
+		if err := tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).
+			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil}).Error; err != nil {
+			return "", false, err
+		}
+		return models.JobTypeAnsibleJob, true, repository.CloseUsageExecution(tx, []string{models.UsageKindAnsibleJob}, id, req.Attempt)
 	}
 }
 

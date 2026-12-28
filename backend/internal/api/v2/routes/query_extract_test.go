@@ -82,8 +82,8 @@ type queryRule struct {
 var queryRules = map[string]queryRule{
 	// Tag filters are numbered pairs, read in a loop with the index formatted into the name.
 	// The pair is declared at index 0, which is where the numbering starts.
-	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.wsParseTaggedFilter": {
-		names: []string{"filter[tagged][0][key]", "filter[tagged][0][value]"},
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.parseWorkspaceSearch": {
+		names: []string{"filter[tagged][0][key]", "filter[tagged][0][value]", "filter[tagged][0][match-empty]"},
 	},
 	// The auth proxy hands the authorize and end-session query strings to the identity provider
 	// as they arrive. Those operations declare no parameters and say they are passed through.

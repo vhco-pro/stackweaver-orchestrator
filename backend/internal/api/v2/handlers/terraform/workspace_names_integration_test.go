@@ -268,6 +268,69 @@ func (f *workspaceNamesFixture) holders(t *testing.T, name string) (n int) {
 	return n
 }
 
+func TestWorkspaceCreate_ProjectDeletedAfterLookup(t *testing.T) {
+	f := setupWorkspaceNames(t)
+	f.h.nameChecked = func() {
+		removed, err := repository.NewProjectRepository(f.db).Tombstone(f.p1, f.owner)
+		if err != nil || !removed {
+			t.Fatalf("deleting project: removed = %t, error = %v", removed, err)
+		}
+	}
+
+	rec := f.create(f.owner, f.org, f.p1, "late")
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Project not found") {
+		t.Errorf("creating workspace after project delete: %d %s, want 404 Project not found", rec.Code, rec.Body.String())
+	}
+}
+
+func TestWorkspaceCreate_ProjectDeletedBeforeSave(t *testing.T) {
+	for _, executionMode := range []string{"remote", "agent"} {
+		t.Run(executionMode, func(t *testing.T) {
+			f := setupWorkspaceNames(t)
+			const hook = "test:delete-project-after-identity-lookup"
+			var deleted bool
+			t.Cleanup(func() {
+				if deleted {
+					if _, err := repository.NewProjectRepository(f.db).Purge(f.p1, true); err != nil {
+						t.Errorf("purging test project: %v", err)
+					}
+				}
+			})
+			if err := f.db.Callback().Query().After("gorm:after_query").Register(hook, func(tx *gorm.DB) {
+				project, ok := tx.Statement.Dest.(*models.Project)
+				_, loadsOrg := tx.Statement.Preloads["Organization"]
+				if deleted || !ok || project.ID != f.p1 || !loadsOrg || len(tx.Statement.Preloads) != 1 || tx.Error != nil {
+					return
+				}
+				// The identity check already loaded the project and has no binding to validate.
+				deleted = true
+				removed, err := repository.NewProjectRepository(f.db).Tombstone(f.p1, f.owner)
+				if err != nil || !removed {
+					t.Fatalf("deleting project: removed = %t, error = %v", removed, err)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := f.db.Callback().Query().Remove(hook); err != nil {
+					t.Errorf("removing query callback: %v", err)
+				}
+			})
+			attrs := map[string]any{"name": "late", "project-id": f.p1, "execution-mode": executionMode}
+			if executionMode == "agent" {
+				attrs["agent-pool-id"] = uuid.NewString()
+			}
+			rec := f.do(f.owner, http.MethodPost, "/organizations/"+f.org.Name+"/workspaces", attrs)
+			if !deleted {
+				t.Fatal("the project was never deleted")
+			}
+			if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "Project not found") {
+				t.Errorf("saving workspace with a deleted project: %d %s, want 404 Project not found", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestWorkspaceName_ConcurrentCreate(t *testing.T) {
 	f := setupWorkspaceNames(t)
 	for what, projects := range map[string][2]uuid.UUID{"two-projects": {f.p1, f.p2}, "one-project": {f.p1, f.p1}} {

@@ -65,8 +65,19 @@ func agnostic() routeEntry  { return routeEntry{agnostic: true} }
 // routes, and the platform-admin routes whose handler answers a non-administrator 404).
 func handlerScopedRoute() routeEntry { return routeEntry{agnostic: true, handlerScoped: true} }
 
+func vcsConnection() routeEntry {
+	return routeEntry{param: "id", resolve: rVCSConnection, missing: "VCS connection not found"}
+}
+
 func resource(p string, f resolverFunc) routeEntry {
 	return routeEntry{param: p, resolve: f}
+}
+
+// concealedResource also hides token policy refusals for a parent the handler authorizes.
+func concealedResource(p string, f resolverFunc) routeEntry {
+	entry := resource(p, f)
+	entry.missing, entry.concealed, entry.record = outsideOrgDetail, true, noTeamRecord
+	return entry
 }
 
 // varset classifies a route under one variable set. Its variables are resolved through the set too: the
@@ -100,6 +111,17 @@ func varset() routeEntry {
 // are NOT under the v2 group and therefore never reach this wall.
 var wallRegistry = map[string]routeEntry{
 	// --- ping / global ---
+	"/api/v2/organizations/:name/deleted-workspaces":    orgByName(),
+	"/api/v2/organizations/:name/deleted-projects":      orgByName(),
+	"/api/v2/deleted-organizations":                     agnostic(),
+	"/api/v2/deleted-organizations/:id/actions/restore": agnostic(),
+	"/api/v2/deleted-organizations/:id/actions/purge":   agnostic(),
+	// Recovery actions resolve the physical row and apply the wall to its owning organization.
+	"/api/v2/deleted-workspaces/:id/actions/restore": handlerScopedRoute(),
+	"/api/v2/deleted-workspaces/:id/actions/purge":   handlerScopedRoute(),
+	"/api/v2/deleted-projects/:id/actions/restore":   handlerScopedRoute(),
+	"/api/v2/deleted-projects/:id/actions/purge":     handlerScopedRoute(),
+
 	"/api/v2/ping": agnostic(),
 	// The handler calls platformadmin.Service.Require (#132).
 	"/api/v2/admin/terraform-versions":     handlerScopedRoute(),
@@ -118,6 +140,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/admin/users/:id/actions/revoke_admin": handlerScopedRoute(),
 	"/api/v2/admin/organizations":                  handlerScopedRoute(),
 	"/api/v2/admin/organizations/:name":            handlerScopedRoute(),
+	"/api/v2/admin/organizations/:name/usage":      handlerScopedRoute(),
+	"/api/v2/admin/usage-organizations":            handlerScopedRoute(),
 	// The platform audit verify route calls platformadmin.Service.Require like the routes above.
 	"/api/v2/admin/audit-events/actions/verify": handlerScopedRoute(),
 	"/api/v2/platform/settings":                 handlerScopedRoute(),
@@ -154,6 +178,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/hosted-capacity":      orgByName(),
 	"/api/v2/organizations/:name/work-items":           orgByName(),
 	"/api/v2/organizations/:name/analytics/executions": orgByName(),
+	"/api/v2/organizations/:name/usage":                orgByName(),
 	"/api/v2/organizations/:name/entitlement-set":      orgByName(),
 	// The wall answers an unknown organization 404 for every token; the handler then refuses every
 	// token and admits only the organization's owners in a browser session.
@@ -177,10 +202,12 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/projects":                      orgByName(),
 	"/api/v2/organizations/:name/projects/:project_name":        orgByName(),
 	"/api/v2/projects/:id":                                      resource("id", rProject),
+	"/api/v2/projects/:id/varsets":                              concealedResource("id", rProject),
 	"/api/v2/projects/:id/tag-bindings":                         resource("id", rProject),
 	"/api/v2/projects/:id/notification-configurations":          resource("id", rProject),
 	"/api/v2/projects/:id/effective-tag-bindings":               resource("id", rProject),
 	"/api/v2/projects/:id/ansible-config":                       resource("id", rProject),
+	"/api/v2/projects/:id/effective-team-access":                resource("id", rProject),
 	"/api/v2/projects/:id/relationships/team-access":            resource("id", rProject),
 	"/api/v2/projects/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamProjectAccess, recordTeamProjectAccess, "Team project access not found"),
 
@@ -219,10 +246,12 @@ var wallRegistry = map[string]routeEntry{
 
 	// --- workspaces ---
 	"/api/v2/organizations/:name/workspaces":                                     orgByName(),
+	"/api/v2/organizations/:name/workspace-tag-values":                           orgByName(),
 	"/api/v2/organizations/:name/workspaces/:workspace_name":                     orgByName(),
 	"/api/v2/organizations/:name/workspaces/:workspace_name/actions/safe-delete": orgByName(),
 	"/api/v2/terraform/workspaces/:id":                                           resource("id", rWorkspace),
 	"/api/v2/workspaces/:id":                                                     resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/varsets":                                             concealedResource("id", rWorkspace),
 	"/api/v2/workspaces/:id/relationships/ssh-key":                               resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/tag-bindings":                                        resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/notification-configurations":                         resource("id", rWorkspace),
@@ -249,6 +278,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/plans/:id/json-output":                           resource("id", rRun),
 	"/api/v2/configuration-versions/:id/download":             resource("id", rConfigVersion),
 	"/api/v2/workspaces/:id/effective-tag-bindings":           resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/project-move":                     resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/effective-settings":               resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/actions/lock":                     resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/actions/unlock":                   resource("id", rWorkspace),
@@ -267,6 +297,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/workspaces/:id/current-state-version-outputs":    resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/current-state-version-resources":  resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/vars":                             resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/all-vars":                         concealedResource("id", rWorkspace),
 	"/api/v2/workspaces/:id/vars/:variable_id":                resource("variable_id", rVariable),
 	"/api/v2/workspaces/:id/platform-variables":               resource("id", rWorkspace),
 
@@ -277,6 +308,7 @@ var wallRegistry = map[string]routeEntry{
 	// call AuthorizeBodyResolvedOrg themselves (#806).
 	"/api/v2/team-workspaces":                                     agnostic(),
 	"/api/v2/team-workspaces/:id":                                 teamRow("id", rTeamWorkspaceAccess, recordTeamWorkspaceAccess, "Team workspace access not found"),
+	"/api/v2/workspaces/:id/effective-team-access":                resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/relationships/team-access":            resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/relationships/team-access/:access_id": teamRow("access_id", rTeamWorkspaceAccess, recordTeamWorkspaceAccess, "Team workspace access not found"),
 	// Target arrives in the body (POST) or filter[project][id] (GET); both handlers
@@ -355,18 +387,19 @@ var wallRegistry = map[string]routeEntry{
 	// The organization is in the signed state, not the URL: CompleteAzureDevOpsInstallation holds
 	// the token to it with AuthorizeTokenOrgAdmin and then asks for manage-vcs-settings.
 	"/api/v2/vcs-connections/azure-devops/callback":                         agnostic(),
-	"/api/v2/vcs-connections/:id/branches":                                  resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/actions/activate-key":                      resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/actions/test":                              resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id":                                           resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/health":                                    resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/poll-states":                               resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories":                              resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/projects":                                  resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/branches":        resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/contents/*path":  resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/yaml-files":      resource("id", rVCSConnection),
-	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/inventory-files": resource("id", rVCSConnection),
+	"/api/v2/vcs-connections/:id/branches":                                  vcsConnection(),
+	"/api/v2/vcs-connections/:id/actions/activate-key":                      vcsConnection(),
+	"/api/v2/vcs-connections/:id/actions/test":                              vcsConnection(),
+	"/api/v2/vcs-connections/:id":                                           vcsConnection(),
+	"/api/v2/vcs-connections/:id/relationships/allowed-projects":            vcsConnection(),
+	"/api/v2/vcs-connections/:id/health":                                    vcsConnection(),
+	"/api/v2/vcs-connections/:id/poll-states":                               vcsConnection(),
+	"/api/v2/vcs-connections/:id/repositories":                              vcsConnection(),
+	"/api/v2/vcs-connections/:id/projects":                                  vcsConnection(),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/branches":        vcsConnection(),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/contents/*path":  vcsConnection(),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/yaml-files":      vcsConnection(),
+	"/api/v2/vcs-connections/:id/repositories/:owner/:repo/inventory-files": vcsConnection(),
 
 	// --- registry: modules / providers / gpg keys (all org-in-URL) ---
 	"/api/v2/organizations/:name/registry/modules":                                                                        orgByName(),
@@ -375,6 +408,9 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/organizations/:name/registry/modules/:module_name/:provider/versions/:version":                               orgByName(),
 	"/api/v2/organizations/:name/registry-providers":                                                                      orgByName(),
 	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name":                             orgByName(),
+	"/api/v2/organizations/:name/registry/storage":                                                                        orgByName(),
+	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions":                    orgByName(),
+	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version":           orgByName(),
 	"/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms": orgByName(),
 	"/api/v2/registry-providers/:id":                                                                                      resource("id", rRegistryProvider),
 

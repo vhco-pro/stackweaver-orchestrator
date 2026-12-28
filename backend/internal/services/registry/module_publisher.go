@@ -21,8 +21,10 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/security/archive"
+	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ModulePublisher handles module publishing operations
@@ -82,6 +84,9 @@ type InitialGitTags struct {
 	Queue func(*gorm.DB, *models.Module) error
 }
 
+// ErrModuleExists is returned when the organization already has a module with the same name and provider.
+var ErrModuleExists = errors.New("module already exists")
+
 // CreateModule creates a new module (VCS-connected or standalone).
 func (p *ModulePublisher) CreateModule(
 	ctx context.Context,
@@ -101,7 +106,7 @@ func (p *ModulePublisher) CreateModule(
 	// Check if module already exists
 	existing, err := p.moduleRepo.GetByOrganizationAndName(organizationID, name, provider)
 	if err == nil && existing != nil {
-		return nil, fmt.Errorf("module %s/%s already exists", name, provider)
+		return nil, ErrModuleExists
 	}
 
 	module := &models.Module{
@@ -115,23 +120,36 @@ func (p *ModulePublisher) CreateModule(
 		PublishedBy:     publishedBy,
 	}
 
-	if vcsConnectionID != nil {
-		vcsConn, err := p.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(*vcsConnectionID, organizationID)
-		if err != nil {
-			return nil, fmt.Errorf("VCS connection not found: %w", err)
+	create := func(repo *repository.ModuleRepository) error {
+		if initial != nil {
+			return repo.CreateWithInitialTags(ctx, module, initial.Names, func(tx *gorm.DB) error {
+				return initial.Queue(tx, module)
+			})
 		}
-		module.VCSConnection = vcsConn
-		if vcsConn.Provider != models.VCSProviderGit {
-			module.Source = fmt.Sprintf("https://github.com/%s", vcsRepository) // TODO: Support GitLab
-		}
+		return repo.Create(module)
 	}
-
-	if initial != nil {
-		err = p.moduleRepo.CreateWithInitialTags(ctx, module, initial.Names, func(tx *gorm.DB) error { return initial.Queue(tx, module) })
+	if vcsConnectionID == nil {
+		err = create(p.moduleRepo)
 	} else {
-		err = p.moduleRepo.Create(module)
+		err = p.vcsConnectionRepo.WithReferenceLock(ctx, *vcsConnectionID, func(tx *gorm.DB) error {
+			conn, err := repository.NewOrganizationScope(tx).VCSConnection(*vcsConnectionID, organizationID)
+			if err != nil {
+				return err
+			}
+			if conn.Provider != models.VCSProviderGit {
+				module.Source = fmt.Sprintf("https://github.com/%s", vcsRepository) // TODO: Support GitLab
+			}
+			if err := create(repository.NewModuleRepository(tx)); err != nil {
+				return err
+			}
+			module.VCSConnection = conn
+			return nil
+		})
 	}
 	if err != nil {
+		if repository.IsUniqueViolationOn(err, "idx_module_org_name_provider") {
+			return nil, ErrModuleExists
+		}
 		return nil, fmt.Errorf("creating the module: %w", err)
 	}
 
@@ -161,12 +179,23 @@ func (p *ModulePublisher) PublishCapturedVersion(ctx context.Context, moduleID u
 	return p.publish(ctx, moduleID, ExtractVersionFromTag(tag), models.ModuleTagSource(tag, commit), snapshot, authorize)
 }
 
-// publish validates, parses and stores a module version. The archive is built first, with no
-// database call; then one transaction that follows ctx takes the lock on the module and the
-// normalized version, reads the module, checks the version, writes the archive and inserts the
-// row, so of two publishers of one version the second waits and is refused with ErrVersionExists
-// before it writes storage, and a caller whose context ends stops waiting for the lock or for a
-// connection. A failed attempt deletes nothing (owner decision Q13).
+func checkModuleCaptureConnection(tx *gorm.DB, module *models.Module) error {
+	if module.VCSConnectionID == nil {
+		return repository.ErrVCSConnectionUnavailable
+	}
+	id := *module.VCSConnectionID
+	err := repository.LockVCSConnectionForReference(tx, id)
+	if err == nil {
+		_, err = repository.NewOrganizationScope(tx).VCSConnection(id, module.OrganizationID)
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return repository.ErrVCSConnectionUnavailable
+	}
+	return err
+}
+
+// publish rebuilds the archive, reserves its size, then writes a new key and
+// exchanges the reservation for the version in the publish transaction.
 func (p *ModulePublisher) publish(ctx context.Context, moduleID uuid.UUID, version, source string, tarballReader io.Reader, authorize func(tx *gorm.DB) error) (*models.ModuleVersion, error) {
 	if err := ValidateSemanticVersion(version); err != nil {
 		return nil, err
@@ -200,51 +229,99 @@ func (p *ModulePublisher) publish(ctx context.Context, moduleID uuid.UUID, versi
 	if err := p.createTarball(moduleDir, tarballPath); err != nil {
 		return nil, fmt.Errorf("creating the tarball: %w", err)
 	}
+	module, err := p.moduleRepo.WithContext(ctx).GetByID(moduleID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the module: %w", err)
+	}
+	if module.Organization.ID == uuid.Nil {
+		return nil, fmt.Errorf("reading the publishing organization: %w", gorm.ErrRecordNotFound)
+	}
+	exists, err := p.moduleVersionRepo.WithContext(ctx).VersionExists(moduleID, version)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, fmt.Errorf("publishing module version %s: %w", version, ErrVersionExists)
+	}
+
+	tarballFile, err := os.Open(tarballPath) //nolint:gosec // tarballPath is in the request's temporary directory
+	if err != nil {
+		return nil, fmt.Errorf("opening the tarball: %w", err)
+	}
+	defer func() { _ = tarballFile.Close() }()
+	fileInfo, err := tarballFile.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("reading the tarball size: %w", err)
+	}
 	moduleVersion.ModuleID, moduleVersion.Version, moduleVersion.Source = moduleID, version, source
 	moduleVersion.PublishedAt = time.Now()
+	moduleVersion.TarballPath = fmt.Sprintf("modules/%s/%s/%s/%s-%s.tar.gz",
+		module.Organization.Name, module.Name, module.Provider, version, uuid.NewString())
+	moduleVersion.TarballSize = fileInfo.Size()
+	quota := p.orgRepo.RegistryStorage()
+	reservation, err := quota.Reserve(ctx, module.OrganizationID, settings.DeploymentRegistryStorageLimit(os.Getenv),
+		[]repository.RegistryStorageFile{{Key: moduleVersion.TarballPath, SizeBytes: moduleVersion.TarballSize}})
+	if err != nil {
+		return nil, err
+	}
+	writeStarted, committed := false, false
+	defer func() {
+		if !committed {
+			if err := quota.CancelPublish(ctx, reservation, writeStarted); err != nil {
+				logger.Warnf("canceling the registry reservation for module %s: %v", moduleID, err)
+			}
+		}
+	}()
 	err = p.moduleVersionRepo.WithPublishLockContext(ctx, moduleID, version, func(tx *gorm.DB, versions *repository.ModuleVersionRepository) error {
+		// Hold the live organization through the upload and catalogue write
+		// so its purge cannot sweep the namespace ahead of this PUT.
+		var org models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
+			Take(&org, "id = ?", module.OrganizationID).Error; err != nil {
+			return fmt.Errorf("locking the publishing organization: %w", err)
+		}
+		var parent models.Module
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id", "organization_id", "vcs_connection_id").
+			Take(&parent, "id = ? AND organization_id = ?", moduleID, module.OrganizationID).Error; err != nil {
+			return fmt.Errorf("locking the publishing module: %w", err)
+		}
 		if authorize != nil {
 			if err := authorize(tx); err != nil {
 				return err
 			}
 		}
-		module, err := repository.NewModuleRepository(tx).GetByID(moduleID)
+		if source != "" {
+			if err := checkModuleCaptureConnection(tx, &parent); err != nil {
+				return err
+			}
+		}
+		exists, err := versions.VersionExists(moduleID, version)
 		if err != nil {
-			return fmt.Errorf("module not found: %w", err)
+			return err
 		}
-		if versions.Exists(moduleID, version) {
-			return fmt.Errorf("version %s: %w", version, ErrVersionExists)
+		if exists {
+			return fmt.Errorf("publishing module version %s: %w", version, ErrVersionExists)
 		}
-		// Each publication attempt writes an archive of its own (#938): two publishers of one
-		// version never share a key, so an attempt that does not commit never touches the archive
-		// a successful attempt published. The version row names its archive.
-		storagePath := fmt.Sprintf("modules/%s/%s/%s/%s-%s.tar.gz",
-			module.Organization.Name, module.Name, module.Provider, version, strings.ReplaceAll(uuid.NewString(), "-", "")[:12])
-		moduleVersion.TarballPath = storagePath
-		tarballFile, err := os.Open(tarballPath) //nolint:gosec // tarballPath is validated (in temp directory)
-		if err != nil {
-			return fmt.Errorf("opening the tarball: %w", err)
-		}
-		defer func() { _ = tarballFile.Close() }()
-		fileInfo, err := tarballFile.Stat()
-		if err != nil {
-			return fmt.Errorf("reading the tarball size: %w", err)
-		}
-		if err := p.storage.PutStream(ctx, storagePath, tarballFile, fileInfo.Size()); err != nil {
+		writeStarted = true
+		if err := p.storage.PutStream(ctx, moduleVersion.TarballPath, tarballFile, moduleVersion.TarballSize); err != nil {
 			return fmt.Errorf("uploading to storage: %w", err)
 		}
-		moduleVersion.TarballSize = fileInfo.Size()
 		if err := versions.Create(moduleVersion); err != nil {
 			return fmt.Errorf("creating the module version: %w", err)
+		}
+		released, err := repository.NewRegistryStorageRepository(tx).Release(ctx, reservation)
+		if err != nil {
+			return err
+		}
+		if !released {
+			return repository.ErrRegistryReservationLost
 		}
 		return nil
 	})
 	if err != nil {
-		// A failed attempt deletes nothing (owner decision Q13): its archive has a key of its own,
-		// and whether the transaction committed can be unknown when the acknowledgement is lost,
-		// so no deletion could be ordered safely against it. The archive stays unreferenced.
 		return nil, err
 	}
+	committed = true
 	return moduleVersion, nil
 }
 

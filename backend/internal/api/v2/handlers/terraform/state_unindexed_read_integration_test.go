@@ -5,6 +5,7 @@
 package terraform
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,26 +14,37 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/state"
+	"gorm.io/gorm"
 )
 
 // An OpenTofu client reads the current state version for the address of the state. A valid state whose
 // outputs or resources cannot be stored in the index must keep that address, or the client can never
 // read the state again. A caller that asks for the outputs is still refused.
 func TestCurrentStateVersionStaysReadableWithoutItsIndex(t *testing.T) {
-	long := strings.Repeat("n", 300)
 	for name, tc := range map[string]struct {
-		raw      string
-		profile  bool
-		missing  bool
-		readable bool
+		raw        string
+		indexTable string
+		profile    bool
+		missing    bool
+		readable   bool
 	}{
-		"output name beyond the index":   {raw: `{"version":4,"outputs":{"` + long + `":{"value":"west","type":"string"}},"resources":[]}`, readable: true},
-		"resource name beyond the index": {raw: `{"version":4,"outputs":{},"resources":[{"mode":"managed","type":"terraform_data","name":"` + long + `"}]}`, readable: true},
-		"state beyond the profile":       {raw: `{"version":4,"outputs":{"region":{"value":"` + strings.Repeat("x", 16<<20) + `","type":"string"}},"resources":[]}`, profile: true, readable: true},
-		"state object missing":           {missing: true},
+		"output index write error":   {raw: `{"version":4,"outputs":{"region":{"value":"west","type":"string"}},"resources":[]}`, indexTable: "state_version_outputs", readable: true},
+		"resource index write error": {raw: `{"version":4,"outputs":{},"resources":[{"mode":"managed","type":"terraform_data","name":"example"}]}`, indexTable: "state_version_resources", readable: true},
+		"state beyond the profile":   {raw: `{"version":4,"outputs":{"region":{"value":"` + strings.Repeat("x", 16<<20) + `","type":"string"}},"resources":[]}`, profile: true, readable: true},
+		"state object missing":       {missing: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setupStateVersionContract(t)
+			if tc.indexTable != "" {
+				err := f.db.Callback().Create().Before("gorm:create").Register("refuse_index_write", func(tx *gorm.DB) {
+					if tx.Statement.Table == tc.indexTable {
+						_ = tx.AddError(errors.New("writing the state index"))
+					}
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			versions := repository.NewStateVersionRepository(f.db)
 			svc := state.NewService(versions, nil, repository.NewWorkspaceRepository(f.db), f.store,
 				state.NewMaterializer(repository.NewStateVersionOutputRepository(f.db), repository.NewStateVersionResourceRepository(f.db), nil), nil)

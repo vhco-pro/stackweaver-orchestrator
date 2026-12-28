@@ -143,6 +143,60 @@ func TestLongPoll_AnOfferIsAnsweredAtOnce(t *testing.T) {
 	}
 }
 
+func TestLongPoll_StoresInventoryBeforeWaiting(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	if err := f.db.Model(f.runnerA1).Update("driver", "kubernetes").Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&models.PoolObjectReport{}, "agent_pool_id = ?", f.poolA).Error; err != nil {
+			t.Errorf("cleaning up the pool's object report: %v", err)
+		}
+	})
+	r, _, hub := f.longPollRouter(t, time.Minute)
+	entry := runnercontract.InventoryEntry{Kind: "Secret", Namespace: "jobs", Name: "registry-pull", Present: true}
+	body, err := json.Marshal(runnercontract.HeartbeatRequest{
+		RunnerID: f.runnerA1.ID.String(), Status: "online", AvailableCapacity: 1, WaitSeconds: 60,
+		Inventory: []runnercontract.InventoryEntry{entry}, InventoryAge: new(2 * time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v2/runner/heartbeat", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Test-Key", "a1")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	waitUntil(t, "the heartbeat waits for work", func() bool { return hub.Waiting() == 1 })
+
+	var report models.PoolObjectReport
+	if err := f.db.First(&report, "agent_pool_id = ?", f.poolA).Error; err != nil {
+		t.Fatalf("reading the inventory snapshot while the heartbeat waits: %v", err)
+	}
+	if report.Kind != entry.Kind || report.Namespace != entry.Namespace || report.Name != entry.Name {
+		t.Fatalf("inventory contains %s %s/%s, want %s %s/%s", report.Kind, report.Namespace, report.Name, entry.Kind, entry.Namespace, entry.Name)
+	}
+	var watermark models.PoolInventoryWatermark
+	if err := f.db.First(&watermark, "agent_pool_id = ?", f.poolA).Error; err != nil {
+		t.Fatalf("reading the inventory watermark while the heartbeat waits: %v", err)
+	}
+	if watermark.CollectedAt.IsZero() || !watermark.CollectedAt.Equal(report.ReportedAt) {
+		t.Fatalf("watermark = %s, want the snapshot's collection time %s", watermark.CollectedAt, report.ReportedAt)
+	}
+	if hub.Waiting() != 1 {
+		t.Fatal("the heartbeat stopped waiting before the inventory was checked")
+	}
+}
+
 // A thousand held heartbeats hold no database connection: each waits on a channel, not a query
 // (AC70).
 //

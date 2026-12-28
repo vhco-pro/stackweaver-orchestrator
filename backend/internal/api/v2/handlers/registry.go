@@ -4,6 +4,10 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -20,6 +24,15 @@ import (
 // - modules.v1: Module registry service
 // - providers.v1: Provider registry service
 func HandleServiceDiscovery(c *gin.Context) {
+	authz := "/oauth/authorize"
+	if appURL, err := url.Parse(os.Getenv("STACKWEAVER_APP_URL")); err == nil && (appURL.Scheme == "https" || appURL.Scheme == "http") && appURL.Hostname() != "" {
+		authz = path.Join("/", appURL.EscapedPath(), authz)
+		appOrigin := appURL.Scheme + "://" + appURL.Host
+		if !strings.EqualFold(appOrigin, requestOrigin(c)) {
+			authz = appOrigin + authz
+		}
+	}
+
 	c.JSON(http.StatusOK, ServiceDiscoveryResponse{
 		TFEV2:       "/api/v2/",       // Terraform Enterprise API v2 (base version)
 		TFEV21:      "/api/v2/",       // Terraform Enterprise API v2.1 (required by newer Terraform CLI)
@@ -34,7 +47,7 @@ func HandleServiceDiscovery(c *gin.Context) {
 		LoginV1: ServiceDiscoveryLogin{ //nolint:gosec // G101: these are public endpoint paths, not credentials
 			Client:     "terraform-cli",
 			GrantTypes: []string{"authz_code"},
-			Authz:      "/oauth/authorize",
+			Authz:      authz,
 			Token:      "/api/v2/oauth/token",
 			Ports:      []int{10000, 10010},
 		},

@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 type TeamProjectAccessHandlerV2 struct {
@@ -216,13 +218,18 @@ func formatTeamProjectAccessResponse(access *models.TeamProjectAccess) jsonapi.R
 // GET /api/v2/projects/:id/relationships/team-access
 // GET /api/v2/team-projects?filter[project][id]=:project_id
 func (h *TeamProjectAccessHandlerV2) List(c *gin.Context) {
-	// Support both project-scoped route and TFE-compatible route
-	projectIDStr := c.Param("id")
-	if projectIDStr == "" {
-		// TFE route: GET /api/v2/team-projects?filter[project][id]=:project_id
-		projectIDStr = c.Query("filter[project][id]")
+	projectID := c.Param("id")
+	if projectID == "" {
+		projectID = c.Query("filter[project][id]")
 	}
+	h.list(c, projectID, false)
+}
 
+func (h *TeamProjectAccessHandlerV2) ListEffective(c *gin.Context) {
+	h.list(c, c.Param("id"), true)
+}
+
+func (h *TeamProjectAccessHandlerV2) list(c *gin.Context, projectIDStr string, effective bool) {
 	if projectIDStr == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Project ID is required")
 		return
@@ -287,6 +294,11 @@ func (h *TeamProjectAccessHandlerV2) List(c *gin.Context) {
 	viewer, err := newTeamViewer(c.Request.Context(), h.rbacService, user.ID, org.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team memberships")
+		return
+	}
+
+	if effective {
+		writeEffectiveTeamAccess(c, h.teamRepo, viewer, org.ID, projectID, "")
 		return
 	}
 
@@ -625,11 +637,19 @@ func (h *TeamProjectAccessHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Create access entry
-	if !h.mayGrant(c, user.ID, accessEntry) {
+	if !mayGrantProjectAccess(c, h.rbacService, user.ID, accessEntry) {
 		return
 	}
-	if err := h.teamRepo.CreateProjectAccess(accessEntry); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create team project access")
+	if err := h.teamRepo.WithContext(c.Request.Context()).CreateProjectAccess(accessEntry); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+			return
+		}
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Team already has access to this project")
+			return
+		}
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not create team project access")
 		return
 	}
 
@@ -769,33 +789,59 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	// Check if user has permission to manage teams (team project access requires team management permission)
-	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !hasPermission {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only organization admins can manage team project access", "Team project access not found")
+	var req UpdateTeamProjectAccessRequestV2
+	bindErr := c.ShouldBindJSON(&req)
+	updated, err := h.teamRepo.WithContext(c.Request.Context()).EditProjectAccess(access,
+		func(tx *gorm.DB, current *models.TeamProjectAccess) bool {
+			permissions := rbac.NewServiceWithTeams(repository.NewOrganizationRepository(tx),
+				repository.NewTeamRepository(tx), repository.NewProjectRepository(tx))
+			return applyTeamProjectAccessPatch(c, permissions, user.ID, org.ID, project, current, req, bindErr)
+		})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team project access not found")
 		return
+	}
+	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not update team project access")
+		return
+	}
+	if updated != nil {
+		jsonapi.WriteDocument(c, http.StatusOK, formatTeamProjectAccessResponse(updated))
+	}
+}
+
+func applyTeamProjectAccessPatch(c *gin.Context, permissions *rbac.Service, userID, orgID uuid.UUID,
+	project *models.Project, access *models.TeamProjectAccess, req UpdateTeamProjectAccessRequestV2, bindErr error,
+) bool {
+	// Check if user has permission to manage teams (team project access requires team management permission)
+	hasPermission, err := permissions.CheckOrgManageTeams(c.Request.Context(), userID, orgID)
+	if err != nil || !hasPermission {
+		apierror.RefuseInOrganization(c, permissions, userID, project.OrganizationID, "Only organization admins can manage team project access", "Team project access not found")
+		return false
 	}
 	// Managing teams decides who is on one; what a team may do to a project is its administrators' call.
-	admin, err := h.rbacService.CheckProjectAdminPermission(c.Request.Context(), user.ID, project.ID)
+	admin, err := permissions.CheckProjectAdminPermission(c.Request.Context(), userID, project.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
+		return false
 	}
 	if !admin {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, project.OrganizationID, "Only administrators of this project can change a team's access to it", "Team project access not found")
-		return
+		apierror.RefuseInOrganization(c, permissions, userID, project.OrganizationID, "Only administrators of this project can change a team's access to it", "Team project access not found")
+		return false
 	}
 
-	var req UpdateTeamProjectAccessRequestV2
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return
+	if bindErr != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", bindErr.Error())
+		return false
 	}
 
 	// Validate JSON:API format
 	if req.Data.Type != "team-projects" && req.Data.Type != "team-project-accesses" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'team-projects' or 'team-project-accesses'")
-		return
+		return false
 	}
 
 	// Validate: either access OR custom permissions, not both (unless access is "custom")
@@ -815,11 +861,9 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 
 	if hasAccess && hasCustomPermissions && !isCustomAccess {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Cannot provide both 'access' and custom permission attributes unless access is 'custom'. Use either 'access' OR custom permission attributes")
-		return
+		return false
 	}
 
-	// The edit is made on a copy: only what it changes is written.
-	loaded := *access
 	// Update access level or custom permissions
 	if hasAccess && !isCustomAccess {
 		accessVal := *attrs.Access
@@ -830,7 +874,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 			access.Access = &accessVal
 		default:
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "access must be one of: admin, maintain, write, read, custom")
-			return
+			return false
 		}
 		access.ProjectSettings = nil
 		access.ProjectTeams = nil
@@ -845,15 +889,30 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		access.WorkspaceDelete = nil
 		access.WorkspaceRunTasks = nil
 	} else if hasCustomPermissions || isCustomAccess {
-		// Custom permissions: access should be "custom" in database
-		customAccess := "custom"
-		access.Access = &customAccess
-
-		// Validate that both project-access and workspace-access blocks are provided when using custom permissions
-		if !hasProjectAccessBlock || !hasWorkspaceAccessBlock {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Both 'project-access' and 'workspace-access' blocks are required when using custom permissions")
-			return
+		if access.Access == nil || *access.Access != "custom" {
+			if !isCustomAccess {
+				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "This grant has a fixed access level. Reopen the grant to see its current access.")
+				return false
+			}
+			if !hasProjectAccessBlock || !hasWorkspaceAccessBlock {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Both 'project-access' and 'workspace-access' blocks are required when using custom permissions")
+				return false
+			}
+			// Store the defaults reported by formatTeamProjectAccessResponse before applying the patch.
+			access.ProjectSettings = new("read")
+			access.ProjectTeams = new("none")
+			access.ProjectVariableSets = new("none")
+			access.WorkspaceRuns = new("read")
+			access.WorkspaceSentinelMocks = new("none")
+			access.WorkspaceStateVersions = new("none")
+			access.WorkspaceVariables = new("none")
+			access.WorkspaceCreate = new(false)
+			access.WorkspaceLocking = new(false)
+			access.WorkspaceMove = new(false)
+			access.WorkspaceDelete = new(false)
+			access.WorkspaceRunTasks = new(false)
 		}
+		access.Access = new("custom")
 
 		// Parse custom project access permissions (from nested project-access block)
 		if attrs.ProjectAccess.Settings != nil {
@@ -863,7 +922,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.ProjectSettings = &settingsVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "project-access.settings must be one of: read, update, delete")
-				return
+				return false
 			}
 		}
 
@@ -874,7 +933,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.ProjectTeams = &teamsVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "project-access.teams must be one of: none, read, manage")
-				return
+				return false
 			}
 		}
 
@@ -885,7 +944,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.ProjectVariableSets = &variableSetsVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "project-access.variable-sets must be one of: none, read, write")
-				return
+				return false
 			}
 		}
 
@@ -897,7 +956,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.WorkspaceRuns = &runsVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "workspace-access.runs must be one of: read, plan, apply")
-				return
+				return false
 			}
 		}
 
@@ -908,7 +967,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.WorkspaceSentinelMocks = &sentinelMocksVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "workspace-access.sentinel-mocks must be one of: none, read")
-				return
+				return false
 			}
 		}
 
@@ -919,7 +978,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.WorkspaceStateVersions = &stateVersionsVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "workspace-access.state-versions must be one of: none, read-outputs, read, write")
-				return
+				return false
 			}
 		}
 
@@ -930,7 +989,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 				access.WorkspaceVariables = &variablesVal
 			default:
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "workspace-access.variables must be one of: none, read, write")
-				return
+				return false
 			}
 		}
 
@@ -955,20 +1014,7 @@ func (h *TeamProjectAccessHandlerV2) UpdateByID(c *gin.Context) {
 		}
 	}
 
-	// Update access entry
-	if !h.mayGrant(c, user.ID, access) {
-		return
-	}
-
-	if err := h.teamRepo.WithContext(c.Request.Context()).UpdateProjectAccess(&loaded, access); err != nil {
-		if apierror.StateMutationConflict(c, err) {
-			return
-		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team project access")
-		return
-	}
-
-	jsonapi.WriteDocument(c, http.StatusOK, formatTeamProjectAccessResponse(access))
+	return mayGrantProjectAccess(c, permissions, userID, access)
 }
 
 // Delete removes team project access
@@ -1031,10 +1077,10 @@ func (h *TeamProjectAccessHandlerV2) DeleteByID(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// mayGrant holds a caller who is not a project admin to the access they have themselves (see
+// mayGrantProjectAccess holds a caller who is not a project admin to the access they have themselves (see
 // rbac.Service.CheckProjectAccessGrant). It writes the JSON:API error and returns false on a refusal.
-func (h *TeamProjectAccessHandlerV2) mayGrant(c *gin.Context, userID uuid.UUID, result *models.TeamProjectAccess) bool {
-	allowed, err := h.rbacService.CheckProjectAccessGrant(c.Request.Context(), userID, result)
+func mayGrantProjectAccess(c *gin.Context, permissions *rbac.Service, userID uuid.UUID, result *models.TeamProjectAccess) bool {
+	allowed, err := permissions.CheckProjectAccessGrant(c.Request.Context(), userID, result)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return false

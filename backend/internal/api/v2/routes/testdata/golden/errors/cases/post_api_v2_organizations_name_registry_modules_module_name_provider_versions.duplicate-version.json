@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/registry/modules/:module_name/:provider/versions",
+  "case": "duplicate-version",
+  "summary": "The module already has this version.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "publishing module version 1.2.0: version already exists for this module",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

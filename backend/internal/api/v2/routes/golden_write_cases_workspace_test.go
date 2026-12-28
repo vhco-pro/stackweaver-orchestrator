@@ -45,7 +45,7 @@ func init() {
 		summary: "The run sets an option that Stackweaver does not carry out, so no run is created.",
 		prepare: func(t *testing.T, w *writeRun) *http.Request {
 			return w.jsonRequest(t, http.MethodPost, "/api/v2/runs", related(
-				document("runs", map[string]any{"target-addrs": []string{"null_resource.a"}, "minimal-refresh": true}),
+				document("runs", map[string]any{"minimal-refresh": true}),
 				"workspace", "workspaces", w.id("workspaces")))
 		},
 	})

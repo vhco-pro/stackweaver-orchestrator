@@ -17,6 +17,9 @@
           "identity-binding-id": null,
           "is-unified": false,
           "name": "data",
+          "permissions": {
+            "can-manage-team-access": true
+          },
           "provider-lock-mode": "inherit",
           "run-timeout": 0,
           "setting-overwrites": {
@@ -57,6 +60,9 @@
           "identity-binding-id": null,
           "is-unified": false,
           "name": "payments",
+          "permissions": {
+            "can-manage-team-access": true
+          },
           "provider-lock-mode": "inherit",
           "run-timeout": 0,
           "setting-overwrites": {
@@ -97,6 +103,9 @@
           "identity-binding-id": null,
           "is-unified": false,
           "name": "platform",
+          "permissions": {
+            "can-manage-team-access": true
+          },
           "provider-lock-mode": "inherit",
           "run-timeout": 0,
           "setting-overwrites": {

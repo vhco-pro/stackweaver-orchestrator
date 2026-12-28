@@ -104,6 +104,19 @@
       ]
     }
   },
+  "/api/v2/admin/organizations/:name/usage": {
+    "read": 404,
+    "write": 404,
+    "admin": 404,
+    "body": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "Not Found"
+        }
+      ]
+    }
+  },
   "/api/v2/admin/terraform-versions": {
     "read": 404,
     "write": 404,
@@ -118,6 +131,19 @@
     }
   },
   "/api/v2/admin/terraform-versions/:id": {
+    "read": 404,
+    "write": 404,
+    "admin": 404,
+    "body": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "Not Found"
+        }
+      ]
+    }
+  },
+  "/api/v2/admin/usage-organizations": {
     "read": 404,
     "write": 404,
     "admin": 404,
@@ -2643,6 +2669,20 @@
       }
     }
   },
+  "/api/v2/deleted-organizations": {
+    "read": 403,
+    "write": 403,
+    "admin": 403,
+    "body": {
+      "errors": [
+        {
+          "detail": "Use a browser session or a personal user token for this operation.",
+          "status": "403",
+          "title": "Forbidden"
+        }
+      ]
+    }
+  },
   "/api/v2/git-credentials/:id": {
     "read": 200,
     "write": 200,
@@ -2846,6 +2886,7 @@
             "created-at": "\u003ctimestamp\u003e",
             "default-execution-mode": "remote",
             "default-terraform-version": "",
+            "deletion-retention-days": "\u003cinteger\u003e",
             "email": "demo@example.invalid",
             "enforce-hyok": false,
             "external-id": "\u003cuuid\u003e",
@@ -2889,6 +2930,7 @@
               "can-view-explorer": true
             },
             "provider-lock-mode": "inherit",
+            "registry-storage-limit": "\u003cinteger\u003e",
             "run-timeout": "\u003cinteger\u003e",
             "send-passing-statuses-for-untriggered-speculative-plans": false,
             "session-remember": null,
@@ -2940,6 +2982,7 @@
           "created-at": "\u003ctimestamp\u003e",
           "default-execution-mode": "remote",
           "default-terraform-version": "",
+          "deletion-retention-days": "\u003cinteger\u003e",
           "email": "demo@example.invalid",
           "enforce-hyok": false,
           "external-id": "\u003cuuid\u003e",
@@ -2983,6 +3026,7 @@
             "can-view-explorer": true
           },
           "provider-lock-mode": "inherit",
+          "registry-storage-limit": "\u003cinteger\u003e",
           "run-timeout": "\u003cinteger\u003e",
           "send-passing-statuses-for-untriggered-speculative-plans": false,
           "session-remember": null,
@@ -8280,6 +8324,42 @@
       }
     }
   },
+  "/api/v2/organizations/:name/deleted-projects": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
+  "/api/v2/organizations/:name/deleted-workspaces": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
   "/api/v2/organizations/:name/entitlement-set": {
     "read": 200,
     "write": 200,
@@ -8728,6 +8808,9 @@
             "identity-binding-id": null,
             "is-unified": false,
             "name": "data",
+            "permissions": {
+              "can-manage-team-access": false
+            },
             "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "setting-overwrites": {
@@ -8768,6 +8851,9 @@
             "identity-binding-id": null,
             "is-unified": false,
             "name": "payments",
+            "permissions": {
+              "can-manage-team-access": false
+            },
             "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "setting-overwrites": {
@@ -8808,6 +8894,9 @@
             "identity-binding-id": null,
             "is-unified": false,
             "name": "platform",
+            "permissions": {
+              "can-manage-team-access": false
+            },
             "provider-lock-mode": "inherit",
             "run-timeout": "\u003cinteger\u003e",
             "setting-overwrites": {
@@ -8869,6 +8958,9 @@
           "is-unified": false,
           "job-templates-count": "\u003cinteger\u003e",
           "name": "data",
+          "permissions": {
+            "can-manage-team-access": false
+          },
           "playbooks-count": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "run-timeout": "\u003cinteger\u003e",
@@ -8976,6 +9068,118 @@
           "title": "Not Found"
         }
       ]
+    }
+  },
+  "/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "created-at": "\u003ctimestamp\u003e",
+            "key-id": "",
+            "permissions": {
+              "can-delete": true,
+              "can-upload-asset": true
+            },
+            "protocols": [
+              "5.0"
+            ],
+            "shasums-sig-uploaded": false,
+            "shasums-uploaded": false,
+            "size-bytes": "\u003cinteger\u003e",
+            "updated-at": "\u003ctimestamp\u003e",
+            "version": "0.3.0"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "platforms": {
+              "data": []
+            },
+            "registry-provider": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "registry-providers"
+              }
+            }
+          },
+          "type": "registry-provider-versions"
+        },
+        {
+          "attributes": {
+            "created-at": "\u003ctimestamp\u003e",
+            "key-id": "",
+            "permissions": {
+              "can-delete": true,
+              "can-upload-asset": true
+            },
+            "protocols": [
+              "5.0"
+            ],
+            "shasums-sig-uploaded": false,
+            "shasums-uploaded": false,
+            "size-bytes": "\u003cinteger\u003e",
+            "updated-at": "\u003ctimestamp\u003e",
+            "version": "0.4.0"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "platforms": {
+              "data": []
+            },
+            "registry-provider": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "registry-providers"
+              }
+            }
+          },
+          "type": "registry-provider-versions"
+        },
+        {
+          "attributes": {
+            "created-at": "\u003ctimestamp\u003e",
+            "key-id": "",
+            "permissions": {
+              "can-delete": true,
+              "can-upload-asset": true
+            },
+            "protocols": [
+              "5.0"
+            ],
+            "shasums-sig-uploaded": false,
+            "shasums-uploaded": false,
+            "size-bytes": "\u003cinteger\u003e",
+            "updated-at": "\u003ctimestamp\u003e",
+            "version": "1.0.0"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "platforms": {
+              "data": []
+            },
+            "registry-provider": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "registry-providers"
+              }
+            }
+          },
+          "type": "registry-provider-versions"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
     }
   },
   "/api/v2/organizations/:name/registry/modules": {
@@ -9138,6 +9342,23 @@
           "total-count": "\u003cinteger\u003e",
           "total-pages": "\u003cinteger\u003e"
         }
+      }
+    }
+  },
+  "/api/v2/organizations/:name/registry/storage": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": {
+        "attributes": {
+          "limit-bytes": "\u003cinteger\u003e",
+          "limit-level": "deployment",
+          "removing-bytes": "\u003cinteger\u003e",
+          "used-bytes": "\u003cinteger\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "registry-storage"
       }
     }
   },
@@ -9407,18 +9628,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "canceled",
+            "status-detail": "",
             "status-timestamps": {
               "canceled-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9469,18 +9694,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "canceled",
+            "status-detail": "",
             "status-timestamps": {
               "canceled-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9532,18 +9761,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "errored",
+            "status-detail": "",
             "status-timestamps": {
               "errored-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9595,18 +9828,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "errored",
+            "status-detail": "",
             "status-timestamps": {
               "errored-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9657,18 +9894,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9719,18 +9960,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9781,18 +10026,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9843,18 +10092,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9905,18 +10158,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -9967,18 +10224,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10029,18 +10290,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10091,18 +10356,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10153,18 +10422,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10215,18 +10488,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10277,18 +10554,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10339,19 +10620,23 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "planned_and_finished",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10402,18 +10687,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10464,17 +10753,21 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "status": "planned_and_finished",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10525,17 +10818,21 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "status": "planned_and_finished",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10585,17 +10882,21 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applying",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10660,18 +10961,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "canceled",
+            "status-detail": "",
             "status-timestamps": {
               "canceled-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10722,18 +11027,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "canceled",
+            "status-detail": "",
             "status-timestamps": {
               "canceled-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10785,18 +11094,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "errored",
+            "status-detail": "",
             "status-timestamps": {
               "errored-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10848,18 +11161,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "errored",
+            "status-detail": "",
             "status-timestamps": {
               "errored-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10910,18 +11227,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -10972,18 +11293,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11034,18 +11359,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11096,18 +11425,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11158,18 +11491,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11220,18 +11557,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11282,18 +11623,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11344,18 +11689,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11406,18 +11755,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11468,18 +11821,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11530,18 +11887,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11592,19 +11953,23 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "planned_and_finished",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11655,18 +12020,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11717,17 +12086,21 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "status": "planned_and_finished",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11778,17 +12151,21 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "status": "planned_and_finished",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planned-and-finished-at": "\u003ctimestamp\u003e",
               "planned-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -11838,17 +12215,21 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": true,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applying",
+            "status-detail": "",
             "status-timestamps": {
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -12367,6 +12748,36 @@
       }
     }
   },
+  "/api/v2/organizations/:name/usage": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": {
+        "attributes": {
+          "hosted": {
+            "jobs": "\u003cinteger\u003e",
+            "minutes": "\u003cinteger\u003e",
+            "runs": "\u003cinteger\u003e",
+            "seconds": "\u003cnumber\u003e",
+            "syncs": "\u003cinteger\u003e"
+          },
+          "member-count": "\u003cinteger\u003e",
+          "month": "2026-08",
+          "organization-name": "demo",
+          "own": {
+            "jobs": "\u003cinteger\u003e",
+            "minutes": "\u003cinteger\u003e",
+            "runs": "\u003cinteger\u003e",
+            "seconds": "\u003cinteger\u003e",
+            "syncs": "\u003cinteger\u003e"
+          }
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "usage-summaries"
+      }
+    }
+  },
   "/api/v2/organizations/:name/varsets": {
     "read": 200,
     "write": 200,
@@ -12704,12 +13115,19 @@
             "created_at": "\u003ctimestamp\u003e",
             "health-status": "healthy",
             "installation_id": "1",
+            "organization-scoped": true,
             "provider": "github",
             "token_expires_at": "\u003ctimestamp\u003e",
             "updated_at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cuuid\u003e",
           "relationships": {
+            "allowed-projects": {
+              "data": [],
+              "meta": {
+                "total": "\u003cinteger\u003e"
+              }
+            },
             "organization": {
               "data": {
                 "id": "\u003cuuid\u003e",
@@ -12890,6 +13308,24 @@
       }
     }
   },
+  "/api/v2/organizations/:name/workspace-tag-values": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
   "/api/v2/organizations/:name/workspaces": {
     "read": 200,
     "write": 200,
@@ -12905,6 +13341,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -12929,6 +13366,8 @@
               "can-force-delete": true,
               "can-force-unlock": true,
               "can-lock": true,
+              "can-manage-team-access": false,
+              "can-move": true,
               "can-queue-destroy": true,
               "can-queue-run": true,
               "can-read-settings": true,
@@ -12936,6 +13375,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -12952,8 +13392,22 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
-            "vcs-branch": "",
-            "vcs-repo": null,
+            "vcs-account-name": "golden-recording",
+            "vcs-branch": "main",
+            "vcs-connection-id": "\u003cuuid\u003e",
+            "vcs-repo": {
+              "branch": "main",
+              "display-identifier": "golden-recording/infra",
+              "github-app-installation-id": "1",
+              "identifier": "golden-recording/infra",
+              "ingress-submodules": false,
+              "oauth-token-id": "",
+              "repository-http-url": "",
+              "service-provider": "github",
+              "tags": false,
+              "tags-regex": "",
+              "webhook-url": ""
+            },
             "working-directory": ""
           },
           "id": "\u003cid\u003e",
@@ -12997,6 +13451,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13020,6 +13475,8 @@
               "can-force-delete": true,
               "can-force-unlock": true,
               "can-lock": true,
+              "can-manage-team-access": false,
+              "can-move": true,
               "can-queue-destroy": true,
               "can-queue-run": true,
               "can-read-settings": true,
@@ -13027,6 +13484,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13085,6 +13543,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13108,6 +13567,8 @@
               "can-force-delete": true,
               "can-force-unlock": true,
               "can-lock": true,
+              "can-manage-team-access": false,
+              "can-move": true,
               "can-queue-destroy": true,
               "can-queue-run": true,
               "can-read-settings": true,
@@ -13115,6 +13576,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13173,6 +13635,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13196,6 +13659,8 @@
               "can-force-delete": true,
               "can-force-unlock": true,
               "can-lock": true,
+              "can-manage-team-access": false,
+              "can-move": true,
               "can-queue-destroy": true,
               "can-queue-run": true,
               "can-read-settings": true,
@@ -13203,6 +13668,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13261,6 +13727,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13284,6 +13751,8 @@
               "can-force-delete": true,
               "can-force-unlock": true,
               "can-lock": true,
+              "can-manage-team-access": false,
+              "can-move": true,
               "can-queue-destroy": true,
               "can-queue-run": true,
               "can-read-settings": true,
@@ -13291,6 +13760,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13349,6 +13819,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13372,6 +13843,8 @@
               "can-force-delete": true,
               "can-force-unlock": true,
               "can-lock": true,
+              "can-manage-team-access": false,
+              "can-move": true,
               "can-queue-destroy": true,
               "can-queue-run": true,
               "can-read-settings": true,
@@ -13379,6 +13852,7 @@
               "can-update": true,
               "can-update-variable": true
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13603,6 +14077,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13627,6 +14102,8 @@
               "can-force-delete": true,
               "can-force-unlock": false,
               "can-lock": false,
+              "can-manage-team-access": false,
+              "can-move": false,
               "can-queue-destroy": false,
               "can-queue-run": false,
               "can-read-settings": true,
@@ -13634,6 +14111,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13650,8 +14128,22 @@
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
-            "vcs-branch": "",
-            "vcs-repo": null,
+            "vcs-account-name": "golden-recording",
+            "vcs-branch": "main",
+            "vcs-connection-id": "\u003cuuid\u003e",
+            "vcs-repo": {
+              "branch": "main",
+              "display-identifier": "golden-recording/infra",
+              "github-app-installation-id": "1",
+              "identifier": "golden-recording/infra",
+              "ingress-submodules": false,
+              "oauth-token-id": "",
+              "repository-http-url": "",
+              "service-provider": "github",
+              "tags": false,
+              "tags-regex": "",
+              "webhook-url": ""
+            },
             "working-directory": ""
           },
           "id": "\u003cid\u003e",
@@ -13695,6 +14187,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13718,6 +14211,8 @@
               "can-force-delete": true,
               "can-force-unlock": false,
               "can-lock": false,
+              "can-manage-team-access": false,
+              "can-move": false,
               "can-queue-destroy": false,
               "can-queue-run": false,
               "can-read-settings": true,
@@ -13725,6 +14220,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13783,6 +14279,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13806,6 +14303,8 @@
               "can-force-delete": true,
               "can-force-unlock": false,
               "can-lock": false,
+              "can-manage-team-access": false,
+              "can-move": false,
               "can-queue-destroy": false,
               "can-queue-run": false,
               "can-read-settings": true,
@@ -13813,6 +14312,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13871,6 +14371,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13894,6 +14395,8 @@
               "can-force-delete": true,
               "can-force-unlock": false,
               "can-lock": false,
+              "can-manage-team-access": false,
+              "can-move": false,
               "can-queue-destroy": false,
               "can-queue-run": false,
               "can-read-settings": true,
@@ -13901,6 +14404,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -13959,6 +14463,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -13982,6 +14487,8 @@
               "can-force-delete": true,
               "can-force-unlock": false,
               "can-lock": false,
+              "can-manage-team-access": false,
+              "can-move": false,
               "can-queue-destroy": false,
               "can-queue-run": false,
               "can-read-settings": true,
@@ -13989,6 +14496,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -14047,6 +14555,7 @@
             "allow-destroy-plan": true,
             "assessments-enabled": false,
             "auto-apply": false,
+            "auto-apply-policy": "all-changes",
             "auto-apply-run-trigger": false,
             "auto-destroy-activity-duration": null,
             "auto-destroy-at": null,
@@ -14070,6 +14579,8 @@
               "can-force-delete": true,
               "can-force-unlock": false,
               "can-lock": false,
+              "can-manage-team-access": false,
+              "can-move": false,
               "can-queue-destroy": false,
               "can-queue-run": false,
               "can-read-settings": true,
@@ -14077,6 +14588,7 @@
               "can-update": false,
               "can-update-variable": false
             },
+            "plan-expiry-hours": "\u003cinteger\u003e",
             "provider-lock-mode": "inherit",
             "queue-all-runs": true,
             "resource-count": "\u003cinteger\u003e",
@@ -14305,6 +14817,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -14328,6 +14841,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": false,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -14335,6 +14850,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -14389,6 +14905,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -14412,6 +14929,8 @@
             "can-force-delete": true,
             "can-force-unlock": false,
             "can-lock": false,
+            "can-manage-team-access": false,
+            "can-move": false,
             "can-queue-destroy": false,
             "can-queue-run": false,
             "can-read-settings": true,
@@ -14419,6 +14938,7 @@
             "can-update": false,
             "can-update-variable": false
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -14563,6 +15083,9 @@
             },
             "mirror": null,
             "provider-lock-mode-default": "update",
+            "registry-max-concurrent-publishes": "\u003cinteger\u003e",
+            "registry-max-concurrent-publishes-per-organization": "\u003cinteger\u003e",
+            "registry-storage-limit": "\u003cinteger\u003e",
             "run-timeout-default": "\u003cinteger\u003e",
             "run-timeout-max": "\u003cinteger\u003e",
             "runner-rate-limit": {
@@ -14600,6 +15123,9 @@
           "is-unified": false,
           "job-templates-count": "\u003cinteger\u003e",
           "name": "data",
+          "permissions": {
+            "can-manage-team-access": false
+          },
           "playbooks-count": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "run-timeout": "\u003cinteger\u003e",
@@ -14768,6 +15294,113 @@
       }
     }
   },
+  "/api/v2/projects/:id/effective-team-access": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "access": "admin",
+            "grant-id": "\u003cuuid\u003e",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "application-developers"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "access": "admin",
+            "grant-id": "\u003cuuid\u003e",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "owners"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "access": "admin",
+            "grant-id": "\u003cuuid\u003e",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "platform-engineering"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "access": "admin",
+            "grant-id": "\u003cuuid\u003e",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "security"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "organization-access": {
+              "access-secret-teams": true,
+              "manage-agent-pools": true,
+              "manage-ansible": true,
+              "manage-ansible-credentials": true,
+              "manage-ansible-inventories": true,
+              "manage-ansible-job-templates": true,
+              "manage-ansible-jobs": true,
+              "manage-ansible-playbooks": true,
+              "manage-ansible-schedules": true,
+              "manage-membership": true,
+              "manage-modules": true,
+              "manage-organization-access": true,
+              "manage-policies": true,
+              "manage-policy-overrides": true,
+              "manage-projects": true,
+              "manage-providers": true,
+              "manage-run-tasks": true,
+              "manage-teams": true,
+              "manage-vcs-settings": true,
+              "manage-workspaces": true,
+              "read-ansible": true,
+              "read-ansible-credentials": true,
+              "read-ansible-inventories": true,
+              "read-ansible-job-templates": true,
+              "read-ansible-jobs": true,
+              "read-ansible-playbooks": true,
+              "read-ansible-schedules": true,
+              "read-projects": true,
+              "read-workspaces": true
+            },
+            "source": "organization",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "owners"
+          },
+          "id": "organization-\u003cuuid\u003e",
+          "type": "effective-team-access"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
   "/api/v2/projects/:id/notification-configurations": {
     "read": 200,
     "write": 200,
@@ -14921,6 +15554,96 @@
     "admin": 200,
     "body": {
       "data": [],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
+  "/api/v2/projects/:id/varsets": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "description": "Tags applied to every managed resource. Attached to all workspaces.",
+            "global": true,
+            "name": "global-tags",
+            "priority": false,
+            "project-count": "\u003cinteger\u003e",
+            "updated-at": "\u003ctimestamp\u003e",
+            "var-count": "\u003cinteger\u003e",
+            "workspace-count": "\u003cinteger\u003e"
+          },
+          "id": "\u003cid\u003e",
+          "links": {
+            "self": "/api/v2/varsets/\u003cid\u003e"
+          },
+          "relationships": {
+            "organization": {
+              "data": {
+                "id": "demo",
+                "type": "organizations"
+              }
+            },
+            "parent": {
+              "data": {
+                "id": "demo",
+                "type": "organizations"
+              }
+            },
+            "vars": {
+              "data": [
+                {
+                  "attributes": {
+                    "category": "terraform",
+                    "description": "",
+                    "hcl": false,
+                    "key": "cost_center",
+                    "sensitive": false,
+                    "value": "platform-1042"
+                  },
+                  "id": "\u003cid\u003e",
+                  "type": "vars"
+                },
+                {
+                  "attributes": {
+                    "category": "terraform",
+                    "description": "",
+                    "hcl": false,
+                    "key": "managed_by",
+                    "sensitive": false,
+                    "value": "stackweaver"
+                  },
+                  "id": "\u003cid\u003e",
+                  "type": "vars"
+                },
+                {
+                  "attributes": {
+                    "category": "terraform",
+                    "description": "",
+                    "hcl": false,
+                    "key": "owner",
+                    "sensitive": false,
+                    "value": "platform-engineering"
+                  },
+                  "id": "\u003cid\u003e",
+                  "type": "vars"
+                }
+              ]
+            }
+          },
+          "type": "varsets"
+        }
+      ],
       "meta": {
         "pagination": {
           "current-page": "\u003cinteger\u003e",
@@ -15262,19 +15985,24 @@
             "can-force-cancel": true,
             "can-force-execute": true
           },
+          "plan-expires-at": null,
           "plan-only": false,
           "position-in-queue": "\u003cinteger\u003e",
           "refresh": true,
           "refresh-only": false,
+          "replace-addrs": null,
           "source": "tfe-api",
           "started-at": "\u003ctimestamp\u003e",
           "status": "canceled",
+          "status-detail": "",
           "status-timestamps": {
             "canceled-at": "\u003ctimestamp\u003e",
             "plan-queueable-at": "\u003ctimestamp\u003e",
             "planning-at": "\u003ctimestamp\u003e"
           },
-          "updated-at": "\u003ctimestamp\u003e"
+          "target-addrs": null,
+          "updated-at": "\u003ctimestamp\u003e",
+          "variables": []
         },
         "id": "\u003cid\u003e",
         "relationships": {
@@ -15326,19 +16054,24 @@
             "can-force-cancel": false,
             "can-force-execute": false
           },
+          "plan-expires-at": null,
           "plan-only": false,
           "position-in-queue": "\u003cinteger\u003e",
           "refresh": true,
           "refresh-only": false,
+          "replace-addrs": null,
           "source": "tfe-api",
           "started-at": "\u003ctimestamp\u003e",
           "status": "canceled",
+          "status-detail": "",
           "status-timestamps": {
             "canceled-at": "\u003ctimestamp\u003e",
             "plan-queueable-at": "\u003ctimestamp\u003e",
             "planning-at": "\u003ctimestamp\u003e"
           },
-          "updated-at": "\u003ctimestamp\u003e"
+          "target-addrs": null,
+          "updated-at": "\u003ctimestamp\u003e",
+          "variables": []
         },
         "id": "\u003cid\u003e",
         "relationships": {
@@ -17521,6 +18254,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -17544,6 +18278,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": false,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -17551,6 +18287,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -17605,6 +18342,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -17628,6 +18366,8 @@
             "can-force-delete": true,
             "can-force-unlock": false,
             "can-lock": false,
+            "can-manage-team-access": false,
+            "can-move": false,
             "can-queue-destroy": false,
             "can-queue-run": false,
             "can-read-settings": true,
@@ -17635,6 +18375,7 @@
             "can-update": false,
             "can-update-variable": false
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -17887,12 +18628,19 @@
           "created_at": "\u003ctimestamp\u003e",
           "health-status": "healthy",
           "installation_id": "1",
+          "organization-scoped": true,
           "provider": "github",
           "token_expires_at": "\u003ctimestamp\u003e",
           "updated_at": "\u003ctimestamp\u003e"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
+          "allowed-projects": {
+            "data": [],
+            "meta": {
+              "total": "\u003cinteger\u003e"
+            }
+          },
           "organization": {
             "data": {
               "id": "\u003cuuid\u003e",
@@ -17911,7 +18659,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -17984,7 +18732,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -17998,7 +18746,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -18012,7 +18760,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -18026,7 +18774,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -18040,7 +18788,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -18054,7 +18802,7 @@
     "body": {
       "errors": [
         {
-          "detail": "resource not found",
+          "detail": "VCS connection not found",
           "status": "404",
           "title": "Not Found"
         }
@@ -18135,6 +18883,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -18158,6 +18907,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": false,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -18165,6 +18916,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -18219,6 +18971,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -18242,6 +18995,8 @@
             "can-force-delete": true,
             "can-force-unlock": false,
             "can-lock": false,
+            "can-manage-team-access": false,
+            "can-move": false,
             "can-queue-destroy": false,
             "can-queue-run": false,
             "can-read-settings": true,
@@ -18249,6 +19004,7 @@
             "can-update": false,
             "can-update-variable": false
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -18291,6 +19047,177 @@
           }
         },
         "type": "workspaces"
+      }
+    }
+  },
+  "/api/v2/workspaces/:id/all-vars": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "category": "env",
+            "hcl": false,
+            "key": "TF_LOG",
+            "sensitive": false,
+            "value": "INFO"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "api_token",
+            "sensitive": true,
+            "value": null
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "cost_center",
+            "sensitive": false,
+            "value": "platform-1042"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "environment",
+            "sensitive": false,
+            "value": "production"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "instance_type",
+            "sensitive": false,
+            "value": "t3.medium"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "managed_by",
+            "sensitive": false,
+            "value": "stackweaver"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "owner",
+            "sensitive": false,
+            "value": "platform-engineering"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        },
+        {
+          "attributes": {
+            "category": "terraform",
+            "hcl": false,
+            "key": "region",
+            "sensitive": false,
+            "value": "eu-west-1"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "configurable": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "vars"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
       }
     }
   },
@@ -18432,6 +19359,109 @@
       }
     }
   },
+  "/api/v2/workspaces/:id/effective-team-access": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "access": "admin",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "application-developers"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "access": "admin",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "owners"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "access": "admin",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "platform-engineering"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "access": "admin",
+            "project-id": "\u003cuuid\u003e",
+            "source": "project",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "security"
+          },
+          "id": "\u003cuuid\u003e",
+          "type": "effective-team-access"
+        },
+        {
+          "attributes": {
+            "organization-access": {
+              "access-secret-teams": true,
+              "manage-agent-pools": true,
+              "manage-ansible": true,
+              "manage-ansible-credentials": true,
+              "manage-ansible-inventories": true,
+              "manage-ansible-job-templates": true,
+              "manage-ansible-jobs": true,
+              "manage-ansible-playbooks": true,
+              "manage-ansible-schedules": true,
+              "manage-membership": true,
+              "manage-modules": true,
+              "manage-organization-access": true,
+              "manage-policies": true,
+              "manage-policy-overrides": true,
+              "manage-projects": true,
+              "manage-providers": true,
+              "manage-run-tasks": true,
+              "manage-teams": true,
+              "manage-vcs-settings": true,
+              "manage-workspaces": true,
+              "read-ansible": true,
+              "read-ansible-credentials": true,
+              "read-ansible-inventories": true,
+              "read-ansible-job-templates": true,
+              "read-ansible-jobs": true,
+              "read-ansible-playbooks": true,
+              "read-ansible-schedules": true,
+              "read-projects": true,
+              "read-workspaces": true
+            },
+            "source": "organization",
+            "team-id": "\u003cuuid\u003e",
+            "team-name": "owners"
+          },
+          "id": "organization-\u003cuuid\u003e",
+          "type": "effective-team-access"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
+      }
+    }
+  },
   "/api/v2/workspaces/:id/notification-configurations": {
     "read": 200,
     "write": 200,
@@ -18465,6 +19495,20 @@
           "TF_WORKSPACE_NAME"
         ]
       }
+    }
+  },
+  "/api/v2/workspaces/:id/project-move": {
+    "read": 403,
+    "write": 403,
+    "admin": 403,
+    "body": {
+      "errors": [
+        {
+          "detail": "you must administer both projects to move the workspace",
+          "status": "403",
+          "title": "Forbidden"
+        }
+      ]
     }
   },
   "/api/v2/workspaces/:id/relationships/team-access": {
@@ -18562,18 +19606,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "canceled",
+            "status-detail": "",
             "status-timestamps": {
               "canceled-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -18624,18 +19672,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -18686,18 +19738,22 @@
               "can-force-cancel": true,
               "can-force-execute": true
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -18734,7 +19790,12 @@
           "total-pages": "\u003cinteger\u003e"
         },
         "run-create-attributes": [
-          "allow-empty-apply"
+          "allow-empty-apply",
+          "refresh",
+          "refresh-only",
+          "replace-addrs",
+          "target-addrs",
+          "variables"
         ]
       }
     },
@@ -18765,18 +19826,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "canceled",
+            "status-detail": "",
             "status-timestamps": {
               "canceled-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -18827,18 +19892,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -18889,18 +19958,22 @@
               "can-force-cancel": false,
               "can-force-execute": false
             },
+            "plan-expires-at": null,
             "plan-only": false,
             "position-in-queue": "\u003cinteger\u003e",
             "refresh": true,
             "refresh-only": false,
+            "replace-addrs": null,
             "source": "tfe-api",
             "started-at": "\u003ctimestamp\u003e",
             "status": "applied",
+            "status-detail": "",
             "status-timestamps": {
               "applied-at": "\u003ctimestamp\u003e",
               "plan-queueable-at": "\u003ctimestamp\u003e",
               "planning-at": "\u003ctimestamp\u003e"
             },
+            "target-addrs": null,
             "updated-at": "\u003ctimestamp\u003e"
           },
           "id": "\u003cid\u003e",
@@ -18937,7 +20010,12 @@
           "total-pages": "\u003cinteger\u003e"
         },
         "run-create-attributes": [
-          "allow-empty-apply"
+          "allow-empty-apply",
+          "refresh",
+          "refresh-only",
+          "replace-addrs",
+          "target-addrs",
+          "variables"
         ]
       }
     }
@@ -19195,6 +20273,96 @@
           }
         },
         "type": "vars"
+      }
+    }
+  },
+  "/api/v2/workspaces/:id/varsets": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "data": [
+        {
+          "attributes": {
+            "description": "Tags applied to every managed resource. Attached to all workspaces.",
+            "global": true,
+            "name": "global-tags",
+            "priority": false,
+            "project-count": "\u003cinteger\u003e",
+            "updated-at": "\u003ctimestamp\u003e",
+            "var-count": "\u003cinteger\u003e",
+            "workspace-count": "\u003cinteger\u003e"
+          },
+          "id": "\u003cid\u003e",
+          "links": {
+            "self": "/api/v2/varsets/\u003cid\u003e"
+          },
+          "relationships": {
+            "organization": {
+              "data": {
+                "id": "demo",
+                "type": "organizations"
+              }
+            },
+            "parent": {
+              "data": {
+                "id": "demo",
+                "type": "organizations"
+              }
+            },
+            "vars": {
+              "data": [
+                {
+                  "attributes": {
+                    "category": "terraform",
+                    "description": "",
+                    "hcl": false,
+                    "key": "cost_center",
+                    "sensitive": false,
+                    "value": "platform-1042"
+                  },
+                  "id": "\u003cid\u003e",
+                  "type": "vars"
+                },
+                {
+                  "attributes": {
+                    "category": "terraform",
+                    "description": "",
+                    "hcl": false,
+                    "key": "managed_by",
+                    "sensitive": false,
+                    "value": "stackweaver"
+                  },
+                  "id": "\u003cid\u003e",
+                  "type": "vars"
+                },
+                {
+                  "attributes": {
+                    "category": "terraform",
+                    "description": "",
+                    "hcl": false,
+                    "key": "owner",
+                    "sensitive": false,
+                    "value": "platform-engineering"
+                  },
+                  "id": "\u003cid\u003e",
+                  "type": "vars"
+                }
+              ]
+            }
+          },
+          "type": "varsets"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        }
       }
     }
   },

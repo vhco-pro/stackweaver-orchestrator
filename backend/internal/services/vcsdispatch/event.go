@@ -226,7 +226,7 @@ func RecordComparisonEvent(tx *gorm.DB, row *models.VCSComparison, cp *models.VC
 				reached.Inventories++
 			case comparisonWorkspace:
 				var workspaces []models.Workspace
-				if err := tx.Select("workspaces.name").Joins("JOIN projects p ON p.id = workspaces.project_id").
+				if err := tx.Select("workspaces.name").Joins("JOIN projects p ON p.id = workspaces.project_id AND p.deleted_at IS NULL").
 					Where("workspaces.id = ? AND p.organization_id = ?", e.ResourceID, row.OrganizationID).Find(&workspaces).Error; err != nil {
 					return err
 				}

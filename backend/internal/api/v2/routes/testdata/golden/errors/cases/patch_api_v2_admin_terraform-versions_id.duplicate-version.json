@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/admin/terraform-versions/:id",
+  "case": "duplicate-version",
+  "summary": "Another Terraform version already uses the requested version.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The Terraform version is already registered",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

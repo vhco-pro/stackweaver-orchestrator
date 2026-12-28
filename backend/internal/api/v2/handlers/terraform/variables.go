@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -237,6 +238,63 @@ func (h *VariableHandlerV2) ListByWorkspace(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, variablesData, jsonapi.NewFullPageMeta(len(variablesData)))
 }
 
+// WorkspaceInputAttributes is the vars payload for an applying workspace input.
+type WorkspaceInputAttributes struct {
+	Key       string  `json:"key"`
+	Value     *string `json:"value"`
+	Category  string  `json:"category"`
+	HCL       bool    `json:"hcl"`
+	Sensitive bool    `json:"sensitive"`
+}
+
+// ListAllByWorkspace returns all workspace inputs in ascending precedence.
+func (h *VariableHandlerV2) ListAllByWorkspace(c *gin.Context) {
+	ctx := c.Request.Context()
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	workspace, err := h.workspaceRepo.WithContext(ctx).GetByID(c.Param("id"))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		middleware.ResourceNotFound(c)
+		return
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Loading workspace")
+		return
+	}
+	allowed, err := h.rbacService.CheckWorkspacePermission(ctx, user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+	if err == nil && allowed {
+		allowed, err = h.rbacService.CheckVariablePermission(ctx, user.ID, workspace.ID, workspace.ProjectID, "read")
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking variable permissions")
+		return
+	}
+	if !allowed {
+		middleware.ResourceNotFound(c)
+		return
+	}
+
+	inputs, err := h.variableService.ListWorkspaceInputs(ctx, workspace)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Listing workspace inputs")
+		return
+	}
+	data := make([]jsonapi.Resource[WorkspaceInputAttributes], len(inputs))
+	for i, v := range inputs {
+		data[i] = jsonapi.Resource[WorkspaceInputAttributes]{
+			ID: v.ID, Type: "vars",
+			Attributes: WorkspaceInputAttributes{
+				Key: v.Key, Value: v.Value, Category: v.Category, HCL: v.HCL, Sensitive: v.Sensitive,
+			},
+			Relationships: WorkspaceVariableRelationships{Configurable: jsonapi.ToOne(workspace.ID, "workspaces")},
+		}
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewFullPageMeta(len(data)))
+}
+
 // Get returns a single workspace variable by ID (TFE-compatible).
 // GET /api/v2/workspaces/:id/vars/:variable_id
 // Provider uses this for Read/refresh; missing endpoint caused 404 → "resource gone" → drift.
@@ -391,6 +449,10 @@ func (h *VariableHandlerV2) Create(c *gin.Context) {
 	}
 
 	if err := h.variableRepo.Create(variable); err != nil {
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Variable with this key already exists in this workspace")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create variable")
 		return
 	}

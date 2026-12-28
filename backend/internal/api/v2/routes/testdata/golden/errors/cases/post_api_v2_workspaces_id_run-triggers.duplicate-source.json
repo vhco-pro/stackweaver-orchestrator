@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/run-triggers",
+  "case": "duplicate-source",
+  "summary": "The source already triggers this workspace.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "a run trigger already exists for this source and target",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

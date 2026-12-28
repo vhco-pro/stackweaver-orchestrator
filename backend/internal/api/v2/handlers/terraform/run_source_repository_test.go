@@ -78,6 +78,11 @@ func TestRunSourceRepository_ListReusesLookups(t *testing.T) {
 		require.NoError(t, f.db.Create(run).Error)
 	}
 
+	var workspace models.Workspace
+	require.NoError(t, f.db.Take(&workspace, "id = ?", f.workspace).Error)
+	require.NoError(t, f.db.Model(connection).UpdateColumn("organization_scoped", false).Error)
+	require.NoError(t, f.db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", connection.ID, workspace.ProjectID).Error)
+
 	var workspaceReads, connectionReads int
 	query := f.db.Callback().Query()
 	const callback = "test:count_run_source_lookups"

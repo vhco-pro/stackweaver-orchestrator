@@ -61,15 +61,11 @@ func TestUnsupportedRunOptions(t *testing.T) {
 		},
 		{name: "refresh-only false", opts: tfe.RunCreateOptions{RefreshOnly: tfe.Bool(false)}},
 		{name: "allow-config-generation false", opts: tfe.RunCreateOptions{AllowConfigGeneration: tfe.Bool(false)}},
-		{name: "target", opts: tfe.RunCreateOptions{TargetAddrs: []string{"null_resource.a"}}, want: []string{"target-addrs (-target)"}},
-		{name: "replace", opts: tfe.RunCreateOptions{ReplaceAddrs: []string{"null_resource.a"}}, want: []string{"replace-addrs (-replace)"}},
-		{name: "refresh-only", opts: tfe.RunCreateOptions{RefreshOnly: tfe.Bool(true)}, want: []string{"refresh-only (-refresh-only)"}},
-		{name: "no refresh", opts: tfe.RunCreateOptions{Refresh: tfe.Bool(false)}, want: []string{"refresh false (-refresh=false)"}},
-		{
-			name: "variables",
-			opts: tfe.RunCreateOptions{Variables: []*tfe.RunVariable{{Key: "env", Value: `"prod"`}}},
-			want: []string{"variables (-var, -var-file, TF_VAR_ environment variables)"},
-		},
+		{name: "target", opts: tfe.RunCreateOptions{TargetAddrs: []string{"null_resource.a"}}},
+		{name: "replace", opts: tfe.RunCreateOptions{ReplaceAddrs: []string{"null_resource.a"}}},
+		{name: "refresh-only", opts: tfe.RunCreateOptions{RefreshOnly: tfe.Bool(true)}},
+		{name: "no refresh", opts: tfe.RunCreateOptions{Refresh: tfe.Bool(false)}},
+		{name: "variables", opts: tfe.RunCreateOptions{Variables: []*tfe.RunVariable{{Key: "env", Value: `"prod"`}}}},
 		{name: "invoke", opts: tfe.RunCreateOptions{InvokeActionAddrs: []string{"action.x.y"}}, want: []string{"invoke-action-addrs (-invoke)"}},
 		{name: "policies", opts: tfe.RunCreateOptions{PolicyPaths: []string{"policies"}}, want: []string{"policy-paths"}},
 		{name: "config generation", opts: tfe.RunCreateOptions{AllowConfigGeneration: tfe.Bool(true)}, want: []string{"allow-config-generation (-generate-config-out)"}},
@@ -80,8 +76,8 @@ func TestUnsupportedRunOptions(t *testing.T) {
 		{name: "both false", opts: tfe.RunCreateOptions{AllowEmptyApply: tfe.Bool(false), MinimalRefresh: tfe.Bool(false)}},
 		{
 			name: "every one is named",
-			opts: tfe.RunCreateOptions{TargetAddrs: []string{"a.b"}, Refresh: tfe.Bool(false)},
-			want: []string{"target-addrs (-target)", "refresh false (-refresh=false)"},
+			opts: tfe.RunCreateOptions{PolicyPaths: []string{"policies"}, MinimalRefresh: tfe.Bool(true)},
+			want: []string{"policy-paths", "minimal-refresh (-minimal-refresh)"},
 		},
 	}
 	for _, tt := range tests {

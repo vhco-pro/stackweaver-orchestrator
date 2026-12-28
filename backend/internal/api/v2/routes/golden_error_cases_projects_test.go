@@ -24,20 +24,20 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// The project delete 409 (#1599): a project that still owns workspaces, inventories, credentials,
+// The project delete 409 (#1599): a project that still owns inventories, credentials,
 // variable sets, workflows or an Ansible configuration is not deleted.
 
 const (
 	projectOwnsResourcesCase    = "owns-resources"
-	projectOwnsResourcesSummary = "The project still owns resources named in the error detail (workspaces, Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration); move them where supported or delete them before retrying."
+	projectOwnsResourcesSummary = "The project still owns resources named in the error detail (Ansible inventories, Ansible credentials, variable sets, Ansible workflows or an Ansible configuration); move them where supported or delete them before retrying."
 )
 
-func projectWithWorkspace(t *testing.T, w *writeRun) *models.Project {
+func projectWithInventory(t *testing.T, w *writeRun) *models.Project {
 	t.Helper()
 	project := platformEmptyProject(t, w)
-	ws := &models.Workspace{ProjectID: project.ID, Name: "golden-refused-" + uuid.NewString()[:8]}
-	if err := w.db.Create(ws).Error; err != nil {
-		t.Fatalf("creating a workspace in the project: %v", err)
+	inventory := &models.AnsibleInventory{OrganizationID: project.OrganizationID, ProjectID: &project.ID, Name: "golden-refused-" + uuid.NewString()[:8]}
+	if err := w.db.Create(inventory).Error; err != nil {
+		t.Fatalf("creating an inventory in the project: %v", err)
 	}
 	return project
 }
@@ -49,7 +49,7 @@ var projectDeleteErrorCases = []errorCase{
 		summary: projectOwnsResourcesSummary,
 		status:  http.StatusConflict,
 		prepare: func(t *testing.T, w *writeRun) *http.Request {
-			project := projectWithWorkspace(t, w)
+			project := projectWithInventory(t, w)
 			return w.jsonRequest(t, http.MethodDelete, "/api/v2/organizations/"+w.org()+"/projects/"+project.Name, nil)
 		},
 	},
@@ -59,7 +59,7 @@ var projectDeleteErrorCases = []errorCase{
 		summary: projectOwnsResourcesSummary,
 		status:  http.StatusConflict,
 		prepare: func(t *testing.T, w *writeRun) *http.Request {
-			project := projectWithWorkspace(t, w)
+			project := projectWithInventory(t, w)
 			return w.jsonRequest(t, http.MethodDelete, "/api/v2/projects/"+project.ID.String(), nil)
 		},
 	},
@@ -70,7 +70,7 @@ func init() {
 }
 
 // TestProjectDeleteErrorCaseFixturesMatchHandler drives both project delete routes through the
-// full router against a project with a workspace and verifies that each live 409 response matches
+// full router against a project with an inventory and verifies that each live 409 response matches
 // its committed error case fixture (#1599).
 func TestProjectDeleteErrorCaseFixturesMatchHandler(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
@@ -103,7 +103,7 @@ func TestProjectDeleteErrorCaseFixturesMatchHandler(t *testing.T) {
 		t.Fatalf("creating organization: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := db.Where("id = ?", org.ID).Delete(&models.Organization{}).Error; err != nil {
+		if err := db.Unscoped().Where("id = ?", org.ID).Delete(&models.Organization{}).Error; err != nil {
 			t.Errorf("cleaning up organization %s: %v", org.ID, err)
 		}
 	})
@@ -143,18 +143,18 @@ func TestProjectDeleteErrorCaseFixturesMatchHandler(t *testing.T) {
 		t.Fatalf("creating project: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := db.Where("id = ?", project.ID).Delete(&models.Project{}).Error; err != nil {
+		if err := db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{}).Error; err != nil {
 			t.Errorf("cleaning up project %s: %v", project.ID, err)
 		}
 	})
 
-	ws := &models.Workspace{ProjectID: project.ID, Name: "projdel409-ws-" + sfx}
-	if err := db.Create(ws).Error; err != nil {
-		t.Fatalf("creating workspace: %v", err)
+	inventory := &models.AnsibleInventory{OrganizationID: org.ID, ProjectID: &project.ID, Name: "projdel409-inventory-" + sfx}
+	if err := db.Create(inventory).Error; err != nil {
+		t.Fatalf("creating inventory: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := db.Where("id = ?", ws.ID).Delete(&models.Workspace{}).Error; err != nil {
-			t.Errorf("cleaning up workspace %s: %v", ws.ID, err)
+		if err := db.Where("id = ?", inventory.ID).Delete(&models.AnsibleInventory{}).Error; err != nil {
+			t.Errorf("cleaning up inventory %s: %v", inventory.ID, err)
 		}
 	})
 
@@ -196,6 +196,12 @@ func TestProjectDeleteErrorCaseFixturesMatchHandler(t *testing.T) {
 			}
 			method, path, _ := strings.Cut(ec.route, " ")
 			name := errorcases.CaseFileName(method, path, ec.name)
+			if *updateGolden {
+				if err := writeGoldenCaseFile(name, recorded); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
 			committed, err := readGoldenCaseFile(name)
 			if err != nil {
 				t.Fatalf("%s has no committed fixture %s: %v", ec.label(), name, err)

@@ -59,16 +59,18 @@ type WorkspaceActions struct {
 // and without it `terraform destroy` refuses unless force_delete=true. SafeDeleteByID is real,
 // so the capability is advertised.
 type WorkspacePermissions struct {
-	CanUpdate         bool `json:"can-update"`
-	CanDestroy        bool `json:"can-destroy"`
-	CanQueueDestroy   bool `json:"can-queue-destroy"`
-	CanQueueRun       bool `json:"can-queue-run"`
-	CanUpdateVariable bool `json:"can-update-variable"`
-	CanLock           bool `json:"can-lock"`
-	CanUnlock         bool `json:"can-unlock"`
-	CanForceUnlock    bool `json:"can-force-unlock"`
-	CanReadSettings   bool `json:"can-read-settings"`
-	CanForceDelete    bool `json:"can-force-delete"`
+	CanManageTeamAccess bool `json:"can-manage-team-access"`
+	CanUpdate           bool `json:"can-update"`
+	CanDestroy          bool `json:"can-destroy"`
+	CanQueueDestroy     bool `json:"can-queue-destroy"`
+	CanQueueRun         bool `json:"can-queue-run"`
+	CanUpdateVariable   bool `json:"can-update-variable"`
+	CanLock             bool `json:"can-lock"`
+	CanUnlock           bool `json:"can-unlock"`
+	CanForceUnlock      bool `json:"can-force-unlock"`
+	CanMove             bool `json:"can-move"`
+	CanReadSettings     bool `json:"can-read-settings"`
+	CanForceDelete      bool `json:"can-force-delete"`
 }
 
 // WorkspaceSettingOverwrites reports which settings the workspace defines itself versus
@@ -96,6 +98,8 @@ type WorkspaceAttributes struct {
 	TerraformVersion        string            `json:"terraform-version"`
 	WorkingDirectory        string            `json:"working-directory"`
 	AutoApply               bool              `json:"auto-apply"`
+	AutoApplyPolicy         string            `json:"auto-apply-policy"`
+	PlanExpiryHours         int               `json:"plan-expiry-hours"`
 	AutoQueueRuns           bool              `json:"auto-queue-runs"`
 	QueueAllRuns            bool              `json:"queue-all-runs"`
 	SpeculativeEnabled      bool              `json:"speculative-enabled"`
@@ -264,25 +268,31 @@ type RunPermissions struct {
 // context and runner extensions. Presence rules preserved from the map builder: the commit,
 // branch, PR, timestamp, error and runner members appear only when set.
 type RunAttributes struct {
-	Status           string              `json:"status"`
-	EngineVersion    *string             `json:"engine-version"`
-	Operation        string              `json:"operation"`
-	IsDestroy        bool                `json:"is-destroy"`
-	PlanOnly         bool                `json:"plan-only"`
-	Message          string              `json:"message"`
-	AutoApply        bool                `json:"auto-apply"`
-	AllowEmptyApply  bool                `json:"allow-empty-apply"`
-	Refresh          bool                `json:"refresh"`
-	RefreshOnly      bool                `json:"refresh-only"`
-	PositionInQueue  int                 `json:"position-in-queue"`
-	CanceledAt       *string             `json:"canceled-at"`
-	Source           string              `json:"source"`
-	CreatedAt        string              `json:"created-at"`
-	UpdatedAt        string              `json:"updated-at"`
-	StatusTimestamps RunStatusTimestamps `json:"status-timestamps"`
-	HasChanges       bool                `json:"has-changes"`
-	Actions          RunActions          `json:"actions"`
-	Permissions      RunPermissions      `json:"permissions"`
+	Status            string              `json:"status"`
+	StatusDetail      string              `json:"status-detail"`
+	PlanExpiresAt     *string             `json:"plan-expires-at"`
+	EngineVersion     *string             `json:"engine-version"`
+	Operation         string              `json:"operation"`
+	IsDestroy         bool                `json:"is-destroy"`
+	PlanOnly          bool                `json:"plan-only"`
+	Message           string              `json:"message"`
+	AutoApply         bool                `json:"auto-apply"`
+	AllowEmptyApply   bool                `json:"allow-empty-apply"`
+	Refresh           bool                `json:"refresh"`
+	RefreshOnly       bool                `json:"refresh-only"`
+	TargetAddrs       []string            `json:"target-addrs"`
+	ReplaceAddrs      []string            `json:"replace-addrs"`
+	AddressesRedacted bool                `json:"addresses-redacted,omitempty"`
+	Variables         *[]RunVariable      `json:"variables,omitempty"`
+	PositionInQueue   int                 `json:"position-in-queue"`
+	CanceledAt        *string             `json:"canceled-at"`
+	Source            string              `json:"source"`
+	CreatedAt         string              `json:"created-at"`
+	UpdatedAt         string              `json:"updated-at"`
+	StatusTimestamps  RunStatusTimestamps `json:"status-timestamps"`
+	HasChanges        bool                `json:"has-changes"`
+	Actions           RunActions          `json:"actions"`
+	Permissions       RunPermissions      `json:"permissions"`
 
 	ConfigurationVersionSource string `json:"configuration-version-source,omitempty"`
 	CommitHash                 string `json:"commit-hash,omitempty"`

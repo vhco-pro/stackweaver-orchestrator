@@ -210,62 +210,73 @@ func TestWebhookInventorySync_FailedBindingReadRecordsTheRetryReason(t *testing.
 
 // A webhook whose failure record's lock wait is canceled writes nothing, and the next request
 // queues (#1113, D2; AC-23). The request fails on a binding read; another session holds the
-// inventory's sync lock when the record asks for it, until the webhook's bounded context cancels
-// the wait. TestWebhookInventorySync_TimedOutLockWaitWritesNothing cancels the request's own wait.
+// inventory's sync lock when the record asks for it. Cancel that wait once PostgreSQL sees it.
 func TestWebhookInventorySync_CanceledRecordWaitWritesNothing(t *testing.T) {
 	f := setupWorkItemRunner(t)
-	// Only the failure record's wait for the lock is meant to run out of time. The request before
-	// it must get as far as its failed read, so it keeps the time a webhook request has, and the
-	// limit is shortened once that request has asked for its lock: the record's limit is set after.
-	const recordWait = 300 * time.Millisecond
-	prev := webhookSyncTimeout
-	t.Cleanup(func() { webhookSyncTimeout = prev })
 	h := &VCSAppInstallationHandlerV2{workItems: f.items}
 	inv := f.boundFileSyncInventory(t)
 	f.failFirstReadOf(t, "identity_bindings")
 
-	var (
-		calls  atomic.Int32
+	type recordWait struct {
 		holder *gorm.DB
-	)
-	f.onSyncLock(t, true, func(*gorm.DB) {
-		// The first is the failed request's lock, the second the failure record's.
-		switch calls.Add(1) {
-		case 1:
-			webhookSyncTimeout = recordWait
-		case 2:
-			holder = f.db.Begin()
-			holder.Exec("SELECT pg_advisory_xact_lock(?)", ansible.InventorySyncLockKey(inv.ID))
-		}
-	})
-	start := time.Now()
-	h.requestInventorySync(inv)
-	waited := time.Since(start)
-	if holder == nil {
-		t.Fatal("the failure record never asked for the lock")
+		cancel context.CancelFunc
 	}
+	waiting := make(chan recordWait, 1)
+	var calls atomic.Int32
+	f.onSyncLock(t, true, func(tx *gorm.DB) {
+		// The first is the failed request's lock, the second the failure record's.
+		if calls.Add(1) != 2 {
+			return
+		}
+		if deadline, ok := tx.Statement.Context.Deadline(); !ok {
+			t.Error("the failure record has no deadline")
+		} else if remaining := time.Until(deadline); remaining > 30*time.Second {
+			t.Errorf("the failure record deadline is %v away, want at most 30 seconds", remaining)
+		}
+		holder := f.db.Begin()
+		if err := holder.Exec("SELECT pg_advisory_xact_lock(?)", ansible.InventorySyncLockKey(inv.ID)).Error; err != nil {
+			holder.Rollback()
+			t.Errorf("holding the inventory's sync lock: %v", err)
+			return
+		}
+		ctx, cancel := context.WithCancel(tx.Statement.Context)
+		tx.Statement.Context = ctx
+		waiting <- recordWait{holder: holder, cancel: cancel}
+	})
+	done := make(chan error, 1)
+	go func() {
+		counted, err := h.dispatcher().RequestInventorySync(t.Context(), inv, models.VCSChangeSourceWebhook)
+		if counted {
+			t.Error("the delivery counted an inventory whose failure record was canceled")
+		}
+		done <- err
+	}()
+	var wait recordWait
+	select {
+	case wait = <-waiting:
+	case err := <-done:
+		t.Fatalf("the webhook returned before the failure record asked for the lock: %v", err)
+	}
+	defer wait.holder.Rollback()
+	defer wait.cancel()
+	f.waitForSyncLockWaiter(t, inv.ID)
+	wait.cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("recording the refused sync returned %v, want cancellation", err)
+	}
+
 	status, _, n := f.webhookState(t, inv.ID)
-	holder.Rollback()
-	if waited < recordWait {
-		t.Errorf("the webhook returned after %v, before its bounded context ended", waited)
+	if err := wait.holder.Rollback().Error; err != nil {
+		t.Fatalf("releasing the inventory's sync lock: %v", err)
 	}
 	if status != "completed" || n != 0 {
 		t.Fatalf("a webhook whose record wait was canceled: status %q, %d active; want nothing written", status, n)
 	}
 
-	// With the time a webhook request has, not the short limit the canceled wait needed: a request
-	// that runs out of time writes nothing by design.
-	webhookSyncTimeout = prev
 	h.requestInventorySync(inv)
 	if status, _, n := f.webhookState(t, inv.ID); status != "syncing" || n != 1 {
 		t.Errorf("the next webhook request: status %q, %d active; want it queued and syncing", status, n)
 	}
-}
-
-type syncRequestResult struct {
-	item *models.WorkItem
-	err  error
-	at   time.Time
 }
 
 // A refused webhook held at the inventory's advisory lock and a sync request for the same inventory
@@ -274,14 +285,14 @@ type syncRequestResult struct {
 // the lock first, the other waits for it, and the final status is the queued sync's.
 func TestWebhookInventorySync_RefusalAndASyncRequestSerialize(t *testing.T) {
 	marked := context.WithValue(context.Background(), syncRequestMark{}, true)
-	request := func(f *workItemRunnerFixture, inv *models.AnsibleInventory, done chan<- syncRequestResult) {
-		item, err := f.items.RequestInventorySync(marked, inv, "manual")
-		done <- syncRequestResult{item: item, err: err, at: time.Now()}
+	request := func(f *workItemRunnerFixture, inv *models.AnsibleInventory, done chan<- error) {
+		_, err := f.items.RequestInventorySync(marked, inv, "manual")
+		done <- err
 	}
-	settle := func(t *testing.T, f *workItemRunnerFixture, inv *models.AnsibleInventory, req syncRequestResult) {
+	settle := func(t *testing.T, f *workItemRunnerFixture, inv *models.AnsibleInventory, err error) {
 		t.Helper()
-		if req.err != nil {
-			t.Fatalf("the sync request: %v", req.err)
+		if err != nil {
+			t.Fatalf("the sync request: %v", err)
 		}
 		if status, syncErr, n := f.webhookState(t, inv.ID); status != "syncing" || syncErr != "" || n != 1 {
 			t.Errorf("final: status %q error %q, %d active; want the queued sync's status", status, syncErr, n)
@@ -303,18 +314,20 @@ func TestWebhookInventorySync_RefusalAndASyncRequestSerialize(t *testing.T) {
 			}
 		})
 		// What the sync request finds once it holds the lock: the webhook's committed record.
-		var seen atomic.Value
+		var seen string
 		f.onSyncLock(t, false, func(tx *gorm.DB) {
 			if markedRequest(tx) {
 				var stored models.AnsibleInventory
-				f.db.Select("last_sync_status").First(&stored, "id = ?", inv.ID)
-				seen.Store(stored.LastSyncStatus)
+				if err := f.db.Select("last_sync_status").First(&stored, "id = ?", inv.ID).Error; err != nil {
+					t.Errorf("reading the webhook's failure record: %v", err)
+				}
+				seen = stored.LastSyncStatus
 			}
 		})
-		webhookDone := make(chan time.Time, 1)
+		webhookDone := make(chan struct{})
 		go func() {
+			defer close(webhookDone)
 			h.requestInventorySync(inv)
-			webhookDone <- time.Now()
 		}()
 		select {
 		case <-holding:
@@ -322,19 +335,16 @@ func TestWebhookInventorySync_RefusalAndASyncRequestSerialize(t *testing.T) {
 			t.Fatal("the refused webhook never took the lock for its failure record")
 		}
 		f.allowStoredOnOrgA(t, true)
-		reqDone := make(chan syncRequestResult, 1)
+		reqDone := make(chan error, 1)
 		go request(f, inv, reqDone)
 		f.waitForSyncLockWaiter(t, inv.ID)
 		close(release)
-		webhookAt := <-webhookDone
-		req := <-reqDone
-		if !req.at.After(webhookAt) {
-			t.Errorf("the sync request returned at %v, before the webhook it waited for (%v)", req.at, webhookAt)
+		<-webhookDone
+		err := <-reqDone
+		if seen != "failed" {
+			t.Errorf("the sync request took the lock with status %q, want the webhook's failure already recorded", seen)
 		}
-		if got, _ := seen.Load().(string); got != "failed" {
-			t.Errorf("the sync request took the lock with status %q, want the webhook's failure already recorded", got)
-		}
-		settle(t, f, inv, req)
+		settle(t, f, inv, err)
 	})
 
 	t.Run("sync request holds the lock first", func(t *testing.T) {
@@ -361,10 +371,10 @@ func TestWebhookInventorySync_RefusalAndASyncRequestSerialize(t *testing.T) {
 				})
 			}
 		})
-		webhookDone := make(chan time.Time, 1)
+		webhookDone := make(chan struct{})
 		go func() {
+			defer close(webhookDone)
 			h.requestInventorySync(inv)
-			webhookDone <- time.Now()
 		}()
 		select {
 		case <-refused:
@@ -372,7 +382,7 @@ func TestWebhookInventorySync_RefusalAndASyncRequestSerialize(t *testing.T) {
 			t.Fatal("the webhook was never refused")
 		}
 		f.allowStoredOnOrgA(t, true)
-		reqDone := make(chan syncRequestResult, 1)
+		reqDone := make(chan error, 1)
 		go request(f, inv, reqDone)
 		select {
 		case <-reqHolding:
@@ -382,12 +392,8 @@ func TestWebhookInventorySync_RefusalAndASyncRequestSerialize(t *testing.T) {
 		close(proceed)
 		f.waitForSyncLockWaiter(t, inv.ID)
 		close(reqRelease)
-		req := <-reqDone
-		webhookAt := <-webhookDone
-		if !webhookAt.After(req.at) {
-			t.Errorf("the webhook returned at %v, before the sync request it waited for (%v)", webhookAt, req.at)
-		}
-		settle(t, f, inv, req)
+		<-webhookDone
+		settle(t, f, inv, <-reqDone)
 	})
 }
 

@@ -143,3 +143,19 @@ func (g *WorkspaceGrants) IsWorkspaceAdmin(projectID uuid.UUID, workspaceID stri
 	}
 	return false
 }
+
+// IsProjectAdmin answers CheckProjectAdminPermission for a project of the organization.
+func (g *WorkspaceGrants) IsProjectAdmin(projectID uuid.UUID) bool {
+	if !g.inOrg || g.project != nil {
+		return false
+	}
+	if g.owner || g.orgPerms[PermissionOrgManageProjects] {
+		return true
+	}
+	for i := range g.projects[projectID] {
+		if grantsProjectAdmin(&g.projects[projectID][i]) {
+			return true
+		}
+	}
+	return false
+}

@@ -883,6 +883,13 @@ func init() {
 			},
 		},
 		writeCase{
+			route: "DELETE /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodDelete,
+					"/api/v2/organizations/"+w.org()+"/registry-providers/private/"+w.org()+"/"+infraProviderName+"/versions/"+infraProviderVersion, nil)
+			},
+		},
+		writeCase{
 			route: "DELETE /api/v2/registry-providers/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodDelete, w.path("/api/v2/registry-providers/:id"), nil)
@@ -1011,6 +1018,24 @@ func init() {
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/vcs-connections"), infraVCSConnectionBody())
 			},
 			requestSecrets: []string{"data.attributes.access_token", "data.attributes.refresh_token"},
+		},
+		writeCase{
+			route: "POST /api/v2/vcs-connections/:id/relationships/allowed-projects",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				id := infraCreateVCSConnection(t, w)
+				return w.jsonRequest(t, http.MethodPost, "/api/v2/vcs-connections/"+id+"/relationships/allowed-projects",
+					platformRefs("projects", w.id("projects")))
+			},
+		},
+		writeCase{
+			route: "DELETE /api/v2/vcs-connections/:id/relationships/allowed-projects",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				id := infraCreateVCSConnection(t, w)
+				path := "/api/v2/vcs-connections/" + id + "/relationships/allowed-projects"
+				body := platformRefs("projects", w.id("projects"))
+				w.mustSend(t, w.jsonRequest(t, http.MethodPost, path, body))
+				return w.jsonRequest(t, http.MethodDelete, path, body)
+			},
 		},
 		writeCase{
 			route: "DELETE /api/v2/vcs-connections/:id",

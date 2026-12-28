@@ -144,6 +144,17 @@ func TestPRStatus_AzureDevOpsFollowsTheCapture(t *testing.T) {
 		return rec.posts[len(rec.posts)-1]
 	}
 
+	if err := db.Model(conn).Update("organization_scoped", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	post()
+	if got := last(); got != (adoStatusPost{}) {
+		t.Fatalf("a workspace outside the scope posted %+v", got)
+	}
+	if err := db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", conn.ID, proj.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// While the capture is pending, the pull request shows a pending status.
 	post()
 	got := last()

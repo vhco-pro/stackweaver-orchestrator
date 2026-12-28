@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 )
 
@@ -72,10 +74,15 @@ func (a *admissionTestAuthority) Ready(_ context.Context, _ runnercontract.Mutat
 }
 
 func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
-	testVerifiedMutation(t, nil, false)
+	testVerifiedMutation(t, nil, false, false)
 }
 
-func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
+func testVerifiedMutation(t *testing.T, names []string, hcl, runOverride bool) {
+	t.Helper()
+	testMutationPreparation(t, names, hcl, runOverride, "")
+}
+
+func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool, refusal string) {
 	t.Helper()
 	f := setupAgentPrepFixture(t)
 	pub, secret, err := ed25519.GenerateKey(rand.Reader)
@@ -83,7 +90,11 @@ func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
 		t.Fatal(err)
 	}
 	authority := &admissionTestAuthority{key: pub}
-	router, keys := f.jobDataRouterWithMutationAuthority(t, authority)
+	var mutationAuthority MutationAdmissionAuthority = authority
+	if refusal == "before artifacts unguarded" {
+		mutationAuthority = nil
+	}
+	router, keys := f.jobDataRouterWithMutationAuthority(t, mutationAuthority)
 	run := f.seedRun(t, f.runnerA1)
 	setEngineWorkspaceVersion(t, f.db, run, "1.9.2")
 	if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "plan-job"); code != http.StatusOK {
@@ -105,10 +116,71 @@ func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
 	}
 	setEngineWorkspaceVersion(t, f.db, run, "1.9.4")
 	f.startSavedPlanApply(t, router, keys, run.ID)
+	attempt := 2
+	if strings.HasSuffix(refusal, "requeued") {
+		attempt++
+		repo := repository.NewRunRepository(f.db)
+		if err := f.db.Model(run).Updates(map[string]any{"status": models.RunStatusErrored, "error_message": repository.LostDuringApply}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := repo.RequeueLostApply(run.ID); err != nil || !ok {
+			t.Fatalf("requeue lost apply = %v, %v", ok, err)
+		}
+		if ok, err := repo.ClaimForDispatch(run.ID); err != nil || !ok {
+			t.Fatalf("claim requeued apply = %v, %v", ok, err)
+		}
+		if err := f.db.Model(run).Update("runner_id", f.runnerA1.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "apply-job"); code != http.StatusOK {
+			t.Fatalf("minting requeued apply token: status %d", code)
+		}
+	}
 	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
 		"placement_driver": "docker", "placement_placement_id": "job-attempt-2",
 	}).Error; err != nil {
 		t.Fatal(err)
+	}
+	if strings.HasPrefix(refusal, "before artifacts") {
+		state := []byte(`{"version":4,"serial":1,"lineage":"stale-plan","resources":[]}`)
+		version := models.StateVersion{WorkspaceID: run.WorkspaceID, Version: 1, Size: int64(len(state))}
+		if err := f.db.Create(&version).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.db.Delete(&version).Error; err != nil {
+				t.Error(err)
+			}
+		})
+		if err := f.jobDataStore.Put(t.Context(), version.ObjectKey(), state); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/artifacts", nil)
+		req.Header.Set("X-Test-Key", "apply-job")
+		req.Header.Set(runnercontract.MutationPreparationHeader, "1")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Saved Plan State Changed") {
+			t.Fatalf("fetching stale artifacts = HTTP %d: %s", rec.Code, rec.Body.String())
+		}
+		report := runnercontract.JobCompleteRequest{
+			RunnerID: f.runnerA1.ID.String(), Status: "failed", Attempt: attempt, Phase: "apply", ErrorMessage: "artifact fetch refused",
+		}
+		wantStatus, wantCode := models.RunStatusDiscarded, http.StatusForbidden
+		if refusal == "before artifacts requeued" {
+			wantStatus, wantCode = models.RunStatusErrored, http.StatusOK
+		}
+		if rec := runnerDo(t, router, "apply-job", http.MethodPost, base+"/complete", report); rec.Code != wantCode {
+			t.Errorf("failure report = HTTP %d, want %d", rec.Code, wantCode)
+		}
+		var stored models.Run
+		if err := f.db.Take(&stored, "id = ?", run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.Status != wantStatus || (wantStatus == models.RunStatusDiscarded && stored.StatusDetail != repository.StalePlanDetail) {
+			t.Errorf("stale run = %s, %q, want %s", stored.Status, stored.StatusDetail, wantStatus)
+		}
+		return
 	}
 	key := f.keys["apply-job"]
 	value := "current"
@@ -117,6 +189,21 @@ func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
 	}
 	for name, input := range map[string]string{"token": value, "ordinary": "one", "disabled": "two", "shadowed": "three"} {
 		if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "terraform", Key: name, Value: input, HCL: hcl && name == "token"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runOverride {
+		value = "{ answer = 42 }"
+		sealer, err := crypto.NewCryptoService(secretVarsTestKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, err := repository.SealRunVariable(sealer, "token", value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input.RunID = run.ID
+		if err := f.db.Create(&input).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -137,7 +224,7 @@ func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
 		t.Fatal(err)
 	}
 	if assets.Code != http.StatusOK || prep.MutationClaim == nil || prep.MutationClaim.ReporterID != key.ID.String() ||
-		len(prep.Variables) != 0 || len(prep.EnvironmentVars) != 0 || strings.Contains(assets.Body.String(), "mutation-only") {
+		prep.PlanOptions != nil || len(prep.Variables) != 0 || len(prep.EnvironmentVars) != 0 || strings.Contains(assets.Body.String(), "mutation-only") {
 		t.Fatalf("guarded preparation did not return credential-free artifacts: status %d", assets.Code)
 	}
 	if prep.TofuVersion != "1.9.2" {
@@ -149,7 +236,7 @@ func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
 		EphemeralVariables: names,
 		OrganizationID:     key.OrganizationID.String(), PoolID: f.runnerA1.AgentPoolID.String(),
 		LauncherID: f.runnerA1.ID.String(), ReporterID: key.ID.String(), WorkspaceID: run.WorkspaceID,
-		RunID: run.ID, Attempt: 2, RunType: "apply", Driver: "docker", PlacementID: "job-attempt-2",
+		RunID: run.ID, Attempt: attempt, RunType: "apply", Driver: "docker", PlacementID: "job-attempt-2",
 		RuntimeIdentity: `{"boot_id":"test-boot","scope_id":"test-scope","container_id":"job-attempt-2"}`, PlanSHA256: hex.EncodeToString(digest[:]),
 		State: *input, InvocationSHA256: invocation, EngineSHA256: engine, PublicationProfile: "standard",
 		PublicationQualification: "test-profile-one", RecoveryReservationID: "test-volume-one",
@@ -173,6 +260,10 @@ func testVerifiedMutation(t *testing.T, names []string, hcl bool) {
 			t.Fatalf("admission: status %d, want %d (%s)", rec.Code, want, rec.Body.String())
 		}
 		return rec
+	}
+	if refusal != "" {
+		checkMutationAdmissionRefusal(t, f, router, run, base, prepared, sign, refusal)
+		return
 	}
 	matching := sign(prepared)
 	tampered := matching

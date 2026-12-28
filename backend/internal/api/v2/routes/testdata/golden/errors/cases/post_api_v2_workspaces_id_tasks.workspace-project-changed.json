@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/tasks",
+  "case": "workspace-project-changed",
+  "summary": "The workspace moved after this request authorized access. Reload the workspace before retrying.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "code": "workspace-project-changed",
+        "detail": "The workspace's project changed. Reload the workspace and try again.",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

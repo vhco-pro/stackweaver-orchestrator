@@ -247,15 +247,9 @@ func (h *TeamHandlerV2) updateOrganizationAccessFromRequest(orgAccess *models.Te
 
 // formatTeamResponse formats a team in TFE-compatible JSON:API format
 // userID is optional - if provided, permissions will be calculated based on user's role
-func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) *TeamResource {
-	_ = orgName // kept for call-site compatibility; the org rides in the URL, not the payload
-	visibility := team.Visibility
-	if visibility == "" {
-		visibility = "secret" // TFE default is "secret", not "organization"
-	}
-
+func formatTeamOrganizationAccess(a *models.TeamOrganizationAccess) TeamOrganizationAccessAttributes {
 	var orgAccess TeamOrganizationAccessAttributes
-	if a := team.OrganizationAccess; a != nil {
+	if a != nil {
 		orgAccess = TeamOrganizationAccessAttributes{
 			ManagePolicies:            a.ManagePolicies,
 			ManagePolicyOverrides:     a.ManagePolicyOverrides,
@@ -288,6 +282,17 @@ func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) 
 			ReadAnsibleSchedules:      a.ReadAnsibleSchedules,
 		}
 	}
+	return orgAccess
+}
+
+func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) *TeamResource {
+	_ = orgName // kept for call-site compatibility; the org rides in the URL, not the payload
+	visibility := team.Visibility
+	if visibility == "" {
+		visibility = "secret" // TFE default is "secret", not "organization"
+	}
+
+	orgAccess := formatTeamOrganizationAccess(team.OrganizationAccess)
 
 	usersData := make([]jsonapi.ResourceID, len(team.Members))
 	for i, member := range team.Members {
@@ -417,15 +422,10 @@ func (h *TeamHandlerV2) List(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list teams")
 		return
 	}
-	var teams []models.Team
-	var total int64
-	if viewer.all {
-		teams, total, err = h.teamRepo.List(org.ID, perPage, offset)
-	} else {
-		teams, total, err = h.teamRepo.ListVisible(org.ID, viewer.memberTeamIDs(), perPage, offset)
-	}
+	teams, total, err := h.teamRepo.WithContext(c.Request.Context()).ListMatching(
+		org.ID, c.Query("q"), viewer.all, viewer.memberTeamIDs(), perPage, offset)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list teams")
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not list teams")
 		return
 	}
 
@@ -578,6 +578,10 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	}
 
 	if err := h.teamRepo.Create(team); err != nil {
+		if repository.IsUniqueViolationOn(err, "idx_org_team") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create team")
 		return
 	}
@@ -793,6 +797,10 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 	}
 
 	if err := h.teamRepo.WithContext(c.Request.Context()).Update(&loaded, team, editedAccess); err != nil {
+		if repository.IsUniqueViolationOn(err, "idx_org_team") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -1120,6 +1128,10 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	if err := h.teamRepo.WithContext(c.Request.Context()).Update(&loaded, team, editedAccess); err != nil {
+		if repository.IsUniqueViolationOn(err, "idx_org_team") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}

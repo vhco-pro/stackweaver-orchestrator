@@ -48,6 +48,7 @@ type ErrorSource struct {
 // ErrorDocument is the top-level JSON:API error response: {"errors": [...]}.
 type ErrorDocument struct {
 	Errors []Error `json:"errors"`
+	Meta   any     `json:"meta,omitempty"`
 }
 
 // WriteError sends a single-error JSON:API document.
@@ -61,6 +62,14 @@ func WriteError(c *gin.Context, code int, title, detail string) {
 		Title:  title,
 		Detail: &detail,
 	}}})
+}
+
+// WriteErrorMeta adds document metadata to a single JSON:API error.
+func WriteErrorMeta(c *gin.Context, code int, title, detail string, meta any) {
+	c.JSON(code, ErrorDocument{
+		Errors: []Error{{Status: strconv.Itoa(code), Title: title, Detail: &detail}},
+		Meta:   meta,
+	})
 }
 
 // WriteAttributeError sends a single 422 error about an attribute of the request document, which its
@@ -89,16 +98,17 @@ func WriteCodedError(c *gin.Context, status int, code, title, detail string) {
 
 // PointedDetail is one error about one member of the request, which Pointer names as a JSON pointer.
 type PointedDetail struct {
+	Code    string
 	Pointer string
 	Detail  string
 }
 
 // WritePointedErrors sends one error for each member of the request that was refused, all with the
-// same status and title. An empty pointer leaves the source out.
+// same status and title. An empty code or pointer leaves that member out.
 func WritePointedErrors(c *gin.Context, code int, title string, details ...PointedDetail) {
 	doc := ErrorDocument{Errors: make([]Error, len(details))}
 	for i := range details {
-		doc.Errors[i] = Error{Status: strconv.Itoa(code), Title: title, Detail: &details[i].Detail}
+		doc.Errors[i] = Error{Status: strconv.Itoa(code), Code: details[i].Code, Title: title, Detail: &details[i].Detail}
 		if details[i].Pointer != "" {
 			doc.Errors[i].Source = &ErrorSource{Pointer: details[i].Pointer}
 		}

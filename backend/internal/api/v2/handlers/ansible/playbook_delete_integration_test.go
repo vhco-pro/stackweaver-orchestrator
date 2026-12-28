@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
 )
 
@@ -126,8 +127,8 @@ func (f *credentialDeleteFixture) assertObjects(t *testing.T, keys []string, wan
 	}
 }
 
-// A deleted playbook's objects in storage go with it once the delete commits. Another playbook's
-// objects stay, and a refused delete leaves every object in place.
+// The disposal sweep removes a permanently deleted playbook's objects after
+// commit. Another playbook's objects stay, and a refused delete queues nothing.
 func TestPlaybookDelete_PrunesItsStorage(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		f := setupCredentialDelete(t)
@@ -137,6 +138,9 @@ func TestPlaybookDelete_PrunesItsStorage(t *testing.T) {
 			t.Fatalf("status = %d, want 409 (%s)", code, body)
 		}
 		f.assertObjects(t, append(own, other), true)
+		if f.count(t, "SELECT count(*) FROM object_disposals WHERE target = ?", models.PlaybookStoragePrefix(f.playbook)) != 0 {
+			t.Error("the refused delete queued storage disposal")
+		}
 	})
 	for _, force := range []bool{false, true} {
 		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
@@ -149,6 +153,19 @@ func TestPlaybookDelete_PrunesItsStorage(t *testing.T) {
 			}
 			if code, body := f.delete(t, path); code != http.StatusNoContent {
 				t.Fatalf("status = %d, want 204 (%s)", code, body)
+			}
+			f.assertObjects(t, own, true)
+			var row models.ObjectDisposal
+			if err := f.db.Take(&row, "target = ? AND is_prefix", models.PlaybookStoragePrefix(f.playbook)).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := f.db.Delete(&row).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			if err := repository.DisposeObject(t.Context(), f.db, f.store, row.ID); err != nil {
+				t.Fatal(err)
 			}
 			f.assertObjects(t, own, false)
 			f.assertObjects(t, []string{other}, true)

@@ -304,11 +304,16 @@ func (h *GitCredentialHandler) Update(c *gin.Context) {
 	if h.cipher != nil {
 		decrypt = h.cipher.Decrypt
 	}
-	if err := h.repo.Update(c.Request.Context(), &loaded, cred, decrypt); err != nil {
+	workspaces, projects, ok := grantIDs(c, req.Data.Relationships.Workspaces, req.Data.Relationships.Projects)
+	if !ok {
+		return
+	}
+	changes, err := h.repo.UpdateWithGrants(c.Request.Context(), &loaded, cred, workspaces, projects, decrypt)
+	if err != nil {
 		h.writeWriteError(c, err)
 		return
 	}
-	h.record(c, "update", s.org, cred, nil)
+	h.recordGrantEdit(c, s.org, cred, changes)
 	res, err := h.resource(c.Request.Context(), s.org, cred)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to read the Git credential")
@@ -365,7 +370,7 @@ func (h *GitCredentialHandler) changeGrants(c *gin.Context, kind string, grant b
 		if grant {
 			err = h.repo.GrantWorkspacesInOrganization(ctx, s.org.ID, cred.ID, ids)
 		} else {
-			err = h.repo.RevokeWorkspaces(ctx, cred.ID, ids)
+			err = h.repo.RevokeWorkspacesInOrganization(ctx, s.org.ID, cred.ID, ids)
 		}
 	} else {
 		raw, ok := identifiers(c, req.Data, "projects")
@@ -384,7 +389,7 @@ func (h *GitCredentialHandler) changeGrants(c *gin.Context, kind string, grant b
 		if grant {
 			err = h.repo.GrantProjectsInOrganization(ctx, s.org.ID, cred.ID, ids)
 		} else {
-			err = h.repo.RevokeProjects(ctx, cred.ID, ids)
+			err = h.repo.RevokeProjectsInOrganization(ctx, s.org.ID, cred.ID, ids)
 		}
 	}
 	if err != nil {
@@ -426,6 +431,7 @@ func grantIDs(c *gin.Context, ws, projects *jsonapi.ManyRelationship) ([]string,
 		if !ok {
 			return nil, nil, false
 		}
+		projectIDs = make([]uuid.UUID, 0, len(raw))
 		for _, r := range raw {
 			id, err := uuid.Parse(r)
 			if err != nil {
@@ -462,8 +468,22 @@ func (h *GitCredentialHandler) apply(c *gin.Context, s *gitCredentialScope, cred
 		}
 		if id == "" {
 			cred.VCSConnectionID = nil
-		} else if !h.setConnection(c, s, cred, id) {
-			return false
+		} else {
+			connID, err := uuid.Parse(id)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "VCS connection not found")
+				return false
+			}
+			conn, err := h.vcsRepo.GetInOrganization(c.Request.Context(), connID, s.org.ID)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "VCS connection not found")
+				return false
+			}
+			if !conn.Narrowable() {
+				h.writeWriteError(c, repository.ErrGitCredentialConnectionKind)
+				return false
+			}
+			cred.VCSConnectionID = &connID
 		}
 	}
 	if err := cred.Validate(); err != nil {
@@ -525,26 +545,6 @@ func (h *GitCredentialHandler) apply(c *gin.Context, s *gitCredentialScope, cred
 	return true
 }
 
-func (h *GitCredentialHandler) setConnection(c *gin.Context, s *gitCredentialScope, cred *models.GitCredential, id string) bool {
-	connID, err := uuid.Parse(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "VCS connection not found")
-		return false
-	}
-	conn, err := h.vcsRepo.GetByID(connID)
-	if err != nil || conn.OrganizationID != s.org.ID {
-		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "VCS connection not found")
-		return false
-	}
-	if !conn.Narrowable() {
-		unprocessable(c, "data.relationships.vcs-connection",
-			"a github-app credential needs a GitHub App connection, which can mint a token for one repository")
-		return false
-	}
-	cred.VCSConnectionID = &connID
-	return true
-}
-
 func validPrivateKey(key string) error {
 	if strings.TrimSpace(key) == "" {
 		return errors.New("must not be empty")
@@ -580,16 +580,62 @@ func (h *GitCredentialHandler) writeWriteError(c *gin.Context, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, repository.ErrGitCredentialNotFound):
-		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "The credential, or a workspace, project or SSH key it names, was not found in this organization")
+	case errors.Is(err, repository.ErrGitCredentialRetainedGrantOutsideScope):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "A grant to a deleted project or workspace is outside this VCS connection's scope.")
 	case errors.Is(err, repository.ErrGitCredentialConnectionNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "VCS connection not found")
+	case errors.Is(err, repository.ErrGitCredentialConnectionKind):
+		unprocessable(c, "data.relationships.vcs-connection",
+			"a github-app credential needs a GitHub App connection, which can mint a token for one repository")
+	case errors.Is(err, repository.ErrGitCredentialNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "The credential, or a workspace, project or SSH key it names, was not found in this organization")
 	case errors.Is(err, repository.ErrGitCredentialWrongKind):
 		unprocessable(c, "data.attributes.id", "names a Git credential that is not an SSH key")
 	case errors.Is(err, repository.ErrGitCredentialNameTaken):
-		unprocessable(c, "data.attributes.name", "is already used by another credential of this organization")
+		jsonapi.WritePointedErrors(c, http.StatusConflict, jsonapi.TitleConflict, jsonapi.PointedDetail{
+			Pointer: "/data/attributes/name",
+			Detail:  "Another Git credential in this organization already uses this name.",
+		})
 	default:
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to save the Git credential")
+	}
+}
+
+func (h *GitCredentialHandler) recordGrantEdit(c *gin.Context, org *models.Organization, cred *models.GitCredential, changes repository.GitCredentialGrantChanges) {
+	if h.recorder == nil {
+		return
+	}
+	meta := audit.RequestMeta(c)
+	events := []coreaudit.Event{audit.ResourceEvent("update", "git_credential", cred.ID, cred.Name, nil, audit.Scope{OrganizationID: &org.ID}, meta)}
+	// Scope each detail event to its target so the activity feed applies its usual read checks.
+	for _, change := range []struct {
+		action string
+		ids    []string
+	}{
+		{"grant", changes.GrantedWorkspaces},
+		{"revoke", changes.RevokedWorkspaces},
+	} {
+		for _, id := range change.ids {
+			scope := audit.Scope{OrganizationID: &org.ID, WorkspaceID: &id}
+			details := map[string]any{"grant_action": change.action}
+			events = append(events, audit.ResourceEvent("update", "git_credential", cred.ID, cred.Name, details, scope, meta))
+		}
+	}
+	for _, change := range []struct {
+		action string
+		ids    []uuid.UUID
+	}{
+		{"grant", changes.GrantedProjects},
+		{"revoke", changes.RevokedProjects},
+	} {
+		for _, id := range change.ids {
+			scope := audit.Scope{OrganizationID: &org.ID, ProjectID: &id}
+			details := map[string]any{"grant_action": change.action, "project_id": id.String()}
+			events = append(events, audit.ResourceEvent("update", "git_credential", cred.ID, cred.Name, details, scope, meta))
+		}
+	}
+	if err := h.recorder.RecordAll(c.Request.Context(), events); err != nil {
+		audit.ReportWriteFailure(c.Request.Context(), "updating Git credential", err)
 	}
 }
 

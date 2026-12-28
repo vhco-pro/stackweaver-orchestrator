@@ -19,12 +19,11 @@ import (
 // auto-apply it would apply every pending change of the workspace instead of the part asked for.
 func TestRunCreate_RefusesOptionsTheExecutorIgnores(t *testing.T) {
 	for name, attributes := range map[string]string{
-		"target-addrs":        `{"auto-apply":true,"target-addrs":["null_resource.a"]}`,
-		"replace-addrs":       `{"auto-apply":true,"replace-addrs":["null_resource.a"]}`,
-		"refresh-only":        `{"auto-apply":true,"refresh-only":true}`,
-		"refresh":             `{"auto-apply":true,"refresh":false}`,
-		"variables":           `{"auto-apply":true,"variables":[{"key":"env","value":"\"prod\""}]}`,
-		"invoke-action-addrs": `{"auto-apply":true,"invoke-action-addrs":["action.x.y"]}`,
+		"invoke-action-addrs":     `{"auto-apply":true,"invoke-action-addrs":["action.x.y"]}`,
+		"policy-paths":            `{"auto-apply":true,"policy-paths":["policy.hcl"]}`,
+		"allow-config-generation": `{"auto-apply":true,"allow-config-generation":true}`,
+		"terraform-version":       `{"auto-apply":true,"terraform-version":"1.13.12"}`,
+		"minimal-refresh":         `{"auto-apply":true,"minimal-refresh":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := setupRunCreateScope(t)
@@ -61,7 +60,7 @@ func TestRunCreate_AcceptsWhatAPlainCLIApplySends(t *testing.T) {
 // The refusal comes after the checks that decide whether the caller may create a run here at all, so
 // it tells a caller who may not nothing new.
 func TestRunCreate_UnsupportedOptionKeepsTheEarlierAnswers(t *testing.T) {
-	const attributes = `{"target-addrs":["null_resource.a"]}`
+	const attributes = `{"invoke-action-addrs":["action.x.y"]}`
 	t.Run("missing workspace", func(t *testing.T) {
 		f := setupRunCreateScope(t)
 		body := strings.Replace(f.runDocument(attributes), f.workspace, "ws-missing", 1)

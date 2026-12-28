@@ -166,14 +166,12 @@ func (h *RunTriggerHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// The source→target pair is unique.
-	if exists, err := h.runTriggerRepo.ExistsForPair(targetID, sourceID); err == nil && exists {
-		rtError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "a run trigger already exists for this source and target")
-		return
-	}
-
 	rt := &models.RunTrigger{WorkspaceID: targetID, SourceableID: sourceID}
-	if err := h.runTriggerRepo.Create(rt); err != nil {
+	if err := h.runTriggerRepo.WithContext(c.Request.Context()).Create(rt); err != nil {
+		if repository.IsUniqueViolation(err) {
+			rtError(c, http.StatusConflict, jsonapi.TitleConflict, "a run trigger already exists for this source and target")
+			return
+		}
 		rtError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create run trigger")
 		return
 	}

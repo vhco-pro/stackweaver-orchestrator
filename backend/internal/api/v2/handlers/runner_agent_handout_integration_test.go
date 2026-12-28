@@ -35,7 +35,7 @@ func TestHandout_FileSyncOrganizationDeletedDuringTokenFetch(t *testing.T) {
 	_, item := f.syncOnPoolA(t, conn.ID, "fs-org-deleted")
 	g.mu.Lock()
 	g.beforeAnswer = func() {
-		if err := f.db.Delete(&models.Organization{}, "id = ?", f.orgA).Error; err != nil {
+		if err := f.db.Model(&models.Organization{}).Where("id = ?", f.orgA).UpdateColumn("deleted_at", time.Now()).Error; err != nil {
 			t.Errorf("deleting the organization: %v", err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestHandout_AnsibleWaitsOnTheOrganizationRow(t *testing.T) {
 		t.Fatalf("the artifact request answered %d while the organization row was held; it must wait on it", rec.Code)
 	case <-time.After(500 * time.Millisecond):
 	}
-	if err := deleting.Delete(&models.Organization{}, "id = ?", f.orgA).Error; err != nil {
+	if err := deleting.Model(&org).UpdateColumn("deleted_at", time.Now()).Error; err != nil {
 		deleting.Rollback()
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestHandout_OpenTofuWaitsOnTheOrganizationRow(t *testing.T) {
 		t.Fatalf("the run's artifact request answered %d while the organization row was held; it must wait on it", rec.Code)
 	case <-time.After(500 * time.Millisecond):
 	}
-	if err := deleting.Delete(&models.Organization{}, "id = ?", f.orgA).Error; err != nil {
+	if err := deleting.Model(&org).UpdateColumn("deleted_at", time.Now()).Error; err != nil {
 		deleting.Rollback()
 		t.Fatal(err)
 	}

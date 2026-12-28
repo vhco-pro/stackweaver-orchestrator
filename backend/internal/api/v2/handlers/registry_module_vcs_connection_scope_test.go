@@ -20,6 +20,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -30,9 +31,10 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"gorm.io/gorm"
 )
 
-func TestRegistryModuleCreate_VCSConnectionOfAnotherOrganizationReadsAsNotFound(t *testing.T) {
+func TestRegistryModuleCreate_VCSConnectionScope(t *testing.T) {
 	db := setupTestDB(t)
 	if err := testschema.Ensure(db); err != nil {
 		t.Fatalf("migrating the tables: %v", err)
@@ -66,11 +68,12 @@ func TestRegistryModuleCreate_VCSConnectionOfAnotherOrganizationReadsAsNotFound(
 	moduleVersionRepo := repository.NewModuleVersionRepository(db)
 	orgRepo := repository.NewOrganizationRepository(db)
 	vcsConnectionRepo := repository.NewVCSConnectionRepository(db)
+	publisher := registry.NewModulePublisher(moduleRepo, moduleVersionRepo, orgRepo, vcsConnectionRepo, storagetest.NewMemory())
 	h := NewRegistryPublishingHandler(
 		moduleRepo, moduleVersionRepo, orgRepo, vcsConnectionRepo,
 		auth.NewService(repository.NewUserRepository(db)), newProviderRBAC(db),
 		nil, // githubAppManager - nil skips the publish-latest-tag side effect
-		registry.NewModulePublisher(moduleRepo, moduleVersionRepo, orgRepo, vcsConnectionRepo, storagetest.NewMemory()),
+		publisher,
 	)
 	router := storedAsSentRouter()
 	router.POST("/api/v2/organizations/:name/registry/modules", h.CreateModule)
@@ -108,6 +111,24 @@ func TestRegistryModuleCreate_VCSConnectionOfAnotherOrganizationReadsAsNotFound(
 	}
 	if got := modules(t); got != 0 {
 		t.Errorf("the refused requests left %d module(s) behind", got)
+	}
+
+	if err := db.Model(own).Update("organization_scoped", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, body := create(t, refused, own.ID.String()); code != missingCode || !bytes.Equal(body, missingBody) {
+		t.Errorf("limited connection got %d %s, want %d %s", code, body, missingCode, missingBody)
+	}
+	// The publisher must apply the same check at insert even if a preliminary request check passed.
+	module, err := publisher.CreateModule(t.Context(), org.ID, refused, "aws", "", &own.ID, "acme/infra", true, owner.ID, nil)
+	if module != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("publisher admitted a limited connection: module present %t, error %v", module != nil, err)
+	}
+	if got := modules(t); got != 0 {
+		t.Errorf("limited connection left %d module(s) behind", got)
+	}
+	if err := db.Model(own).Update("organization_scoped", true).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	if code, body := create(t, "modconn-own-"+sfx, own.ID.String()); code != http.StatusCreated {

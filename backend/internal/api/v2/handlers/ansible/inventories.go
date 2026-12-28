@@ -144,7 +144,7 @@ func (h *InventoryHandler) approveRepository(c *gin.Context, before, after *mode
 		!edit.MayUseCredentials || !ansible.ChangesCredentialUse(before, after) {
 		return true
 	}
-	conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.VCSConnectionID)
+	conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.ProjectID, after.VCSConnectionID)
 	if !ok {
 		return false
 	}
@@ -253,14 +253,14 @@ func NewInventoryHandler(
 }
 
 // storedVCSConnection loads the connection a stored inventory names, within the inventory's
-// organization (ansible.InventoryVCSConnection). It is nil when the inventory names none or
+// organization (ansible.InventoryVCSConnectionForProject). It is nil when the inventory names none or
 // names one outside its organization, which a row stored before the write path checked may.
 func (h *InventoryHandler) storedVCSConnection(ctx context.Context, inventory *models.AnsibleInventory) *models.VCSConnection {
 	if inventory.VCSConnectionID == nil || h.vcsConnectionRepo == nil {
 		return nil
 	}
 	scope := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx)
-	conn, err := ansible.InventoryVCSConnection(scope, inventory.OrganizationID, *inventory.VCSConnectionID)
+	conn, err := ansible.InventoryVCSConnectionForProject(scope, inventory.OrganizationID, *inventory.VCSConnectionID, inventory.ProjectID)
 	if err != nil {
 		if !errors.Is(err, ansible.ErrInvalidInput) {
 			logger.Warnf("Inventory %s: loading its VCS connection failed: %v", inventory.ID, err)
@@ -273,12 +273,12 @@ func (h *InventoryHandler) storedVCSConnection(ctx context.Context, inventory *m
 // namedVCSConnection loads the connection a write names, within the inventory's organization. It
 // is nil for a write that names none. One the inventory may not name gets the answer the write
 // itself gives (ansible.ErrInvalidInput), and false.
-func (h *InventoryHandler) namedVCSConnection(c *gin.Context, organizationID uuid.UUID, connectionID *uuid.UUID) (*models.VCSConnection, bool) {
+func (h *InventoryHandler) namedVCSConnection(c *gin.Context, organizationID uuid.UUID, projectID, connectionID *uuid.UUID) (*models.VCSConnection, bool) {
 	if connectionID == nil || h.vcsConnectionRepo == nil {
 		return nil, true
 	}
 	scope := h.vcsConnectionRepo.OrganizationScope().WithContext(c.Request.Context())
-	conn, err := ansible.InventoryVCSConnection(scope, organizationID, *connectionID)
+	conn, err := ansible.InventoryVCSConnectionForProject(scope, organizationID, *connectionID, projectID)
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 		return nil, false
@@ -570,7 +570,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	// Without a branch a VCS inventory follows its repository's default branch, read once here and
 	// stored by name (#1608).
 	if invType == models.InventoryTypeVCS {
-		conn, ok := h.namedVCSConnection(c, org.ID, vcsConnectionID)
+		conn, ok := h.namedVCSConnection(c, org.ID, projectID, vcsConnectionID)
 		attrs := &req.Data.Attributes
 		if !ok || !validateGitSource(c, conn, attrs.VCSRepository, attrs.VCSBranch) {
 			return
@@ -584,7 +584,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		}
 	}
 	if !h.approveRepository(c, nil, &models.AnsibleInventory{
-		OrganizationID: org.ID, Type: invType, VCSConnectionID: vcsConnectionID,
+		OrganizationID: org.ID, ProjectID: projectID, Type: invType, VCSConnectionID: vcsConnectionID,
 		VCSRepository: req.Data.Attributes.VCSRepository, CredentialID: credential.Credential.ID,
 	}, &credential) {
 		return
@@ -608,7 +608,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		ansible.IdentityChange{Set: identitySet, ID: identityID},
 		edits...,
 	)
-	if writeCredentialRefusal(c, err) {
+	if apierror.ProjectNotFound(c, err) || writeCredentialRefusal(c, err) {
 		return
 	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
@@ -619,6 +619,10 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		// A VCS connection the inventory may not name: one of another organization and one
 		// that does not exist get this same answer.
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return
+	}
+	if repository.IsUniqueViolationOn(err, "idx_org_inventory") {
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "An inventory with this name already exists in this organization")
 		return
 	}
 	if err != nil {
@@ -879,7 +883,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		if repo != "" {
 			conn := h.storedVCSConnection(c.Request.Context(), rbacInventory)
 			if vcsConnectionID != nil {
-				named, ok := h.namedVCSConnection(c, rbacInventory.OrganizationID, vcsConnectionID)
+				named, ok := h.namedVCSConnection(c, rbacInventory.OrganizationID, rbacInventory.ProjectID, vcsConnectionID)
 				if !ok {
 					return
 				}
@@ -914,7 +918,7 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		}
 	}
 	if after.Type == models.InventoryTypeVCS && !connection.Clears() {
-		conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.VCSConnectionID)
+		conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.ProjectID, after.VCSConnectionID)
 		if !ok || !validateGitSource(c, conn, after.VCSRepository, after.VCSBranch) {
 			return
 		}
@@ -941,6 +945,10 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	if errors.Is(err, ansible.ErrInvalidInput) {
 		// As on create: the one answer for a VCS connection the inventory may not name.
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
+		return
+	}
+	if repository.IsUniqueViolationOn(err, "idx_org_inventory") {
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "An inventory with this name already exists in this organization")
 		return
 	}
 	if err != nil {

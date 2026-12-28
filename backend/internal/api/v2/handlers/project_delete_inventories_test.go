@@ -25,7 +25,55 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+func TestProjectCreate_OrganizationDeletedAfterLookup(t *testing.T) {
+	f := setupOrgVersionFixture(t)
+	org := f.createOrg(t, "projcreate-"+f.sfx)
+	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)
+	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, repository.NewAgentPoolRepository(f.db), repository.NewTagBindingRepository(f.db),
+		auth.NewService(repository.NewUserRepository(f.db)), nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
+	router := storedAsSentRouter()
+	router.POST("/api/v2/organizations/:name/projects", h.Create)
+
+	const hook = "test:delete-organization-before-project-create-lock"
+	var deleted bool
+	t.Cleanup(func() {
+		if deleted {
+			if _, err := orgRepo.Purge(org.ID, true); err != nil {
+				t.Errorf("purging test organization: %v", err)
+			}
+		}
+	})
+	if err := f.db.Callback().Query().Before("gorm:query").Register(hook, func(tx *gorm.DB) {
+		lock, locking := tx.Statement.Clauses["FOR"]
+		if deleted || !locking || lock.Expression != (clause.Locking{Strength: "KEY SHARE"}) || tx.Statement.Table != "organizations" {
+			return
+		}
+		deleted = true
+		removed, err := orgRepo.Tombstone(org.ID, f.creator.ID)
+		if err != nil || !removed {
+			t.Fatalf("deleting organization: removed = %t, error = %v", removed, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Callback().Query().Remove(hook); err != nil {
+			t.Errorf("removing query callback: %v", err)
+		}
+	})
+
+	code, body := storedAsSentCall(t, router, http.MethodPost, "/api/v2/organizations/"+org.Name+"/projects", f.creator.ID,
+		storedAsSentDocument(t, "projects", map[string]any{"name": "late"}))
+	if !deleted {
+		t.Fatal("the organization was never deleted")
+	}
+	if code != http.StatusNotFound || !strings.Contains(string(body), "Organization not found") {
+		t.Errorf("creating project after organization delete: %d (%s), want 404 Organization not found", code, body)
+	}
+}
 
 func TestProjectDelete_WithInventories(t *testing.T) {
 	f := setupOrgVersionFixture(t)
@@ -51,7 +99,7 @@ func TestProjectDelete_WithInventories(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				f.db.Where("id = ?", inv.ID).Delete(&models.AnsibleInventory{})
-				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+				f.db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{})
 			})
 			code, body := storedAsSentCall(t, router, http.MethodDelete, path(project), f.creator.ID, "")
 			if code != http.StatusConflict || !strings.Contains(string(body), "inventories") {
@@ -78,9 +126,8 @@ func TestProjectDelete_WithInventories(t *testing.T) {
 	}
 }
 
-// What a project owns is judged by the project's access, so it never outlives the project as the
-// organization's, and a workspace is only ever deleted through its own checks: the delete is
-// refused, names each kind, and changes nothing until they are gone.
+// Project-owned resources with detachable project links still prevent deletion.
+// Workspaces keep their project and are retired with it.
 func TestProjectDelete_WithOwnedResources(t *testing.T) {
 	f := setupOrgVersionFixture(t)
 	org := f.createOrg(t, "projdel-"+f.sfx)
@@ -98,7 +145,6 @@ func TestProjectDelete_WithOwnedResources(t *testing.T) {
 	resources := func(project uuid.UUID) []owned {
 		name := "projdel-" + uuid.NewString()[:8]
 		return []owned{
-			{"workspaces", "workspaces", &models.Workspace{ProjectID: project, Name: name}},
 			{"ansible_credentials", "Ansible credentials", &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project, Name: name, Type: models.CredentialTypeSSH}},
 			{"variable_sets", "variable sets", &models.VariableSet{ID: "varset-" + uuid.NewString()[:12], OrganizationID: org.ID, ProjectID: &project, Name: name}},
 			{"ansible_workflows", "Ansible workflows", &models.AnsibleWorkflow{ID: uuid.New(), OrganizationID: org.ID, ProjectID: project, Name: name}},
@@ -128,7 +174,7 @@ func TestProjectDelete_WithOwnedResources(t *testing.T) {
 				for _, r := range rows {
 					f.db.Delete(r.row)
 				}
-				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+				f.db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{})
 			})
 			for _, r := range rows {
 				if err := f.db.Create(r.row).Error; err != nil {
@@ -193,7 +239,7 @@ func TestProjectDelete_WithInventories_RecordsOnlyADelete(t *testing.T) {
 			inv := models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project.ID, Name: "projdel-" + uuid.NewString()[:8], Type: models.InventoryTypeStatic}
 			t.Cleanup(func() {
 				f.db.Where("id = ?", inv.ID).Delete(&models.AnsibleInventory{})
-				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+				f.db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{})
 			})
 			recorded := func() int { return rec.deletes(project.ID) }
 			var once sync.Once
@@ -259,7 +305,7 @@ func TestProjectDelete_ConcurrentDeletesRecordOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				f.db.Where("id = ?", project.ID).Delete(&models.Project{})
+				f.db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{})
 			})
 			var raced atomic.Bool
 			secondCode := make(chan int, 1)

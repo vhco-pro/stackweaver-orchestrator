@@ -3,11 +3,13 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -253,24 +255,21 @@ func (h *RunnerAgentHandler) jobBinding(kind models.JobType, jobID string, pool 
 	return b, scope, nil
 }
 
-// ingestInventory stores what a customer launcher placing pods reported from its job namespace
-// and answers with the identity binding ServiceAccounts and registry pull Secrets its pool needs
-// there (#933, D8).
-func (h *RunnerAgentHandler) ingestInventory(runner *models.Runner, entries []runnercontract.InventoryEntry) []runnercontract.EnsureObject {
-	if runner.IsHosted() || runner.AgentPoolID == nil || runner.Driver != "kubernetes" {
-		return nil
+// reportInventory stores what a customer launcher placing pods found in its job namespace.
+func (h *RunnerAgentHandler) reportInventory(ctx context.Context, runner *models.Runner, entries []runnercontract.InventoryEntry, age time.Duration) {
+	bindings := repository.NewIdentityBindingRepository(h.db.WithContext(ctx))
+	reports := make([]repository.ObjectReport, 0, len(entries))
+	for _, e := range entries {
+		reports = append(reports, repository.ObjectReport{Kind: e.Kind, Namespace: e.Namespace, Name: e.Name, Present: e.Present, ManagedBy: e.ManagedBy, ExternalManager: e.ExternalManager})
 	}
-	bindings := repository.NewIdentityBindingRepository(h.db)
-	if entries != nil {
-		reports := make([]repository.ObjectReport, 0, len(entries))
-		for _, e := range entries {
-			reports = append(reports, repository.ObjectReport{Kind: e.Kind, Namespace: e.Namespace, Name: e.Name, Present: e.Present, ManagedBy: e.ManagedBy, ExternalManager: e.ExternalManager})
-		}
-		if err := bindings.ReportInventory(*runner.AgentPoolID, reports); err != nil {
-			logger.Warnf("storing the inventory of runner %s: %v", runner.ID, err)
-		}
+	if err := bindings.ReportInventory(*runner.AgentPoolID, reports, age); err != nil {
+		logger.Warnf("storing the inventory of runner %s: %v", runner.ID, err)
 	}
-	toCreate, err := bindings.ToCreate(*runner.AgentPoolID)
+}
+
+// ensurePoolObjects returns the ServiceAccounts and pull Secrets the pool needs (#933, D8).
+func (h *RunnerAgentHandler) ensurePoolObjects(poolID uuid.UUID) []runnercontract.EnsureObject {
+	toCreate, err := repository.NewIdentityBindingRepository(h.db).ToCreate(poolID)
 	if err != nil {
 		return nil
 	}
@@ -284,7 +283,7 @@ func (h *RunnerAgentHandler) ingestInventory(runner *models.Runner, entries []ru
 		}
 		out = append(out, runnercontract.EnsureObject{Kind: "ServiceAccount", Name: b.ServiceAccount, PoolID: b.AgentPoolID.String(), Annotations: ann})
 	}
-	return append(out, h.pullSecretsToCreate(*runner.AgentPoolID)...)
+	return append(out, h.pullSecretsToCreate(poolID)...)
 }
 
 // pullSecretsToCreate are the create-mode registry pull Secrets of the pool, each with the

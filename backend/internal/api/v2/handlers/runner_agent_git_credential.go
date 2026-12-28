@@ -8,12 +8,14 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/gitcredential"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"gorm.io/gorm"
 )
 
 // RepositoryTokenMinter mints a token limited to one repository with read-only contents from a
@@ -115,7 +117,7 @@ func (h *RunnerAgentHandler) GitCredential(c *gin.Context) {
 		c.JSON(http.StatusNotFound, runnercontract.GitCredentialAnswer{Reason: runnercontract.GitCredentialNoGrant})
 		return
 	}
-	answer, refused := h.gitCredentialAnswer(ctx, r, &chosen.Credential)
+	answer, refused := h.gitCredentialAnswer(ctx, r, &chosen.Credential, run.Workspace.ProjectID)
 	if refused != "" {
 		c.JSON(http.StatusNotFound, runnercontract.GitCredentialAnswer{Reason: runnercontract.GitCredentialNoGrant, Name: chosen.Credential.Name, Detail: refused})
 		return
@@ -125,7 +127,7 @@ func (h *RunnerAgentHandler) GitCredential(c *gin.Context) {
 
 // gitCredentialAnswer resolves the chosen credential's secret, minting for a github-app credential.
 // A refusal is returned as a reason the run log can show; it never falls back to a broader token.
-func (h *RunnerAgentHandler) gitCredentialAnswer(ctx context.Context, r gitcredential.Request, cred *models.GitCredential) (runnercontract.GitCredentialAnswer, string) {
+func (h *RunnerAgentHandler) gitCredentialAnswer(ctx context.Context, r gitcredential.Request, cred *models.GitCredential, projectID uuid.UUID) (runnercontract.GitCredentialAnswer, string) {
 	answer := runnercontract.GitCredentialAnswer{Name: cred.Name}
 	switch cred.Kind {
 	case models.GitCredentialKindGitHubApp:
@@ -136,15 +138,25 @@ func (h *RunnerAgentHandler) gitCredentialAnswer(ctx context.Context, r gitcrede
 		if cred.VCSConnectionID == nil {
 			return answer, "the credential names no VCS connection"
 		}
-		var conn models.VCSConnection
-		if err := h.db.WithContext(ctx).First(&conn, "id = ? AND organization_id = ?", *cred.VCSConnectionID, cred.OrganizationID).Error; err != nil || !conn.Narrowable() {
+		scope := repository.NewOrganizationScope(h.db).WithContext(ctx)
+		var conn *models.VCSConnection
+		var lookupErr error
+		if cred.Global {
+			conn, lookupErr = scope.VCSConnection(*cred.VCSConnectionID, cred.OrganizationID)
+		} else {
+			conn, lookupErr = scope.VCSConnectionForInventory(*cred.VCSConnectionID, cred.OrganizationID, &projectID)
+		}
+		if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+			return answer, repository.ErrVCSConnectionUnavailable.Error()
+		}
+		if lookupErr != nil || !conn.Narrowable() {
 			return answer, "the credential's GitHub App connection is gone or cannot mint a repository token"
 		}
 		minter := h.repositoryTokenMinter()
 		if minter == nil {
 			return answer, "GitHub App minting is not configured"
 		}
-		token, err := minter.RepositoryToken(ctx, &conn, repoPath)
+		token, err := minter.RepositoryToken(ctx, conn, repoPath)
 		if err != nil {
 			logger.Warnf("git credential %s: GitHub refused a token for %s: %v", cred.ID, repoPath, errors.Unwrap(err))
 			return answer, "GitHub refused a token for this repository; the App installation may not cover it"

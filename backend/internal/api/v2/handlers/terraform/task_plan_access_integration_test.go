@@ -106,4 +106,23 @@ func TestWorkspaceTaskPlanAccessRequiresBothPermissions(t *testing.T) {
 		t.Fatalf("the inherited revoke altered an explicit grant: %s", body)
 	}
 	request(both, http.MethodDelete, "?inherit_organization_task=false", "", http.StatusNoContent)
+	t.Run("a grant authorized in the source cannot be written in the destination", func(t *testing.T) {
+		destination := models.Project{OrganizationID: org.ID, Name: "Destination"}
+		if err := db.Create(&destination).Error; err != nil {
+			t.Fatal(err)
+		}
+		holder := dbtest.HoldRow(t, db, "workspaces", workspace.ID, "project_id = ?", destination.ID)
+		req := httptest.NewRequest(http.MethodPut, path+"?inherit_organization_task=false", strings.NewReader(grant))
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		req.Header.Set("X-Fixture-User", both.ID.String())
+		reply := httptest.NewRecorder()
+		holder.CommitBehind(t, db, func() { router.ServeHTTP(reply, req) })
+		if reply.Code != http.StatusConflict || !strings.Contains(reply.Body.String(), "workspace-project-changed") {
+			t.Errorf("stale plan access grant answered %d %s, want a project conflict", reply.Code, reply.Body.String())
+		}
+		var grants int64
+		if err := db.Model(&models.TaskPlanGrant{}).Where("workspace_id = ? AND association LIKE ?", workspace.ID, "workspace:%").Count(&grants).Error; err != nil || grants != 0 {
+			t.Errorf("stale grant stored %d rows: %v", grants, err)
+		}
+	})
 }

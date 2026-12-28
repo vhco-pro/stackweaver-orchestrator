@@ -27,15 +27,20 @@ func TestRunCreate_AutoApplyFollowsTheWorkspaceUnlessSent(t *testing.T) {
 		workspace bool
 		sent      *bool
 		want      bool
+		browser   bool
 	}{
-		{true, nil, true},
-		{false, nil, false},
-		{true, new(false), false},
-		{false, new(true), true},
+		{workspace: true, want: true},
+		{},
+		{workspace: true, sent: new(false)},
+		{sent: new(true), want: true},
+		{workspace: true, want: true, browser: true},
 	} {
 		name := fmt.Sprintf("workspace %t, sent %v", tt.workspace, tt.sent)
 		if tt.sent != nil {
 			name = fmt.Sprintf("workspace %t, sent %t", tt.workspace, *tt.sent)
+		}
+		if tt.browser {
+			name = "workspace page uses the workspace policy"
 		}
 		t.Run(name, func(t *testing.T) {
 			// A pending run of the same operation within ten seconds is answered as a duplicate.
@@ -43,7 +48,7 @@ func TestRunCreate_AutoApplyFollowsTheWorkspaceUnlessSent(t *testing.T) {
 			if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("auto_apply", tt.workspace).Error; err != nil {
 				t.Fatal(err)
 			}
-			attributes := map[string]any{"message": "auto-apply default"}
+			attributes := map[string]any{}
 			if tt.sent != nil {
 				attributes["auto-apply"] = *tt.sent
 			}
@@ -56,6 +61,9 @@ func TestRunCreate_AutoApplyFollowsTheWorkspaceUnlessSent(t *testing.T) {
 			}
 			req := httptest.NewRequest(http.MethodPost, "/api/v2/runs", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/vnd.api+json")
+			if tt.browser {
+				req.Header.Set("X-Test-Auth-Method", "session")
+			}
 			w := httptest.NewRecorder()
 			f.router.ServeHTTP(w, req)
 			if w.Code != http.StatusCreated {
@@ -82,6 +90,12 @@ func TestRunCreate_AutoApplyFollowsTheWorkspaceUnlessSent(t *testing.T) {
 			}
 			if stored.AutoApply != tt.want {
 				t.Errorf("the stored run has auto-apply %t, want %t", stored.AutoApply, tt.want)
+			}
+			if want := tt.sent != nil && *tt.sent; stored.AutoApplyExplicit != want {
+				t.Errorf("the stored run has auto_apply_explicit %t, want %t", stored.AutoApplyExplicit, want)
+			}
+			if tt.browser && stored.Source != models.RunSourceUI {
+				t.Errorf("the workspace page run has source %q, want %q", stored.Source, models.RunSourceUI)
 			}
 		})
 	}

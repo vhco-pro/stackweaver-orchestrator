@@ -37,7 +37,7 @@ func (f *tenant) pushOf(before, after string) vcsdispatch.PushChange {
 // request would queue another.
 func (f *tenant) reserveSnapshot(t *testing.T) {
 	t.Helper()
-	runner := &models.Runner{ID: uuid.New(), Name: "poll-" + uuid.NewString()[:8], Kind: models.RunnerKindHosted, Status: models.RunnerStatusOnline}
+	runner := &models.Runner{ID: uuid.New(), Name: "poll-" + uuid.NewString()[:8], Kind: models.RunnerKindHosted, Status: models.RunnerStatusOnline, LastHeartbeatAt: new(time.Now())}
 	create(t, f.db, runner)
 	t.Cleanup(func() { f.db.Delete(runner) })
 	res := f.db.Model(&models.WorkItem{}).Where("playbook_id = ?", f.playbook.ID).Update("runner_id", runner.ID)

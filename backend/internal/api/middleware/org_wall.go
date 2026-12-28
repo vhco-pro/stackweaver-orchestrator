@@ -107,6 +107,8 @@ type OrgResolver interface {
 // teamRecord is what the id of a concealed route names.
 type teamRecord int
 
+const noTeamRecord teamRecord = -1
+
 const (
 	recordTeam teamRecord = iota
 	recordTeamWorkspaceAccess
@@ -145,11 +147,11 @@ type routeEntry struct {
 	// answers a missing resource, and one in an organization the token does not belong to, as the
 	// handler answers one the caller may not read, so the three cannot be told apart.
 	missing string
-	// concealed marks a resource that its own organization may hide from a member (a secret team).
+	// concealed marks a resource whose absence and policy denials share the same response.
 	// Every refusal for one that exists is then answered as missing, so that an organization's
 	// policy, such as turning user tokens off, does not tell an existing id from one that is not.
 	concealed bool
-	// record is what param names on a concealed route.
+	// record names the team record to check, or noTeamRecord when the handler checks the parent.
 	record teamRecord
 }
 
@@ -255,7 +257,7 @@ const lookupFailedDetail = "the resource could not be looked up; try again"
 
 // membershipUnverified and policyUnverified are resolvedOrgDenial's reasons for a read that failed.
 // policyUnverified refuses a member of the organization, membershipUnverified an identity that may be
-// outside it. passesMissing answers either without telling a hidden resource from an absent one.
+// outside it.
 const (
 	membershipUnverified = "unable to verify your membership of this organization"
 	policyUnverified     = "unable to verify this organization's token policy"
@@ -264,15 +266,20 @@ const (
 // passesMissing decides a request to a route that answers a refusal as a missing resource (entry.missing).
 // lookup is the error of resolving targetOrg. It answers a refusal and returns false.
 //
-// A read that decides whether the caller may know the resource and that failed says nothing about the
-// resource, so it is a 503 and never the 404 on which a client drops the resource from its records. That
-// 503 must not tell a hidden resource from an absent one, so before it answers "missing" the wall makes
-// those reads for the caller alone, whatever the id names.
+// A read error can return 503 so clients do not treat an unverified resource as deleted. For concealed
+// team records the wall also checks the caller's own visibility reads before answering "missing".
+// For concealed projects and workspaces the handler checks visibility. A token policy read can fail
+// before the handler runs and return 503, while a missing parent can still return 404.
 func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind string, targetOrg uuid.UUID, lookup error) bool {
+	checksTeamRecord := entry.concealed && entry.record != noTeamRecord
 	// A token whose scope does not allow the method is refused for that first, on any resource.
 	boundVal, _ := c.Get("token_org_id")
 	if boundOrg, ok := boundVal.(uuid.UUID); ok && kind == models.APIKeyKindOrg && !scopeAllowsMethod(c, boundOrg) {
-		denyWall(c, http.StatusForbidden, scopeDenied)
+		if entry.concealed && !checksTeamRecord {
+			denyWall(c, http.StatusNotFound, entry.missing)
+		} else {
+			denyWall(c, http.StatusForbidden, scopeDenied)
+		}
 		return false
 	}
 	if lookup != nil && !namesNoRecord(lookup) {
@@ -291,7 +298,7 @@ func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind 
 			if _, err := resolver.UserInOrg(userID, uuid.Nil); err != nil {
 				return undecided(err)
 			}
-			if entry.concealed {
+			if checksTeamRecord {
 				if err := resolver.CheckTeamRecordReads(c.Request.Context(), userID, entry.record); err != nil {
 					return undecided(err)
 				}
@@ -318,7 +325,7 @@ func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind 
 		return detail == ""
 	}
 	sees := true
-	if kind == models.APIKeyKindUser {
+	if checksTeamRecord && kind == models.APIKeyKindUser {
 		if sees, err = resolver.UserSeesTeamRecord(c.Request.Context(), userID, entry.record, c.Param(entry.param)); err != nil && !namesNoRecord(err) {
 			return undecided(err)
 		}
@@ -327,7 +334,7 @@ func passesMissing(c *gin.Context, resolver OrgResolver, entry routeEntry, kind 
 	case detail == "":
 		return true // the handler answers what the caller may not see
 	case sees && (detail == policyUnverified || detail == membershipUnverified):
-		// A caller who sees the resource learns nothing new from a failed read.
+		// Team record visibility was checked above. For other records, keep the 503 on read errors.
 		denyWall(c, http.StatusServiceUnavailable, lookupFailedDetail)
 		return false
 	}
@@ -407,7 +414,7 @@ func AuthorizeBodyResolvedOrg(c *gin.Context, resolver OrgResolver, resolve func
 // state on a 404, so a short database failure must not look like one.
 func denyUnresolved(c *gin.Context, err error) {
 	if namesNoRecord(err) {
-		denyWall(c, http.StatusNotFound, outsideOrgDetail)
+		ResourceNotFound(c)
 		return
 	}
 	logger.Errorf("org-wall: looking up the organization of %s %s: %s", c.Request.Method, c.FullPath(), failure.Class(err))
@@ -486,6 +493,11 @@ func denialStatus(detail string) int {
 // token policy refuses, gets a 403 with the reason.
 const outsideOrgDetail = "resource not found"
 
+// ResourceNotFound answers a missing resource or one the caller cannot read with the wall's 404.
+func ResourceNotFound(c *gin.Context) {
+	denyWall(c, http.StatusNotFound, outsideOrgDetail)
+}
+
 // runnerRoutePrefix is the runner control plane, the only routes a launcher token works on.
 const runnerRoutePrefix = "/api/v2/runner/"
 
@@ -558,6 +570,9 @@ func resolvedOrgDenial(c *gin.Context, resolver OrgResolver, kind string, target
 		// org token yet, a locked org would be unrecoverable). Fail closed on
 		// lookup errors, consistent with the wall's posture.
 		restricted, restrictErr := resolver.OrgDisallowsUserTokens(targetOrg)
+		if namesNoRecord(restrictErr) {
+			return outsideOrgDetail
+		}
 		if restrictErr != nil {
 			logger.Warnf("org-wall: user-tokens policy lookup failed for org %s on %s: %s", targetOrg, fullPath, failure.Class(restrictErr))
 			return policyUnverified

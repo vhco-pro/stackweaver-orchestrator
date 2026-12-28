@@ -150,6 +150,9 @@ func setupVarsetAuthz(t *testing.T) *varsetAuthzFixture {
 	router.PATCH("/varsets/:id/relationships/vars/:variable_id", h.UpdateVariableSetVariable)
 	router.DELETE("/varsets/:id/relationships/vars/:variable_id", h.DeleteVariableSetVariable)
 
+	router.GET("/api/v2/projects/:id/varsets", h.ListProjectVariableSets)
+	router.GET("/api/v2/workspaces/:id/varsets", h.ListWorkspaceVariableSets)
+
 	return &varsetAuthzFixture{
 		db:         db,
 		router:     router,

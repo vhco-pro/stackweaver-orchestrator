@@ -36,6 +36,15 @@ func ResourceEvent(action, resourceType, resourceID, resourceName string, change
 	}
 }
 
+// WorkspaceMoveEvent records the new project scope and the safe consequences of the move and workspace edits.
+func WorkspaceMoveEvent(workspaceID, workspaceName string, organizationID, sourceID, destinationID uuid.UUID, changes map[string]any, consequences any, meta coreaudit.Meta) coreaudit.Event {
+	event := ResourceEvent("move", "workspace", workspaceID, workspaceName, changes, Scope{OrganizationID: &organizationID, ProjectID: &destinationID, WorkspaceID: &workspaceID}, meta)
+	event.Details["source-project-id"] = sourceID
+	event.Details["destination-project-id"] = destinationID
+	event.Details["consequences"] = consequences
+	return event
+}
+
 // APIKeyEvent is the create or delete of a legacy API key: the key's ID in the legacy resource_id
 // column and its name under key_name, as activity.Service always stored them.
 func APIKeyEvent(action string, keyID uuid.UUID, keyName string, scope Scope, meta coreaudit.Meta) coreaudit.Event {

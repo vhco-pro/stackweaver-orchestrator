@@ -21,7 +21,7 @@ import (
 // and since go-tfe's Workspaces.UpdateByID is the path the stock terraform-provider-tfe uses for
 // tfe_workspace, those attributes silently no-op'd and the config drifted forever.
 //
-// The test reads the handlers' own source and compares which `attrs.X` fields each one reads, so a
+// The test reads the handlers and their edit helpers and compares which `attrs.X` fields each reads, so a
 // newly added attribute that is only wired into one handler fails here instead of in a user's plan.
 func TestWorkspaceUpdateHandlersApplySameAttributes(t *testing.T) {
 	fset := token.NewFileSet()
@@ -46,7 +46,7 @@ func TestWorkspaceUpdateHandlersApplySameAttributes(t *testing.T) {
 		return found
 	}
 
-	var byName, byID map[string]bool
+	var byName, byID, namedEdit, idEdit *ast.FuncDecl
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Recv == nil || fn.Body == nil {
@@ -54,12 +54,16 @@ func TestWorkspaceUpdateHandlersApplySameAttributes(t *testing.T) {
 		}
 		switch fn.Name.Name {
 		case "Update":
-			byName = attrsRead(fn)
+			byName = fn
 		case "UpdateByID":
-			byID = attrsRead(fn)
+			byID = fn
+		case "applyNamedWorkspaceUpdate":
+			namedEdit = fn
+		case "applyWorkspaceUpdateByID":
+			idEdit = fn
 		}
 	}
-	if byName == nil || byID == nil {
+	if byName == nil || byID == nil || namedEdit == nil || idEdit == nil {
 		t.Fatal("could not locate both Update and UpdateByID on WorkspaceHandlerV2")
 	}
 
@@ -67,9 +71,27 @@ func TestWorkspaceUpdateHandlersApplySameAttributes(t *testing.T) {
 	// renaming through it is handled separately.
 	exempt := map[string]bool{"Name": true}
 
+	checkCall := func(handler *ast.FuncDecl, helper string) {
+		t.Helper()
+		found := false
+		ast.Inspect(handler.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == helper {
+					found = true
+				}
+			}
+			return !found
+		})
+		if !found {
+			t.Errorf("%s does not call %s", handler.Name.Name, helper)
+		}
+	}
+	checkCall(byName, namedEdit.Name.Name)
+	checkCall(byID, idEdit.Name.Name)
+	namedAttrs, idAttrs := attrsRead(namedEdit), attrsRead(idEdit)
 	var missing []string
-	for attr := range byName {
-		if !byID[attr] && !exempt[attr] {
+	for attr := range namedAttrs {
+		if !idAttrs[attr] && !exempt[attr] {
 			missing = append(missing, attr)
 		}
 	}

@@ -269,3 +269,45 @@ func TestWorkspacePermissions_ListWithMixedAccess(t *testing.T) {
 		t.Errorf("listing 5 more workspaces ran %d queries instead of %d", large, small)
 	}
 }
+
+func TestWorkspacePermissions_CanMove(t *testing.T) {
+	f := setupForceUnlockFixture(t)
+	for _, tc := range []struct {
+		name, user string
+		projectKey bool
+		want       bool
+	}{
+		{name: "owner", user: "owner", want: true},
+		{name: "project administrator", user: "project-admin", want: true},
+		{name: "workspace administrator", user: "workspace-admin"},
+		{name: "project scoped key", user: "owner", projectKey: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			userID := f.users[tc.user]
+			req := httptest.NewRequest(http.MethodGet, "/api/v2/workspaces/"+f.workspaceID, nil)
+			req.Header.Set("X-Test-User", userID.String())
+			if tc.projectKey {
+				subject, ok, err := rbac.SubjectForAPIKey(&models.APIKey{
+					Kind: models.APIKeyKindOrg, OrganizationID: &f.org.ID, UserID: &userID,
+					Scopes: []string{"project:" + f.projectID.String() + ":admin"},
+				}, nil)
+				if err != nil || !ok {
+					t.Fatalf("creating project subject: ok = %t, err = %v", ok, err)
+				}
+				req = req.WithContext(rbac.WithSubject(req.Context(), subject))
+			}
+			rec := httptest.NewRecorder()
+			f.router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET workspace = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			var doc struct{ Data workspaceDoc }
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if got, present := doc.Data.Attributes.Permissions["can-move"]; !present || got != tc.want {
+				t.Errorf("can-move = %t (present = %t), want %t", got, present, tc.want)
+			}
+		})
+	}
+}

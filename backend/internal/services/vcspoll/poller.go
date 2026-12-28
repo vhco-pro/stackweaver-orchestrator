@@ -174,9 +174,9 @@ func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
 		}
 		return
 	}
-	conn, err := p.dispatcher.Connections.GetByID(t.VCSConnectionID)
+	conn, err := p.polls.ConnectionForTarget(ctx, t)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return // deleted meanwhile, and its targets with it
+		return // no consumer may poll this repository now
 	}
 	if err != nil {
 		logger.Errorf("VCS poll of %s: loading VCS connection %s: %v", t.Repository, t.VCSConnectionID, err)
@@ -195,6 +195,9 @@ func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
 		return
 	}
 
+	if !conn.IsOrganizationScoped() {
+		t.PollTags = false
+	}
 	var pace vcs.Pace
 	pollCtx, cancel := context.WithDeadline(vcs.WithPace(ctx, &pace), t.NextPollAt)
 	defer cancel()

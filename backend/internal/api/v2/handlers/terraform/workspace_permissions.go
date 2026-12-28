@@ -24,7 +24,9 @@ import (
 //   - can-update and can-destroy: workspace update and delete, "Manage workspaces" in the
 //     organization or write access to the workspace;
 //   - can-lock and can-unlock: the lock permission Lock and Unlock check;
-//   - can-force-unlock: ForceUnlock's admin check.
+//   - can-force-unlock: ForceUnlock's admin check;
+//   - can-move: administration of the workspace's project;
+//   - can-manage-team-access: organization team management and workspace admin.
 //
 // The caller's grants are loaded once per organization per request (rbac.WorkspaceGrants), and
 // every workspace is answered in memory, so a list costs the same queries as one workspace. A
@@ -35,12 +37,13 @@ import (
 // but can-read-settings names a write, so a token whose scope the org wall caps at read gets
 // false for them (middleware.TokenMayWriteOrg).
 type workspacePermissionResolver struct {
-	h          *WorkspaceHandlerV2
-	c          *gin.Context
-	userID     uuid.UUID
-	known      bool
-	grants     map[uuid.UUID]*rbac.WorkspaceGrants // organization -> the caller's grants
-	projectOrg map[uuid.UUID]uuid.UUID             // project -> organization
+	h           *WorkspaceHandlerV2
+	c           *gin.Context
+	userID      uuid.UUID
+	known       bool
+	grants      map[uuid.UUID]*rbac.WorkspaceGrants // organization -> the caller's grants
+	manageTeams map[uuid.UUID]bool
+	projectOrg  map[uuid.UUID]uuid.UUID // project -> organization
 }
 
 // workspaceResponse is formatWorkspaceResponse with the permissions block answered for the caller
@@ -93,6 +96,7 @@ func (h *WorkspaceHandlerV2) permissionResolver(c *gin.Context) *workspacePermis
 	r := &workspacePermissionResolver{
 		h: h, c: c,
 		grants: map[uuid.UUID]*rbac.WorkspaceGrants{}, projectOrg: map[uuid.UUID]uuid.UUID{},
+		manageTeams: map[uuid.UUID]bool{},
 	}
 	if h.authService == nil || h.rbacService == nil {
 		return r
@@ -103,20 +107,12 @@ func (h *WorkspaceHandlerV2) permissionResolver(c *gin.Context) *workspacePermis
 	return r
 }
 
-// withOrganization records that the workspaces about to be answered belong to orgID, which
-// saves looking their projects up.
-func (r *workspacePermissionResolver) withOrganization(orgID uuid.UUID, workspaces []models.Workspace) *workspacePermissionResolver {
-	for i := range workspaces {
-		r.projectOrg[workspaces[i].ProjectID] = orgID
-	}
-	return r
-}
-
 // apply sets the caller-dependent flags of a workspace response.
 func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.Workspace) {
 	p := &res.Attributes.Permissions
 	p.CanQueueRun, p.CanQueueDestroy, p.CanUpdateVariable, p.CanReadSettings = false, false, false, false
 	p.CanUpdate, p.CanDestroy, p.CanLock, p.CanUnlock, p.CanForceUnlock = false, false, false, false, false
+	p.CanMove, p.CanManageTeamAccess = false, false
 	g, orgID := r.grantsFor(ws.ProjectID)
 	if g == nil {
 		return
@@ -136,6 +132,24 @@ func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.W
 	p.CanLock = has(rbac.PermissionWorkspaceLocking)
 	p.CanUnlock = p.CanLock
 	p.CanForceUnlock = p.CanUpdate
+	p.CanMove = g.IsProjectAdmin(ws.ProjectID)
+	if p.CanUpdate {
+		p.CanManageTeamAccess = r.canManageTeams(orgID)
+	}
+}
+
+// canManageTeams runs the write-side check once per organization, including the key's admin level.
+func (r *workspacePermissionResolver) canManageTeams(orgID uuid.UUID) bool {
+	if allowed, ok := r.manageTeams[orgID]; ok {
+		return allowed
+	}
+	allowed, err := r.h.rbacService.CheckOrgManageTeams(rbac.DescribingChange(r.c.Request.Context()), r.userID, orgID)
+	if err != nil {
+		logger.Warnf("Workspace permissions: checking team management in %s: %v", orgID, err)
+		allowed = false
+	}
+	r.manageTeams[orgID] = allowed
+	return allowed
 }
 
 // grantsFor returns the caller's grants in the organization that owns the project, loading them

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/vars",
+  "case": "duplicate-insert",
+  "summary": "The workspace already has a variable with this key.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Variable with this key already exists in this workspace",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

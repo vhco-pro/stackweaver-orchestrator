@@ -110,12 +110,19 @@
         "created_at": "\u003ctimestamp\u003e",
         "health-status": "unknown",
         "installation_id": "",
+        "organization-scoped": true,
         "provider": "azure_devops",
         "token_expires_at": "\u003ctimestamp\u003e",
         "updated_at": "\u003ctimestamp\u003e"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "allowed-projects": {
+          "data": [],
+          "meta": {
+            "total": 0
+          }
+        },
         "organization": {
           "data": {
             "id": "\u003cuuid\u003e",

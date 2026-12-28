@@ -24,14 +24,30 @@ func (d *Dispatcher) DispatchComparisonEffect(ctx context.Context, tx *gorm.DB, 
 	if err != nil {
 		return err
 	}
-	var conn models.VCSConnection
-	err = tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&conn,
+	var key struct{ ID uuid.UUID }
+	err = tx.Model(&models.VCSConnection{}).Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&key,
 		"id = ? AND organization_id = ? AND provider = ?", source.ConnectionID, source.OrganizationID, models.VCSProviderGit).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil // the connection delete cascades to the effect
 	}
 	if err != nil {
 		return err
+	}
+	if resource.value != nil {
+		scope := repository.NewOrganizationScope(tx)
+		switch target := resource.value.(type) {
+		case *models.Workspace:
+			_, err = scope.VCSConnectionForProject(source.ConnectionID, target.ProjectID)
+		case *models.AnsiblePlaybook:
+			_, err = scope.VCSConnectionForProject(source.ConnectionID, target.ProjectID)
+		case *models.AnsibleInventory:
+			_, err = scope.VCSConnectionForInventory(source.ConnectionID, target.OrganizationID, target.ProjectID)
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			resource = comparisonResource{}
+		} else if err != nil {
+			return fmt.Errorf("checking the comparison candidate's connection: %w", err)
+		}
 	}
 	var row models.VCSComparison
 	err = tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&row,
@@ -101,8 +117,12 @@ func lockComparisonResource(tx *gorm.DB, source *repository.ComparisonEffectSour
 	var err error
 	switch source.ResourceType {
 	case comparisonWorkspace:
+		// The capture takes the mutation guard before it locks the workspace row.
+		if err := repository.NewWorkspaceRepository(tx).LockMutation(source.ResourceID); err != nil {
+			return resource, err
+		}
 		var ws models.Workspace
-		err = scoped(tx.Joins("JOIN projects p ON p.id = workspaces.project_id"), "workspaces").
+		err = scoped(tx.Joins("JOIN projects p ON p.id = workspaces.project_id AND p.deleted_at IS NULL"), "workspaces").
 			Take(&ws, "workspaces.id = ? AND p.organization_id = ? AND workspaces.auto_queue_runs", source.ResourceID, source.OrganizationID).Error
 		resource.value = &ws
 	case comparisonInventory:
@@ -114,7 +134,7 @@ func lockComparisonResource(tx *gorm.DB, source *repository.ComparisonEffectSour
 			return resource, err
 		}
 		var inventory models.AnsibleInventory
-		err = scoped(tx, "ansible_inventories").Take(&inventory, "id = ? AND organization_id = ? AND type = ?", id, source.OrganizationID, models.InventoryTypeVCS).Error
+		err = scoped(tx.Scopes(repository.LiveScope("ansible_inventories")), "ansible_inventories").Take(&inventory, "id = ? AND organization_id = ? AND type = ?", id, source.OrganizationID, models.InventoryTypeVCS).Error
 		resource.value = &inventory
 	case comparisonPlaybook, comparisonTemplate:
 		var pb models.AnsiblePlaybook
@@ -130,7 +150,7 @@ func lockComparisonResource(tx *gorm.DB, source *repository.ComparisonEffectSour
 			}
 			playbookID, resource.template = template.PlaybookID.String(), &template
 		}
-		err = scoped(tx.Joins("JOIN projects p ON p.id = ansible_playbooks.project_id"), "ansible_playbooks").
+		err = scoped(tx.Joins("JOIN projects p ON p.id = ansible_playbooks.project_id AND p.deleted_at IS NULL").Scopes(repository.LiveScope("ansible_playbooks")), "ansible_playbooks").
 			Take(&pb, "ansible_playbooks.id = ? AND p.organization_id = ?", playbookID, source.OrganizationID).Error
 		if err == nil && resource.template != nil && resource.template.ProjectID != pb.ProjectID {
 			return comparisonResource{}, nil
@@ -147,8 +167,9 @@ func lockComparisonResource(tx *gorm.DB, source *repository.ComparisonEffectSour
 
 func lockComparisonTemplate(tx *gorm.DB, source *repository.ComparisonEffectSource) (models.AnsibleJobTemplate, error) {
 	load := func() *gorm.DB {
-		return tx.Joins("JOIN projects p ON p.id = ansible_job_templates.project_id").
-			Joins("JOIN ansible_inventories i ON i.id = ansible_job_templates.inventory_id AND i.organization_id = p.organization_id").
+		return tx.Joins("JOIN projects p ON p.id = ansible_job_templates.project_id AND p.deleted_at IS NULL").
+			Joins("JOIN ansible_inventories i ON i.id = ansible_job_templates.inventory_id AND i.organization_id = p.organization_id AND "+repository.LiveScopeSQL("ansible_inventories", "i")).
+			Scopes(repository.LiveScope("ansible_job_templates")).
 			Where("ansible_job_templates.id = ? AND p.organization_id = ? AND ansible_job_templates.launch_on_webhook AND NOT ansible_job_templates.disabled",
 				source.ResourceID, source.OrganizationID)
 	}

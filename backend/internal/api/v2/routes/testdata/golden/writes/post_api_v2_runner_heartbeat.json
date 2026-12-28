@@ -20,6 +20,7 @@
         },
         "inventory": {
           "type": "array",
+          "description": "Complete job namespace inventory. An empty list reports an empty namespace. Omit when there is no report.",
           "items": {
             "type": "object",
             "properties": {
@@ -43,6 +44,11 @@
               }
             }
           }
+        },
+        "inventory_age_ns": {
+          "type": "integer",
+          "description": "Elapsed time in nanoseconds since the inventory read began. Required when inventory is sent.",
+          "nullable": true
         },
         "runner_id": {
           "type": "string"

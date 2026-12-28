@@ -1,0 +1,110 @@
+{
+  "run": {
+    "actions": {
+      "is-cancelable": false,
+      "is-confirmable": true,
+      "is-discardable": true,
+      "is-force-cancelable": false
+    },
+    "allow-empty-apply": false,
+    "auto-apply": true,
+    "canceled-at": null,
+    "created-at": "0001-01-01T00:00:00Z",
+    "engine-version": null,
+    "has-changes": false,
+    "is-destroy": false,
+    "message": "",
+    "operation": "plan-and-apply",
+    "permissions": {
+      "can-apply": false,
+      "can-cancel": false,
+      "can-discard": false,
+      "can-force-execute": false,
+      "can-force-cancel": false
+    },
+    "plan-only": false,
+    "position-in-queue": 0,
+    "refresh": true,
+    "refresh-only": false,
+    "replace-addrs": null,
+    "source": "tfe-api",
+    "status": "planned",
+    "status-timestamps": {
+      "plan-queueable-at": "0001-01-01T00:00:00Z"
+    },
+    "target-addrs": null,
+    "updated-at": "0001-01-01T00:00:00Z"
+  },
+  "workspace": {
+    "actions": {
+      "is-destroyable": true
+    },
+    "agent-pool-id": null,
+    "allow-destroy-plan": false,
+    "assessments-enabled": false,
+    "auto-apply": true,
+    "auto-apply-run-trigger": false,
+    "auto-destroy-activity-duration": null,
+    "auto-destroy-at": null,
+    "auto-queue-runs": false,
+    "created-at": "0001-01-01T00:00:00Z",
+    "description": "",
+    "environment": "default",
+    "execution-mode": "remote",
+    "execution-overwritten": false,
+    "file-triggers-enabled": false,
+    "force-delete": false,
+    "global-remote-state": false,
+    "identity-binding-id": null,
+    "latest-change-at": "0001-01-01T00:00:00Z",
+    "locked": false,
+    "locked-reason": null,
+    "name": "example",
+    "operations": true,
+    "permissions": {
+      "can-manage-team-access": false,
+      "can-update": false,
+      "can-destroy": false,
+      "can-queue-destroy": false,
+      "can-queue-run": false,
+      "can-update-variable": false,
+      "can-lock": false,
+      "can-unlock": false,
+      "can-force-unlock": false,
+      "can-move": false,
+      "can-read-settings": false,
+      "can-force-delete": true
+    },
+    "provider-lock-mode": "inherit",
+    "queue-all-runs": false,
+    "resource-count": 0,
+    "run-image-id": null,
+    "setting-overwrites": {
+      "execution-mode": false,
+      "agent-pool": false
+    },
+    "source": "tfe-api",
+    "speculative-enabled": false,
+    "structured-run-output-enabled": false,
+    "tag-names": [],
+    "terraform-version": "",
+    "trigger-patterns": [],
+    "trigger-prefixes": [],
+    "updated-at": "0001-01-01T00:00:00Z",
+    "vcs-branch": "",
+    "vcs-repo": {
+      "identifier": "example/infra",
+      "display-identifier": "example/infra",
+      "branch": "",
+      "ingress-submodules": false,
+      "service-provider": "github",
+      "tags-regex": "",
+      "repository-http-url": "",
+      "webhook-url": "",
+      "tags": false,
+      "github-app-installation-id": "",
+      "oauth-token-id": ""
+    },
+    "working-directory": ""
+  }
+}

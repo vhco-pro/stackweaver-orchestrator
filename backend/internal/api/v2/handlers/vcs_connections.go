@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -153,8 +154,13 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 		return
 	}
 
-	// AUD-138: gate the connection roster on org membership (JWT callers bypass the wall).
-	if !h.requireOrgMembership(c, org.ID, "Organization not found") {
+	audience, ok := h.vcsAudience(c, org.ID, "Organization not found")
+	if !ok {
+		return
+	}
+	projects, orgOnly, valid := h.vcsProjectFilter(c, org.ID, audience.projects)
+	if !valid {
+		jsonapi.WriteDocumentMeta(c, http.StatusOK, []jsonapi.Resource[VCSConnectionAttributes]{}, jsonapi.NewFullPageMeta(0))
 		return
 	}
 
@@ -166,11 +172,14 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 
 	responseData := make([]jsonapi.Resource[VCSConnectionAttributes], 0, len(connections))
 	for i := range connections {
-		resource, ok := h.readVCSConnectionResource(c, &connections[i])
-		if !ok {
-			return
+		conn := &connections[i]
+		if audience.sees(conn) && (conn.IsOrganizationScoped() || !orgOnly && availableToProjects(conn, projects)) {
+			resource, ok := h.readVCSConnectionResource(c, conn, audience)
+			if !ok {
+				return
+			}
+			responseData = append(responseData, resource)
 		}
-		responseData = append(responseData, resource)
 	}
 
 	providers := []models.VCSProvider{models.VCSProviderGitHub, models.VCSProviderAzureDevOps}
@@ -223,7 +232,7 @@ func (h *VCSConnectionHandlerV2) Create(c *gin.Context) {
 			return
 		}
 		if vcsCreateAttribute(raw, "organization_scoped") != nil || vcsCreateAttribute(raw, "allowed_projects") != nil {
-			gitValidationError(c, "Project limits are unavailable for Git connections.")
+			gitValidationError(c, "Create the connection before setting its project scope.")
 			return
 		}
 		h.createGenericGit(c, org.ID, body.Data.Attributes)
@@ -310,7 +319,7 @@ func (h *VCSConnectionHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, vcsConnectionResource(connection, org.ID))
+	jsonapi.WriteDocument(c, http.StatusCreated, vcsConnectionResource(connection, vcsConnectionAudience{manages: true}))
 }
 
 // validateADOAccount proves a new Azure DevOps connection's plaintext access token against the
@@ -339,25 +348,11 @@ func (h *VCSConnectionHandlerV2) validateADOAccount(ctx context.Context, conn *m
 // Get returns a VCS connection by ID
 // GET /api/v2/vcs-connections/:id
 func (h *VCSConnectionHandlerV2) Get(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetWithHealth(c.Request.Context(), id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
-		return
-	}
-
-	// AUD-138: gate metadata read on org membership.
-	if !h.authorizeVCSConnectionRead(c, connection) {
-		return
-	}
-
-	if resource, ok := h.readVCSConnectionResource(c, connection); ok {
-		jsonapi.WriteDocument(c, http.StatusOK, resource)
+	conn, audience := h.readableConnection(c)
+	if conn != nil {
+		if resource, ok := h.readVCSConnectionResource(c, conn, audience); ok {
+			jsonapi.WriteDocument(c, http.StatusOK, resource)
+		}
 	}
 }
 
@@ -367,27 +362,14 @@ var errNoLongerAllowed = errors.New("the caller lost the permission while the re
 // Delete deletes a VCS connection
 // DELETE /api/v2/vcs-connections/:id
 func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
+	connection := h.manageableConnection(c)
+	if connection == nil {
 		return
 	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	if connection.Provider == models.VCSProviderGit && !h.authorizeGitAdminKey(c, connection.OrganizationID) {
 		return
 	}
-
-	org, err := h.orgRepo.GetByID(connection.OrganizationID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve organization")
-		return
-	}
-
-	if !authorizeManageVCSSettings(c, h.authService, h.rbacService, org.ID, "VCS connection not found") {
-		return
-	}
+	id := connection.ID
 
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -397,7 +379,7 @@ func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
 	ctx := coreaudit.ContextWithMeta(c.Request.Context(), audit.RequestMeta(c))
 	// The caller may lose the permission while the removal waits.
 	stillAllowed := func(tx *gorm.DB) error {
-		allowed, err := h.rbacService.On(tx).CheckOrgManageVCSSettings(ctx, user.ID, org.ID)
+		allowed, err := h.rbacService.On(tx).CheckOrgManageVCSSettings(ctx, user.ID, connection.OrganizationID)
 		if err == nil && !allowed {
 			err = errNoLongerAllowed
 		}
@@ -420,7 +402,7 @@ func (h *VCSConnectionHandlerV2) Delete(c *gin.Context) {
 			return
 		}
 		if errors.Is(removeErr, errNoLongerAllowed) {
-			apierror.RefuseInOrganization(c, h.rbacService, user.ID, org.ID, manageVCSSettingsRefusal, "VCS connection not found")
+			apierror.RefuseInOrganization(c, h.rbacService, user.ID, connection.OrganizationID, manageVCSSettingsRefusal, "VCS connection not found")
 			return
 		}
 		// A github-app Git credential mints its tokens from this connection (#1384): refuse rather than
@@ -492,23 +474,96 @@ func (h *VCSConnectionHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid
 	return true
 }
 
-// authorizeVCSConnectionRead gates a read of a VCS connection on organization
-// membership. AUD-138: the repository/branch/file-content read endpoints operate
-// the connection's org's *decrypted* OAuth token server-side, so an unauthorized
-// caller could exfiltrate another tenant's private source. It writes the JSON:API
-// error and returns false when unauthorized.
-func (h *VCSConnectionHandlerV2) authorizeVCSConnectionRead(c *gin.Context, connection *models.VCSConnection) bool {
-	return h.requireOrgMembership(c, connection.OrganizationID, "VCS connection not found")
+type vcsConnectionAudience struct {
+	manages  bool
+	projects repository.ReadScope
 }
 
-// getProvider resolves the ProviderService for a connection and handles error responses.
-// Returns nil if an error was written to c. It first enforces org membership
-// (AUD-138) - every provider-backed read goes through here, so this is the single
-// choke point that gates repository/branch/file-content listing.
-func (h *VCSConnectionHandlerV2) getProvider(c *gin.Context, connection *models.VCSConnection) vcs.ProviderService {
-	if !h.authorizeVCSConnectionRead(c, connection) {
-		return nil
+func (a vcsConnectionAudience) sees(conn *models.VCSConnection) bool {
+	return a.manages || conn.IsOrganizationScoped() || slices.ContainsFunc(conn.AllowedProjects, func(p models.Project) bool {
+		return p.OrganizationID == conn.OrganizationID && a.projects.HasProject(p.ID)
+	})
+}
+
+func (h *VCSConnectionHandlerV2) vcsAudience(c *gin.Context, orgID uuid.UUID, missing string) (vcsConnectionAudience, bool) {
+	if !h.requireOrgMembership(c, orgID, missing) {
+		return vcsConnectionAudience{}, false
 	}
+	user, _ := h.authService.GetUserFromContext(c)
+	ctx := c.Request.Context()
+	manages, err := h.rbacService.CheckOrgManageVCSSettings(ctx, user.ID, orgID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking VCS permissions")
+		return vcsConnectionAudience{}, false
+	}
+	projects, err := h.rbacService.ProjectReadScope(ctx, user.ID, orgID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
+		return vcsConnectionAudience{}, false
+	}
+	return vcsConnectionAudience{manages: manages, projects: projects}, true
+}
+
+// readableConnection resolves a connection only when the caller can see it.
+func (h *VCSConnectionHandlerV2) readableConnection(c *gin.Context) (*models.VCSConnection, vcsConnectionAudience) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
+		return nil, vcsConnectionAudience{}
+	}
+	const missing = "VCS connection not found"
+	orgID, err := h.vcsConnectionRepo.OrganizationID(id)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", missing)
+		return nil, vcsConnectionAudience{}
+	}
+	audience, ok := h.vcsAudience(c, orgID, missing)
+	if !ok {
+		return nil, vcsConnectionAudience{}
+	}
+	conn, err := h.vcsConnectionRepo.GetInOrganizationWithHealth(c.Request.Context(), id, orgID)
+	if err != nil || !audience.sees(conn) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", missing)
+		return nil, vcsConnectionAudience{}
+	}
+	return conn, audience
+}
+
+func (h *VCSConnectionHandlerV2) vcsProjectFilter(c *gin.Context, orgID uuid.UUID, readable repository.ReadScope) (projects []uuid.UUID, orgOnly, valid bool) {
+	values, present := c.GetQueryArray("filter[project]")
+	if !present {
+		return nil, false, true
+	}
+	if len(values) == 1 && values[0] == "none" {
+		return nil, true, true
+	}
+	scope := h.vcsConnectionRepo.OrganizationScope().WithContext(c.Request.Context())
+	for _, value := range values {
+		for _, raw := range strings.Split(value, ",") {
+			id, err := uuid.Parse(strings.TrimSpace(raw))
+			if err != nil || !readable.HasProject(id) {
+				return nil, false, false
+			}
+			if inOrg, err := scope.ProjectInOrganization(id, orgID); err != nil || !inOrg {
+				return nil, false, false
+			}
+			projects = append(projects, id)
+		}
+	}
+	return projects, false, true
+}
+
+func availableToProjects(conn *models.VCSConnection, projects []uuid.UUID) bool {
+	for _, id := range projects {
+		if !slices.ContainsFunc(conn.AllowedProjects, func(project models.Project) bool { return project.ID == id }) {
+			return false
+		}
+	}
+	return true
+}
+
+// getProvider resolves the provider for a connection already authorized by readableConnection.
+func (h *VCSConnectionHandlerV2) getProvider(c *gin.Context, connection *models.VCSConnection) vcs.ProviderService {
 	if h.providers == nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "VCS providers are not configured")
 		return nil
@@ -537,15 +592,8 @@ func isIdentityNotMaterialized(err error) bool {
 // ListRepositories lists repositories for a VCS connection
 // GET /api/v2/vcs-connections/:id/repositories
 func (h *VCSConnectionHandlerV2) ListRepositories(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	connection, _ := h.readableConnection(c)
+	if connection == nil {
 		return
 	}
 
@@ -561,6 +609,7 @@ func (h *VCSConnectionHandlerV2) ListRepositories(c *gin.Context) {
 
 	project := c.Query("project")
 	var repos []vcs.Repository
+	var err error
 	if scoped, ok := provider.(vcs.ProjectScopedRepoLister); ok && project != "" {
 		repos, err = scoped.ListRepositoriesByProject(c.Request.Context(), connection, project, page, perPage)
 	} else {
@@ -599,15 +648,8 @@ func (h *VCSConnectionHandlerV2) ListRepositories(c *gin.Context) {
 // Only providers with a project layer (Azure DevOps) support this; others return 501.
 // GET /api/v2/vcs-connections/:id/projects
 func (h *VCSConnectionHandlerV2) ListProjects(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	connection, _ := h.readableConnection(c)
+	if connection == nil {
 		return
 	}
 
@@ -650,24 +692,15 @@ func (h *VCSConnectionHandlerV2) ListProjects(c *gin.Context) {
 // ListBranches lists branches for a repository
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/branches
 func (h *VCSConnectionHandlerV2) ListBranches(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	connection, _ := h.readableConnection(c)
+	if connection == nil {
 		return
 	}
 
 	owner := c.Param("owner")
 	repo := c.Param("repo")
 	if connection.Provider == models.VCSProviderGit {
-		if h.authorizeVCSConnectionRead(c, connection) {
-			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", "Use the branch route with a repository query for Generic Git.")
-		}
+		jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", "Use the branch route with a repository query for Generic Git.")
 		return
 	}
 
@@ -709,15 +742,8 @@ func writeVCSBranches(c *gin.Context, page, perPage int, branches []vcs.Branch) 
 // GetFileContent retrieves file content from a repository
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/contents/*path
 func (h *VCSConnectionHandlerV2) GetFileContent(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	connection, _ := h.readableConnection(c)
+	if connection == nil {
 		return
 	}
 
@@ -754,15 +780,8 @@ func (h *VCSConnectionHandlerV2) GetFileContent(c *gin.Context) {
 // ListYamlFiles lists all .yaml and .yml files in a repository
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/yaml-files
 func (h *VCSConnectionHandlerV2) ListYamlFiles(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	connection, _ := h.readableConnection(c)
+	if connection == nil {
 		return
 	}
 
@@ -795,15 +814,8 @@ func (h *VCSConnectionHandlerV2) ListYamlFiles(c *gin.Context) {
 // listing to a repository directory.
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/inventory-files?ref=&path=
 func (h *VCSConnectionHandlerV2) ListInventoryFiles(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-
-	connection, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	connection, _ := h.readableConnection(c)
+	if connection == nil {
 		return
 	}
 

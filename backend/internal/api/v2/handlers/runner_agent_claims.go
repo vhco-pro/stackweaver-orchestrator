@@ -102,6 +102,8 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var target any
 		var placement models.JobPlacement
+		var usageKind string
+		var organizationID uuid.UUID
 		scoped := *h
 		scoped.db = tx
 		scoped.jobExecRepo = repository.NewRunnerJobExecutionRepository(tx)
@@ -135,6 +137,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 				return err
 			}
 			target, placement = job, job.Placement
+			usageKind, organizationID = models.UsageKindAnsibleJob, job.Project.OrganizationID
 		case models.JobTypeWorkItem:
 			item, created, err := repository.NewWorkItemRepository(tx).ClaimAttempt(ctx, id, runnerID, req)
 			if err != nil {
@@ -151,6 +154,7 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 				return err
 			}
 			target, placement = item, item.Placement
+			usageKind, organizationID = models.UsageKindSync, item.OrganizationID
 		case models.JobTypeTofuRun:
 			run, created, err := repository.NewRunRepository(tx).ClaimAttempt(ctx, id, runnerID, req)
 			if err != nil {
@@ -171,8 +175,12 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 				return repository.ErrClaimConflict
 			}
 			target, placement = run, run.Placement
+			usageKind, organizationID = run.ClaimedPhase, run.Workspace.Project.OrganizationID
 		default:
 			return repository.ErrInvalidClaim
+		}
+		if err := repository.OpenUsageExecution(tx, usageKind, id, result.Attempt, organizationID, runnerID); err != nil {
+			return err
 		}
 		keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 		if err := keys.RevokeJobTokens(kind, id); err != nil {

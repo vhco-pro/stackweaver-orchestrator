@@ -120,7 +120,7 @@ func issueSubmoduleToken(c *gin.Context, tx *gorm.DB, item *models.WorkItem, gat
 	}
 	if item.Kind == models.WorkItemConfigurationSnapshot && item.RunID != nil {
 		if err := authorizeCaptureSource(tx, item, nil); err != nil {
-			if errors.Is(err, repository.ErrCaptureLinkChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
+			if errors.Is(err, repository.ErrCaptureLinkChanged) || errors.Is(err, repository.ErrVCSConnectionUnavailable) || errors.Is(err, gorm.ErrRecordNotFound) {
 				writeSubmoduleRefusal(c, item, err)
 				return errHandoutRefused
 			}
@@ -288,14 +288,14 @@ func submoduleSource(db *gorm.DB, item *models.WorkItem) (captureSource, error) 
 // playbookSource is the source of a playbook that has a VCS connection.
 func playbookSource(playbook *models.AnsiblePlaybook) captureSource {
 	return captureSource{*playbook.VCSConnectionID, playbook.VCSRepository, playbook.VCSBranch, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
-		return ansible.PlaybookVCSConnection(scope, playbook.ProjectID, *playbook.VCSConnectionID)
+		return scope.VCSConnectionForProject(*playbook.VCSConnectionID, playbook.ProjectID)
 	}}
 }
 
 // inventorySource is the source of an inventory that has a VCS connection.
 func inventorySource(inventory *models.AnsibleInventory) captureSource {
 	return captureSource{*inventory.VCSConnectionID, inventory.VCSRepository, inventory.VCSBranch, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
-		return ansible.InventoryVCSConnection(scope, inventory.OrganizationID, *inventory.VCSConnectionID)
+		return scope.VCSConnectionForInventory(*inventory.VCSConnectionID, inventory.OrganizationID, inventory.ProjectID)
 	}}
 }
 

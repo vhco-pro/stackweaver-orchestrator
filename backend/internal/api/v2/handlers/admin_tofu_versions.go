@@ -199,13 +199,6 @@ func (h *AdminTofuVersionsHandler) Create(c *gin.Context) {
 		return
 	}
 
-	// Check uniqueness
-	var existing models.TofuVersion
-	if err := h.db.Where("version = ?", req.Data.Attributes.Version).First(&existing).Error; err == nil {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Version already exists", fmt.Sprintf("Terraform version %s already exists", req.Data.Attributes.Version))
-		return
-	}
-
 	// Determine URL and SHA from archs or top-level fields
 	url, sha := req.Data.Attributes.URL, req.Data.Attributes.Sha
 	validArchs := filterValidArchs(req.Data.Attributes.Archs)
@@ -248,7 +241,11 @@ func (h *AdminTofuVersionsHandler) Create(c *gin.Context) {
 		version.DeprecatedReason = req.Data.Attributes.DeprecatedReason
 	}
 
-	if err := h.db.Create(version).Error; err != nil {
+	if err := h.db.WithContext(c.Request.Context()).Create(version).Error; err != nil {
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "The Terraform version is already registered")
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Failed to create terraform version", err.Error())
 		return
 	}
@@ -357,6 +354,10 @@ func (h *AdminTofuVersionsHandler) Update(c *gin.Context) {
 		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Terraform version not found")
+			return
+		}
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "The Terraform version is already registered")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Failed to update terraform version", err.Error())

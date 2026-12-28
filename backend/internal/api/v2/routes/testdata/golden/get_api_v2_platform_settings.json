@@ -16,6 +16,9 @@
           },
           "mirror": null,
           "provider-lock-mode-default": "update",
+          "registry-max-concurrent-publishes": 4,
+          "registry-max-concurrent-publishes-per-organization": 2,
+          "registry-storage-limit": 53687091200,
           "run-timeout-default": 7200,
           "run-timeout-max": 86400,
           "runner-rate-limit": {

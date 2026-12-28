@@ -5,77 +5,34 @@ package terraform
 import (
 	"context"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/michielvha/stackweaver/core/models"
 )
 
-// eff builds an effective-tag slice from key=value pairs for the matcher tests.
-func eff(pairs ...[2]string) []models.TagBinding {
-	out := make([]models.TagBinding, 0, len(pairs))
-	for _, p := range pairs {
-		out = append(out, models.TagBinding{Key: p[0], Value: p[1]})
-	}
-	return out
-}
-
-// TestWsTagFilterMatches covers the data.tfe_workspace_ids filter semantics: include-by-key
-// (search[tags]), include-by-key=value (filter[tagged]), and exclude-by-key (search[exclude-tags]),
-// all AND-combined.
-func TestWsTagFilterMatches(t *testing.T) {
-	tests := []struct {
-		name   string
-		filter wsTagFilter
-		tags   []models.TagBinding
-		want   bool
-	}{
-		{"no filter matches anything", wsTagFilter{}, eff([2]string{"env", "prod"}), true},
-		{"include key present", wsTagFilter{includeKeys: []string{"env"}}, eff([2]string{"env", "prod"}), true},
-		{"include key absent", wsTagFilter{includeKeys: []string{"team"}}, eff([2]string{"env", "prod"}), false},
-		{"include pair exact match", wsTagFilter{includePairs: eff([2]string{"env", "prod"})}, eff([2]string{"env", "prod"}), true},
-		{"include pair value mismatch", wsTagFilter{includePairs: eff([2]string{"env", "prod"})}, eff([2]string{"env", "dev"}), false},
-		{"exclude key present drops", wsTagFilter{excludeKeys: []string{"env"}}, eff([2]string{"env", "prod"}), false},
-		{"exclude key absent keeps", wsTagFilter{excludeKeys: []string{"team"}}, eff([2]string{"env", "prod"}), true},
-		{
-			"include + exclude combined",
-			wsTagFilter{includePairs: eff([2]string{"env", "prod"}), excludeKeys: []string{"secret"}},
-			eff([2]string{"env", "prod"}, [2]string{"team", "platform"}),
-			true,
-		},
-		{
-			"all include pairs required (AND)",
-			wsTagFilter{includePairs: eff([2]string{"env", "prod"}, [2]string{"team", "platform"})},
-			eff([2]string{"env", "prod"}),
-			false,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.filter.matches(tt.tags); got != tt.want {
-				t.Fatalf("matches() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-// TestWsParseTagFilter covers query-param parsing of the three filter forms.
-func TestWsParseTagFilter(t *testing.T) {
+// TestWorkspaceSearchParsesTagFilters covers query-param parsing of the three filter forms.
+func TestWorkspaceSearchParsesTagFilters(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequestWithContext(context.Background(), "GET", "/?search[tags]=env,+team+&search[exclude-tags]=secret&filter[tagged][0][key]=env&filter[tagged][0][value]=prod&filter[tagged][1][key]=team&filter[tagged][1][value]=platform", nil)
+	c.Request = httptest.NewRequestWithContext(context.Background(), "GET", "/?search[tags]=env,+team+&search[exclude-tags]=secret"+
+		"&filter[tagged][0][key]=env&filter[tagged][0][value]=prod&filter[tagged][1][key]=team"+
+		"&filter[tagged][2][key]=empty&filter[tagged][2][value]="+
+		"&filter[tagged][3][key]=owner&filter[tagged][3][value]=&filter[tagged][3][match-empty]=true", nil)
 
-	f := wsParseTagFilter(c)
-	if len(f.includeKeys) != 2 || f.includeKeys[0] != "env" || f.includeKeys[1] != "team" {
-		t.Fatalf("includeKeys = %v, want [env team] (trimmed)", f.includeKeys)
+	filter, native, counts, err := parseWorkspaceSearch(c)
+	if err != nil || native || counts {
+		t.Fatalf("parsing TFE tag filters returned native=%v counts=%v err=%v", native, counts, err)
 	}
-	if len(f.excludeKeys) != 1 || f.excludeKeys[0] != "secret" {
-		t.Fatalf("excludeKeys = %v, want [secret]", f.excludeKeys)
+	if !slices.Equal(filter.IncludeTagKeys, []string{"env", "team"}) || !slices.Equal(filter.ExcludeTagKeys, []string{"secret"}) {
+		t.Fatalf("include = %v, exclude = %v", filter.IncludeTagKeys, filter.ExcludeTagKeys)
 	}
-	if len(f.includePairs) != 2 || f.includePairs[0].Key != "env" || f.includePairs[0].Value != "prod" || f.includePairs[1].Key != "team" {
-		t.Fatalf("includePairs = %+v, want env=prod, team=platform", f.includePairs)
+	tags := filter.Tags
+	if len(tags) != 4 || tags[0].Key != "env" || tags[0].Value == nil || *tags[0].Value != "prod" ||
+		tags[1].Key != "team" || tags[1].Value != nil || tags[2].Key != "empty" || tags[2].Value != nil {
+		t.Fatalf("tags = %+v, want env=prod, key-only filters for team and empty, and an exact owner filter", tags)
 	}
-	if !f.active() {
-		t.Fatal("active() = false, want true")
+	if tags[3].Key != "owner" || tags[3].Value == nil || *tags[3].Value != "" {
+		t.Fatalf("owner filter = %+v, want an exact empty value", tags[3])
 	}
 }

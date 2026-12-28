@@ -26,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/encryptionkey"
+	"github.com/michielvha/stackweaver/core/services/lanes"
 	"github.com/michielvha/stackweaver/core/services/notification"
 	"github.com/michielvha/stackweaver/core/services/runtask"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -240,6 +241,12 @@ func main() {
 		apiURL:          os.Getenv("STACKWEAVER_API_URL"),
 		progressTimeout: taskProgress,
 		maxDuration:     taskCap,
+		lanes:           newDeliveryLanes(),
+	}
+	runNotifications := &runNotifier{runs: runRepo, notifier: notificationSvc, lanes: newDeliveryLanes()}
+	changeRequestNotifications := &changeRequestNotifier{
+		changeRequests: changeRequestRepo, rbac: changeRequestRBAC, users: changeRequestUserRepo,
+		notifier: notificationSvc, lanes: newDeliveryLanes(),
 	}
 
 	// Start orchestrator
@@ -299,36 +306,28 @@ func main() {
 		}
 	}()
 
-	// Clean up stuck runs and stuck ansible jobs every 1 minute
+	// Clean up waiting plans, stuck runs and stuck jobs every minute.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		logger.Info("Orchestrator started - cleaning up stuck runs and ansible jobs")
-		ticker := time.NewTicker(1 * time.Minute)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := cleanupStuckRuns(ctx, runRepo); err != nil {
-					logger.Errorf("Error cleaning up stuck runs: %v", err)
-				}
-				if err := cleanupStuckAnsibleJobs(ctx, ansibleJobRepo); err != nil {
-					logger.Errorf("Error cleaning up stuck ansible jobs: %v", err)
-				}
-				if err := sweepQueueDispatches(runRepo, 5*time.Minute); err != nil {
-					logger.Errorf("Error sweeping queue dispatches: %v", err)
-				}
-				if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
-					logger.Errorf("Error sweeping pool-less Ansible jobs: %v", err)
-				}
-				if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
-					logger.Errorf("Error sweeping the syncs of deleted agent pools: %v", err)
-				}
+		logger.Info("Orchestrator started - cleaning up waiting plans, stuck runs and jobs")
+		runCleanupLoop(ctx, runRepo, func() {
+			if err := cleanupStuckRuns(ctx, runRepo); err != nil {
+				logger.Errorf("Error cleaning up stuck runs: %v", err)
 			}
-		}
+			if err := cleanupStuckAnsibleJobs(ctx, ansibleJobRepo); err != nil {
+				logger.Errorf("Error cleaning up stuck Ansible jobs: %v", err)
+			}
+			if err := sweepQueueDispatches(runRepo, 5*time.Minute); err != nil {
+				logger.Errorf("Error sweeping queue dispatches: %v", err)
+			}
+			if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
+				logger.Errorf("Error sweeping pool-less Ansible jobs: %v", err)
+			}
+			if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
+				logger.Errorf("Error sweeping the syncs of deleted agent pools: %v", err)
+			}
+		})
 	}()
 
 	// Update PR status checks every 10 seconds
@@ -365,7 +364,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				processRunNotifications(ctx, runRepo, notificationSvc)
+				runNotifications.process(ctx)
 			}
 		}
 	}()
@@ -384,7 +383,7 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				processChangeRequestNotifications(ctx, changeRequestRepo, changeRequestRBAC, changeRequestUserRepo, notificationSvc)
+				changeRequestNotifications.process(ctx)
 			}
 		}
 	}()
@@ -457,7 +456,13 @@ func main() {
 	logger.Info("Shutting down orchestrator...")
 	cancel()
 	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
+	go func() {
+		wg.Wait()
+		for _, l := range []*lanes.Lanes{taskDeps.lanes, runNotifications.lanes, changeRequestNotifications.lanes} {
+			l.Wait(context.Background())
+		}
+		close(done)
+	}()
 	select {
 	case <-done:
 		logger.Info("Orchestrator workers drained; exiting")
@@ -624,6 +629,22 @@ func requestFetchingConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.C
 	return err
 }
 
+func runCleanupLoop(ctx context.Context, runs *repository.RunRepository, sweep func()) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if _, err := runs.DiscardStaleOrExpiredPlans(ctx, now, 100); err != nil {
+				logger.Errorf("Error discarding stale or expired plans: %v", err)
+			}
+			sweep()
+		}
+	}
+}
+
 // processRunTriggers fires tfe_run_trigger links: for each newly-applied run that hasn't been
 // processed yet, it queues a plan-and-apply run in every downstream target workspace whose trigger
 // names the applied run's workspace as the source. The triggered run is created as `pending`; the
@@ -668,43 +689,49 @@ func processRunTriggers(
 		}
 
 		for _, trig := range triggers {
-			target, err := workspaceRepo.GetByID(trig.WorkspaceID)
-			if err != nil {
-				logger.Warnf("run-trigger %s: target workspace %s not found, skipping: %v", trig.ID, trig.WorkspaceID, err)
-				continue
+			for attempt := range 2 {
+				target, err := workspaceRepo.GetByID(trig.WorkspaceID)
+				if err != nil {
+					logger.Warnf("run-trigger %s: target workspace %s not found, skipping: %v", trig.ID, trig.WorkspaceID, err)
+					break
+				}
+				// The target needs a configuration to run. TFE queues against the target's latest
+				// configuration, the newest one a run can use: uploaded and not speculative (#1227). A
+				// newer pending, fetching, errored or speculative version would leave the run with no
+				// code, or apply a plan meant only to be read.
+				currentCV, err := configVersionRepo.GetCurrentByWorkspaceID(target.ID)
+				if err != nil || currentCV == nil {
+					logger.Warnf("run-trigger %s: target workspace %s has no usable configuration version, skipping downstream run", trig.ID, target.ID)
+					break
+				}
+				cvID := currentCV.ID
+				newRun := &models.Run{
+					WorkspaceID:            target.ID,
+					ConfigurationVersionID: &cvID,
+					CreatedBy:              src.CreatedBy, // carry the source run's actor for audit/RBAC
+					Status:                 models.RunStatusPending,
+					Operation:              models.RunOperationPlanAndApply,
+					// Every triggered run is a plan-and-apply run with an apply phase. It applies without a
+					// confirmation when the target auto-applies and the configuration it plans came from
+					// the target's repository; on an uploaded configuration it waits, as it always has.
+					// The plan's completion reads only the run's own auto-apply. Which setting should
+					// govern triggered runs, TFE's auto-apply-run-trigger included, is #1297's.
+					AutoApplyAfterPlan: true,
+					AutoApply:          target.AutoApply && currentCV.Source == "tfe-vcs",
+					AgentPoolID:        target.AgentPoolID,
+					Source:             models.RunSourceAPI, // queued by the platform, not by a VCS provider
+				}
+				if err := runRepo.Create(newRun, target.ProjectID); err != nil {
+					if attempt == 0 && errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+						continue
+					}
+					logger.Errorf("run-trigger %s: queueing a run in target %s: %v", trig.ID, target.ID, err)
+					break
+				}
+				logger.Infof("run-trigger %s: source %s applied → queued run %s in target workspace %s",
+					trig.ID, src.ID, newRun.ID, target.ID)
+				break
 			}
-			// The target needs a configuration to run. TFE queues against the target's latest
-			// configuration, the newest one a run can use: uploaded and not speculative (#1227). A
-			// newer pending, fetching, errored or speculative version would leave the run with no
-			// code, or apply a plan meant only to be read.
-			currentCV, err := configVersionRepo.GetCurrentByWorkspaceID(target.ID)
-			if err != nil || currentCV == nil {
-				logger.Warnf("run-trigger %s: target workspace %s has no usable configuration version, skipping downstream run", trig.ID, target.ID)
-				continue
-			}
-			cvID := currentCV.ID
-			newRun := &models.Run{
-				WorkspaceID:            target.ID,
-				ConfigurationVersionID: &cvID,
-				CreatedBy:              src.CreatedBy, // carry the source run's actor for audit/RBAC
-				Status:                 models.RunStatusPending,
-				Operation:              models.RunOperationPlanAndApply,
-				// Every triggered run is a plan-and-apply run with an apply phase. It applies without a
-				// confirmation when the target auto-applies and the configuration it plans came from
-				// the target's repository; on an uploaded configuration it waits, as it always has.
-				// The plan's completion reads only the run's own auto-apply. Which setting should
-				// govern triggered runs, TFE's auto-apply-run-trigger included, is #1297's.
-				AutoApplyAfterPlan: true,
-				AutoApply:          target.AutoApply && currentCV.Source == "tfe-vcs",
-				AgentPoolID:        target.AgentPoolID,
-				Source:             models.RunSourceAPI, // queued by the platform, not by a VCS provider
-			}
-			if err := runRepo.Create(newRun); err != nil {
-				logger.Errorf("run-trigger %s: failed to queue run in target %s: %v", trig.ID, target.ID, err)
-				continue
-			}
-			logger.Infof("run-trigger %s: source %s applied → queued run %s in target workspace %s",
-				trig.ID, src.ID, newRun.ID, target.ID)
 		}
 	}
 	return nil
@@ -714,94 +741,6 @@ func processRunTriggers(
 // - Running runs that have exceeded their timeout (workspace RunTimeout, default 1 hour)
 // - Pending runs that have been pending for more than 30 minutes (truly abandoned)
 // Note: We only clean up runs that have exceeded their actual timeout - normal runs can take 30+ minutes
-// processRunNotifications delivers workspace notifications for runs whose status advanced past the
-// last-notified status, then advances the marker. Best-effort: delivery failures are logged inside the
-// notifier and do not stop the marker from advancing (avoids retry storms on a broken endpoint).
-func processRunNotifications(ctx context.Context, runRepo *repository.RunRepository, notifier *notification.Service) {
-	runs, err := runRepo.ListRunsNeedingNotification(50)
-	if err != nil {
-		logger.Warnf("notifications: list runs needing notification: %v", err)
-		return
-	}
-	for i := range runs {
-		run := &runs[i]
-		notifier.NotifyRun(ctx, notification.RunContext{
-			RunID:         run.ID,
-			WorkspaceID:   run.WorkspaceID,
-			ProjectID:     run.Workspace.ProjectID,
-			WorkspaceName: run.Workspace.Name,
-			Organization:  run.Workspace.Project.Organization.Name,
-			Status:        run.Status,
-			Operation:     run.Operation,
-			Message:       run.ErrorMessage,
-			UpdatedAt:     run.UpdatedAt,
-		})
-		if err := runRepo.MarkNotified(run.ID, run.Status); err != nil {
-			logger.Warnf("notifications: mark run %s notified: %v", run.ID, err)
-		}
-	}
-}
-
-// processChangeRequestNotifications delivers change_request:created to the notification configs of every
-// team that can reach each new change request's workspace, then stamps the marker. Same best-effort
-// contract as processRunNotifications: the marker advances even when delivery fails, so one broken
-// endpoint cannot cause a retry storm, at the cost of at-most-once delivery.
-func processChangeRequestNotifications(
-	ctx context.Context,
-	crRepo *repository.ChangeRequestRepository,
-	rbacSvc *rbac.Service,
-	userRepo *repository.UserRepository,
-	notifier *notification.Service,
-) {
-	crs, err := crRepo.ListNeedingNotification(50)
-	if err != nil {
-		logger.Warnf("notifications: list change requests needing notification: %v", err)
-		return
-	}
-	for i := range crs {
-		cr := &crs[i]
-		if cr.Workspace == nil {
-			logger.Warnf("notifications: change request %s has no workspace loaded; skipping", cr.ID)
-			continue
-		}
-
-		teams, terr := rbacSvc.ListTeamsWithWorkspaceAccess(ctx,
-			cr.Workspace.Project.OrganizationID, cr.Workspace.ProjectID, cr.WorkspaceID)
-		if terr != nil {
-			// Do NOT advance the marker: this is a lookup failure, not a delivery failure, so the
-			// request has not had its chance to notify yet and should be retried next tick.
-			logger.Warnf("notifications: resolve teams for change request %s: %v", cr.ID, terr)
-			continue
-		}
-
-		teamIDs := make([]uuid.UUID, 0, len(teams))
-		for _, t := range teams {
-			teamIDs = append(teamIDs, t.TeamID)
-		}
-
-		// TFE puts the filer's email in change_request_created_by.
-		createdBy := cr.CreatedBy.String()
-		if u, uerr := userRepo.GetByID(cr.CreatedBy); uerr == nil && u.Email != "" {
-			createdBy = u.Email
-		}
-
-		notifier.NotifyChangeRequest(ctx, notification.ChangeRequestContext{
-			ChangeRequestID: cr.ID,
-			Subject:         cr.Subject,
-			Message:         cr.Message,
-			CreatedBy:       createdBy,
-			CreatedAt:       cr.CreatedAt,
-			WorkspaceID:     cr.WorkspaceID,
-			WorkspaceName:   cr.Workspace.Name,
-			Organization:    cr.Workspace.Project.Organization.Name,
-		}, teamIDs)
-
-		if err := crRepo.MarkNotified(cr.ID); err != nil {
-			logger.Warnf("notifications: mark change request %s notified: %v", cr.ID, err)
-		}
-	}
-}
-
 func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) error {
 	// Find stuck runs (pending for more than 30 minutes, or running longer than their run timeout,
 	// resolved by the level rule down to the deployment default, at most the operator's maximum).
@@ -880,7 +819,7 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 	}
 	err = db.WithContext(ctx).Table("ansible_jobs").
 		Select("ansible_jobs.id, projects.organization_id").
-		Joins("JOIN projects ON projects.id = ansible_jobs.project_id").
+		Joins("JOIN projects ON projects.id = ansible_jobs.project_id AND projects.deleted_at IS NULL").
 		Where("ansible_jobs.status = ? AND ansible_jobs.agent_pool_id IS NULL AND ansible_jobs.agent_pool_source NOT IN ?",
 			models.AnsibleJobStatusPending, repository.CustomerPoolSources).
 		Limit(poollessJobsPerSweep).Scan(&stray).Error

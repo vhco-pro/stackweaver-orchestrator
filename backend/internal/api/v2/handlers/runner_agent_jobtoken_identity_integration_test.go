@@ -440,7 +440,7 @@ func (f *workItemRunnerFixture) hostedKubernetesRunner(t *testing.T, hostedPool 
 	}
 	r := &models.Runner{
 		ID: uuid.New(), Kind: models.RunnerKindHosted, HostedGroup: group, Name: "id-hosted-" + uuid.NewString()[:8],
-		Status: models.RunnerStatusOnline, MaxConcurrentJobs: 2, Driver: "kubernetes",
+		Status: models.RunnerStatusOnline, LastHeartbeatAt: new(time.Now()), MaxConcurrentJobs: 2, Driver: "kubernetes",
 	}
 	if err := f.db.Create(r).Error; err != nil {
 		t.Fatal(err)

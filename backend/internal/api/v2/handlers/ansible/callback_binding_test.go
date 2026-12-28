@@ -441,7 +441,7 @@ func TestCallback_RefusesConnectionVariables(t *testing.T) {
 // handOut lets a launcher claim the job and returns what it gets for it.
 func (f *callbackFixture) handOut(t *testing.T, job *models.AnsibleJob) (int, []byte) {
 	t.Helper()
-	runner := &models.Runner{ID: uuid.New(), OrganizationID: &f.org.ID, AgentPoolID: job.AgentPoolID, Name: "callback-runner-" + uuid.NewString()[:8], Status: models.RunnerStatusOnline, MaxConcurrentJobs: 1}
+	runner := &models.Runner{ID: uuid.New(), OrganizationID: &f.org.ID, AgentPoolID: job.AgentPoolID, Name: "callback-runner-" + uuid.NewString()[:8], Status: models.RunnerStatusOnline, LastHeartbeatAt: new(time.Now()), MaxConcurrentJobs: 1}
 	f.create(t, runner)
 	t.Cleanup(func() {
 		f.db.Where("organization_id = ? AND kind = ?", f.org.ID, models.APIKeyKindJob).Delete(&models.APIKey{})

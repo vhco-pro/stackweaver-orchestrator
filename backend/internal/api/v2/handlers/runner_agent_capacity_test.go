@@ -83,6 +83,7 @@ func newAnsibleAgent(t *testing.T, db *gorm.DB, orgID, poolID uuid.UUID, name st
 		AgentPoolID:       new(poolID),
 		Name:              name,
 		Status:            models.RunnerStatusOnline,
+		LastHeartbeatAt:   new(time.Now()),
 		AnsibleVersion:    "2.16.0", // CanExecuteAnsible() true; no TofuVersion → tofu branch skipped
 		MaxConcurrentJobs: 1,
 	}
@@ -121,6 +122,7 @@ func TestFindPendingJobs_CapacityCapsOffering(t *testing.T) {
 		AgentPoolID:       new(poolID),
 		Name:              "captest-runner-" + suffix,
 		Status:            models.RunnerStatusOnline,
+		LastHeartbeatAt:   new(time.Now()),
 		AnsibleVersion:    "2.16.0", // makes CanExecuteAnsible() true
 		MaxConcurrentJobs: 1,        // TofuVersion left empty → tofu branch skipped
 	}

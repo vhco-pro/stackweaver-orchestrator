@@ -113,9 +113,9 @@ func (h *WorkspaceRunTaskHandlerV2) PlanAccess(c *gin.Context) {
 			taskError(c, http.StatusBadRequest, "Bad Request", "Full plan access must be specified")
 			return
 		}
-		grant, err = h.taskRepo.SetPlanAccessExpected(ctx, workspace.ID, tid, orgID, user.ID, *request.Data.Attributes.FullPlanAccess, inherited)
+		grant, err = h.taskRepo.SetPlanAccessExpected(ctx, workspace.ID, tid, orgID, user.ID, *request.Data.Attributes.FullPlanAccess, inherited, workspace.ProjectID)
 	case http.MethodDelete:
-		if _, err := h.taskRepo.SetPlanAccessExpected(ctx, workspace.ID, tid, orgID, user.ID, false, inherited); err != nil {
+		if _, err := h.taskRepo.SetPlanAccessExpected(ctx, workspace.ID, tid, orgID, user.ID, false, inherited, workspace.ProjectID); err != nil {
 			writeTaskPlanAccessError(c, err)
 			return
 		}
@@ -136,6 +136,10 @@ func (h *WorkspaceRunTaskHandlerV2) PlanAccess(c *gin.Context) {
 }
 
 func writeTaskPlanAccessError(c *gin.Context, err error) {
+	if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+		writeWorkspaceProjectChanged(c)
+		return
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, repository.ErrPrivatePlanUnavailable) {
 		taskError(c, http.StatusNotFound, "Not Found", "Private plan access is unavailable for this task association")
 		return

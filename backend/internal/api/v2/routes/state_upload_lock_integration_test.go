@@ -28,7 +28,9 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/state"
+	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"gorm.io/gorm"
 )
 
 type stateUploadFixture struct {
@@ -55,10 +57,13 @@ func setupStateUpload(t *testing.T) *stateUploadFixture {
 // uploadRouter serves the create behind the real token authentication, with object storage in memory:
 // the harness's router has none.
 func (f *stateUploadFixture) uploadRouter() http.Handler {
-	db, store := f.h.db, storagetest.NewMemory()
+	return stateStorageRouter(f.h.db, f.keys, storagetest.NewMemory())
+}
+
+func stateStorageRouter(db *gorm.DB, keys *apikey.Service, store storage.Client) *gin.Engine {
 	workspaces, versions, projects := repository.NewWorkspaceRepository(db), repository.NewStateVersionRepository(db), repository.NewProjectRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
-	authService.SetAPIKeyService(f.keys)
+	authService.SetAPIKeyService(keys)
 	h := terraform.NewStateVersionHandlerV2(versions, workspaces, projects, authService,
 		rbac.NewServiceWithTeams(repository.NewOrganizationRepository(db), repository.NewTeamRepository(db), projects),
 		state.NewService(versions, repository.NewStateLockRepository(db), workspaces, store, nil, nil), store,
@@ -66,6 +71,7 @@ func (f *stateUploadFixture) uploadRouter() http.Handler {
 	r := gin.New()
 	r.Use(authService.AuthenticateMiddleware())
 	r.POST("/api/v2/workspaces/:id/state-versions", h.Create)
+	r.GET("/api/v2/state-versions/:id/download", h.Download)
 	return r
 }
 

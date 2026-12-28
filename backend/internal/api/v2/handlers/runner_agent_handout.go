@@ -191,6 +191,9 @@ func authorizeCaptureSource(tx *gorm.DB, item *models.WorkItem, prepared *models
 	if err := tx.Select("id", "workspace_id", "configuration_version_id").Take(&run, "id = ?", *item.RunID).Error; err != nil {
 		return fmt.Errorf("reading the run of work item %s: %w", item.ID, err)
 	}
+	if err := repository.NewWorkspaceRepository(tx).LockMutation(run.WorkspaceID); err != nil {
+		return err
+	}
 	var ws models.Workspace
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&ws, "id = ?", run.WorkspaceID).Error; err != nil {
 		return fmt.Errorf("locking the workspace of run %s: %w", run.ID, err)
@@ -203,7 +206,19 @@ func authorizeCaptureSource(tx *gorm.DB, item *models.WorkItem, prepared *models
 		return repository.ErrCaptureLinkChanged
 	}
 	conn, err := repository.NewOrganizationScope(tx).VCSConnectionForProject(*cv.VCSConnectionID, ws.ProjectID)
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && conn.OrganizationID != item.OrganizationID) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// The link is the recorded one, so the connection is either gone or limited to other projects.
+		var limited int64
+		if err := tx.Model(&models.VCSConnection{}).Where("id = ? AND organization_id = ?", *cv.VCSConnectionID, item.OrganizationID).
+			Count(&limited).Error; err != nil {
+			return fmt.Errorf("looking for the VCS connection of run %s: %w", run.ID, err)
+		}
+		if limited > 0 {
+			return repository.ErrVCSConnectionUnavailable
+		}
+		return repository.ErrCaptureLinkChanged
+	}
+	if err == nil && conn.OrganizationID != item.OrganizationID {
 		return repository.ErrCaptureLinkChanged
 	}
 	if err != nil {

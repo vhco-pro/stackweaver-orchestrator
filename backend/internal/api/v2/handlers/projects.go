@@ -13,6 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	terraform "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
@@ -334,9 +336,36 @@ func formatProjectResponse(project *models.Project, orgName string) jsonapi.Reso
 	}
 }
 
-// formatProjectResponseWithCounts formats a project with resource counts
-func formatProjectResponseWithCounts(project *models.Project, orgName string) jsonapi.Resource[ProjectAttributes] {
+// projectTeamAccessScope applies the target gates before evaluating any proposed grant.
+func (h *ProjectHandlerV2) projectTeamAccessScope(c *gin.Context, userID, orgID uuid.UUID) repository.ReadScope {
+	if !middleware.TokenMayWriteOrg(c, orgID) {
+		return repository.ReadScope{}
+	}
+	ctx := rbac.DescribingChange(c.Request.Context())
+	allowed, err := h.rbacService.CheckOrgManageTeams(ctx, userID, orgID)
+	if err != nil {
+		logger.Warnf("Project permissions: checking team management in %s: %v", orgID, err)
+		return repository.ReadScope{}
+	}
+	if !allowed {
+		return repository.ReadScope{}
+	}
+	scope, err := h.rbacService.ProjectAdminScope(ctx, userID, orgID)
+	if err != nil {
+		logger.Warnf("Project permissions: checking project administration in %s: %v", orgID, err)
+		return repository.ReadScope{}
+	}
+	return scope
+}
+
+func (h *ProjectHandlerV2) projectResponse(c *gin.Context, userID uuid.UUID, project *models.Project, orgName string) jsonapi.Resource[ProjectAttributes] {
 	response := formatProjectResponse(project, orgName)
+	response.Attributes.Permissions.CanManageTeamAccess = h.projectTeamAccessScope(c, userID, project.OrganizationID).HasProject(project.ID)
+	return response
+}
+
+func (h *ProjectHandlerV2) projectResponseWithCounts(c *gin.Context, userID uuid.UUID, project *models.Project, orgName string) jsonapi.Resource[ProjectAttributes] {
+	response := h.projectResponse(c, userID, project, orgName)
 
 	// Add resource counts to attributes
 	counts := []struct {
@@ -376,13 +405,6 @@ func (h *ProjectHandlerV2) List(c *gin.Context) {
 		return
 	}
 
-	// Check if user has organization-level read-projects permission
-	hasOrgReadProjects, err := h.rbacService.CheckOrgReadProjects(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-
 	page, perPage := pagination.Parse(c, 20)
 	if perPage > 100 {
 		perPage = 100
@@ -391,36 +413,48 @@ func (h *ProjectHandlerV2) List(c *gin.Context) {
 	// page again.
 	offset := jsonapi.Offset(page, perPage)
 
-	var projects []models.Project
-	var total int64
-
-	// Every caller, a user or a team or project token, lists exactly the projects it could read one
-	// by one. A caller who may view all projects reads every one, so its listing is the whole
-	// organization, paginated in the database; anyone else's is filtered by the same rbac evaluation
-	// the single-project read uses.
-	if hasOrgReadProjects {
-		projects, total, err = h.projectRepo.WithContext(c.Request.Context()).ListByOrganization(org.ID, perPage, offset)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list projects")
-			return
+	ctx := c.Request.Context()
+	scope := repository.ReadScope{OrganizationID: org.ID, All: true}
+	if c.Query("filter[permissions][update]") == "true" {
+		scope.All = false
+		if middleware.TokenMayWriteOrg(c, org.ID) {
+			scope, err = h.rbacService.ProjectAdminScope(ctx, user.ID, org.ID)
+			if err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
+				return
+			}
 		}
 	} else {
-		scope, err := h.rbacService.ProjectReadScope(c.Request.Context(), user.ID, org.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-			return
+		scope.All, err = h.rbacService.CheckOrgReadProjects(ctx, user.ID, org.ID)
+		if err == nil && !scope.All {
+			scope, err = h.rbacService.ProjectReadScope(ctx, user.ID, org.ID)
 		}
-		projects, total, err = h.projectRepo.WithContext(c.Request.Context()).ListReadable(scope, perPage, offset)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list projects")
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
 			return
 		}
 	}
 
+	var names []string
+	if filter := c.Query("filter[names]"); filter != "" {
+		names = strings.Split(filter, ",")
+		if len(names) > 1 {
+			// Project names can contain commas. Also match the full filter value.
+			names = append(names, filter)
+		}
+	}
+	projects, total, err := h.projectRepo.WithContext(ctx).ListReadableMatching(scope, names, c.Query("q"), perPage, offset)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Listing projects")
+		return
+	}
+
 	// Format projects in JSON:API format
+	teamAccess := h.projectTeamAccessScope(c, user.ID, org.ID)
 	formattedProjects := make([]jsonapi.Resource[ProjectAttributes], len(projects))
 	for i := range projects {
 		formattedProjects[i] = formatProjectResponse(&projects[i], org.Name)
+		formattedProjects[i].Attributes.Permissions.CanManageTeamAccess = teamAccess.HasProject(projects[i].ID)
 	}
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedProjects, jsonapi.NewPaginationMeta(page, perPage, total))
@@ -464,7 +498,7 @@ func (h *ProjectHandlerV2) Get(c *gin.Context) {
 		projectWithResources = project
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponseWithCounts(projectWithResources, org.Name))
+	jsonapi.WriteDocument(c, http.StatusOK, h.projectResponseWithCounts(c, user.ID, projectWithResources, org.Name))
 }
 
 // authorizeProjectRead writes the refusal and returns false unless the caller may read the project.
@@ -514,7 +548,7 @@ func (h *ProjectHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	data := formatProjectResponseWithCounts(project, org.Name)
+	data := h.projectResponseWithCounts(c, user.ID, project, org.Name)
 	resp := jsonapi.Document{Data: data}
 	// TFE ?include=effective-tag-bindings - the provider's tfe_project resource + data.tfe_project read
 	// the project's tags this way. A project's effective tags equal its own bindings.
@@ -609,7 +643,11 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.Create(project); err != nil {
+	if err := h.projectRepo.WithContext(c.Request.Context()).Create(project); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+			return
+		}
 		// Handle duplicate key constraint violation (race condition)
 		if strings.Contains(err.Error(), "duplicate key") || strings.Contains(err.Error(), "23505") {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Project with this name already exists in this organization")
@@ -657,7 +695,7 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		}
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, formatProjectResponse(project, org.Name))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.projectResponse(c, user.ID, project, org.Name))
 }
 
 // Update updates a project by organization name and project name
@@ -753,6 +791,10 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 	}
 
 	if err := h.projectRepo.WithContext(c.Request.Context()).Update(&loaded, project); err != nil {
+		if repository.IsUniqueViolationOn(err, "idx_org_project") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Project with this name already exists in this organization")
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -775,7 +817,7 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		}
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponse(project, org.Name))
+	jsonapi.WriteDocument(c, http.StatusOK, h.projectResponse(c, user.ID, project, org.Name))
 }
 
 func writeProjectOwns(c *gin.Context, owns *repository.ProjectOwnsError) {
@@ -820,16 +862,16 @@ func (h *ProjectHandlerV2) Delete(c *gin.Context) {
 	}
 
 	// The event is recorded only when this request's delete removed the project.
-	removed, err := h.projectRepo.WithContext(c.Request.Context()).Remove(project.ID)
+	removed, err := h.projectRepo.WithContext(c.Request.Context()).Tombstone(project.ID, user.ID)
 	if err != nil {
-		if apierror.StateMutationConflict(c, err) {
+		if apierror.TombstoneConflict(c, err) {
 			return
 		}
 		if owns := (*repository.ProjectOwnsError)(nil); errors.As(err, &owns) {
 			writeProjectOwns(c, owns)
 			return
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
+		apierror.Internal(c, "There was a problem deleting the project.", err)
 		return
 	}
 	if !removed {
@@ -934,6 +976,10 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 	}
 
 	if err := h.projectRepo.WithContext(c.Request.Context()).Update(&loaded, project); err != nil {
+		if repository.IsUniqueViolationOn(err, "idx_org_project") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Project with this name already exists in this organization")
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -956,7 +1002,7 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		}
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatProjectResponse(project, org.Name))
+	jsonapi.WriteDocument(c, http.StatusOK, h.projectResponse(c, user.ID, project, org.Name))
 }
 
 // DeleteByID deletes a project by ID (TFE-compatible)
@@ -1002,16 +1048,16 @@ func (h *ProjectHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// The event is recorded only when this request's delete removed the project.
-	removed, err := h.projectRepo.WithContext(c.Request.Context()).Remove(project.ID)
+	removed, err := h.projectRepo.WithContext(c.Request.Context()).Tombstone(project.ID, user.ID)
 	if err != nil {
-		if apierror.StateMutationConflict(c, err) {
+		if apierror.TombstoneConflict(c, err) {
 			return
 		}
 		if owns := (*repository.ProjectOwnsError)(nil); errors.As(err, &owns) {
 			writeProjectOwns(c, owns)
 			return
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete project")
+		apierror.Internal(c, "There was a problem deleting the project.", err)
 		return
 	}
 	if !removed {

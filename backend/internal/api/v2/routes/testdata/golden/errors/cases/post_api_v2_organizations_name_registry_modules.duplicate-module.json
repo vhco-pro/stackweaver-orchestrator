@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/registry/modules",
+  "case": "duplicate-module",
+  "summary": "The organization already has a module with this name and provider.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Module duplicate-module/aws already exists in this organization",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

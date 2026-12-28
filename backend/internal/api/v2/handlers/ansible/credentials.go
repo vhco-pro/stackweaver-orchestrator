@@ -256,15 +256,22 @@ const capabilityConnectionSettings = "connection-settings"
 // the one its type has. A client reads the type again and asks for the values anew.
 const CodeCredentialTypeChanged = "credential-type-changed" //nolint:gosec // G101: an error code, not a credential
 
-// writeCredentialError answers a failed create or update: 422 at the attribute whose value was refused,
-// and for anything else 500, whose cause goes to the log and not to the client.
+// writeCredentialError reports missing records, conflicts and invalid attributes. It logs
+// unexpected errors and sends a generic 500 response.
 func writeCredentialError(c *gin.Context, err error) {
+	if apierror.ProjectNotFound(c, err) {
+		return
+	}
 	if errors.Is(err, repository.ErrCredentialTypeNotFound) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", credentialTypeMissing)
 		return
 	}
 	if errors.Is(err, ansible.ErrCredentialTypeChanged) {
 		jsonapi.WriteCodedError(c, http.StatusConflict, CodeCredentialTypeChanged, jsonapi.TitleConflict, err.Error())
+		return
+	}
+	if repository.IsUniqueViolation(err) {
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A credential with this name already exists in this organization")
 		return
 	}
 	var refusal *ansible.CredentialAttributeError
@@ -498,6 +505,9 @@ func (h *CredentialHandler) writeWhereChecked(
 			}
 			return nil
 		})
+		if apierror.ProjectNotFound(c, err) {
+			return false, nil
+		}
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Credential not found")
 			return false, nil

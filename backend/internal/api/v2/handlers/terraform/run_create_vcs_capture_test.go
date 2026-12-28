@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -128,6 +129,92 @@ func TestRunCreate_ARefusedRunLeavesNoFetchingVersion(t *testing.T) {
 	f.db.Model(&models.ConfigurationVersion{}).Where("workspace_id = ? AND status = ?", f.workspace, models.ConfigurationVersionStatusFetching).Count(&fetching)
 	if fetching != 0 {
 		t.Errorf("a refused run left %d fetching configuration versions, want none", fetching)
+	}
+}
+
+func TestRunCreate_VCSRunWhileProjectIsBeingDeleted(t *testing.T) {
+	f := setupRunCreateScope(t)
+	conn := &models.VCSConnection{OrganizationID: f.orgA, Provider: models.VCSProviderGitLab, AccountName: "capture-delete-" + uuid.NewString()}
+	require.NoError(t, f.db.Create(conn).Error)
+	t.Cleanup(func() {
+		require.NoError(t, f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("vcs_connection_id", nil).Error)
+		require.NoError(t, f.db.Delete(conn).Error)
+	})
+	repo, branch := "acme/infra", "main"
+	_, _, err := f.handler.workspaceRepo.UpdateVCSLink(t.Context(), f.workspace, repository.WorkspaceVCSUpdate{
+		ConnectionID: &conn.ID, Repository: &repo, Branch: &branch,
+	})
+	require.NoError(t, err)
+
+	dbtest.HoldTransaction(t, f.db, func(tx *gorm.DB) error {
+		return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended('stackweaver.work_item_parent:' || ?::text, 0))", f.projectA).Error
+	})
+	rec := f.postRun(t, "", nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Try again") {
+		t.Errorf("run create = %d %s, want a 409 asking the caller to try again", rec.Code, rec.Body.String())
+	}
+	var versions, runs, captures int64
+	require.NoError(t, f.db.Model(&models.ConfigurationVersion{}).Where("workspace_id = ? AND status = ?", f.workspace, models.ConfigurationVersionStatusFetching).Count(&versions).Error)
+	require.NoError(t, f.db.Model(&models.Run{}).Where("workspace_id = ?", f.workspace).Count(&runs).Error)
+	require.NoError(t, f.db.Model(&models.WorkItem{}).Where("project_id = ?", f.projectA).Count(&captures).Error)
+	if versions != 0 || runs != 0 || captures != 0 {
+		t.Errorf("refused run left %d fetching versions, %d runs and %d work items, want none", versions, runs, captures)
+	}
+}
+
+func TestRunCreate_VCSRunAfterParentDeletion(t *testing.T) {
+	for _, parent := range []string{"workspace", "project"} {
+		t.Run(parent, func(t *testing.T) {
+			f := setupRunCreateScope(t)
+			conn := &models.VCSConnection{OrganizationID: f.orgA, Provider: models.VCSProviderGitLab, AccountName: "capture-gone-" + uuid.NewString()}
+			require.NoError(t, f.db.Create(conn).Error)
+			t.Cleanup(func() {
+				require.NoError(t, f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("vcs_connection_id", nil).Error)
+				require.NoError(t, f.db.Delete(conn).Error)
+			})
+			repo, branch := "acme/infra", "main"
+			_, _, err := f.handler.workspaceRepo.UpdateVCSLink(t.Context(), f.workspace, repository.WorkspaceVCSUpdate{
+				ConnectionID: &conn.ID, Repository: &repo, Branch: &branch,
+			})
+			require.NoError(t, err)
+
+			// The handler and the capture transaction each read the VCS connection.
+			// Delete the workspace after the first read, or exercise the capture's
+			// project lookup by retiring just the project after the second read.
+			reads := 0
+			deleted := false
+			query := f.db.Callback().Query()
+			const callback = "test:delete_parent_after_connection_read"
+			require.NoError(t, query.After("gorm:query").Register(callback, func(tx *gorm.DB) {
+				connection, ok := tx.Statement.Dest.(*models.VCSConnection)
+				if !ok || tx.Error != nil || connection.ID != conn.ID || deleted {
+					return
+				}
+				reads++
+				if parent == "project" && reads == 1 {
+					return
+				}
+				deleted = true
+				if parent == "workspace" {
+					removed, err := f.handler.workspaceRepo.Remove(f.workspace)
+					require.NoError(t, err)
+					require.True(t, removed)
+				} else {
+					dbtest.Retain(t, f.db, &models.Project{ID: f.projectA})
+				}
+			}))
+			t.Cleanup(func() { require.NoError(t, query.Remove(callback)) })
+
+			rec := f.postRun(t, "", nil)
+			require.True(t, deleted, "deletion must happen before the parent lookup")
+			require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "was deleted")
+			var versions, runs, captures int64
+			require.NoError(t, f.db.Model(&models.ConfigurationVersion{}).Where("workspace_id = ? AND status = ?", f.workspace, models.ConfigurationVersionStatusFetching).Count(&versions).Error)
+			require.NoError(t, f.db.Model(&models.Run{}).Where("workspace_id = ?", f.workspace).Count(&runs).Error)
+			require.NoError(t, f.db.Model(&models.WorkItem{}).Where("project_id = ?", f.projectA).Count(&captures).Error)
+			require.Zero(t, versions+runs+captures, "refused run left a fetching version, run or work item")
+		})
 	}
 }
 

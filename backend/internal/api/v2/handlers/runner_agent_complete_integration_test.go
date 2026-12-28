@@ -78,6 +78,11 @@ func (f *claimRouteFixture) startCompletion(t *testing.T, cfg startRouteCase) (s
 			}
 		})
 	}
+	return id, table, f.claimCompletion(t, cfg, id)
+}
+
+func (f *claimRouteFixture) claimCompletion(t *testing.T, cfg startRouteCase, id string) runnercontract.JobToken {
+	t.Helper()
 	if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/start", f.expected(cfg)); rec.Code != http.StatusOK {
 		t.Fatalf("start = HTTP %d", rec.Code)
 	}
@@ -94,7 +99,7 @@ func (f *claimRouteFixture) startCompletion(t *testing.T, cfg startRouteCase) (s
 	if token.Token == "" {
 		t.Fatal("empty job token")
 	}
-	return id, table, token
+	return token
 }
 
 // storeApplyState records the state a successful apply uploads before it completes; an apply
@@ -303,11 +308,13 @@ func TestRunnerCompletion_AuthenticatedPlanReplayPreservesNextState(t *testing.T
 		name      string
 		autoApply bool
 		postPlan  bool
+		policy    string
 		want      models.RunStatus
 	}{
 		{name: "waiting for confirmation", want: models.RunStatusPlanned},
 		{name: "auto apply", autoApply: true, want: models.RunStatusApplying},
 		{name: "post plan task", postPlan: true, want: models.RunStatusPostPlanRunning},
+		{name: "policy holds an unreadable plan", autoApply: true, policy: "creates-only", want: models.RunStatusPlanned},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			cfg := startRouteCases[2]
@@ -315,6 +322,12 @@ func TestRunnerCompletion_AuthenticatedPlanReplayPreservesNextState(t *testing.T
 			id, table, token := f.startCompletion(t, cfg)
 			if err := f.db.Model(&models.Run{}).Where("id = ?", id).Update("auto_apply", scenario.autoApply).Error; err != nil {
 				t.Fatal(err)
+			}
+			if scenario.policy != "" {
+				workspaceID := f.db.Model(&models.Run{}).Select("workspace_id").Where("id = ?", id)
+				if err := f.db.Model(&models.Workspace{}).Where("id = (?)", workspaceID).Update("auto_apply_policy", scenario.policy).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			if scenario.postPlan {
 				stage := &models.TaskStage{RunID: id, Stage: models.TaskStagePostPlan}
@@ -364,7 +377,7 @@ func TestRunnerCompletion_AuthenticatedPlanReplayPreservesNextState(t *testing.T
 			if state := f.state(t, table, id); state.Status != string(scenario.want) {
 				t.Fatalf("plan completion state = %s, want %s", state.Status, scenario.want)
 			}
-			if scenario.autoApply {
+			if scenario.want == models.RunStatusApplying {
 				start := runnercontract.JobStartRequest{RunnerID: f.runnerA1.ID.String(), Attempt: 2, Phase: "apply", RunType: "apply"}
 				if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/start", start); rec.Code != http.StatusOK {
 					t.Fatalf("next apply before old plan replay = HTTP %d", rec.Code)

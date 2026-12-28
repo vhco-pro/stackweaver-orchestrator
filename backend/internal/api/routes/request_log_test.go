@@ -4,7 +4,9 @@ package routes
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -79,5 +81,26 @@ func TestRequestLog_LeavesOutARedirectedAddress(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRequestLog_LeavesOutRunVariableValues(t *testing.T) {
+	var log bytes.Buffer
+	router := probeRouter(t, stubPinger{}, &log)
+	const canary = "run-variable-log-canary"
+	router.POST("/api/v2/runs", func(c *gin.Context) {
+		body, err := c.GetRawData()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Exercise the logger with a request error that carries the submitted body.
+		_ = c.Error(errors.New(string(body)))
+		c.Status(http.StatusUnprocessableEntity)
+	})
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runs",
+		strings.NewReader(`{"data":{"type":"runs","attributes":{"variables":[{"key":"input","value":"`+canary+`"}]}}}`))
+	router.ServeHTTP(httptest.NewRecorder(), request)
+	if got := log.String(); !strings.Contains(got, `"/api/v2/runs"`) || strings.Contains(got, canary) {
+		t.Error("the request log omitted the route or included the submitted run value")
 	}
 }

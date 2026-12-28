@@ -40,7 +40,7 @@ func TestIdentityBindings_ClashAndHandOver(t *testing.T) {
 	// The pool's launcher reported a ServiceAccount Argo CD manages.
 	if err := bindings.ReportInventory(pool.ID, []repository.ObjectReport{
 		{Kind: "ServiceAccount", Namespace: "stackweaver", Name: "sw-argo", Present: true, ManagedBy: "external", ExternalManager: "Argo CD application platform"},
-	}); err != nil {
+	}, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -92,7 +92,7 @@ func TestIdentityBindings_ClashAndHandOver(t *testing.T) {
 	ours := doc.Data.ID
 	if err := bindings.ReportInventory(pool.ID, []repository.ObjectReport{
 		{Kind: "ServiceAccount", Namespace: "stackweaver", Name: "sw-ours", Present: true, ManagedBy: "external", ExternalManager: "Flux Kustomization flux-system/infra"},
-	}); err != nil {
+	}, 0); err != nil {
 		t.Fatal(err)
 	}
 	read := platformAdminCall(t, r, http.MethodGet, "/api/v2/identity-bindings/"+ours, browserAs(f.member), "")

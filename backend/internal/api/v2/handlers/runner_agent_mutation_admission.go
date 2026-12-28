@@ -144,7 +144,7 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	}
 	receipt := runnercontract.MutationAdmissionReceipt{EnvironmentVars: environment}
 	if len(proof.EphemeralVariables) != 0 && h.variableService != nil {
-		values, err := h.variableService.GetVariablesWithMetaForRun(ctx, run.WorkspaceID)
+		values, err := h.runVariablesWithMeta(ctx, run)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
@@ -156,10 +156,14 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 				if input.HCL {
 					receipt.VariablesHCL = append(receipt.VariablesHCL, name)
 				}
+				if input.RunOverride {
+					receipt.RunVariableKeys = append(receipt.RunVariableKeys, name)
+				}
 			}
 		}
 	}
-	granted, err := repository.NewRunRepository(h.db).AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
+	repo := repository.NewRunRepository(h.db)
+	granted, err := repo.AdmitVerifiedRunnerMutation(ctx, &attempt, repository.RunnerMutationAuthorization{
 		Reporter: reporter, PlacementID: proof.PlacementID, RunType: proof.RunType, InvocationSHA256: proof.InvocationSHA256,
 		TimeoutLimits: settings.RunTimeoutLimits(os.Getenv), ReportGrace: apikey.JobTokenGrace,
 		InputStateSizeBytes: proof.State.SizeBytes, CheckPublicationProfile: checkProfile,
@@ -167,6 +171,12 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	switch {
 	case errors.Is(err, repository.ErrClaimForbidden):
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTokenRevoked, "Forbidden", "the original job reporter is no longer authorized")
+	case errors.Is(err, repository.ErrStateGenerationMoved):
+		if discardErr := repo.DiscardStaleFirstApply(ctx, run); discardErr != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		writeMutationAdmissionConflict(c)
 	case errors.Is(err, repository.ErrClaimConflict), errors.Is(err, repository.ErrInvalidClaim), errors.Is(err, gorm.ErrRecordNotFound):
 		writeMutationAdmissionConflict(c)
 	case err != nil:

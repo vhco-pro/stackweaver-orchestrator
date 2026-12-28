@@ -1,0 +1,120 @@
+{
+  "method": "GET",
+  "path": "/api/v2/projects/:id/varsets",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "description": "",
+          "global": false,
+          "name": "project-inputs",
+          "priority": false,
+          "project-count": 1,
+          "updated-at": "\u003ctimestamp\u003e",
+          "var-count": 0,
+          "workspace-count": 0
+        },
+        "id": "\u003cid\u003e",
+        "links": {
+          "self": "/api/v2/varsets/\u003cid\u003e"
+        },
+        "relationships": {
+          "organization": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "organizations"
+            }
+          },
+          "parent": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          },
+          "projects": {
+            "data": [
+              {
+                "id": "\u003cuuid\u003e",
+                "type": "projects"
+              }
+            ]
+          },
+          "vars": {
+            "data": []
+          }
+        },
+        "type": "varsets"
+      },
+      {
+        "attributes": {
+          "description": "",
+          "global": true,
+          "name": "global-hidden-by-project-scope",
+          "priority": false,
+          "project-count": 0,
+          "updated-at": "\u003ctimestamp\u003e",
+          "var-count": 2,
+          "workspace-count": 0
+        },
+        "id": "\u003cid\u003e",
+        "links": {
+          "self": "/api/v2/varsets/\u003cid\u003e"
+        },
+        "relationships": {
+          "organization": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "organizations"
+            }
+          },
+          "parent": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "organizations"
+            }
+          },
+          "vars": {
+            "data": [
+              {
+                "attributes": {
+                  "category": "terraform",
+                  "description": "",
+                  "hcl": false,
+                  "key": "inherited",
+                  "sensitive": false,
+                  "value": "workspace-input"
+                },
+                "id": "\u003cid\u003e",
+                "type": "vars"
+              },
+              {
+                "attributes": {
+                  "category": "terraform",
+                  "description": "",
+                  "hcl": false,
+                  "key": "sensitive",
+                  "sensitive": true,
+                  "value": "••••••••"
+                },
+                "id": "\u003cid\u003e",
+                "type": "vars"
+              }
+            ]
+          }
+        },
+        "type": "varsets"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 20,
+        "prev-page": null,
+        "total-count": 2,
+        "total-pages": 1
+      }
+    }
+  }
+}

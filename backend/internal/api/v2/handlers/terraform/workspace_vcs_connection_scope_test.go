@@ -372,6 +372,17 @@ func TestWorkspaceVCSConnection_OwnOrganizationIsAccepted(t *testing.T) {
 // stored before the API checked the connection would be, and uses it: a read, and a run, which
 // is where the platform clones for a workspace that is not agent-executed.
 func TestWorkspaceVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
+	for _, limited := range []bool{false, true} {
+		name := "foreign"
+		if limited {
+			name = "limited"
+		}
+		t.Run(name, func(t *testing.T) { testWorkspaceVCSConnectionStoredRow(t, limited) })
+	}
+}
+
+func testWorkspaceVCSConnectionStoredRow(t *testing.T, limited bool) {
+	t.Helper()
 	f := setupWorkspaceConnections(t)
 	// git refuses the transport before it opens a connection, so a clone this test must not
 	// see cannot reach the network either.
@@ -379,9 +390,16 @@ func TestWorkspaceVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 	if err := testschema.Ensure(f.db); err != nil {
 		t.Fatalf("migrating runs and configuration versions: %v", err)
 	}
+	connection := f.other
+	if limited {
+		connection = f.own
+		if err := f.db.Model(connection).Update("organization_scoped", false).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	stored := &models.Workspace{
 		ID: "ws-" + uuid.NewString()[:8] + "9160000", ProjectID: f.projectID, Name: "wsconn-stored-" + uuid.NewString()[:8],
-		VCSConnectionID: &f.other.ID, VCSRepository: "acme/infra", VCSBranch: "main", ExecutionMode: "remote",
+		VCSConnectionID: &connection.ID, VCSRepository: "acme/infra", VCSBranch: "main", ExecutionMode: "remote",
 	}
 	if err := f.db.Create(stored).Error; err != nil {
 		t.Fatalf("writing the workspace row: %v", err)
@@ -399,7 +417,7 @@ func TestWorkspaceVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("reading the workspace: %d %s", rec.Code, rec.Body.String())
 		}
-		for what, value := range map[string]string{"installation": otherVCSInstallation, "account name": otherVCSAccount, "token": otherVCSToken} {
+		for what, value := range map[string]string{"installation": connection.InstallationID, "account name": connection.AccountName, "token": connection.AccessToken} {
 			if strings.Contains(rec.Body.String(), value) {
 				t.Errorf("the response carries the other organization's %s", what)
 			}
@@ -453,7 +471,7 @@ func TestWorkspaceVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 
 		// The answer a workspace whose connection no longer exists has always got. Reaching the
 		// clone instead answers 500.
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Failed to get VCS connection for workspace") {
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), repository.ErrVCSConnectionUnavailable.Error()) {
 			t.Errorf("status = %d %s, want the 400 of a workspace whose connection is not found", rec.Code, rec.Body.String())
 		}
 		for table, model := range map[string]any{"run": &models.Run{}, "configuration version": &models.ConfigurationVersion{}} {
@@ -466,6 +484,49 @@ func TestWorkspaceVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestWorkspaceVCSConnection_ProjectLimit(t *testing.T) {
+	f := setupWorkspaceConnections(t)
+	for _, conn := range []*models.VCSConnection{f.own2, f.ownShared} {
+		if err := f.db.Model(conn).Update("organization_scoped", false).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", f.ownShared.ID, f.projectID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range workspaceWrites() {
+		t.Run(write.name, func(t *testing.T) {
+			naming := func(id uuid.UUID) *httptest.ResponseRecorder {
+				return write.send(t, f, map[string]any{"vcs-connection-id": id, "vcs-repository": "acme/infra"})
+			}
+			denied, foreign := naming(f.own2.ID), naming(f.other.ID)
+			if denied.Code != http.StatusBadRequest || denied.Code != foreign.Code || denied.Body.String() != foreign.Body.String() {
+				t.Errorf("unavailable connection got %d %s, want %d %s", denied.Code, denied.Body.String(), foreign.Code, foreign.Body.String())
+			}
+			allowed := naming(f.ownShared.ID)
+			if allowed.Code != http.StatusCreated && allowed.Code != http.StatusOK {
+				t.Errorf("allowed connection got %d %s", allowed.Code, allowed.Body.String())
+			}
+		})
+	}
+	if err := f.db.Model(f.ownShared).Association("AllowedProjects").Clear(); err != nil {
+		t.Fatal(err)
+	}
+	rec := workspaceWrites()[0].send(t, f, map[string]any{"vcs-repo": map[string]any{"identifier": "acme/infra"}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("creating with one available default: %d %s", rec.Code, rec.Body.String())
+	}
+	var doc struct {
+		Data struct{ ID string } `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.connectionOf(t, doc.Data.ID); got != f.own.ID.String() {
+		t.Errorf("default connection = %s, want %s", got, f.own.ID)
+	}
 }
 
 func TestWorkspaceGenericGitRequiresBranchAndWritesProvider(t *testing.T) {

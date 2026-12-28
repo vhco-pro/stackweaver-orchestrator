@@ -66,9 +66,15 @@ func (p contractProvider) ListFiles(context.Context, *models.VCSConnection, stri
 	return p.files, nil
 }
 
-type contractProviders struct{ provider vcs.ProviderService }
+type contractProviders struct {
+	provider vcs.ProviderService
+	calls    *int
+}
 
 func (p contractProviders) GetProvider(*models.VCSConnection) (vcs.ProviderService, error) {
+	if p.calls != nil {
+		*p.calls++
+	}
 	return p.provider, nil
 }
 
@@ -86,6 +92,7 @@ type requestContractFixture struct {
 	inventoryID  string
 	channelID    string
 	connectionID string
+	providers    *int
 	jobID        string
 }
 
@@ -199,7 +206,8 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 		nil, repository.NewVCSConnectionRepository(db), jobService,
 	)
 	playbookHandler.SetCredentialRepo(credentialRepo)
-	playbookHandler.providers = contractProviders{provider: contractProvider{files: []string{"site.yml", "deploy.yml", "group_vars/all.yml"}}}
+	providerCalls := 0
+	playbookHandler.providers = contractProviders{calls: &providerCalls, provider: contractProvider{files: []string{"site.yml", "deploy.yml", "group_vars/all.yml"}}}
 	workflowHandler := NewWorkflowHandler(workflowRepo, orgRepo, projectRepo, authService, rbacService, engine)
 	jobHandler := NewJobHandler(jobService, projectRepo, orgRepo, templateRepo, authService, rbacService)
 	varsHandler := NewJobTemplateVariableHandlerV2(repository.NewAnsibleJobTemplateVariableRepository(db), templateRepo, authService, rbacService, nil)
@@ -247,6 +255,7 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 		inventoryID:  inventory.ID.String(),
 		channelID:    channel.ID.String(),
 		connectionID: connection.ID.String(),
+		providers:    &providerCalls,
 		jobID:        job.ID.String(),
 	}
 }

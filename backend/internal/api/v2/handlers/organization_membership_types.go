@@ -5,7 +5,6 @@ package handlers
 import (
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -229,9 +228,10 @@ type QueueDepthEngines struct {
 // VCSConnectionAttributes: snake_case members, a StackWeaver-native surface predating the
 // hyphenated convention; renaming them is a wire change and not this task.
 type VCSConnectionAttributes struct {
-	Provider    models.VCSProvider `json:"provider"`
-	AccountName string             `json:"account_name"`
-	AccountType string             `json:"account_type"`
+	OrganizationScoped bool               `json:"organization-scoped"`
+	Provider           models.VCSProvider `json:"provider"`
+	AccountName        string             `json:"account_name"`
+	AccountType        string             `json:"account_type"`
 	// InstallationID is the GitHub App installation of an App connection, empty for any other
 	// connection (#938). It is an identifier GitHub shows in the installation's settings URL, not
 	// a secret, and the UI builds the "Configure on GitHub" link from it.
@@ -246,23 +246,48 @@ type VCSConnectionAttributes struct {
 	*GitConnectionReadAttributes
 }
 
+// VCSConnectionRelationships identifies the organization and allowed projects.
+type VCSConnectionRelationships struct {
+	Organization    jsonapi.Relationship           `json:"organization"`
+	AllowedProjects VCSAllowedProjectsRelationship `json:"allowed-projects"`
+}
+
+type VCSAllowedProjectsRelationship struct {
+	Data []jsonapi.ResourceID   `json:"data"`
+	Meta VCSAllowedProjectsMeta `json:"meta"`
+}
+
+type VCSAllowedProjectsMeta struct {
+	Total int `json:"total"`
+}
+
 // vcsConnectionResource builds the shared shape. The connection must have been read with its health.
-func vcsConnectionResource(conn *models.VCSConnection, orgID uuid.UUID) jsonapi.Resource[VCSConnectionAttributes] {
+func vcsConnectionResource(conn *models.VCSConnection, projectsVisible vcsConnectionAudience) jsonapi.Resource[VCSConnectionAttributes] {
+	projects := make([]jsonapi.ResourceID, 0, len(conn.AllowedProjects))
+	for _, p := range conn.AllowedProjects {
+		if projectsVisible.manages || projectsVisible.projects.HasProject(p.ID) {
+			projects = append(projects, jsonapi.ResourceID{Type: "projects", ID: p.ID.String()})
+		}
+	}
 	return jsonapi.Resource[VCSConnectionAttributes]{
 		ID:   conn.ID.String(),
 		Type: "vcs-connections",
 		Attributes: VCSConnectionAttributes{
-			Provider:       conn.Provider,
-			AccountName:    conn.AccountName,
-			AccountType:    conn.AccountType,
-			InstallationID: conn.InstallationID,
-			TokenExpiresAt: jsonapi.FormatTimePtr(conn.TokenExpiresAt),
-			CreatedAt:      jsonapi.FormatTime(conn.CreatedAt),
-			UpdatedAt:      jsonapi.FormatTime(conn.UpdatedAt),
-			HealthStatus:   conn.Health.Status(time.Now()),
-			Capabilities:   vcs.Capabilities(conn),
+			Provider:           conn.Provider,
+			OrganizationScoped: conn.IsOrganizationScoped(),
+			AccountName:        conn.AccountName,
+			AccountType:        conn.AccountType,
+			InstallationID:     conn.InstallationID,
+			TokenExpiresAt:     jsonapi.FormatTimePtr(conn.TokenExpiresAt),
+			CreatedAt:          jsonapi.FormatTime(conn.CreatedAt),
+			UpdatedAt:          jsonapi.FormatTime(conn.UpdatedAt),
+			HealthStatus:       conn.Health.Status(time.Now()),
+			Capabilities:       vcs.Capabilities(conn),
 		},
-		Relationships: WorkspaceOnlyRelationshipsNamed{Organization: jsonapi.ToOne(orgID.String(), "organizations")},
+		Relationships: VCSConnectionRelationships{
+			Organization:    jsonapi.ToOne(conn.OrganizationID.String(), "organizations"),
+			AllowedProjects: VCSAllowedProjectsRelationship{Data: projects, Meta: VCSAllowedProjectsMeta{Total: len(conn.AllowedProjects)}},
+		},
 	}
 }
 
@@ -311,9 +336,15 @@ type ProjectSettingOverwrites struct {
 	DefaultAgentPool     bool `json:"default-agent-pool"`
 }
 
+// ProjectPermissions reports the caller's authority to manage team access on the project.
+type ProjectPermissions struct {
+	CanManageTeamAccess bool `json:"can-manage-team-access"`
+}
+
 // ProjectAttributes is the TFE projects attribute block. The count members are pointers with
 // omitempty: the detail (with-counts) variant always sets them, the list variant never does.
 type ProjectAttributes struct {
+	Permissions                 ProjectPermissions       `json:"permissions"`
 	Name                        string                   `json:"name"`
 	Description                 string                   `json:"description"`
 	AutoDestroyActivityDuration *string                  `json:"auto-destroy-activity-duration"`

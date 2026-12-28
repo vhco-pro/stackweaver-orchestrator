@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/projects/:id/relationships/team-access",
+  "case": "duplicate-insert",
+  "summary": "The team already has access to this project.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Team already has access to this project",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

@@ -104,3 +104,24 @@ func TestDeploymentSettings_SubmodulePublicHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestDeploymentSettings_RegistryLimits(t *testing.T) {
+	env := map[string]string{
+		"STACKWEAVER_REGISTRY_STORAGE_LIMIT":                             "10Gi",
+		"STACKWEAVER_REGISTRY_MAX_CONCURRENT_PUBLISHES":                  "3",
+		"STACKWEAVER_REGISTRY_MAX_CONCURRENT_PUBLISHES_PER_ORGANIZATION": "3",
+	}
+	raw, err := json.Marshal(deploymentSettings(func(key string) string { return env[key] }, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`"registry-storage-limit":10737418240`,
+		`"registry-max-concurrent-publishes":3`,
+		`"registry-max-concurrent-publishes-per-organization":2`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("deployment settings do not include %s", want)
+		}
+	}
+}

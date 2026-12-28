@@ -56,7 +56,7 @@ func TestJobTokenOrganization_DeletionFirstRefuses(t *testing.T) {
 		t.Fatalf("the token request finished with %d while the organization row was held; it must wait on it", code)
 	case <-time.After(500 * time.Millisecond):
 	}
-	if err := deleting.Delete(&models.Organization{}, "id = ?", f.orgA).Error; err != nil {
+	if err := deleting.Model(&org).UpdateColumn("deleted_at", time.Now()).Error; err != nil {
 		deleting.Rollback()
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func assertTokenWaitsOnDeletion(t *testing.T, db *gorm.DB, r http.Handler, org u
 		t.Fatalf("the token request for %s finished with %d while the organization row was held", jobID, code)
 	case <-time.After(500 * time.Millisecond):
 	}
-	if err := deleting.Delete(&models.Organization{}, "id = ?", org).Error; err != nil {
+	if err := deleting.Model(&locked).UpdateColumn("deleted_at", time.Now()).Error; err != nil {
 		deleting.Rollback()
 		t.Fatal(err)
 	}

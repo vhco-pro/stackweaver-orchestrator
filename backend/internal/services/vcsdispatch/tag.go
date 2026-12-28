@@ -109,6 +109,9 @@ func (d *Dispatcher) PublishTag(ctx context.Context, moduleID uuid.UUID, tag, re
 	if module.VCSConnectionID == nil || !strings.EqualFold(module.VCSRepository, repository) {
 		return fmt.Errorf("%w: module %s does not publish the tags of %s", ErrTagRefused, module.Name, repository)
 	}
+	if _, err := d.Connections.OrganizationScope().WithContext(ctx).VCSConnection(*module.VCSConnectionID, module.OrganizationID); err != nil {
+		return fmt.Errorf("checking the module's VCS connection: %w", err)
+	}
 	version := registry.ExtractVersionFromTag(tag)
 	if err := registry.ValidateSemanticVersion(version); err != nil {
 		return fmt.Errorf("%w: invalid version in tag %s: %w", ErrTagRefused, tag, err)

@@ -10,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/logger"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 )
@@ -109,8 +108,8 @@ func CleanUserAgent(s string) string {
 
 // ReportWriteFailure logs a recorder error at error level with the prefix `audit write failed` and the
 // action. Feature 1b counts these failures; until then they show only in the API log.
-func ReportWriteFailure(_ context.Context, action string, err error) {
-	logger.Errorf("audit write failed: %s: %v", action, err)
+func ReportWriteFailure(ctx context.Context, action string, err error) {
+	coreaudit.ReportWriteFailure(ctx, action, err)
 }
 
 func ptr(s string) *string { return &s }

@@ -69,19 +69,19 @@ func TestPRStatusUsesRecordedLink(t *testing.T) {
 			create(ws, func() any { return ws.ID })
 			commit := uuid.NewString()
 			generation := int64(1)
-			seed := func(repo string, conn *uuid.UUID, state models.RunStatus) *models.Run {
+			seed := func(workspaceID, repo string, conn *uuid.UUID, state models.RunStatus) *models.Run {
 				cv := &models.ConfigurationVersion{
-					WorkspaceID: ws.ID, Speculative: true, CommitHash: commit, PRNumber: 7,
+					WorkspaceID: workspaceID, Speculative: true, CommitHash: commit, PRNumber: 7,
 					VCSRepository: repo, VCSConnectionID: conn, VCSLinkGeneration: &generation,
 				}
 				create(cv, func() any { return cv.ID })
-				run := &models.Run{WorkspaceID: ws.ID, ConfigurationVersionID: &cv.ID, Status: state, Operation: models.RunOperationPlanOnly}
+				run := &models.Run{WorkspaceID: workspaceID, ConfigurationVersionID: &cv.ID, Status: state, Operation: models.RunOperationPlanOnly}
 				create(run, func() any { return run.ID })
 				return run
 			}
-			first := seed("infra/first", &original.ID, models.RunStatusPending)
-			other := seed("infra/second", &replacement.ID, models.RunStatusErrored)
-			legacy := seed("", nil, models.RunStatusErrored)
+			first := seed(ws.ID, "infra/first", &original.ID, models.RunStatusPending)
+			other := seed(ws.ID, "infra/second", &replacement.ID, models.RunStatusErrored)
+			legacy := seed(ws.ID, "", nil, models.RunStatusErrored)
 			stale := repository.PRStatusRun{Run: *first}
 
 			rec := &linkStatusTransport{}
@@ -115,6 +115,18 @@ func TestPRStatusUsesRecordedLink(t *testing.T) {
 			require.Len(t, rec.posts, 2)
 			require.Contains(t, rec.posts[1].path, "/second/")
 			require.Equal(t, "1 of 1 workspace plans failed", rec.posts[1].description)
+			require.NoError(t, db.Model(first).Update("last_commit_status_state", "").Error)
+			rec.posts = nil
+			send(stale)
+			require.True(t, assertSingleLinkStatus(t, rec, wantPath, wantState, "All 1 workspace plans passed"))
+
+			excluded := &models.Project{OrganizationID: org.ID, Name: "outside-connection-scope"}
+			create(excluded, func() any { return excluded.ID })
+			historical := &models.Workspace{ProjectID: excluded.ID, Name: "historical"}
+			create(historical, func() any { return historical.ID })
+			seed(historical.ID, "infra/first", &original.ID, models.RunStatusErrored)
+			require.NoError(t, db.Model(original).UpdateColumn("organization_scoped", false).Error)
+			require.NoError(t, db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", original.ID, project.ID).Error)
 			require.NoError(t, db.Model(first).Update("last_commit_status_state", "").Error)
 			rec.posts = nil
 			send(stale)

@@ -2,7 +2,7 @@
 
 // Equality test between the static route inventory and the real router (#731, AC11).
 //
-// scripts/check-api-reference.js parses routes.go and ansible_routes.go textually so the
+// scripts/check-api-reference.js parses route registration files textually so the
 // API-reference gate can run in the pre-commit hook and on every PR without a database. That is
 // an approximation of the router by construction: it must chain nested groups, survive
 // empty-string groups that add middleware but no path segment, and follow groups passed across
@@ -124,7 +124,8 @@ func TestStaticRouteInventoryMatchesRouter(t *testing.T) {
 		if !strings.HasPrefix(r.Path, "/api/v2/") {
 			continue
 		}
-		if !strings.Contains(filepath.ToSlash(r.File), "api/v2/routes/") {
+		if !strings.Contains(filepath.ToSlash(r.File), "api/v2/routes/") &&
+			filepath.ToSlash(r.File) != "backend/internal/api/v2/handlers/deleted_resources.go" {
 			continue
 		}
 		staticSet[r.Method+" "+normalisePath(r.Path)] = true

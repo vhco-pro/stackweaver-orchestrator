@@ -193,4 +193,29 @@ func TestNotificationAttachment_FlagsAreStoredAsSent(t *testing.T) {
 			t.Errorf("the attachment list for the template does not contain %s", created.Data.ID)
 		})
 	}
+
+	t.Run("one beyond the limit is refused", func(t *testing.T) {
+		request, err := json.Marshal(map[string]any{"data": map[string]any{
+			"type": "ansible-notification-attachments",
+			"relationships": map[string]any{
+				"notification-template": map[string]any{"data": map[string]any{"type": "ansible-notification-templates", "id": channel.ID.String()}},
+				"job-template":          map[string]any{"data": map[string]any{"type": "ansible-job-templates", "id": templateID.String()}},
+			},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		attach := func() (int, []byte) {
+			return storedAsSentCall(t, router, http.MethodPost,
+				"/api/v2/organizations/"+org.Name+"/ansible/notification-attachments", f.owner.ID, string(request))
+		}
+		for n := len(cases); n < repository.MaxNotificationAttachments; n++ {
+			if code, body := attach(); code != http.StatusCreated {
+				t.Fatalf("attachment %d = %d, want 201 (%s)", n+1, code, body)
+			}
+		}
+		if code, body := attach(); code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "at most 10 notifications") {
+			t.Errorf("an attachment beyond the limit = %d (%s), want 422 naming the limit", code, body)
+		}
+	})
 }

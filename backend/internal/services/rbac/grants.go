@@ -219,6 +219,46 @@ func (s *Service) ProjectReadScope(ctx context.Context, userID, orgID uuid.UUID)
 	return c.scope(ResourceTypeProject, PermissionProjectRead), nil
 }
 
+// PlaybookReadScope returns the projects whose playbooks the caller can read.
+func (s *Service) PlaybookReadScope(ctx context.Context, userID, orgID uuid.UUID) (repository.ReadScope, error) {
+	c, err := s.callerGrants(ctx, userID, orgID)
+	if err != nil {
+		return repository.ReadScope{}, err
+	}
+	return c.scope(ResourceTypeAnsiblePlaybook, PermissionAnsiblePlaybookRead), nil
+}
+
+// ProjectAdminScope lists the projects a caller administers under CheckProjectAdminPermission.
+func (s *Service) ProjectAdminScope(ctx context.Context, userID, orgID uuid.UUID) (repository.ReadScope, error) {
+	out := repository.ReadScope{OrganizationID: orgID}
+	if isProjectSubject(ctx) {
+		return out, nil
+	}
+	all, err := s.CheckOrgManageProjects(ctx, userID, orgID)
+	if err != nil || all {
+		out.All = all
+		return out, err
+	}
+	teams, err := s.teamsOf(ctx, userID, orgID)
+	if err != nil {
+		return out, fmt.Errorf("getting teams of user %s: %w", userID, err)
+	}
+	teamIDs := make([]uuid.UUID, 0, len(teams))
+	for _, team := range teams {
+		teamIDs = append(teamIDs, team.ID)
+	}
+	rows, err := s.teamRepo.WithContext(ctx).ListProjectAccessForTeams(teamIDs)
+	if err != nil {
+		return out, fmt.Errorf("getting project access of user %s: %w", userID, err)
+	}
+	for i := range rows {
+		if grantsProjectAdmin(&rows[i]) {
+			out.ProjectIDs = append(out.ProjectIDs, rows[i].ProjectID)
+		}
+	}
+	return out, nil
+}
+
 // InventoryReadScope is WorkspaceReadScope for the read of inventories: the projects whose inventories
 // the caller may read, and whether they may read those that belong to no project, which take the
 // organization-level Ansible read.

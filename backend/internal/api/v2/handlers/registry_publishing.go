@@ -38,8 +38,14 @@ type RegistryPublishingHandler struct {
 	rbacService       *rbac.Service
 	githubAppManager  *vcs.GitHubAppManager
 	publisher         *registry.ModulePublisher
+	publishLimiter    *RegistryPublishLimiter
 	workItems         *coreansible.WorkItemService // requests module_tag_snapshot captures (#938)
 	git               *gitConnectionAPI
+}
+
+// SetRegistryPublishLimiter shares the API process's limit with the other registry publish paths.
+func (h *RegistryPublishingHandler) SetRegistryPublishLimiter(limiter *RegistryPublishLimiter) {
+	h.publishLimiter = limiter
 }
 
 // SetWorkItems sets the service that requests a tag's capture.
@@ -212,7 +218,16 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 		user.ID,
 		initial,
 	)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
+		return
+	}
 	if err != nil {
+		if errors.Is(err, registry.ErrModuleExists) {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict,
+				fmt.Sprintf("Module %s/%s already exists in this organization", req.Name, req.Provider))
+			return
+		}
 		if genericGit {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "The Git-backed module could not be created.")
 			return
@@ -224,7 +239,7 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 	// If VCS-connected, try to fetch and publish the latest version from GitHub
 	if !genericGit && req.VCSConnectionID != nil && req.VCSRepository != "" && h.githubAppManager != nil && h.githubAppManager.IsEnabled() {
 		// Get VCS connection
-		vcsConn, err := h.vcsConnectionRepo.GetByID(*req.VCSConnectionID)
+		vcsConn, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(*req.VCSConnectionID, org.ID)
 		if err == nil && vcsConn.InstallationID != "" {
 			// Parse repository owner and name
 			parts := strings.Split(req.VCSRepository, "/")
@@ -235,7 +250,6 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 				githubService := h.githubAppManager.GetService()
 
 				// Fetch latest tag
-				ctx := c.Request.Context()
 				latestTag, err := githubService.GetLatestTag(ctx, vcsConn.InstallationID, owner, repoName)
 				if err == nil && latestTag != nil {
 					tagName := latestTag.GetName()
@@ -300,7 +314,7 @@ func (h *RegistryPublishingHandler) DeleteModule(c *gin.Context) {
 	// The repository removes the versions and their download rows in the same transaction. It
 	// does not rely on a database cascade: AutoMigrate does not create one, so on a fresh install
 	// this used to fail with a foreign-key violation for any module that had been published.
-	if err := h.moduleRepo.Delete(module.ID); err != nil {
+	if err := h.moduleRepo.WithContext(c.Request.Context()).Delete(module.ID); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
@@ -329,9 +343,10 @@ func (h *RegistryPublishingHandler) DeleteAllModules(c *gin.Context) {
 	// terminates because every pass deletes what it read; the counter is a guard against a
 	// delete that silently fails to remove anything, which would otherwise spin forever.
 	const deleteBatch = 100
+	moduleRepo := h.moduleRepo.WithContext(c.Request.Context())
 	deleted := 0
 	for {
-		modules, _, err := h.moduleRepo.List(&org.ID, "", nil, deleteBatch, 0)
+		modules, _, err := moduleRepo.List(&org.ID, "", nil, deleteBatch, 0)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 			return
@@ -342,8 +357,8 @@ func (h *RegistryPublishingHandler) DeleteAllModules(c *gin.Context) {
 
 		before := deleted
 		for _, module := range modules {
-			if err := h.moduleRepo.Delete(module.ID); err != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete module %s: %v", module.Name, err))
+			if err := moduleRepo.Delete(module.ID); err != nil {
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Deleting module %s: %v", module.Name, err))
 				return
 			}
 			deleted++
@@ -548,6 +563,12 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 		return
 	}
 
+	finish, ok := h.publishLimiter.admit(c, org.ID)
+	if !ok {
+		return
+	}
+	defer finish()
+
 	if !parseRegistryUpload(c) {
 		return
 	}
@@ -586,14 +607,21 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 		}
 	}()
 
-	// Publish version
+	ctx := c.Request.Context()
 	moduleVersion, err := h.publisher.PublishVersionFromTarball(
-		c.Request.Context(),
+		ctx,
 		module.ID,
 		version,
 		src,
 		file.Size,
 	)
+	if errors.Is(err, registry.ErrVersionExists) {
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, err.Error())
+		return
+	}
+	if writeRegistryStorageLimit(c, err) {
+		return
+	}
 	if errors.Is(err, registry.ErrArchiveTooLarge) {
 		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge), err.Error())
 		return
@@ -611,6 +639,20 @@ func (h *RegistryPublishingHandler) PublishVersion(c *gin.Context) {
 			PublishedAt: jsonapi.FormatTime(moduleVersion.PublishedAt),
 		},
 	})
+}
+
+const (
+	registryStorageLimitTitle = "Registry Storage Limit Reached"
+	registryPublishDeadline   = 15 * time.Minute
+)
+
+func writeRegistryStorageLimit(c *gin.Context, err error) bool {
+	var limit *repository.ErrRegistryStorageLimitReached
+	if !errors.As(err, &limit) {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, registryStorageLimitTitle, limit.Error())
+	return true
 }
 
 func (h *RegistryPublishingHandler) readInitialGitTags(c *gin.Context, conn *models.VCSConnection, repositoryPath string) (*registry.InitialGitTags, bool) {
@@ -700,7 +742,7 @@ func (h *RegistryPublishingHandler) DeleteModuleVersion(c *gin.Context) {
 	}
 
 	// Delete version
-	if err := h.moduleVersionRepo.Delete(version.ID); err != nil {
+	if err := h.moduleVersionRepo.WithContext(c.Request.Context()).Delete(version.ID); err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}

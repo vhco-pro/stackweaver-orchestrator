@@ -131,7 +131,7 @@ func TestCatalogueDispatcherReadsTheRealAPI(t *testing.T) {
 	c := catalogueClient(t, srv.URL, h.token)
 	ctx := context.Background()
 
-	// Eight workspaces with two tags each; half carry both env=prod and team=web.
+	// Eight workspaces carry env and team tags. Half carry both env=prod and team=web.
 	s := uuid.NewString()[:8]
 	project := models.Project{ID: uuid.New(), OrganizationID: f.org.ID, Name: "catalogue-" + s}
 	if err := h.db.Create(&project).Error; err != nil {
@@ -148,8 +148,9 @@ func TestCatalogueDispatcherReadsTheRealAPI(t *testing.T) {
 		}
 		tags := [][2]string{{"env", env}, {"team", team}}
 		if i%4 == 0 {
-			// A key-only tag: the API stores it with an empty value.
 			tags = append(tags, [2]string{"owner", ""})
+		} else if i == 2 {
+			tags = append(tags, [2]string{"owner", "platform"})
 		}
 		for _, kv := range tags {
 			id := ws.ID
@@ -180,22 +181,20 @@ func TestCatalogueDispatcherReadsTheRealAPI(t *testing.T) {
 		t.Fatalf("filtered workspaces over %d pages = %v, want %v over at least 2 pages", len(pages), got, want)
 	}
 
-	// One key-value pair and one key-only pair. The API matches a pair sent without a value
-	// against a tag whose value is empty (wsTagFilter.matches), so the key-only pair selects the
-	// workspaces carrying the key-only tag owner.
+	// A key-only pair matches both empty and nonempty values.
 	var wantMixed []string
 	if err := h.db.Raw(`
 		SELECT w.id FROM workspaces w JOIN projects p ON p.id = w.project_id
 		WHERE p.organization_id = ?
 		  AND EXISTS (SELECT 1 FROM tag_bindings b WHERE b.workspace_id = w.id AND b.key = 'env' AND b.value = 'prod')
-		  AND EXISTS (SELECT 1 FROM tag_bindings b WHERE b.workspace_id = w.id AND b.key = 'owner' AND b.value = '')
+		  AND EXISTS (SELECT 1 FROM tag_bindings b WHERE b.workspace_id = w.id AND b.key = 'owner')
 		ORDER BY w.id`, f.org.ID).Scan(&wantMixed).Error; err != nil {
 		t.Fatal(err)
 	}
 	mixed, err := c.Pages(ctx, "get-api-v2-organizations-name-workspaces", apiclient.Inputs{
 		"name": f.org.Name, "page[size]": "3",
 		"filter[tagged][0][key]": "env", "filter[tagged][0][value]": "prod",
-		"filter[tagged][1][key]": "owner",
+		"filter[tagged][1][key]": "owner", "filter[tagged][1][value]": "",
 	})
 	if err != nil {
 		t.Fatalf("workspace pages with a key-only pair: %v", err)

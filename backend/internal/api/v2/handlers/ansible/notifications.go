@@ -5,6 +5,7 @@ package ansible
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -279,7 +280,11 @@ func (h *NotificationHandler) Create(c *gin.Context) {
 		template.Secret = encrypted
 	}
 	if err := h.repo.Create(template); err != nil {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Failed to create notification template (name may already exist)")
+		if repository.IsUniqueViolationOn(err, "idx_org_notification") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A notification template with this name already exists in this organization")
+			return
+		}
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not create the notification template")
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusCreated, h.formatNotificationTemplate(template))
@@ -358,6 +363,9 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Notification template not found")
+		return
+	case repository.IsUniqueViolation(err):
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A notification template with this name already exists in this organization")
 		return
 	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update notification template")
@@ -541,6 +549,11 @@ func (h *NotificationHandler) Attach(c *gin.Context) {
 	}
 
 	if err := h.repo.CreateAttachment(attachment); err != nil {
+		if errors.Is(err, repository.ErrTooManyAttachments) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+				fmt.Sprintf("a job template or workflow can have at most %d notifications attached", repository.MaxNotificationAttachments))
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to attach notification")
 		return
 	}

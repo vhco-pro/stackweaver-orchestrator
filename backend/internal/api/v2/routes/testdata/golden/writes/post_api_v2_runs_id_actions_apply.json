@@ -33,16 +33,20 @@
           "can-force-cancel": true,
           "can-force-execute": true
         },
+        "plan-expires-at": null,
         "plan-only": false,
         "position-in-queue": 0,
         "refresh": true,
         "refresh-only": false,
+        "replace-addrs": null,
         "source": "tfe-api",
         "status": "applying",
+        "status-detail": "",
         "status-timestamps": {
           "applying-at": "\u003ctimestamp\u003e",
           "plan-queueable-at": "\u003ctimestamp\u003e"
         },
+        "target-addrs": null,
         "updated-at": "\u003ctimestamp\u003e"
       },
       "id": "\u003cid\u003e",
@@ -86,6 +90,21 @@
               },
               "engine-version": {
                 "type": "string"
+              },
+              "plan-expires-at": {
+                "type": "string"
+              },
+              "replace-addrs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "target-addrs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }

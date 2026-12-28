@@ -127,8 +127,8 @@ type GitConnectionReadAttributes struct {
 	CACertificate    string  `json:"ca-certificate"`
 }
 
-func gitConnectionResource(conn *models.VCSConnection, remote *models.VCSConnectionGitRemote) jsonapi.Resource[VCSConnectionAttributes] {
-	resource := vcsConnectionResource(conn, conn.OrganizationID)
+func gitConnectionResource(conn *models.VCSConnection, remote *models.VCSConnectionGitRemote, audience vcsConnectionAudience) jsonapi.Resource[VCSConnectionAttributes] {
+	resource := vcsConnectionResource(conn, audience)
 	resource.Attributes.GitConnectionReadAttributes = &GitConnectionReadAttributes{
 		URL: remote.URL, AuthMethod: remote.AuthMethod, Username: remote.Username,
 		PublicKey: remote.PublicKey, PendingPublicKey: remote.PendingPublicKey,
@@ -137,15 +137,15 @@ func gitConnectionResource(conn *models.VCSConnection, remote *models.VCSConnect
 	return resource
 }
 
-func (h *VCSConnectionHandlerV2) readVCSConnectionResource(c *gin.Context, conn *models.VCSConnection) (jsonapi.Resource[VCSConnectionAttributes], bool) {
+func (h *VCSConnectionHandlerV2) readVCSConnectionResource(c *gin.Context, conn *models.VCSConnection, audience vcsConnectionAudience) (jsonapi.Resource[VCSConnectionAttributes], bool) {
 	if conn.Provider != models.VCSProviderGit {
-		return vcsConnectionResource(conn, conn.OrganizationID), true
+		return vcsConnectionResource(conn, audience), true
 	}
 	remote, ok := h.readGitRemote(c, conn)
 	if !ok {
 		return jsonapi.Resource[VCSConnectionAttributes]{}, false
 	}
-	return gitConnectionResource(conn, remote), true
+	return gitConnectionResource(conn, remote, audience), true
 }
 
 func (h *VCSConnectionHandlerV2) readGitRemote(c *gin.Context, conn *models.VCSConnection) (*models.VCSConnectionGitRemote, bool) {
@@ -234,7 +234,7 @@ func (h *VCSConnectionHandlerV2) createGenericGit(c *gin.Context, orgID uuid.UUI
 		return
 	}
 	h.git.record(c, "create", conn, nil)
-	jsonapi.WriteDocument(c, http.StatusCreated, gitConnectionResource(conn, remote))
+	jsonapi.WriteDocument(c, http.StatusCreated, gitConnectionResource(conn, remote, vcsConnectionAudience{manages: true}))
 }
 
 func gitCreateSettings(address gitremote.Address, req GitConnectionCreateAttributes) (*models.VCSConnectionGitRemote, string, error) {
@@ -433,17 +433,8 @@ func writeGitTest(c *gin.Context, conn *models.VCSConnection, refs *gitremote.Re
 }
 
 func (h *VCSConnectionHandlerV2) requireManagedGit(c *gin.Context) (*models.VCSConnection, *models.VCSConnectionGitRemote, bool) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return nil, nil, false
-	}
-	conn, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
-		return nil, nil, false
-	}
-	if !h.authorizeGitAdminKey(c, conn.OrganizationID) ||
+	conn, _ := h.readableConnection(c)
+	if conn == nil || !h.authorizeGitAdminKey(c, conn.OrganizationID) ||
 		!authorizeManageVCSSettings(c, h.authService, h.rbacService, conn.OrganizationID, "VCS connection not found") {
 		return nil, nil, false
 	}
@@ -490,17 +481,8 @@ func (h *VCSConnectionHandlerV2) TestGenericGit(c *gin.Context) {
 
 // ListGenericGitBranches lists branches for a repository path of any depth.
 func (h *VCSConnectionHandlerV2) ListGenericGitBranches(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return
-	}
-	conn, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
-		return
-	}
-	if !h.authorizeVCSConnectionRead(c, conn) {
+	conn, _ := h.readableConnection(c)
+	if conn == nil {
 		return
 	}
 	if conn.Provider != models.VCSProviderGit {

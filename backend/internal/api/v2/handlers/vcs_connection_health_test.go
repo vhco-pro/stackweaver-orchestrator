@@ -391,7 +391,7 @@ func TestVCSConnectionHealth_StatusOnConnections(t *testing.T) {
 	reads := 0
 	const count = "count_vcs_reads"
 	if err := f.db.Callback().Query().After("gorm:query").Register(count, func(tx *gorm.DB) {
-		if strings.Contains(tx.Statement.SQL.String(), `"vcs_connection`) {
+		if tx.Statement.Table == "vcs_connections" {
 			reads++
 		}
 	}); err != nil {

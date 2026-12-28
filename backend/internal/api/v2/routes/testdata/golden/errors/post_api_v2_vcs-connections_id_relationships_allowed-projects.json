@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/api/v2/vcs-connections/:id/relationships/allowed-projects",
+  "status": 404,
+  "body": {
+    "errors": [
+      {
+        "detail": "VCS connection not found",
+        "status": "404",
+        "title": "Not Found"
+      }
+    ]
+  }
+}

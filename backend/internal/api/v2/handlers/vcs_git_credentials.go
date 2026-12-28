@@ -45,8 +45,8 @@ type GitConnectionUpdateAttributes struct {
 	URL                jsonapi.Nullable[string]   `json:"url" doc:"The URL is immutable."`
 	AuthMethod         jsonapi.Nullable[string]   `json:"auth-method" doc:"The authentication method is immutable."`
 	Provider           jsonapi.Nullable[string]   `json:"provider" doc:"The provider is immutable."`
-	OrganizationScoped jsonapi.Nullable[bool]     `json:"organization_scoped" doc:"Project limits are unavailable."`
-	AllowedProjects    jsonapi.Nullable[[]string] `json:"allowed_projects" doc:"Project limits are unavailable."`
+	OrganizationScoped jsonapi.Nullable[bool]     `json:"organization_scoped" doc:"Use organization-scoped in a scope edit."`
+	AllowedProjects    jsonapi.Nullable[[]string] `json:"allowed_projects" doc:"Use the allowed-projects relationship in a scope edit."`
 }
 
 // UpdateGenericGit either probes and replaces active settings or edits the pending key.
@@ -65,7 +65,7 @@ func (h *VCSConnectionHandlerV2) UpdateGenericGit(c *gin.Context) {
 		return
 	}
 	if req.OrganizationScoped.Present || req.AllowedProjects.Present {
-		gitValidationError(c, "Project limits are unavailable for Git connections.")
+		gitValidationError(c, "Send organization-scoped and allowed-projects in a scope edit.")
 		return
 	}
 	if req.Username.Null || req.Token.Null || req.PrivateKey.Null || req.Passphrase.Null || req.KnownHosts.Null || req.GenerateKey.Null {
@@ -98,7 +98,7 @@ func (h *VCSConnectionHandlerV2) UpdateGenericGit(c *gin.Context) {
 			gitValidationError(c, "Provide the private key for this passphrase.")
 			return
 		}
-		jsonapi.WriteDocument(c, http.StatusOK, gitConnectionResource(conn, remote))
+		jsonapi.WriteDocument(c, http.StatusOK, gitConnectionResource(conn, remote, vcsConnectionAudience{manages: true}))
 		return
 	}
 	if err := gitremote.CheckRepository(req.TestRepository); err != nil {
@@ -209,7 +209,7 @@ func (h *VCSConnectionHandlerV2) replaceGitSettings(c *gin.Context, conn *models
 		return
 	}
 	h.git.record(c, "update", conn, changes)
-	jsonapi.WriteDocument(c, http.StatusOK, gitConnectionResource(conn, remote))
+	jsonapi.WriteDocument(c, http.StatusOK, gitConnectionResource(conn, remote, vcsConnectionAudience{manages: true}))
 }
 
 func writeGitReplacementError(c *gin.Context, err error) {

@@ -138,7 +138,7 @@ func TestCreateRegistryProvider(t *testing.T) {
 	providerRepo := repository.NewProviderRepository(db)
 	orgRepo := repository.NewOrganizationRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
-	handler := NewRegistryProviderResourceHandler(providerRepo, orgRepo, authService, newProviderRBAC(db), storagetest.NewMemory())
+	handler := NewRegistryProviderResourceHandler(providerRepo, repository.NewProviderVersionRepository(db), orgRepo, authService, newProviderRBAC(db))
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -201,6 +201,7 @@ func TestCreateRegistryProvider(t *testing.T) {
 func TestPublishProviderPlatform(t *testing.T) {
 	db := setupTestDBForProvider(t)
 	org := setupTestOrgForProvider(t, db)
+	removeRegistryDisposals(t, db, org.ID)
 	user := setupTestUserForProvider(t, db)
 	makeUserOrgOwner(t, db, org, user)
 	defer cleanupProviderTables(db, org, user)
@@ -248,32 +249,7 @@ func TestPublishProviderPlatform(t *testing.T) {
 	url := fmt.Sprintf("/api/v2/organizations/%s/registry-providers/private/%s/%s/versions/1.0.0/platforms", org.Name, org.Name, provider.Name)
 	makeRequest := func(t *testing.T, arch, filename, keyID, protocols string, binary, shasums, signature []byte) *http.Request {
 		t.Helper()
-		body := &bytes.Buffer{}
-		writer := multipart.NewWriter(body)
-		for k, v := range map[string]string{"os": "linux", "arch": arch, "key_id": keyID, "protocols": protocols} {
-			if err := writer.WriteField(k, v); err != nil {
-				t.Fatalf("write field: %v", err)
-			}
-		}
-		writeFile := func(field, filename string, data []byte) {
-			part, err := writer.CreateFormFile(field, filename)
-			if err != nil {
-				t.Fatalf("create form file %s: %v", field, err)
-			}
-			if _, err := io.Copy(part, bytes.NewReader(data)); err != nil {
-				t.Fatalf("write file %s: %v", field, err)
-			}
-		}
-		writeFile("file", filename, binary)
-		writeFile("shasums", "SHA256SUMS", shasums)
-		writeFile("shasums_sig", "SHA256SUMS.sig", signature)
-		if err := writer.Close(); err != nil {
-			t.Fatalf("close writer: %v", err)
-		}
-
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, url, body)
-		req.Header.Set("Content-Type", writer.FormDataContentType())
-		return req
+		return providerPlatformRequest(t, url, arch, filename, keyID, protocols, binary, shasums, signature)
 	}
 	serve := func(req *http.Request) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -473,6 +449,36 @@ func TestPublishProviderPlatform(t *testing.T) {
 }
 
 // providerPublishStorage can fail the final storage write in a serial request.
+func providerPlatformRequest(t *testing.T, url, arch, filename, keyID, protocols string, binary, shasums, signature []byte) *http.Request {
+	t.Helper()
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	for k, v := range map[string]string{"os": "linux", "arch": arch, "key_id": keyID, "protocols": protocols} {
+		if err := writer.WriteField(k, v); err != nil {
+			t.Fatalf("write field: %v", err)
+		}
+	}
+	writeFile := func(field, filename string, data []byte) {
+		part, err := writer.CreateFormFile(field, filename)
+		if err != nil {
+			t.Fatalf("create form file %s: %v", field, err)
+		}
+		if _, err := io.Copy(part, bytes.NewReader(data)); err != nil {
+			t.Fatalf("write file %s: %v", field, err)
+		}
+	}
+	writeFile("file", filename, binary)
+	writeFile("shasums", "SHA256SUMS", shasums)
+	writeFile("shasums_sig", "SHA256SUMS.sig", signature)
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, url, body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	return req
+}
+
 type providerPublishStorage struct {
 	*storagetest.Memory
 	failSignature bool

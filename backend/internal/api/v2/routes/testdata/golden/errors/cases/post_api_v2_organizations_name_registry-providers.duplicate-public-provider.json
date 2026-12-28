@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/registry-providers",
+  "case": "duplicate-public-provider",
+  "summary": "The public registry provider already exists.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "provider public/example/golden-write already exists",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

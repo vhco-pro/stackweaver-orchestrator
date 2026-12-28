@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -237,6 +239,11 @@ func (h *VariableSetHandlerV2) authorizeOwner(c *gin.Context, userID uuid.UUID, 
 // the workspace names it and its variables depend on it. A set's own project is its parent, which its
 // readers see anyway. An attachment to another organization is shown to nobody.
 func (h *VariableSetHandlerV2) hideAttachments(c *gin.Context, userID, orgID uuid.UUID, sets []models.VariableSet) error {
+	return h.filterAttachments(c, userID, orgID, sets, false)
+}
+
+// Scoped listings expose only attachments the caller can read directly.
+func (h *VariableSetHandlerV2) filterAttachments(c *gin.Context, userID, orgID uuid.UUID, sets []models.VariableSet, strict bool) error {
 	ctx := c.Request.Context()
 	var inOrg map[uuid.UUID]bool
 	if slices.ContainsFunc(sets, func(vs models.VariableSet) bool { return len(vs.Workspaces) > 0 }) {
@@ -254,7 +261,7 @@ func (h *VariableSetHandlerV2) hideAttachments(c *gin.Context, userID, orgID uui
 		vs.Projects = slices.DeleteFunc(slices.Clone(vs.Projects), func(p models.Project) bool { return p.OrganizationID != orgID })
 		vs.Workspaces = slices.DeleteFunc(slices.Clone(vs.Workspaces), func(w models.Workspace) bool { return !inOrg[w.ProjectID] })
 		owner := varsetOwner(vs)
-		if _, checked := writes[owner]; !checked {
+		if _, checked := writes[owner]; !checked && !strict {
 			allowed, err := h.rbacService.CheckVariableSetPermission(ctx, userID, vs, "write")
 			if err != nil {
 				return err
@@ -281,20 +288,25 @@ func (h *VariableSetHandlerV2) hideAttachments(c *gin.Context, userID, orgID uui
 		shownProjects[p.ID] = true
 		delete(projects, p.ID)
 	}
-	// Of the projects left, those with a workspace the caller reads.
-	inHidden, err := h.workspaceRepo.ListByProjects(slices.Collect(maps.Keys(projects)))
-	if err != nil {
-		return err
-	}
-	for _, w := range inHidden {
-		workspaces[w.ID] = w
+	if !strict {
+		// Of the projects left, show those with a workspace the caller reads.
+		inHidden, err := h.workspaceRepo.ListByProjects(slices.Collect(maps.Keys(projects)))
+		if err != nil {
+			return err
+		}
+		for _, w := range inHidden {
+			workspaces[w.ID] = w
+		}
 	}
 	readableWorkspaces, err := h.rbacService.ReadableWorkspaces(ctx, userID, orgID, slices.Collect(maps.Values(workspaces)), rbac.PermissionWorkspaceRead)
 	if err != nil {
 		return err
 	}
 	for _, w := range readableWorkspaces {
-		shownWorkspaces[w.ID], shownProjects[w.ProjectID] = true, true
+		shownWorkspaces[w.ID] = true
+		if !strict {
+			shownProjects[w.ProjectID] = true
+		}
 	}
 
 	for i := range sets {
@@ -302,7 +314,7 @@ func (h *VariableSetHandlerV2) hideAttachments(c *gin.Context, userID, orgID uui
 		if writes[varsetOwner(vs)] {
 			continue
 		}
-		vs.Projects = slices.DeleteFunc(vs.Projects, func(p models.Project) bool { return p.ID != varsetOwner(vs) && !shownProjects[p.ID] })
+		vs.Projects = slices.DeleteFunc(vs.Projects, func(p models.Project) bool { return !shownProjects[p.ID] && (strict || p.ID != varsetOwner(vs)) })
 		vs.Workspaces = slices.DeleteFunc(vs.Workspaces, func(w models.Workspace) bool { return !shownWorkspaces[w.ID] })
 	}
 	return nil
@@ -543,6 +555,97 @@ func (h *VariableSetHandlerV2) ListVariableSets(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewFullPageMeta(len(data)))
 }
 
+// ListProjectVariableSets lists the readable sets that apply to a project.
+func (h *VariableSetHandlerV2) ListProjectVariableSets(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		middleware.ResourceNotFound(c)
+		return
+	}
+	h.listScopedVariableSets(c, id, "")
+}
+
+// ListWorkspaceVariableSets lists the readable sets that apply to a workspace.
+func (h *VariableSetHandlerV2) ListWorkspaceVariableSets(c *gin.Context) {
+	h.listScopedVariableSets(c, uuid.Nil, c.Param("id"))
+}
+
+func (h *VariableSetHandlerV2) listScopedVariableSets(c *gin.Context, projectID uuid.UUID, workspaceID string) {
+	ctx := c.Request.Context()
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+
+	var project *models.Project
+	var allowed bool
+	if workspaceID == "" {
+		project, err = h.projectRepo.WithContext(ctx).GetByID(projectID)
+		if err == nil {
+			allowed, err = h.rbacService.CheckResourcePermission(ctx, user.ID, rbac.ResourceTypeProject, project.ID.String(), rbac.PermissionProjectRead, &project.ID)
+		}
+	} else {
+		var workspace *models.Workspace
+		workspace, err = h.workspaceRepo.WithContext(ctx).GetByID(workspaceID)
+		if err == nil {
+			project = &workspace.Project
+			allowed, err = h.rbacService.CheckWorkspacePermission(ctx, user.ID, workspaceID, rbac.PermissionWorkspaceRead, project.ID)
+		}
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && !allowed) {
+		middleware.ResourceNotFound(c)
+		return
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking access to variable sets")
+		return
+	}
+
+	repo := h.variableSetRepo.WithContext(ctx)
+	var sets []models.VariableSet
+	if workspaceID == "" {
+		sets, err = repo.ListByProject(projectID)
+	} else {
+		sets, err = repo.ListForWorkspaceProject(workspaceID, project.OrganizationID, project.ID)
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Listing variable sets")
+		return
+	}
+	sets = slices.DeleteFunc(sets, func(set models.VariableSet) bool {
+		return set.OrganizationID != project.OrganizationID
+	})
+	sets, err = h.readableVarsets(ctx, user.ID, sets)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking variable set permissions")
+		return
+	}
+	if query := strings.ToLower(c.Query("q")); query != "" {
+		sets = slices.DeleteFunc(sets, func(set models.VariableSet) bool {
+			return !strings.Contains(strings.ToLower(set.Name), query)
+		})
+	}
+	slices.SortFunc(sets, func(a, b models.VariableSet) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	page, size := pagination.Parse(c, 20)
+	size = min(size, 100)
+	total := len(sets)
+	offset := min(jsonapi.Offset(page, size), total)
+	sets = sets[offset : offset+min(size, total-offset)]
+
+	if err := h.filterAttachments(c, user.ID, project.OrganizationID, sets, true); err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking variable set attachment permissions")
+		return
+	}
+	data := make([]jsonapi.Resource[VarsetAttributes], len(sets))
+	for i := range sets {
+		data[i] = variableSetResource(&sets[i], sets[i].Variables, project.Organization.Name)
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, size, int64(total)))
+}
+
 // GetVariableSet handles GET /api/v2/varsets/:id or GET /api/v2/organizations/:name/varsets/:id
 // TFE spec: GET /api/v2/varsets/:varset_id
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#show-variable-set
@@ -567,45 +670,40 @@ func (h *VariableSetHandlerV2) GetVariableSet(c *gin.Context) {
 		return
 	}
 
+	org, err := h.orgRepo.GetByID(variableSet.OrganizationID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Loading variable set organization")
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, variableSetResource(variableSet, variables, org.Name))
+}
+
+func variableSetResource(vs *models.VariableSet, variables []models.VariableSetVariable, orgName string) jsonapi.Resource[VarsetAttributes] {
 	variablesData := make([]jsonapi.Resource[VarsetVarAttributes], len(variables))
 	for i := range variables {
 		variablesData[i] = varsetVarEmbedded(&variables[i])
 	}
 
-	// Projects and workspaces relationships are bare id/type per the TFE spec.
-	workspaceIDsList, projectIDsList := attachmentIDs(variableSet)
-
-	// Get organization for relationships if not already retrieved (AUD-129: a missing
-	// org row is an internal FK inconsistency, not a client error - fail loudly rather
-	// than nil-deref on org.Name below).
-	org, err := h.orgRepo.GetByID(variableSet.OrganizationID)
-	if err != nil || org == nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load organization for variable set")
-		return
+	workspaceIDs, projectIDs := attachmentIDs(vs)
+	org := jsonapi.ToOne(orgName, "organizations")
+	parent := org
+	if vs.ProjectID != nil {
+		parent = jsonapi.ToOne(vs.ProjectID.String(), "projects")
 	}
-
-	// Parent is the owning project when project-owned, else the organization.
-	parent := jsonapi.ToOne(org.Name, "organizations")
-	if variableSet.ProjectID != nil {
-		if project, _ := h.projectRepo.GetByID(*variableSet.ProjectID); project != nil {
-			parent = jsonapi.ToOne(project.ID.String(), "projects")
-		}
-	}
-	orgRel := jsonapi.ToOne(org.Name, "organizations")
 	relationships := VarsetRelationships{
-		Organization: &orgRel,
+		Organization: &org,
 		Parent:       &parent,
 		Vars:         &VarsetVarsRelationship{Data: variablesData},
 	}
-	relationships.setAttachments(workspaceIDsList, projectIDsList)
+	relationships.setAttachments(workspaceIDs, projectIDs)
 
-	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[VarsetAttributes]{
-		ID:            variableSet.ID,
-		Type:          "varsets", // TFE uses "varsets" not "variable-sets"
-		Attributes:    varsetAttributes(variableSet, len(variables), len(workspaceIDsList), len(projectIDsList)),
+	return jsonapi.Resource[VarsetAttributes]{
+		ID:            vs.ID,
+		Type:          "varsets",
+		Attributes:    varsetAttributes(vs, len(variables), len(workspaceIDs), len(projectIDs)),
 		Relationships: relationships,
-		Links:         jsonapi.SelfLink{Self: fmt.Sprintf("/api/v2/varsets/%s", variableSet.ID)},
-	})
+		Links:         jsonapi.SelfLink{Self: fmt.Sprintf("/api/v2/varsets/%s", vs.ID)},
+	}
 }
 
 // inlineVarPrefix names a 1-based inline variable position, with its key when one is present.
@@ -849,6 +947,9 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 		break
 	}
 	if err := h.variableSetRepo.CreateWithRelations(variableSet, variables, workspaceIDs, projectIDs); err != nil {
+		if apierror.ProjectNotFound(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create variable set")
 		return
 	}

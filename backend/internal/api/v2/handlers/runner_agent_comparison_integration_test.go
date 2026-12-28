@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -80,7 +81,7 @@ func TestGenericGitComparisonHandout(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	runner := f.hostedRunner(t)
 	f.allowStoredOnOrgA(t, true)
-	for _, name := range []string{"hosted", "agent pool", "foreign connection", "no tracking resource", "moved checkpoint", "settled comparison", "unlinked item", "stale claim"} {
+	for _, name := range []string{"hosted", "agent pool", "foreign connection", "limited connection", "allowed project", "no tracking resource", "deleted project", "moved checkpoint", "settled comparison", "unlinked item", "stale claim"} {
 		t.Run(name, func(t *testing.T) {
 			org := f.orgA
 			if name == "foreign connection" {
@@ -97,8 +98,27 @@ func TestGenericGitComparisonHandout(t *testing.T) {
 			}
 			var change error
 			switch name {
+			case "limited connection", "allowed project":
+				change = f.db.Model(conn).UpdateColumn("organization_scoped", false).Error
+				if change == nil && name == "allowed project" {
+					change = f.db.Exec(`INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id)
+						SELECT ?, b.project_id FROM ansible_playbooks b JOIN vcs_comparison_effects e ON e.resource_id = b.id::text
+						WHERE e.comparison_id = ?`, conn.ID, x.row.ID).Error
+				}
 			case "no tracking resource":
 				change = f.db.Where("comparison_id = ?", x.row.ID).Delete(&models.VCSComparisonEffect{}).Error
+			case "deleted project":
+				var project models.Project
+				change = f.db.First(&project, `id = (SELECT b.project_id FROM ansible_playbooks b
+					JOIN vcs_comparison_effects e ON e.resource_id = b.id::text WHERE e.comparison_id = ?)`, x.row.ID).Error
+				if change == nil {
+					dbtest.Retain(t, f.db, &project)
+					defer func() {
+						if err := f.db.Unscoped().Model(&project).UpdateColumn("deleted_at", nil).Error; err != nil {
+							t.Error(err)
+						}
+					}()
+				}
 			case "moved checkpoint":
 				change = f.db.Model(&x.cp).Update("commit", x.row.HeadCommit).Error
 			case "settled comparison":
@@ -112,7 +132,7 @@ func TestGenericGitComparisonHandout(t *testing.T) {
 				t.Fatal(change)
 			}
 			rec, art := f.artifacts(t, key, x.item.ID)
-			if name == "hosted" {
+			if name == "hosted" || name == "allowed project" {
 				if rec.Code != http.StatusOK || art.Clone == nil || art.Clone.Token != comparisonFixtureToken || !art.Clone.CheckAddress ||
 					art.Clone.Submodules || art.Clone.Branch != x.cp.Branch || art.Comparison == nil ||
 					art.Comparison.BaseCommit != x.row.BaseCommit || art.Comparison.HeadCommit != x.row.HeadCommit {
@@ -120,6 +140,27 @@ func TestGenericGitComparisonHandout(t *testing.T) {
 				}
 			} else if rec.Code != http.StatusForbidden || art.Clone != nil || strings.Contains(rec.Body.String(), comparisonFixtureToken) {
 				t.Fatalf("comparison refusal = %d, want 403 without the source", rec.Code)
+			}
+			if name == "no tracking resource" || name == "deleted project" {
+				// The refusal ends the item in this attempt: only pending items are offered and only active ones hold a slot.
+				var item models.WorkItem
+				if err := f.db.Take(&item, "id = ?", x.item.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				if item.Status != models.WorkItemStatusFailed || item.ErrorMessage != comparisonHandoutRefusal || item.FinishedAt == nil {
+					t.Errorf("refused item = %s, %q, finished %v, want failed with the refusal", item.Status, item.ErrorMessage, item.FinishedAt)
+				}
+				// The next pass settles the comparison itself, without waiting for its deadline.
+				if err := repository.NewVCSPollRepository(f.db).Comparisons().DecideDue(t.Context(), &x.row, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				var row models.VCSComparison
+				if err := f.db.Take(&row, "id = ?", x.row.ID).Error; err != nil {
+					t.Fatal(err)
+				}
+				if row.Status != models.VCSComparisonDecided || row.Result != models.VCSComparisonUnknown || row.Reason != "failed" {
+					t.Errorf("comparison after the refusal = %s/%s/%s, want decided/unknown/failed", row.Status, row.Result, row.Reason)
+				}
 			}
 		})
 	}

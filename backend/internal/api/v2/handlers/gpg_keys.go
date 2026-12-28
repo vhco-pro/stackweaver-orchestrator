@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 // GPGKeyHandler handles private-registry GPG key management, TFE-compatible with
@@ -179,18 +181,21 @@ func (h *GPGKeyHandler) CreateGPGKey(c *gin.Context) {
 		return
 	}
 
-	if existing, err := h.gpgKeyRepo.GetByKeyID(org.ID, keyID); err == nil && existing != nil {
-		gpgError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("GPG key %s already exists", keyID))
-		return
-	}
-
 	gpgKey := &models.GPGKey{
 		OrganizationID: org.ID,
 		KeyID:          keyID,
 		ASCIIArmor:     req.Data.Attributes.ASCIIArmor,
 		CreatedBy:      user.ID,
 	}
-	if err := h.gpgKeyRepo.Create(gpgKey); err != nil {
+	if err := h.gpgKeyRepo.WithContext(c.Request.Context()).Create(gpgKey); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrGPGKeyExists):
+			gpgError(c, http.StatusConflict, jsonapi.TitleConflict, fmt.Sprintf("GPG key %s already exists", keyID))
+			return
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			gpgError(c, http.StatusNotFound, "Not Found", "Organization not found")
+			return
+		}
 		gpgError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}

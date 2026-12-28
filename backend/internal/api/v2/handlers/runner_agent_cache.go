@@ -20,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/cachejanitor"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
@@ -219,21 +220,21 @@ func (h *RunnerAgentHandler) cacheOrgAndPool(c *gin.Context) (uuid.UUID, *uuid.U
 func (h *RunnerAgentHandler) hostedRunnerHolds(runnerID, org uuid.UUID) (bool, error) {
 	var n int64
 	err := h.db.Model(&models.Run{}).
-		Joins("JOIN workspaces ON workspaces.id = runs.workspace_id").
-		Joins("JOIN projects ON projects.id = workspaces.project_id").
+		Joins("JOIN workspaces ON workspaces.id = runs.workspace_id AND workspaces.deleted_at IS NULL").
+		Joins("JOIN projects ON projects.id = workspaces.project_id AND projects.deleted_at IS NULL").
 		Where("runs.runner_id = ? AND projects.organization_id = ? AND runs.status NOT IN ?", runnerID, org, finishedRunStatuses).
 		Count(&n).Error
 	if err != nil || n > 0 {
 		return n > 0, err
 	}
 	err = h.db.Model(&models.AnsibleJob{}).
-		Joins("JOIN projects ON projects.id = ansible_jobs.project_id").
+		Joins("JOIN projects ON projects.id = ansible_jobs.project_id AND projects.deleted_at IS NULL").
 		Where("ansible_jobs.runner_id = ? AND projects.organization_id = ? AND ansible_jobs.status NOT IN ?", runnerID, org, finishedAnsibleJobStatuses).
 		Count(&n).Error
 	if err != nil || n > 0 {
 		return n > 0, err
 	}
-	err = h.db.Model(&models.WorkItem{}).
+	err = h.db.Model(&models.WorkItem{}).Scopes(repository.LiveScope("work_items")).
 		Where("runner_id = ? AND organization_id = ? AND status NOT IN ?", runnerID, org, []string{models.WorkItemStatusCompleted, models.WorkItemStatusFailed, models.WorkItemStatusCanceled}).
 		Count(&n).Error
 	return n > 0, err

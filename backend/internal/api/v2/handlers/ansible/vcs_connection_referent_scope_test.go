@@ -372,6 +372,84 @@ func TestInventoryVCSConnection_StoredRowIsNotTrusted(t *testing.T) {
 	}
 }
 
+func TestAnsibleVCSConnection_ProjectLimit(t *testing.T) {
+	f := setupVCSConnectionScope(t)
+	if err := f.db.Exec("UPDATE vcs_connections SET organization_scoped = false WHERE id IN (?, ?)", f.ownConnection, f.ownConnection2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", f.ownConnection, f.projectID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []struct {
+		name, table string
+		createDoc   func(*testing.T, string) string
+	}{
+		{"playbooks", "ansible_playbooks", f.playbookDocument},
+		{"inventories", "ansible_inventories", f.inventoryDocument},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			create := func(conn string) (int, []byte) {
+				return f.send(t, http.MethodPost, "/api/v2/organizations/"+f.orgName+"/ansible/"+kind.name, kind.createDoc(t, conn))
+			}
+			assertConnectionRefused(t, create, f.ownConnection2)
+			code, body := create(f.ownConnection)
+			if code != http.StatusCreated {
+				t.Fatalf("creating with an allowed connection: %d %s", code, body)
+			}
+			var doc struct {
+				Data storedAsSentResource `json:"data"`
+			}
+			if err := json.Unmarshal(body, &doc); err != nil || doc.Data.ID == "" {
+				t.Fatalf("decoding the created resource: %v (%s)", err, body)
+			}
+			patch := func(conn string) (int, []byte) {
+				return f.send(t, http.MethodPatch, "/api/v2/ansible/"+kind.name+"/"+doc.Data.ID,
+					neighbourDocument(t, "ansible-"+kind.name, nil, map[string]string{"vcs-connection": conn}, nil))
+			}
+			assertConnectionRefused(t, patch, f.ownConnection2)
+			if got := f.connectionOf(t, kind.table, doc.Data.ID); got != f.ownConnection {
+				t.Errorf("the refusal left connection %q, want %q", got, f.ownConnection)
+			}
+			if err := f.db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", f.ownConnection2, f.projectID).Error; err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := f.db.Exec("DELETE FROM vcs_connection_allowed_projects WHERE vcs_connection_id = ? AND project_id = ?", f.ownConnection2, f.projectID).Error; err != nil {
+					t.Error(err)
+				}
+			}()
+			if code, body := patch(f.ownConnection2); code != http.StatusOK {
+				t.Errorf("updating to an allowed connection: %d %s", code, body)
+			}
+		})
+	}
+}
+
+func TestInventoryVCSConnection_OrganizationWideRejectsLimitedConnection(t *testing.T) {
+	f := setupVCSConnectionScope(t)
+	if err := f.db.Exec("UPDATE vcs_connections SET organization_scoped = false WHERE id = ?", f.ownConnection2).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", f.ownConnection2, f.projectID).Error; err != nil {
+		t.Fatal(err)
+	}
+	wide := uuid.MustParse(f.ownConnection)
+	inventory := &models.AnsibleInventory{
+		OrganizationID: f.orgID, Name: "org-vcs-" + uuid.NewString()[:8],
+		Type: models.InventoryTypeVCS, VCSConnectionID: &wide, VCSRepository: "acme/infra", VCSBranch: "main", InventoryPath: "hosts.yml",
+	}
+	if err := f.db.Create(inventory).Error; err != nil {
+		t.Fatal(err)
+	}
+	assertConnectionRefused(t, func(connection string) (int, []byte) {
+		return f.send(t, http.MethodPatch, "/api/v2/ansible/inventories/"+inventory.ID.String(),
+			neighbourDocument(t, "ansible-inventories", nil, map[string]string{"vcs-connection": connection}, nil))
+	}, f.ownConnection2)
+	if got := f.connectionOf(t, "ansible_inventories", inventory.ID.String()); got != f.ownConnection {
+		t.Errorf("refusal changed the stored connection to %s", got)
+	}
+}
+
 func TestGenericGitAnsibleSourceRequiresBranch(t *testing.T) {
 	f := setupVCSConnectionScope(t)
 	conn := models.VCSConnection{ID: uuid.New(), OrganizationID: f.orgID, Provider: models.VCSProviderGit, AccountName: "Git " + uuid.NewString()}

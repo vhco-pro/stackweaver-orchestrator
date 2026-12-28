@@ -119,9 +119,11 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	var gate handoutGate
 	art, prepErr := h.workItemArtifacts(ctx, item, &gate)
 	// A missing required source or invalid configuration ends this work item.
-	settle := prepErr != nil && (errors.Is(prepErr, ansible.ErrInvalidInput) || errors.Is(prepErr, gorm.ErrRecordNotFound))
+	settle := prepErr != nil && (errors.Is(prepErr, ansible.ErrInvalidInput) || errors.Is(prepErr, gorm.ErrRecordNotFound) || errors.Is(prepErr, repository.ErrVCSConnectionUnavailable))
 	var refusal string
-	if settle {
+	if errors.Is(prepErr, repository.ErrVCSConnectionUnavailable) {
+		refusal = repository.ErrVCSConnectionUnavailable.Error()
+	} else if settle {
 		refusal = prepErr.Error()
 	}
 	authorized := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
@@ -139,20 +141,37 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return false
 		}
-		return lockHeldWorkItem(c, tx, item)
-	}, func(tx *gorm.DB) error {
+
 		if item.Kind == models.WorkItemConfigurationSnapshot && item.RunID != nil {
 			if err := authorizeCaptureSource(tx, item, gate.captureVersion); err != nil {
 				switch {
 				case errors.Is(err, repository.ErrCaptureLinkChanged):
 					refusal = models.RunErrorCaptureLinkChanged
+				case errors.Is(err, repository.ErrVCSConnectionUnavailable):
+					refusal = repository.ErrVCSConnectionUnavailable.Error()
 				case !errors.Is(err, gorm.ErrRecordNotFound):
-					return err
+					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+					return false
 				default:
 					refusal = "the run's configuration is unavailable"
 				}
 			}
 		}
+
+		if refusal == "" && prepErr == nil && gate.lookupConnection != nil {
+			err := repository.LockVCSConnectionForReference(tx, gate.connectionID)
+			if err == nil {
+				_, err = gate.lookupConnection(repository.NewOrganizationScope(tx))
+			}
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				refusal = repository.ErrVCSConnectionUnavailable.Error()
+			} else if err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return false
+			}
+		}
+		return lockHeldWorkItem(c, tx, item)
+	}, func(tx *gorm.DB) error {
 		if refusal == "" && prepErr == nil && gate.fileSyncSource != nil {
 			// The inventory still has the source the clone inputs were built from, on a connection
 			// that still exists. A source edit or a connection delete that cancels the sync locks it
@@ -171,16 +190,6 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 				refusal = comparisonHandoutRefusal
 			} else if err != nil {
 				return fmt.Errorf("checking the comparison capture: %w", err)
-			}
-		}
-		if refusal == "" && prepErr == nil && gate.gitConnectionID != uuid.Nil && gate.comparison == nil {
-			var conn models.VCSConnection
-			err := tx.Select("id").Clauses(clause.Locking{Strength: "KEY SHARE"}).
-				Take(&conn, "id = ? AND organization_id = ? AND provider = ?", gate.gitConnectionID, item.OrganizationID, models.VCSProviderGit).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				refusal = "The Git connection was removed before the capture received its source."
-			} else if err != nil {
-				return fmt.Errorf("checking the Git connection for the capture: %w", err)
 			}
 		}
 		if refusal == "" && prepErr == nil && gate.storedRefusal != "" {
@@ -240,8 +249,11 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 
 // handoutGate is what preparation tells the final authorization about the credential it produced.
 type handoutGate struct {
-	comparison      *repository.ComparisonCapture
-	gitConnectionID uuid.UUID
+	// A provider request can overlap a scope edit. Recheck under the connection's row lock
+	// at the final authorization, after the provider has answered.
+	connectionID     uuid.UUID
+	lookupConnection func(*repository.OrganizationScope) (*models.VCSConnection, error)
+	comparison       *repository.ComparisonCapture
 	// storedRefusal is set when the response carries a stored VCS credential for a non-hosted pool:
 	// the refusal to give if the setting is off when the handout is authorized.
 	storedRefusal string
@@ -509,9 +521,9 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	if h.vcsRegistry == nil {
 		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
 	}
-	conn, err := ansible.InventoryVCSConnection(repository.NewOrganizationScope(h.db).WithContext(ctx), inv.OrganizationID, *inv.VCSConnectionID)
+	conn, err := h.resolveCloneConnection(ctx, gate, inventorySource(inv).connection)
 	if err != nil {
-		return nil, fmt.Errorf("resolving the inventory's VCS connection: %w", err)
+		return nil, err
 	}
 	clone, err := h.cloneSource(ctx, item, gate, conn, inv.VCSRepository, inv.VCSBranch)
 	if inv.CredentialID == nil {
@@ -617,11 +629,23 @@ func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.Wo
 	if h.vcsRegistry == nil {
 		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
 	}
-	conn, err := lookup(repository.NewOrganizationScope(h.db).WithContext(ctx))
+	conn, err := h.resolveCloneConnection(ctx, gate, lookup)
 	if err != nil {
-		return nil, fmt.Errorf("loading the VCS connection for %s: %w", repo, err)
+		return nil, err
 	}
 	return h.cloneSource(ctx, item, gate, conn, repo, branch)
+}
+
+func (h *RunnerAgentHandler) resolveCloneConnection(ctx context.Context, gate *handoutGate, lookup func(*repository.OrganizationScope) (*models.VCSConnection, error)) (*models.VCSConnection, error) {
+	conn, err := lookup(repository.NewOrganizationScope(h.db).WithContext(ctx))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, fmt.Errorf("%w: %w", repository.ErrVCSConnectionUnavailable, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("loading the connection for the capture: %w", err)
+	}
+	gate.lookupConnection, gate.connectionID = lookup, conn.ID
+	return conn, nil
 }
 
 // cloneSource prepares the clone inputs of every work item that clones a repository: a workspace's
@@ -665,7 +689,6 @@ func (h *RunnerAgentHandler) cloneSource(ctx context.Context, item *models.WorkI
 			return nil, fmt.Errorf("preparing the guarded Git clone source: %w", errors.Join(ansible.ErrInvalidInput, err))
 		}
 		clone.Branch = branch
-		gate.gitConnectionID = conn.ID
 		return clone, nil
 	}
 	// A GitHub App connection's repository is asked for by name, so the name is one before anything
@@ -881,6 +904,12 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	if snapshotOfModule {
+		finish, ok := h.publishLimiter.admit(c, item.OrganizationID)
+		if !ok {
+			return
+		}
+		defer finish()
+
 		// The publisher unpacks a module on disk, so its archive goes there too.
 		file, size, err := spoolSnapshot(body)
 		defer closeSpool(file)
@@ -1033,7 +1062,8 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 	// archive. The commit, the completion's proof, is recorded in that transaction too, so a
 	// version exists exactly when its proof does.
 	conflict := ""
-	version, err := h.modulePublisher.PublishCapturedVersion(c.Request.Context(), *item.ModuleID, item.RequestedRef, commit, snapshot,
+	ctx := c.Request.Context()
+	version, err := h.modulePublisher.PublishCapturedVersion(ctx, *item.ModuleID, item.RequestedRef, commit, snapshot,
 		func(tx *gorm.DB) error {
 			var locked models.WorkItem
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "runner_id", "attempt").First(&locked, "id = ?", item.ID).Error; err != nil {
@@ -1044,6 +1074,38 @@ func (h *RunnerAgentHandler) publishModuleSnapshot(c *gin.Context, item *models.
 			}
 			return tx.Model(&models.WorkItem{}).Where("id = ?", item.ID).Update("commit", commit).Error
 		})
+	var quota *repository.ErrRegistryStorageLimitReached
+	if errors.As(err, &quota) {
+		alreadyPublished := false
+		ok := h.finalizeHandout(c, item.OrganizationID, func(tx *gorm.DB) bool {
+			return lockHeldWorkItem(c, tx, item)
+		}, func(tx *gorm.DB) error {
+			var current models.WorkItem
+			if err := tx.Select("commit").Take(&current, "id = ?", item.ID).Error; err != nil {
+				return fmt.Errorf("reading the registry capture's publication: %w", err)
+			}
+			if current.Commit != "" {
+				alreadyPublished = true
+				return nil
+			}
+			ctx := c.Request.Context()
+			finished, err := ansible.NewWorkItemRuntime(tx, nil, nil).FinishedContext(ctx, item, models.WorkItemStatusFailed, quota.Error(), nil)
+			if err != nil {
+				return fmt.Errorf("failing the registry capture: %w", err)
+			}
+			if finished {
+				return apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil).
+					RevokeJobAttemptTokens(models.JobTypeWorkItem, item.ID, max(item.Attempt, 1))
+			}
+			return nil
+		})
+		if ok && alreadyPublished {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", registry.ErrVersionExists.Error())
+		} else if ok {
+			writeRegistryStorageLimit(c, quota)
+		}
+		return
+	}
 	switch {
 	case conflict != "":
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", conflict)
@@ -1082,9 +1144,10 @@ func heldConflict(locked, authorized *models.WorkItem) string {
 }
 
 // storeRunConfiguration makes a configuration_snapshot's upload the configuration of its run
-// (#933, decision 18; #938). One transaction holds the work item, checked to be the running attempt
-// the request was authorized for, and then the run's row, so the orchestrator's conversion of a run
-// without a version, which attaches through that row, serializes with the upload. It fills the
+// (#933, decision 18; #938). One transaction takes the workspace mutation guard before locking the
+// work item and the run, matching workspace deletion's order. It checks that the work item is still
+// the attempt the request was authorized for. The orchestrator's conversion of a run
+// without a version takes the same mutation guard and serializes with the upload. The upload fills the
 // version the run holds at that moment: a fetching one, once, at its requested commit; for a run
 // that still has none, a new version created and attached here. An uploaded version never changes
 // again, and a capture canceled or reclaimed meanwhile changes nothing. The run's pool is woken
@@ -1095,6 +1158,17 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 	// The transaction, its row-lock waits included, follows the request: an upload whose request
 	// ends stops waiting and changes nothing.
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		var parent models.Run
+		if err := tx.Select("workspace_id").Take(&parent, "id = ?", *item.RunID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				notFound = true
+				return nil
+			}
+			return fmt.Errorf("reading the snapshot's run: %w", err)
+		}
+		if err := repository.NewWorkspaceRepository(tx).LockMutation(parent.WorkspaceID); err != nil {
+			return err
+		}
 		var locked models.WorkItem
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "runner_id", "attempt").First(&locked, "id = ?", item.ID).Error; err != nil {
 			return err

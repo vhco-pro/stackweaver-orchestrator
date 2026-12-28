@@ -64,6 +64,7 @@ type signInZitadel struct {
 	// endSessionLocation is where end_session redirects the browser; empty means the login UI's
 	// logout page on the app.
 	endSessionLocation string
+	frontendURL        string
 }
 
 func newSignInZitadel(t *testing.T) (*signInZitadel, *httptest.Server) {
@@ -77,9 +78,10 @@ func newSignInZitadel(t *testing.T) (*signInZitadel, *httptest.Server) {
 		t.Fatal(err)
 	}
 	z := &signInZitadel{
-		t:      t,
-		signer: signer,
-		jwks:   jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &priv.PublicKey, KeyID: "k1", Algorithm: string(jose.RS256), Use: "sig"}}},
+		t:           t,
+		frontendURL: testPublicFrontend,
+		signer:      signer,
+		jwks:        jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &priv.PublicKey, KeyID: "k1", Algorithm: string(jose.RS256), Use: "sig"}}},
 	}
 	z.idClaims = z.validIDClaims
 	srv := httptest.NewServer(http.HandlerFunc(z.handle))
@@ -142,7 +144,7 @@ func (z *signInZitadel) handle(w http.ResponseWriter, r *http.Request) {
 		location := z.endSessionLocation
 		z.mu.Unlock()
 		if location == "" {
-			location = testPublicFrontend + "/login/logout?post_logout_redirect=" + url.QueryEscape(r.PostForm.Get("post_logout_redirect_uri"))
+			location = z.frontendURL + "/login/logout?post_logout_redirect=" + url.QueryEscape(r.PostForm.Get("post_logout_redirect_uri"))
 		}
 		w.Header().Set("Location", location)
 		w.WriteHeader(http.StatusFound)
@@ -450,44 +452,52 @@ func TestCreateBrowserSession_EmailVerifiedComesOnlyFromTheClaim(t *testing.T) {
 // browser through Zitadel's end_session as the BFF client, with no ID token anywhere the SPA can
 // read it.
 func TestEndBrowserSession_SignsOut(t *testing.T) {
-	h := newSignInHarness(t)
-	ck := h.signedIn(t)
+	for _, basePath := range []string{"", "/stack"} {
+		t.Run("mount="+basePath, func(t *testing.T) {
+			h := newSignInHarness(t)
+			appURL := testPublicFrontend + basePath
+			h.proxy.config.PublicFrontendURL = appURL
+			h.proxy.config.DefaultRedirectURI = appURL + "/auth/callback"
+			h.z.frontendURL = appURL
+			ck := h.signedIn(t)
 
-	w := serve(h.proxy.EndBrowserSession, http.MethodPost, "/auth/session/end", ck)
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("sign-out answered %d, want 303: %s", w.Code, w.Body.String())
-	}
-	if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, testPublicFrontend+"/login/logout?") {
-		t.Errorf("sign-out redirected to %q, want the login UI's logout page", loc)
-	}
-	if h.sessions.Len() != 0 {
-		t.Error("the session survived sign-out")
-	}
-	h.z.mu.Lock()
-	deleted, form := h.z.deletedSessions, h.z.endSessionForm
-	h.z.mu.Unlock()
-	if len(deleted) != 1 || deleted[0] != "sid-1" {
-		t.Errorf("Zitadel session deletes = %v, want [sid-1]", deleted)
-	}
-	if form.Get("client_id") != testBFFClientID || form.Get("post_logout_redirect_uri") != testPublicFrontend {
-		t.Errorf("end_session form = %v, want the BFF client and the app's origin", form)
-	}
-	if form.Has("id_token_hint") {
-		t.Error("end_session was sent an ID token; none is kept")
-	}
-	cleared := false
-	for _, c := range w.Result().Cookies() {
-		if c.Name == sessionCookieName {
-			cleared = c.MaxAge < 0 && c.Secure && c.HttpOnly && c.Path == "/" && c.SameSite == http.SameSiteStrictMode
-		}
-	}
-	if !cleared {
-		t.Error("sign-out did not clear the session cookie with its own attributes")
-	}
+			w := serve(h.proxy.EndBrowserSession, http.MethodPost, "/auth/session/end", ck)
+			if w.Code != http.StatusSeeOther {
+				t.Fatalf("sign-out answered %d, want 303: %s", w.Code, w.Body.String())
+			}
+			if loc := w.Header().Get("Location"); !strings.HasPrefix(loc, appURL+"/login/logout?") {
+				t.Errorf("sign-out redirected to %q, want the login UI's logout page", loc)
+			}
+			if h.sessions.Len() != 0 {
+				t.Error("the session survived sign-out")
+			}
+			h.z.mu.Lock()
+			deleted, form := h.z.deletedSessions, h.z.endSessionForm
+			h.z.mu.Unlock()
+			if len(deleted) != 1 || deleted[0] != "sid-1" {
+				t.Errorf("Zitadel session deletes = %v, want [sid-1]", deleted)
+			}
+			if form.Get("client_id") != testBFFClientID || form.Get("post_logout_redirect_uri") != appURL {
+				t.Errorf("end_session form = %v, want the BFF client and %s", form, appURL)
+			}
+			if form.Has("id_token_hint") {
+				t.Error("end_session was sent an ID token; none is kept")
+			}
+			cleared := false
+			for _, c := range w.Result().Cookies() {
+				if c.Name == sessionCookieName {
+					cleared = c.MaxAge < 0 && c.Secure && c.HttpOnly && c.Path == "/" && c.SameSite == http.SameSiteStrictMode
+				}
+			}
+			if !cleared {
+				t.Error("sign-out did not clear the session cookie with its own attributes")
+			}
 
-	// The old value is refused afterwards.
-	if w := serve(h.proxy.GetBrowserSession, http.MethodGet, "/auth/session", ck); w.Code != http.StatusUnauthorized {
-		t.Errorf("the signed-out cookie answered %d on GET /auth/session, want 401", w.Code)
+			// The old value is refused afterwards.
+			if w := serve(h.proxy.GetBrowserSession, http.MethodGet, "/auth/session", ck); w.Code != http.StatusUnauthorized {
+				t.Errorf("the signed-out cookie answered %d on GET /auth/session, want 401", w.Code)
+			}
+		})
 	}
 }
 

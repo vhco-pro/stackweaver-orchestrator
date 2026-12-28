@@ -11,6 +11,7 @@
         "member-count": 4,
         "name": "demo",
         "notification-email": "demo@example.invalid",
+        "registry-storage-limit": 0,
         "workspace-count": 6
       },
       "id": "demo",

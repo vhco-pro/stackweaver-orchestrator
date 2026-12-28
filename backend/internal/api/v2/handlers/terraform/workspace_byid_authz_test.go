@@ -88,7 +88,7 @@ func setupWorkspaceByIDAuthzFixture(t *testing.T) *wsAuthzFixture {
 	t.Cleanup(func() {
 		// Delete children before parents to satisfy FK constraints (team_project_access
 		// references both team and project; projects reference organizations).
-		db.Where("id = ?", wsA.ID).Delete(&models.Workspace{})
+		db.Unscoped().Where("id = ?", wsA.ID).Delete(&models.Workspace{})
 		db.Where("team_id = ?", ownersTeam.ID).Delete(&models.TeamProjectAccess{})
 		db.Where("team_id = ?", ownersTeam.ID).Delete(&models.TeamMember{})
 		db.Where("id = ?", ownersTeam.ID).Delete(&models.Team{})

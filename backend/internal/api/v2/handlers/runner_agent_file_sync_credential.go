@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
@@ -43,7 +44,7 @@ func (h *RunnerAgentHandler) requiresIsolation(kind models.JobType, jobID string
 	}
 	var n int64
 	err := h.db.Model(&models.WorkItem{}).
-		Joins("JOIN ansible_inventories ON ansible_inventories.id = work_items.inventory_id").
+		Joins("JOIN ansible_inventories ON ansible_inventories.id = work_items.inventory_id AND "+repository.LiveScopeSQL("ansible_inventories", "ansible_inventories")).
 		Where("work_items.id = ? AND work_items.kind = ? AND ansible_inventories.credential_id IS NOT NULL", jobID, models.WorkItemInventoryFileSync).
 		Count(&n).Error
 	if err != nil {

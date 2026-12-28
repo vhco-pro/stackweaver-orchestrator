@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/api/v2/deleted-organizations/:id/actions/restore",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "name": "golden-write-deleted"
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "organizations"
+    }
+  }
+}

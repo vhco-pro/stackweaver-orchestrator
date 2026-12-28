@@ -90,6 +90,11 @@ func publishRouter(t *testing.T, limit int64) (router *gin.Engine, modulePath, p
 // publishForm posts a form of the given fields and files, without declaring its length.
 func publishForm(t *testing.T, router http.Handler, path string, fields map[string]string, files map[string][]byte) *httptest.ResponseRecorder {
 	t.Helper()
+	return serveRegistryPublish(router, publishFormRequest(t, path, fields, files))
+}
+
+func publishFormRequest(t *testing.T, path string, fields map[string]string, files map[string][]byte) *http.Request {
+	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	for name, value := range fields {
@@ -112,9 +117,7 @@ func publishForm(t *testing.T, router http.Handler, path string, fields map[stri
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, &body)
 	req.ContentLength = -1
 	req.Header.Set("Content-Type", form.FormDataContentType())
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	return rec
+	return req
 }
 
 // A form cut off at the route's limit is answered as too large, not as a form missing a field.

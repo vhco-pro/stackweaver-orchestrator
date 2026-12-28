@@ -100,7 +100,7 @@ func (f *jobWaitingFixture) freshPlaybook(t *testing.T) {
 // runner is a launcher that can have claimed a job.
 func (f *jobWaitingFixture) runner(t *testing.T) uuid.UUID {
 	t.Helper()
-	runner := &models.Runner{ID: uuid.New(), Name: "waiting-" + uuid.NewString()[:8], Status: models.RunnerStatusOnline, MaxConcurrentJobs: 4}
+	runner := &models.Runner{ID: uuid.New(), Name: "waiting-" + uuid.NewString()[:8], Status: models.RunnerStatusOnline, LastHeartbeatAt: new(time.Now()), MaxConcurrentJobs: 4}
 	if err := f.db.Create(runner).Error; err != nil {
 		t.Fatal(err)
 	}

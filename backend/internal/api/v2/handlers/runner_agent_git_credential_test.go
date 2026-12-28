@@ -348,3 +348,43 @@ func (refusingAuthority) Key(context.Context, uuid.UUID, uuid.UUID, string, stri
 func (refusingAuthority) Ready(context.Context, runnercontract.MutationPreparation) bool {
 	return false
 }
+
+func TestBrokerRefusesAnUnavailableConnectionWithoutFallback(t *testing.T) {
+	b := setupBrokerFixture(t)
+	app := b.credential(t, b.orgA, models.GitCredentialKindGitHubApp, "github.com", "acme", "")
+	fallback := b.credential(t, b.orgA, models.GitCredentialKindHTTPSToken, "github.com", "", "broader")
+	if err := b.db.Model(fallback).Update("global", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := b.repo.GrantWorkspaces(t.Context(), app.ID, []string{b.runWS.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.db.Exec("UPDATE vcs_connections SET organization_scoped = false WHERE id = ?", app.VCSConnectionID).Error; err != nil {
+		t.Fatal(err)
+	}
+	refused := func() {
+		t.Helper()
+		code, answer := b.ask(t, "https", "github.com", "acme/modules.git")
+		if code != http.StatusNotFound || answer.Password != "" || answer.Detail != "The VCS connection is not available to this project." {
+			t.Errorf("unavailable connection got %d, secret present %t, detail %q", code, answer.Password != "", answer.Detail)
+		}
+		if len(b.minter.calls) != 0 {
+			t.Errorf("unavailable connection made mint calls %v", b.minter.calls)
+		}
+	}
+	refused()
+	if err := b.db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", app.VCSConnectionID, b.runWS.ProjectID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := b.db.Model(app).Update("global", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	refused()
+	if err := b.db.Model(app).Update("global", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	b.minter.calls = nil
+	if code, answer := b.ask(t, "https", "github.com", "acme/modules.git"); code != http.StatusOK || answer.Password == "" || len(b.minter.calls) != 1 {
+		t.Errorf("allowed connection got %d, secret present %t, mint calls %v", code, answer.Password != "", b.minter.calls)
+	}
+}

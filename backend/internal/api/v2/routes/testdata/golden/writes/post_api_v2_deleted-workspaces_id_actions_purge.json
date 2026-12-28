@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/v2/deleted-workspaces/:id/actions/purge",
+  "request": {
+    "takes_none": true
+  },
+  "status": 204
+}

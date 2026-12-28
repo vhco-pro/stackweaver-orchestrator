@@ -102,6 +102,10 @@ func (h *RunnerAgentHandler) authorizeRunnerForRunAs(c *gin.Context, run *models
 		return false
 	}
 	orgID, poolID, err := h.runOrgAndPool(run)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		writeRunnerJobReadError(c, err) // its workspace or project is deleted, so the job is too
+		return false
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to resolve run organization")
 		return false
@@ -147,6 +151,10 @@ func (h *RunnerAgentHandler) authorizeRunnerForAnsibleJobAs(c *gin.Context, job 
 		return false
 	}
 	orgID, poolID, err := h.ansibleJobOrgAndPool(job)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		writeRunnerJobReadError(c, err) // its workspace or project is deleted, so the job is too
+		return false
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to resolve job organization")
 		return false

@@ -1,0 +1,28 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/workspace-tag-values",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "key": "golden-fleet-tag",
+          "value": "prod",
+          "workspace-count": 1
+        },
+        "id": "golden-fleet-tag=prod",
+        "type": "workspace-tag-values"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 20,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

@@ -40,13 +40,13 @@ func TestFindRegisteredPlaybooks_GitHubNameInOtherCapitals(t *testing.T) {
 	h := &PlaybookHandler{playbookRepo: repository.NewAnsiblePlaybookRepository(f.db)}
 	asked := "acme-" + sfx + "/infra"
 
-	found, err := h.findRegisteredPlaybooks(conn, uuid.Nil, asked, "main")
+	found, err := h.findRegisteredPlaybooks(conn, uuid.Nil, asked, "main", nil)
 	if err != nil || found["site.yml"] == nil || found["site.yml"].ID != playbook.ID {
 		t.Errorf("on a GitHub connection %s finds %v (%v), want the playbook stored as %s", asked, found, err, playbook.VCSRepository)
 	}
 	azure := *conn
 	azure.Provider = models.VCSProviderAzureDevOps
-	found, err = h.findRegisteredPlaybooks(&azure, uuid.Nil, asked, "main")
+	found, err = h.findRegisteredPlaybooks(&azure, uuid.Nil, asked, "main", nil)
 	if err != nil || len(found) != 0 {
 		t.Errorf("on an Azure DevOps connection %s finds %v (%v), want nothing: its names are compared as they are", asked, found, err)
 	}

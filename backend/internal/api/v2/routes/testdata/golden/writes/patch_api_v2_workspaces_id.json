@@ -61,6 +61,10 @@
                   "type": "boolean",
                   "nullable": true
                 },
+                "auto-apply-policy": {
+                  "type": "string",
+                  "description": "Use all-changes, creates-and-updates or creates-only. Defaults to all-changes on create."
+                },
                 "auto-apply-run-trigger": {
                   "type": "boolean",
                   "nullable": true
@@ -102,6 +106,10 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "plan-expiry-hours": {
+                  "type": "integer",
+                  "description": "Confirmation window from 0 to 8760 hours. Zero disables expiry. Defaults to 336 on create."
                 },
                 "provider-lock-mode": {
                   "type": "string",
@@ -221,6 +229,23 @@
               "type": "object",
               "nullable": true,
               "properties": {
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
                 "tag-bindings": {
                   "type": "object",
                   "nullable": true,
@@ -269,6 +294,7 @@
         "allow-destroy-plan": false,
         "assessments-enabled": true,
         "auto-apply": true,
+        "auto-apply-policy": "all-changes",
         "auto-apply-run-trigger": false,
         "auto-destroy-activity-duration": null,
         "auto-destroy-at": null,
@@ -292,6 +318,8 @@
           "can-force-delete": true,
           "can-force-unlock": true,
           "can-lock": true,
+          "can-manage-team-access": true,
+          "can-move": true,
           "can-queue-destroy": false,
           "can-queue-run": true,
           "can-read-settings": true,
@@ -299,6 +327,7 @@
           "can-update": true,
           "can-update-variable": true
         },
+        "plan-expiry-hours": 336,
         "provider-lock-mode": "inherit",
         "queue-all-runs": true,
         "resource-count": 0,

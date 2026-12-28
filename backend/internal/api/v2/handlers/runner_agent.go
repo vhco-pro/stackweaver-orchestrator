@@ -61,6 +61,7 @@ type RunnerAgentHandler struct {
 	beforeWorkItemFinish func(workItemID string)
 
 	runnerRepo        *repository.RunnerRepository
+	heldJobs          heldJobReleaser
 	jobExecRepo       *repository.RunnerJobExecutionRepository
 	poolRepo          *repository.AgentPoolRepository
 	apiKeyService     *apikey.Service
@@ -122,12 +123,18 @@ type RunnerAgentHandler struct {
 	// modulePublisher publishes the version a module_tag_snapshot uploads (#938;
 	// SetModulePublisher).
 	modulePublisher *registry.ModulePublisher
+	publishLimiter  *RegistryPublishLimiter
 	// pauseRegistration holds new launcher registration and work admission during staged upgrades.
 	pauseRegistration bool
 	// reports queues the output and events of an Ansible job by its ID (SetReportQueue).
 	reports *keyqueue.Queue
 	// metrics counts the claims that reports end; nil while metrics are off (SetMetrics).
 	metrics *metrics.Metrics
+}
+
+// SetRegistryPublishLimiter shares the API process's limit with the other registry publish paths.
+func (h *RunnerAgentHandler) SetRegistryPublishLimiter(limiter *RegistryPublishLimiter) {
+	h.publishLimiter = limiter
 }
 
 // SetReportQueue makes the reports of one Ansible job wait for each other in q, so that they hold
@@ -458,6 +465,10 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 	registeringUserUUID, _ := registeringUserID.(uuid.UUID)
 	apiKeyUUID, _ := uuid.Parse(fmt.Sprintf("%v", apiKeyID))
 	runner, raw, created, err := h.registerCustomerRunner(c.Request.Context(), req, pool, registrationKey, boundPool, apiKeyUUID, registeringUserUUID, c.ClientIP())
+	if errors.Is(err, errRegistrationOrganizationGone) {
+		jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Agent pool not found")
+		return
+	}
 	if errors.Is(err, errJITRegistrationConsumed) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "this just-in-time token has been used or has expired")
 		return
@@ -625,6 +636,12 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	hasPoolInventory := !runner.IsHosted() && runner.AgentPoolID != nil && runner.Driver == "kubernetes"
+	// Store the inventory before holding the heartbeat open for work. The wait is not part
+	// of the collection age the launcher reported.
+	if !h.pauseRegistration && hasPoolInventory && req.Inventory != nil {
+		h.reportInventory(c.Request.Context(), runner, req.Inventory, *req.InventoryAge)
+	}
 	// The runner token lives as long as its runner keeps calling (#933, D1).
 	if raw, ok := c.Get("api_key"); ok && h.apiKeyService != nil {
 		if key, isKey := raw.(*models.APIKey); isKey {
@@ -710,7 +727,9 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		Drain: draining, ActiveClaims: h.activeClaims(c.Request.Context(), runner.ID),
 	}
 	if !h.pauseRegistration {
-		resp.Ensure = h.ingestInventory(runner, req.Inventory)
+		if hasPoolInventory {
+			resp.Ensure = h.ensurePoolObjects(*runner.AgentPoolID)
+		}
 		resp.HostedDepth = h.hostedDepth(runner)
 		resp.ReapRunners = h.lostPeers(runner)
 		if resp.CachePromotions = h.pendingPromotions(runner); len(resp.CachePromotions) > 0 {
@@ -1243,6 +1262,7 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	h.releaseNextHeld(c.Request.Context(), effect.template)
 	// The pool's next job does not wait for the log.
 	h.wakeCallersPool(c)
 	if effect.deleted {
@@ -1281,18 +1301,21 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	var template *uuid.UUID // of the Ansible job this report ends
 	if jobID, err := uuid.Parse(id); err == nil {
 		// Committed apart: the claim below is refused for a job that is over, which undoes what it did.
 		var stopped metrics.ClaimOutcome
+		var stoppedTemplate *uuid.UUID
 		if err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 			var err error
-			stopped, err = settleStoppedExecution(tx, jobID, runner.ID, req)
+			stopped, stoppedTemplate, err = settleStoppedExecution(tx, jobID, runner.ID, req)
 			return err
 		}); err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
 		}
 		h.metrics.CountClaim(models.JobTypeAnsibleJob, stopped)
+		h.releaseNextHeld(c.Request.Context(), stoppedTemplate)
 	}
 	var kind models.JobType
 	var outcome metrics.ClaimOutcome
@@ -1359,6 +1382,13 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		if err != nil {
 			return err
 		}
+		if kind == models.JobTypeAnsibleJob {
+			var job models.AnsibleJob
+			if err := tx.Select("template_id").First(&job, "id = ?", id).Error; err != nil {
+				return fmt.Errorf("reading the template of job %s: %w", id, err)
+			}
+			template = job.TemplateID
+		}
 		keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 		if err := keys.RevokeJobTokens(kind, id); err != nil {
 			return err
@@ -1382,6 +1412,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		writeRunnerClaimError(c, err)
 		return
 	}
+	h.releaseNextHeld(c.Request.Context(), template)
 	h.metrics.CountClaim(kind, outcome)
 	h.wakeCallersPool(c)
 	response.Status(c, http.StatusOK, "completed")
@@ -2352,6 +2383,17 @@ func (h *RunnerAgentHandler) runConfigurationVersion(run *models.Run) (*models.C
 	return repository.NewConfigurationVersionRepository(h.db).GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID)
 }
 
+// runVariablesWithMeta resolves the input layer shared by plans, ordinary applies and guarded
+// mutation admission. Only these worker paths load the sealed values.
+func (h *RunnerAgentHandler) runVariablesWithMeta(ctx context.Context, run *models.Run) (map[string]variable.RunVariable, error) {
+	inputs, err := repository.NewRunRepository(h.db).WithContext(ctx).ListRunVariables(run.ID)
+	if err != nil {
+		return nil, fmt.Errorf("reading sealed run variables: %w", err)
+	}
+	run.Variables = inputs
+	return h.variableService.GetVariablesWithMetaForStoredRun(ctx, run)
+}
+
 // getTerraformRunArtifacts returns artifacts needed for a self-hosted Terraform runner
 // to execute a run: configuration tarball, variables, environment variables, and workspace metadata.
 func (h *RunnerAgentHandler) getTerraformRunArtifacts(c *gin.Context, runID string) {
@@ -2425,7 +2467,14 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		ProviderLock:     assignment,
 		Mirror:           h.mirror,
 	}
-	guardedApply := run.Status == models.RunStatusApplying && h.mutationAuthority != nil
+	applying := run.Status == models.RunStatusApplying
+	if !applying && (len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly) {
+		response.PlanOptions = &runnercontract.TofuPlanOptions{
+			TargetAddrs: run.TargetAddrs, ReplaceAddrs: run.ReplaceAddrs,
+			SkipRefresh: run.SkipRefresh, RefreshOnly: run.RefreshOnly,
+		}
+	}
+	guardedApply := applying && h.mutationAuthority != nil
 	if guardedApply {
 		c.Header("Cache-Control", "private, no-store")
 		if err := guardedBindingRefusal(&run); err != nil {
@@ -2498,7 +2547,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	// Get Terraform variables (category == "terraform")
 	if !guardedApply && h.variableService != nil {
 		ctx := c.Request.Context()
-		varsMeta, err := h.variableService.GetVariablesWithMetaForRun(ctx, run.WorkspaceID)
+		varsMeta, err := h.runVariablesWithMeta(ctx, &run)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
@@ -2510,6 +2559,9 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				vars[k] = v.Value
 				if v.HCL {
 					hclKeys = append(hclKeys, k)
+				}
+				if v.RunOverride {
+					response.RunVariableKeys = append(response.RunVariableKeys, k)
 				}
 			}
 			response.Variables = vars
@@ -2592,10 +2644,29 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			}
 		} else if plan != nil && plan.StateInput != nil {
 			var stateErr error
-			if *plan.StateInput != *response.StateInput {
+			switch {
+			case plan.StateInput.Generation != response.StateInput.Generation || plan.StateInput.VersionID != response.StateInput.VersionID:
+				stateErr = repository.ErrStateGenerationMoved
+			case *plan.StateInput != *response.StateInput:
 				stateErr = repository.ErrClaimConflict
-			} else {
+			default:
 				stateErr = repository.NewRunRepository(h.db).VerifyRunnerPlanInput(c.Request.Context(), &stateInput)
+			}
+			if errors.Is(stateErr, repository.ErrStateGenerationMoved) {
+				lockClaim := h.lockActiveRun(c, &run)
+				finalized = true
+				if !h.finalizeHandout(c, run.Workspace.Project.OrganizationID, func(tx *gorm.DB) bool {
+					// Acquire the workspace lock before the run row, as admission and completion do.
+					if err := repository.LockRunnerMutationWorkspace(tx, run.ID); err != nil {
+						writeRunnerJobReadError(c, err)
+						return false
+					}
+					return lockClaim(tx)
+				}, func(tx *gorm.DB) error {
+					return repository.NewRunRepository(tx).DiscardStaleFirstApply(c.Request.Context(), &run)
+				}) {
+					return
+				}
 			}
 			if errors.Is(stateErr, repository.ErrClaimConflict) {
 				jsonapi.WriteError(c, http.StatusConflict, "Saved Plan State Changed", "The workspace state changed after planning. Start a new plan before applying.")

@@ -20,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/metrics"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/autoapply"
 	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -47,9 +48,27 @@ type completedClaim struct {
 	organization uuid.UUID
 	pool         *uuid.UUID
 	reporter     uuid.UUID
+	template     *uuid.UUID           // the job template of a finished Ansible job
 	deleted      bool                 // the job's row is gone
 	outcome      metrics.ClaimOutcome // what the claim ended with, empty when the report ended none
 	stopping     bool                 // the job is over and still runs: nothing was settled, and its token stays valid
+}
+
+// heldJobReleaser starts the next job a template holds once one of its jobs has finished.
+type heldJobReleaser interface {
+	ReleaseNextHeld(ctx context.Context, templateID uuid.UUID)
+}
+
+// SetHeldJobReleaser makes the completion of an Ansible job release its template's next held job.
+// Without it held jobs wait for the scheduler tick.
+func (h *RunnerAgentHandler) SetHeldJobReleaser(r heldJobReleaser) { h.heldJobs = r }
+
+// releaseNextHeld starts the next job held for template, whose job has just ended; nil is a job without
+// a template.
+func (h *RunnerAgentHandler) releaseNextHeld(ctx context.Context, template *uuid.UUID) {
+	if h.heldJobs != nil && template != nil {
+		h.heldJobs.ReleaseNextHeld(ctx, *template)
+	}
 }
 
 func refuseCompletedClaim(c *gin.Context) error {
@@ -98,12 +117,16 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 		scoped.jobExecRepo = repository.NewRunnerJobExecutionRepository(tx)
 		scoped.ansibleJobRepo = repository.NewAnsibleJobRepository(tx)
 		var err error
+		var usageKinds []string
 		switch effect.kind {
 		case models.JobTypeAnsibleJob:
+			usageKinds = []string{models.UsageKindAnsibleJob}
 			err = scoped.completeAnsibleClaim(c, principal, req, &effect)
 		case models.JobTypeTofuRun:
+			usageKinds = []string{models.UsageKindPlan, models.UsageKindApply}
 			err = scoped.completeRunClaim(c, principal, req, &effect)
 		case models.JobTypeWorkItem:
+			// FinishAttempt closes work item usage with the terminal write.
 			err = scoped.completeWorkItemClaim(c, principal, req, &effect)
 		default:
 			return repository.ErrInvalidClaim
@@ -113,6 +136,11 @@ func (h *RunnerAgentHandler) completeReportedClaim(c *gin.Context, id string, re
 		}
 		if req.Status == "completed" && req.CacheManifest != nil && !effect.cancelMarker && !effect.deleted && effect.kind != models.JobTypeWorkItem {
 			if err := scoped.recordCachePromotions(c, effect.kind, id, effect.organization, effect.pool, req.CacheManifest); err != nil {
+				return err
+			}
+		}
+		if len(usageKinds) != 0 {
+			if err := repository.CloseUsageExecution(tx, usageKinds, id, principal.Attempt); err != nil {
 				return err
 			}
 		}
@@ -251,22 +279,22 @@ func lockedExecution(tx *gorm.DB, jobID uuid.UUID) (*models.RunnerJobExecution, 
 // stopped the placement after a restart, when it has no job token, or never placed it. The job itself is
 // over already, and the report is then answered as one for such a job is. The outcome is empty when
 // there was nothing to settle.
-func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompleteRequest) (metrics.ClaimOutcome, error) {
+func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompleteRequest) (metrics.ClaimOutcome, *uuid.UUID, error) {
 	var job models.AnsibleJob
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "attempt", "runner_id").First(&job, "id = ?", jobID).Error
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "status", "attempt", "runner_id", "template_id").First(&job, "id = ?", jobID).Error
 	deleted := errors.Is(err, gorm.ErrRecordNotFound)
 	if err != nil && !deleted {
-		return "", fmt.Errorf("reading the stopped job: %w", err)
+		return "", nil, fmt.Errorf("reading the stopped job: %w", err)
 	}
 	if !deleted && (job.Status != models.AnsibleJobStatusCanceled || job.Attempt != req.Attempt || job.RunnerID == nil || *job.RunnerID != runnerID) {
-		return "", nil
+		return "", nil, nil
 	}
 	execution, err := lockedExecution(tx, jobID)
 	if err != nil || execution == nil || execution.RunnerID != runnerID || execution.FinishedAt != nil || execution.IsComplete() || !runsAttempt(execution, req.Attempt) {
-		return "", err
+		return "", nil, err
 	}
 	status := executionStatus(req.Status, !deleted)
-	return executionOutcome(status), repository.NewRunnerJobExecutionRepository(tx).UpdateStatus(execution.ID, status, req.ErrorMessage)
+	return executionOutcome(status), job.TemplateID, repository.NewRunnerJobExecutionRepository(tx).UpdateStatus(execution.ID, status, req.ErrorMessage)
 }
 
 func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
@@ -323,6 +351,7 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 		return err
 	}
 	now := time.Now()
+	effect.template = job.TemplateID
 	columns := []string{"finished_at", "status", "error_message", "timeout_seconds", "timeout_level", "timed_out", "timeout_phase", "hosts_failed", "has_warnings", "warnings_count"}
 	if effect.cancelMarker {
 		if err := h.ansibleJobRepo.CreateEventNextCounter(&models.AnsibleJobEvent{JobID: job.ID, Event: "runner_output", Stdout: jobCancelMarker}); err != nil {
@@ -442,6 +471,9 @@ func failRunningAnsibleJob(tx *gorm.DB, id uuid.UUID, reason string) error {
 	if err := repository.NewAnsibleJobRepository(tx).UpdateColumns(&job, "status", "error_message", "finished_at"); err != nil {
 		return err
 	}
+	if err := repository.CloseUsageExecution(tx, []string{models.UsageKindAnsibleJob}, id.String(), job.Attempt); err != nil {
+		return err
+	}
 	executions := repository.NewRunnerJobExecutionRepository(tx)
 	execution, err := executions.GetByJobID(id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -536,6 +568,9 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 			}
 		}
 	}
+	if phase == "plan" && run.RefreshOnly && run.PlanOutput != nil {
+		run.PlanOutput[models.PlanOutputRefreshOnlyKey] = true
+	}
 	now := time.Now()
 	if !canceled {
 		switch req.Status {
@@ -570,7 +605,7 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		run.RunnerID = nil
 	}
 	if err := h.db.Model(&run).Omit(clause.Associations).
-		Select("status", "completed_at", "plan_completed_at", "auto_apply_resolved", "plan_output", "plan_json_digest", "error_message", "dispatched_at", "runner_id").Updates(&run).Error; err != nil {
+		Select("status", "status_detail", "completed_at", "plan_completed_at", "plan_expires_at", "auto_apply_resolved", "plan_output", "plan_json_digest", "error_message", "dispatched_at", "runner_id").Updates(&run).Error; err != nil {
 		return err
 	}
 	return repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID)
@@ -730,12 +765,31 @@ func (h *RunnerAgentHandler) completeRunPhase(ctx context.Context, run *models.R
 		}
 		autoApply = !held
 	}
+	var workspace models.Workspace
+	if err := h.db.WithContext(ctx).Select("auto_apply_policy", "plan_expiry_hours").Take(&workspace, "id = ?", run.WorkspaceID).Error; err != nil {
+		return fmt.Errorf("reading the workspace plan settings: %w", err)
+	}
+	run.StatusDetail = ""
+	if autoApply && hasChanges && !run.AutoApplyExplicit {
+		if policy := workspace.AutoApplyPolicy; policy != autoapply.AllChanges {
+			counts := autoapply.Classify(run.PlanOutput)
+			if !counts.Allows(policy) {
+				autoApply = false
+				run.StatusDetail = counts.HoldDetail(policy)
+			}
+		}
+	}
 	hasStage, err := stages.HasStage(run.ID, models.TaskStagePostPlan)
 	if err != nil {
 		return err
 	}
 	run.PlanCompletedAt = &now
 	run.Status = planFinishedStatus(op, hasChanges || emptyApply, hasStage, autoApply)
+	run.PlanExpiresAt = nil
+	if hasChanges && op != models.RunOperationPlanOnly && workspace.PlanExpiryHours > 0 && (run.Status == models.RunStatusPlanned || run.Status == models.RunStatusPostPlanRunning) {
+		expires := now.Add(time.Duration(workspace.PlanExpiryHours) * time.Hour)
+		run.PlanExpiresAt = &expires
+	}
 	if run.Status == models.RunStatusPostPlanRunning {
 		run.AutoApplyResolved = autoApply
 	}
