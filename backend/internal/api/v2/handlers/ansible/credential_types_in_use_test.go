@@ -64,13 +64,13 @@ func TestCredentialTypes_InUse(t *testing.T) {
 	f.want(t, http.StatusNoContent, f.manager, http.MethodDelete, path, nil)
 }
 
-// An organization with a type in use is deleted whole.
+// An organization with a type in use is removed whole when it is purged.
 func TestCredentialTypes_InUseGoWithTheOrganization(t *testing.T) {
 	f := newTypesFixture(t)
 	id, _ := f.newType(t, monitoring("Monitoring"))
 	f.want(t, http.StatusCreated, f.manager, http.MethodPost, f.credentialsPath(), customDocument("in-use", id, object{"address": "a", "token": "b"}))
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Delete(&models.Organization{}, "id = ?", f.org.ID).Error; err != nil {
+		if err := tx.Unscoped().Delete(&models.Organization{}, "id = ?", f.org.ID).Error; err != nil {
 			return err
 		}
 		var left int64

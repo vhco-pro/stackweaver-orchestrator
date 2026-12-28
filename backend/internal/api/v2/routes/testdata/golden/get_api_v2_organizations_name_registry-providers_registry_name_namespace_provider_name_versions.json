@@ -1,0 +1,112 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "key-id": "",
+          "permissions": {
+            "can-delete": true,
+            "can-upload-asset": true
+          },
+          "protocols": [
+            "5.0"
+          ],
+          "shasums-sig-uploaded": false,
+          "shasums-uploaded": false,
+          "size-bytes": 0,
+          "updated-at": "\u003ctimestamp\u003e",
+          "version": "0.3.0"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "platforms": {
+            "data": []
+          },
+          "registry-provider": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "registry-providers"
+            }
+          }
+        },
+        "type": "registry-provider-versions"
+      },
+      {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "key-id": "",
+          "permissions": {
+            "can-delete": true,
+            "can-upload-asset": true
+          },
+          "protocols": [
+            "5.0"
+          ],
+          "shasums-sig-uploaded": false,
+          "shasums-uploaded": false,
+          "size-bytes": 0,
+          "updated-at": "\u003ctimestamp\u003e",
+          "version": "0.4.0"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "platforms": {
+            "data": []
+          },
+          "registry-provider": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "registry-providers"
+            }
+          }
+        },
+        "type": "registry-provider-versions"
+      },
+      {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "key-id": "",
+          "permissions": {
+            "can-delete": true,
+            "can-upload-asset": true
+          },
+          "protocols": [
+            "5.0"
+          ],
+          "shasums-sig-uploaded": false,
+          "shasums-uploaded": false,
+          "size-bytes": 0,
+          "updated-at": "\u003ctimestamp\u003e",
+          "version": "1.0.0"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "platforms": {
+            "data": []
+          },
+          "registry-provider": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "registry-providers"
+            }
+          }
+        },
+        "type": "registry-provider-versions"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 20,
+        "prev-page": null,
+        "total-count": 3,
+        "total-pages": 1
+      }
+    }
+  }
+}

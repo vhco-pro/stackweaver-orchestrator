@@ -1,0 +1,17 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/registry/storage",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "limit-bytes": 53687091200,
+        "limit-level": "deployment",
+        "removing-bytes": 0,
+        "used-bytes": 0
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "registry-storage"
+    }
+  }
+}

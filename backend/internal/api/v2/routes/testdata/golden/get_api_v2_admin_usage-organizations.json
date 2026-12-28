@@ -1,0 +1,27 @@
+{
+  "method": "GET",
+  "path": "/api/v2/admin/usage-organizations",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "name": "demo",
+          "organization-id": "\u003cuuid\u003e"
+        },
+        "id": "\u003cuuid\u003e:demo",
+        "type": "usage-organizations"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 1,
+        "prev-page": null,
+        "total-count": 1,
+        "total-pages": 1
+      }
+    }
+  }
+}

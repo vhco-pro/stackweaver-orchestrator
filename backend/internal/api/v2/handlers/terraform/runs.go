@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -37,6 +38,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
+	"github.com/michielvha/stackweaver/core/tofu"
 	"gorm.io/gorm"
 )
 
@@ -113,24 +115,100 @@ type runListMeta struct {
 }
 
 // runCreateOptionalAttributes are the optional create attributes the run list meta advertises.
-var runCreateOptionalAttributes = []string{"allow-empty-apply"}
+var runCreateOptionalAttributes = []string{"allow-empty-apply", "target-addrs", "replace-addrs", "refresh", "refresh-only", "variables"}
 
 // runsType is the JSON:API resource type a run-create document must carry.
 const runsType = "runs"
 
 // RunCreateAttributes holds the go-tfe RunCreateOptions attributes this endpoint acts on. The
-// three intent attributes are the whole vocabulary: is-destroy, plan-only (a speculative run
-// that cannot be applied) and auto-apply (apply without a manual confirmation). The attributes of
-// UnsupportedRunOptions are read only to refuse the run. Any other attribute is ignored, as on
-// Terraform Enterprise.
+// attributes of UnsupportedRunOptions are read only to refuse the run. Unknown attributes are
+// ignored, as on Terraform Enterprise.
 type RunCreateAttributes struct {
-	IsDestroy *bool  `json:"is-destroy,omitempty"`
-	Message   string `json:"message,omitempty"`
-	AutoApply *bool  `json:"auto-apply,omitempty"`
-	PlanOnly  *bool  `json:"plan-only,omitempty"`
+	IsDestroy    *bool         `json:"is-destroy,omitempty"`
+	Message      string        `json:"message,omitempty"`
+	AutoApply    *bool         `json:"auto-apply,omitempty"`
+	PlanOnly     *bool         `json:"plan-only,omitempty"`
+	TargetAddrs  []string      `json:"target-addrs,omitempty"`
+	ReplaceAddrs []string      `json:"replace-addrs,omitempty"`
+	RefreshOnly  *bool         `json:"refresh-only,omitempty"`
+	Refresh      *bool         `json:"refresh,omitempty"`
+	Variables    []RunVariable `json:"variables,omitempty"`
 	UnsupportedRunOptions
 	// AllowEmptyApply is TFE's `allow-empty-apply`: a plan with no changes still applies (#1076).
 	AllowEmptyApply *bool `json:"allow-empty-apply,omitempty"`
+}
+
+// RunVariable holds an HCL expression to use for this run alone.
+type RunVariable struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+func (attrs *RunCreateAttributes) carriesRunOptions() bool {
+	return len(attrs.TargetAddrs) > 0 || len(attrs.ReplaceAddrs) > 0 ||
+		(attrs.RefreshOnly != nil && *attrs.RefreshOnly) ||
+		(attrs.Refresh != nil && !*attrs.Refresh) || len(attrs.Variables) > 0
+}
+
+// validateRunOptions normalizes addresses, refusing invalid options without quoting any input.
+func (attrs *RunCreateAttributes) validateRunOptions() string {
+	for _, list := range []struct {
+		name        string
+		addresses   []string
+		replacement bool
+	}{
+		{"target-addrs", attrs.TargetAddrs, false},
+		{"replace-addrs", attrs.ReplaceAddrs, true},
+	} {
+		if len(list.addresses) > 500 {
+			return list.name + " must contain at most 500 addresses."
+		}
+		seen := make(map[string]bool, len(list.addresses))
+		for i, raw := range list.addresses {
+			addr := strings.TrimSpace(raw)
+			if !tofu.ValidRunAddress(addr, list.replacement) {
+				return list.name + " must contain valid addresses of at most 1,024 bytes each."
+			}
+			if seen[addr] {
+				return list.name + " must not contain duplicate addresses."
+			}
+			seen[addr] = true
+			list.addresses[i] = addr
+		}
+	}
+
+	destroy := attrs.IsDestroy != nil && *attrs.IsDestroy
+	if destroy && len(attrs.ReplaceAddrs) != 0 {
+		return "replace-addrs cannot be used with is-destroy."
+	}
+	if attrs.RefreshOnly != nil && *attrs.RefreshOnly && (destroy || attrs.Refresh != nil && !*attrs.Refresh) {
+		return "refresh-only cannot be used with is-destroy or with refresh set to false."
+	}
+
+	if len(attrs.Variables) > 500 {
+		return "variables must contain at most 500 entries."
+	}
+	seen := make(map[string]bool, len(attrs.Variables))
+	total := 0
+	for _, v := range attrs.Variables {
+		total += len(v.Key) + len(v.Value)
+		if tofu.CheckVariableName(v.Key) != nil {
+			return "variables must have valid Terraform variable keys."
+		}
+		if seen[v.Key] {
+			return "variables must not contain duplicate keys."
+		}
+		seen[v.Key] = true
+	}
+	if total > 1<<20 {
+		return "variables must contain at most 1 MiB of keys and values."
+	}
+	for _, v := range attrs.Variables {
+		if err := tofu.CheckRunExpression(v.Value); err != nil {
+			return "Invalid variables attribute: " + err.Error() + "."
+		}
+	}
+	return ""
 }
 
 // CreateRunRequestV2 is the JSON:API document go-tfe marshals for RunCreateOptions. `data` is
@@ -208,6 +286,10 @@ const retiredRunKeysDetail = "top-level fields are not accepted: workspace_id, c
 func decodeCreateRunRequest(c *gin.Context) (*CreateRunRequestV2, bool) {
 	raw, err := c.GetRawData()
 	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			jsonapi.WriteBodyTooLarge(c)
+			return nil, false
+		}
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "request body could not be read")
 		return nil, false
 	}
@@ -328,7 +410,7 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 // runCollection is runResource for a list of runs. A list loads its runs without their plan
 // documents, so each run's has-changes comes from PostgreSQL (PlanIndicatesChangesByID) through
 // the same runReportsChanges gate hasChanges applies, as the workspace list does (#808).
-func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run, organizationID uuid.UUID) []jsonapi.Resource[RunAttributes] {
+func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonapi.Resource[RunAttributes] {
 	ids := make([]string, len(runs))
 	for i := range runs {
 		ids[i] = runs[i].ID
@@ -337,24 +419,47 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run, organiza
 	if err != nil {
 		logger.Warnf("Run list: %v", err)
 	}
-	// Each list is already scoped to one organization. Resolve historical connections in
-	// that organization once per list, including connections that have been deleted.
-	connections := make(map[uuid.UUID]*models.VCSConnection)
+	// The same connection can appear in the history of several projects with different scopes.
+	type projectConnection struct{ connection, project uuid.UUID }
+	connections := make(map[projectConnection]*models.VCSConnection)
+	projects := make(map[string]uuid.UUID)
 	sourceConnection := func(ctx context.Context, version *models.ConfigurationVersion) *models.VCSConnection {
-		if h.vcsConnectionRepo == nil {
+		if h.vcsConnectionRepo == nil || h.workspaceRepo == nil {
 			return nil
 		}
-		id := *version.VCSConnectionID
-		connection, seen := connections[id]
+		projectID, seen := projects[version.WorkspaceID]
 		if !seen {
-			connection, _ = h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(id, organizationID)
-			connections[id] = connection
+			if workspace, err := h.workspaceRepo.WithContext(ctx).GetByID(version.WorkspaceID); err == nil {
+				projectID = workspace.ProjectID
+			}
+			projects[version.WorkspaceID] = projectID
+		}
+		key := projectConnection{*version.VCSConnectionID, projectID}
+		connection, seen := connections[key]
+		if !seen {
+			connection, _ = h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(key.connection, key.project)
+			connections[key] = connection
 		}
 		return connection
 	}
 	out := make([]jsonapi.Resource[RunAttributes], len(runs))
+	fullPlan := make(map[string]bool)
 	for i := range runs {
-		out[i] = formatRunResponse(&runs[i], c, h.configVersionRepo, sourceConnection)
+		run := &runs[i]
+		if run.Workspace.ProjectID != uuid.Nil {
+			projects[run.WorkspaceID] = run.Workspace.ProjectID
+		}
+		out[i] = formatRunResponse(run, c, h.configVersionRepo, sourceConnection)
+		if out[i].Attributes.AddressesRedacted {
+			exact, checked := fullPlan[run.WorkspaceID]
+			if !checked {
+				exact = h.canReadPrivatePlan(c, run)
+				fullPlan[run.WorkspaceID] = exact
+			}
+			if exact {
+				exactRunAddresses(&out[i].Attributes, run)
+			}
+		}
 		out[i].Attributes.Permissions = h.runPermissions(c, &runs[i])
 		out[i].Attributes.HasChanges = changes[runs[i].ID] && runReportsChanges(runs[i].Operation, runs[i].Status)
 	}
@@ -366,7 +471,39 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run, organiza
 func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run) jsonapi.Resource[RunAttributes] {
 	res := formatRunResponse(run, c, h.configVersionRepo, h.runSourceConnection)
 	res.Attributes.Permissions = h.runPermissions(c, run)
+	if res.Attributes.AddressesRedacted && h.canReadPrivatePlan(c, run) {
+		exactRunAddresses(&res.Attributes, run)
+	}
 	return res
+}
+
+func exactRunAddresses(attrs *RunAttributes, run *models.Run) {
+	attrs.TargetAddrs = run.TargetAddrs
+	attrs.ReplaceAddrs = run.ReplaceAddrs
+	attrs.AddressesRedacted = false
+}
+
+func publicRunAddresses(addrs []string) ([]string, bool) {
+	if len(addrs) == 0 {
+		return nil, false
+	}
+	projected := make([]string, len(addrs))
+	redacted := false
+	for i, addr := range addrs {
+		projected[i] = tofu.PublicResourceAddress(addr)
+		redacted = redacted || projected[i] != addr
+	}
+	return projected, redacted
+}
+
+// runVariableKeyList keeps the variables field present on a run detail with an empty list when
+// the run has no inputs. Lists and includes leave the field unset.
+func runVariableKeyList(keys []string) *[]RunVariable {
+	inputs := make([]RunVariable, 0, len(keys))
+	for _, key := range keys {
+		inputs = append(inputs, RunVariable{Key: key})
+	}
+	return &inputs
 }
 
 // runSourceConnection resolves the recorded connection in the run workspace's project.
@@ -448,24 +585,29 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 
 	attributes := RunAttributes{
 		Status:          string(run.Status),
+		StatusDetail:    run.StatusDetail,
+		PlanExpiresAt:   jsonapi.FormatTimePtr(run.PlanExpiresAt),
 		Operation:       string(run.Operation),
 		IsDestroy:       run.Operation == models.RunOperationDestroy,
 		PlanOnly:        speculative,
 		Message:         run.Message,
 		AutoApply:       run.AutoApply,
 		AllowEmptyApply: run.AllowEmptyApply,
-		// Every run refreshes the state before it plans; refresh-only runs are not supported, so
-		// the run never asks for them.
-		Refresh:    true,
-		CanceledAt: canceledAt,
-		Source:     runSource, // "tfe-api", "tfe-ui", "tfe-configuration-version" - TFE's only three
-		CreatedAt:  jsonapi.FormatTime(run.CreatedAt),
-		UpdatedAt:  jsonapi.FormatTime(run.UpdatedAt),
+		Refresh:         !run.SkipRefresh,
+		RefreshOnly:     run.RefreshOnly,
+		CanceledAt:      canceledAt,
+		Source:          runSource, // "tfe-api", "tfe-ui", "tfe-configuration-version" - TFE's only three
+		CreatedAt:       jsonapi.FormatTime(run.CreatedAt),
+		UpdatedAt:       jsonapi.FormatTime(run.UpdatedAt),
 		// The Terraform CLI reads the status-timestamps to recognise completion.
 		StatusTimestamps: runStatusTimestamps(run),
 		HasChanges:       hasChanges(run),
 		Actions:          actions,
 	}
+	targets, targetsRedacted := publicRunAddresses(run.TargetAddrs)
+	replacements, replacementsRedacted := publicRunAddresses(run.ReplaceAddrs)
+	attributes.TargetAddrs, attributes.ReplaceAddrs = targets, replacements
+	attributes.AddressesRedacted = targetsRedacted || replacementsRedacted
 	if run.EngineVersion != "" {
 		attributes.EngineVersion = &run.EngineVersion
 	}
@@ -607,6 +749,10 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
+	h.createRun(c, req, user.ID, true)
+}
+
+func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID uuid.UUID, retryMove bool) {
 	// The workspace and the optional configuration version come from their relationships only.
 	// go-tfe marshals a nil configuration version as {"data": null}, which reads as "none".
 	workspaceID := req.Data.Relationships.Workspace.Data.ID
@@ -649,7 +795,7 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	// Check granular runs permission first
 	hasRunsPermission, err := h.rbacService.CheckResourcePermission(
 		c.Request.Context(),
-		user.ID,
+		userID,
 		rbac.ResourceTypeTerraformWorkspace,
 		workspaceID,
 		rbac.PermissionRuns, // Granular permission for runs
@@ -662,7 +808,7 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	// Also check workspace write permission - viewers don't have this
 	hasWorkspaceWrite, err := h.rbacService.CheckResourcePermission(
 		c.Request.Context(),
-		user.ID,
+		userID,
 		rbac.ResourceTypeTerraformWorkspace,
 		workspaceID,
 		rbac.PermissionWorkspaceWrite, // Required to create/modify runs
@@ -674,7 +820,7 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	}
 	// Both permissions required - viewers have neither PermissionRuns nor PermissionWorkspaceWrite
 	if !hasRunsPermission || !hasWorkspaceWrite {
-		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to create runs in this workspace. Viewers can only view runs, not create or plan them.", "Workspace not found")
+		apierror.RefuseInProject(c, h.rbacService, userID, workspace.ProjectID, "You do not have permission to create runs in this workspace. Viewers can only view runs, not create or plan them.", "Workspace not found")
 		return
 	}
 
@@ -687,9 +833,34 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 
 	// After the authorization and lock checks, like the destroy check below, so a caller who may not
 	// create runs here still gets the 404, 403 or 409 it always got.
-	if detail := unsupportedRunOptionsDetail(&req.Data.Attributes); detail != "" {
+	attrs := &req.Data.Attributes
+	if detail := unsupportedRunOptionsDetail(attrs); detail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
+	}
+	if len(attrs.Variables) > 0 {
+		canWrite, err := h.rbacService.CheckVariablePermission(c.Request.Context(), userID, workspaceID, workspace.ProjectID, "write")
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		if !canWrite {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Setting run variables requires permission to write workspace variables.")
+			return
+		}
+	}
+	if detail := attrs.validateRunOptions(); detail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
+		return
+	}
+	var sealedVariables []models.RunVariable
+	for _, v := range attrs.Variables {
+		sealed, err := repository.SealRunVariable(h.cryptoSvc, v.Key, v.Value)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		sealedVariables = append(sealedVariables, sealed)
 	}
 
 	// The workspace's allow-destroy-plan setting says whether destroy plans can be queued on it
@@ -766,20 +937,22 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 
 	// A run of a VCS-backed workspace created without a configuration version clones nothing here
 	// (#938): it gets a configuration version in status fetching, which an executor fills with the
-	// branch head through the configuration_snapshot work item the orchestrator requests. The run is
+	// branch head through the configuration_snapshot work item created with the run. The run is
 	// offered only once that version is uploaded. This holds in agent mode too, where the old
 	// fallback below planned whatever configuration the workspace held last.
 	vcsBacked := workspace.VCSConnectionID != nil && workspace.VCSRepository != ""
 	var fetching *models.ConfigurationVersion
-	if configVersionID == nil && vcsBacked {
+	if vcsBacked {
 		// The connection must be one of the workspace's own organization. A workspace row stored
 		// before a write checked its connection may name one of another organization; that one is
 		// not found here, exactly like one that no longer exists, and no run is created.
 		scope := h.vcsConnectionRepo.OrganizationScope().WithContext(c.Request.Context())
 		if _, err := scope.VCSConnectionForProject(*workspace.VCSConnectionID, workspace.ProjectID); err != nil {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Failed to get VCS connection for workspace")
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", repository.ErrVCSConnectionUnavailable.Error())
 			return
 		}
+	}
+	if configVersionID == nil && vcsBacked {
 		// Created only with the run, below: a request refused on the way leaves no version behind.
 		fetching = &models.ConfigurationVersion{
 			WorkspaceID: workspaceID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs",
@@ -821,30 +994,53 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	if speculative {
 		supersedes = models.RunOperationPlanOnly
 	}
-	if fetching == nil {
-		tfservice.AutoCancelConflictingRuns(h.runRepo, workspaceID, supersedes)
+	runRepo := h.runRepo.WithContext(c.Request.Context())
+	retryProjectChange := func() {
+		if retryMove {
+			h.createRun(c, req, userID, false)
+		} else {
+			writeWorkspaceProjectChanged(c)
+		}
 	}
-
-	// A CLI that retries after a network error gets the run it already created: a pending run of
-	// the same operation on the same configuration version, created in the last 10 seconds. The
-	// configuration version has to match, or a destroy preview (`plan -destroy`, a destroy on a
-	// speculative version) would be answered with a pending destroy that can apply, or with a
-	// preview of other configuration. Checked before creating, to avoid racing the retry.
+	reuse := !attrs.carriesRunOptions()
 	if fetching == nil {
-		recentRuns, _, err := h.runRepo.ListByWorkspace(workspaceID, 10, 0)
-		if err == nil {
+		var duplicate *models.Run
+		err = runRepo.WithWorkspaceProject(workspaceID, workspace.ProjectID, func(locked *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
+			tfservice.AutoCancelConflictingRuns(locked, workspaceID, supersedes)
+
+			// A CLI retry gets the pending run it already created, with the same operation and
+			// configuration version, only while the project used for authorization still holds.
+			// A request with non-default run options always gets a run of its own.
+			if !reuse {
+				return
+			}
+			recentRuns, _, err := locked.ListByWorkspace(workspaceID, 10, 0)
+			if err != nil {
+				return
+			}
 			now := time.Now()
 			for _, existingRun := range recentRuns {
-				timeDiff := now.Sub(existingRun.CreatedAt)
-				if timeDiff < 10*time.Second &&
+				if now.Sub(existingRun.CreatedAt) < 10*time.Second &&
 					existingRun.Operation == operation &&
 					existingRun.Status == models.RunStatusPending &&
-					h.sameRunConfiguration(&existingRun, configVersionID) {
-					logger.Infof("Detected potential duplicate run creation for workspace %s, operation %s (existing run %s is %s). Returning existing run.", workspaceID, operation, existingRun.ID, existingRun.Status)
-					jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, &existingRun))
+					sameRunConfiguration(versions, &existingRun, configVersionID) &&
+					runHasDefaultOptions(locked, &existingRun) {
+					duplicate = &existingRun
 					return
 				}
 			}
+		})
+		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			retryProjectChange()
+			return
+		}
+		if err != nil {
+			apierror.Internal(c, "Could not prepare the workspace run", err)
+			return
+		}
+		if duplicate != nil {
+			jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, duplicate))
+			return
 		}
 	}
 
@@ -876,44 +1072,76 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 	run := &models.Run{
 		WorkspaceID:            workspaceID,
 		ConfigurationVersionID: configVersionID,
-		CreatedBy:              &user.ID,
+		CreatedBy:              &userID,
 		Status:                 models.RunStatusPending,
 		Operation:              operation,
 		Message:                req.Data.Attributes.Message,
 		AutoApplyAfterPlan:     applyable, // the "has an apply phase" marker; see above
 		AutoApply:              autoApply, // go-tfe `auto-apply`, defaulting to the workspace's
+		AutoApplyExplicit:      req.Data.Attributes.AutoApply != nil && *req.Data.Attributes.AutoApply,
 		// TFE's `allow-empty-apply`. It acts only on a run with an apply phase (Run.AppliesEmptyPlan)
 		// and needs no check of its own: creating a run takes the same permissions as applying one.
 		AllowEmptyApply: req.Data.Attributes.AllowEmptyApply != nil && *req.Data.Attributes.AllowEmptyApply,
 		Source:          runCreateSource(c),
+		TargetAddrs:     attrs.TargetAddrs,
+		ReplaceAddrs:    attrs.ReplaceAddrs,
+		SkipRefresh:     attrs.Refresh != nil && !*attrs.Refresh,
+		RefreshOnly:     attrs.RefreshOnly != nil && *attrs.RefreshOnly,
+		Variables:       sealedVariables,
 		AgentPoolID:     effectiveAgentPoolID, // workspace pool, or the inherited project default
 	}
 
-	create := func() error { return h.runRepo.Create(run) }
+	create := func() error { return runRepo.Create(run, workspace.ProjectID) }
 	if fetching != nil {
 		// The fetching version and the run are created in one transaction: neither exists alone.
 		create = func() error {
-			return h.runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
+			return runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
 				tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
 			})
 		}
 	}
+	if len(run.TargetAddrs) == 0 {
+		run.TargetAddrs = nil
+	}
+	if len(run.ReplaceAddrs) == 0 {
+		run.ReplaceAddrs = nil
+	}
 	if err := create(); err != nil {
+		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			retryProjectChange()
+			return
+		}
 		if errors.Is(err, repository.ErrCaptureLinkChanged) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workspace's repository changed while creating the run. Try again.")
 			return
 		}
-		// If creation fails due to duplicate (race condition), try to get the existing run
-		if strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique") {
-			recentRuns, err2 := h.runRepo.ListByWorkspaceAndOperationAndConfigVersion(workspaceID, operation, configVersionID, 1)
-			if err2 == nil && len(recentRuns) > 0 {
-				latestRun := recentRuns[0]
-				logger.Infof("Run creation failed due to duplicate, returning existing run %s.", latestRun.ID)
-				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, &latestRun))
+		if errors.Is(err, repository.ErrWorkItemParentDeleting) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workspace, project or organization is being deleted. Try again.")
+			return
+		}
+		if errors.Is(err, repository.ErrWorkItemParentGone) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The workspace, project or organization was deleted.")
+			return
+		}
+		// If another request created this run, use it only in the project authorized above.
+		if reuse && (strings.Contains(err.Error(), "duplicate") || strings.Contains(err.Error(), "unique")) {
+			var latest *models.Run
+			lookupErr := runRepo.WithWorkspaceProject(workspaceID, workspace.ProjectID, func(locked *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
+				recent, err := locked.ListByWorkspaceAndOperationAndConfigVersion(workspaceID, operation, configVersionID, 1)
+				if err == nil && len(recent) > 0 && runHasDefaultOptions(locked, &recent[0]) {
+					latest = &recent[0]
+				}
+			})
+			if errors.Is(lookupErr, repository.ErrWorkspaceProjectChanged) {
+				retryProjectChange()
+				return
+			}
+			if lookupErr == nil && latest != nil {
+				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, latest))
 				return
 			}
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create run")
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not create the run")
 		return
 	}
 
@@ -924,8 +1152,22 @@ func (h *RunHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// TFE-compatible response format
-	jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, run))
+	keys := make([]string, 0, len(sealedVariables))
+	for _, v := range sealedVariables {
+		keys = append(keys, v.Key)
+	}
+	res := h.runResource(c, run)
+	res.Attributes.Variables = runVariableKeyList(keys)
+	jsonapi.WriteDocument(c, http.StatusCreated, res)
+}
+
+// runHasDefaultOptions excludes a run with any stored option from either retry path.
+func runHasDefaultOptions(runs *repository.RunRepository, run *models.Run) bool {
+	if len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly {
+		return false
+	}
+	keys, err := runs.RunVariableKeys(run.ID)
+	return err == nil && len(keys) == 0
 }
 
 // authorizeRun loads a run by ID and enforces the caller's run permission at the
@@ -977,8 +1219,14 @@ func (h *RunHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	// TFE-compatible response format
-	jsonapi.WriteDocument(c, http.StatusOK, h.runResource(c, run))
+	keys, err := h.runRepo.WithContext(c.Request.Context()).RunVariableKeys(run.ID)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	res := h.runResource(c, run)
+	res.Attributes.Variables = runVariableKeyList(keys)
+	jsonapi.WriteDocument(c, http.StatusOK, res)
 }
 
 // GetOutputs returns outputs from the state version created by this run (TFE-aligned).
@@ -1177,6 +1425,12 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 		attributes.PlanJSON = run.PlanOutput
 		if structureOnly {
 			attributes.PlanJSON = projectPlanStructure(run.PlanOutput)
+		}
+		if run.RefreshOnly {
+			if !structureOnly {
+				attributes.PlanJSON = maps.Clone(attributes.PlanJSON)
+			}
+			attributes.PlanJSON["resource_drift_count"] = run.PlanOutput.ResourceDriftCount()
 		}
 	}
 
@@ -1777,6 +2031,10 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 
 	// Get workspace to check permissions
 	workspace, err := h.workspaceRepo.GetByID(planRun.WorkspaceID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve workspace")
 		return
@@ -1857,14 +2115,14 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		// that already moved the run to 'cancelled' would be resurrected into 'applying'.
 		now := time.Now()
 		target := models.RunStatusApplying
-		fields := map[string]any{"apply_started_at": now, "dispatched_at": nil}
+		fields := map[string]any{"apply_started_at": now, "dispatched_at": nil, "status_detail": "", "plan_expires_at": nil}
 		if hasPreApplyStage {
 			target = models.RunStatusPreApplyRunning
 			// apply_started_at and the dispatch claim are written by the continuation when the
 			// stage passes; the run is not dispatchable while its pre_apply tasks execute.
-			fields = map[string]any{}
+			fields = map[string]any{"status_detail": "", "plan_expires_at": nil}
 		}
-		ok, err := h.runRepo.WithContext(c.Request.Context()).TransitionStatus(
+		ok, discardReason, err := h.runRepo.WithContext(c.Request.Context()).AdvanceWaitingPlan(
 			planRun.ID,
 			confirmable,
 			target,
@@ -1878,6 +2136,10 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 			return
 		}
 		if !ok {
+			if discardReason != "" {
+				jsonapi.WriteError(c, http.StatusConflict, "Run was not paused for confirmation; apply not allowed.", discardReason)
+				return
+			}
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Run was not paused for confirmation; apply not allowed.")
 			return
 		}
@@ -1947,7 +2209,7 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs, workspace.Project.OrganizationID)
+	formattedRuns := h.runCollection(c, runs)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, runListMeta{
 		PaginationMeta:      jsonapi.NewPaginationMeta(page, perPage, total),
@@ -2028,7 +2290,7 @@ func (h *RunHandlerV2) Discard(c *gin.Context) {
 		run.ID,
 		discardable,
 		models.RunStatusDiscarded,
-		map[string]any{"completed_at": now},
+		map[string]any{"completed_at": now, "status_detail": "Discarded by a user."},
 	)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to discard run")
@@ -2214,7 +2476,7 @@ func (h *RunHandlerV2) ListByOrganization(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs, org.ID)
+	formattedRuns := h.runCollection(c, runs)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -2248,7 +2510,7 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs, org.ID)
+	formattedRuns := h.runCollection(c, runs)
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(1, limit, total))
 }
@@ -2257,14 +2519,14 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 // for. A new run that names or resolved a configuration version matches a run of that version.
 // One without (a VCS-backed workspace's run, which gets a version fetched from the branch head)
 // matches a run whose version can apply: never a destroy preview of a speculative upload.
-func (h *RunHandlerV2) sameRunConfiguration(existing *models.Run, configVersionID *string) bool {
+func sameRunConfiguration(versions *repository.ConfigurationVersionRepository, existing *models.Run, configVersionID *string) bool {
 	if configVersionID != nil {
 		return existing.ConfigurationVersionID != nil && *existing.ConfigurationVersionID == *configVersionID
 	}
 	if existing.ConfigurationVersionID == nil {
 		return true
 	}
-	cv, err := h.configVersionRepo.GetByIDForWorkspace(*existing.ConfigurationVersionID, existing.WorkspaceID)
+	cv, err := versions.GetByIDForWorkspace(*existing.ConfigurationVersionID, existing.WorkspaceID)
 	return err == nil && !cv.Speculative
 }
 

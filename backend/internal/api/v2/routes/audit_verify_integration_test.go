@@ -45,7 +45,14 @@ func newVerifyFixture(t *testing.T) *verifyFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &verifyFixture{af: af, name: name, db: db, tokens: map[string]string{}, sessions: map[string]*http.Cookie{}}
+	return seedVerifyFixture(t, &verifyFixture{af: af, name: name, db: db})
+}
+
+func seedVerifyFixture(t *testing.T, f *verifyFixture) *verifyFixture {
+	t.Helper()
+	db := f.db
+	f.tokens = map[string]string{}
+	f.sessions = map[string]*http.Cookie{}
 	sfx := uuid.NewString()[:8]
 	f.orgA = &models.Organization{ID: uuid.New(), Name: "ver-a-" + sfx, Email: "a-" + sfx + "@test.local"}
 	f.orgB = &models.Organization{ID: uuid.New(), Name: "ver-b-" + sfx, Email: "b-" + sfx + "@test.local"}
@@ -108,7 +115,9 @@ func newVerifyFixture(t *testing.T) *verifyFixture {
 	f.authService.SetAPIKeyService(f.keys)
 	ss := auth.NewSessions(repository.NewBrowserSessionRepository(db), auth.DefaultSessionLimits, time.Now)
 	f.authService.SetBrowserSessions(ss)
-	for role, u := range map[string]*models.User{"owner": f.owner, "member": f.member, "ownerB": f.ownerB, "admin": f.admin} {
+	for role, u := range map[string]*models.User{
+		"owner": f.owner, "member": f.member, "ownerB": f.ownerB, "admin": f.admin, "outsider": f.outsider,
+	} {
 		raw, _, err := ss.Start(&models.BrowserSession{UserID: u.ID, ZitadelSubject: u.ZitadelSubject, ZitadelSID: "sid-" + role + "-" + sfx, Email: u.Email})
 		if err != nil {
 			t.Fatalf("session %s: %v", role, err)

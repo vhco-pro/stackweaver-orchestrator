@@ -184,6 +184,38 @@ func TestGenericGitCreateTestAndBranches(t *testing.T) {
 	if err != nil || strings.Contains(string(auditJSON), secret) {
 		t.Fatal("the audit event could not be read or carried the Git token")
 	}
+	limited := f.doBody(t, http.MethodPatch, byID, f.manager,
+		`{"data":{"type":"vcs-connections","attributes":{"organization-scoped":false}}}`)
+	if limited.Code != http.StatusOK || !strings.Contains(limited.Body.String(), `"organization-scoped":false`) ||
+		!strings.Contains(limited.Body.String(), "branch-listing") {
+		t.Fatalf("limiting a Generic Git connection = %d: %s", limited.Code, limited.Body)
+	}
+	for _, request := range []struct{ method, path, body string }{
+		{http.MethodGet, byID + "/branches?repository=" + repo, ""},
+		{http.MethodPost, byID + "/actions/test", gitDocument(t, "vcs-connection-tests", map[string]any{"repository": repo})},
+		{http.MethodPost, byID + "/actions/activate-key", gitDocument(t, "vcs-connection-tests", map[string]any{"repository": repo})},
+	} {
+		before := len(server.Requests())
+		denied := f.doBody(t, request.method, request.path, f.member, request.body)
+		if denied.Code != http.StatusNotFound || len(server.Requests()) != before {
+			t.Fatalf("%s %s = %d, want 404 before contacting the remote", request.method, request.path, denied.Code)
+		}
+	}
+	allowed := f.doBody(t, http.MethodGet, byID+"/branches?repository="+repo, f.manager, "")
+	if allowed.Code != http.StatusOK || !strings.Contains(allowed.Body.String(), `"id":"main"`) {
+		t.Fatalf("listing branches of managed limited connection = %d: %s", allowed.Code, allowed.Body)
+	}
+
+	github := models.VCSConnection{OrganizationID: f.org.ID, Provider: models.VCSProviderGitHub, AccountName: "Hosted Git"}
+	if err := f.h.db.Create(&github).Error; err != nil {
+		t.Fatal(err)
+	}
+	wrongProvider := f.doBody(t, http.MethodPatch, "/api/v2/vcs-connections/"+github.ID.String(), f.manager,
+		gitDocument(t, "vcs-connections", map[string]any{"token": "fixture"}))
+	if wrongProvider.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("editing Generic Git credentials on GitHub = %d, want 422", wrongProvider.Code)
+	}
+
 	var remote models.VCSConnectionGitRemote
 	if err := f.h.db.Where("vcs_connection_id = ?", response.Data.ID).Take(&remote).Error; err != nil {
 		t.Fatal(err)
@@ -723,6 +755,17 @@ func TestGenericGitComparisonReadsRespectOrganization(t *testing.T) {
 	if err := db.Create(&conn).Error; err != nil {
 		t.Fatal(err)
 	}
+	project := models.Project{OrganizationID: f.org.ID, Name: "comparison-fixture"}
+	if err := db.Create(&project).Error; err != nil {
+		t.Fatal(err)
+	}
+	ws := models.Workspace{
+		ProjectID: project.ID, Name: "comparison-fixture", VCSConnectionID: &conn.ID,
+		VCSRepository: "private/group/repo.git", VCSBranch: "main",
+	}
+	if err := db.Create(&ws).Error; err != nil {
+		t.Fatal(err)
+	}
 	target := models.VCSPollTarget{OrganizationID: f.org.ID, VCSConnectionID: conn.ID, Repository: "private/group/repo.git", NextPollAt: now}
 	if err := db.Create(&target).Error; err != nil {
 		t.Fatal(err)
@@ -738,7 +781,7 @@ func TestGenericGitComparisonReadsRespectOrganization(t *testing.T) {
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&models.VCSComparisonEffect{ComparisonID: row.ID, ResourceType: "workspace", ResourceID: "ws-proof"}).Error; err != nil {
+	if err := db.Create(&models.VCSComparisonEffect{ComparisonID: row.ID, ResourceType: "workspace", ResourceID: ws.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	event := models.WebhookEvent{

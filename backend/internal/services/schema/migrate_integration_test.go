@@ -326,19 +326,19 @@ func TestSeedOnPreviousRelease(t *testing.T) {
 			check("ansible_jobs", noFinish, true, true)
 			// The worker's own queues hold exactly the transitions within the hour.
 			notifications := repository.NewAnsibleNotificationRepository(db)
-			jobs, err := notifications.ListJobsNeedingFinishNotification(100)
+			pending, err := notifications.ListPendingNotifications(t.Context(), 100)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(jobs) != 1 || jobs[0].ID != newJob {
-				t.Errorf("finish-notification queue = %d jobs, want only the ten-minute job %s", len(jobs), newJob)
+			got := map[repository.AnsibleNotificationEvent][]uuid.UUID{}
+			for _, p := range pending {
+				got[p.Event] = append(got[p.Event], p.ID)
 			}
-			wfs, err := notifications.ListWorkflowJobsNeedingFinishNotification(100)
-			if err != nil {
-				t.Fatal(err)
+			if jobs := got[repository.AnsibleJobFinished]; len(jobs) != 1 || jobs[0] != newJob {
+				t.Errorf("finish-notification queue = %v, want only the ten-minute job %s", jobs, newJob)
 			}
-			if len(wfs) != 1 || wfs[0].ID != newWF {
-				t.Errorf("workflow finish-notification queue = %d jobs, want only the ten-minute workflow job %s", len(wfs), newWF)
+			if wfs := got[repository.AnsibleWorkflowJobFinished]; len(wfs) != 1 || wfs[0] != newWF {
+				t.Errorf("workflow finish-notification queue = %v, want only the ten-minute workflow job %s", wfs, newWF)
 			}
 
 			// A run applied after the migration is in the queue.

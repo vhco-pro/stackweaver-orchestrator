@@ -64,17 +64,23 @@ type setupConfig struct {
 	// verifyMaxOpenConns and verifyWriteTimeout size the audit verify routes' budget, as the API
 	// loaded them, an explicit zero or negative value included; verifyLimitsSet is false only for a
 	// caller that omitted WithAuditVerifyLimits, which gets the API's defaults.
-	verifyMaxOpenConns   int
-	verifyWriteTimeout   time.Duration
-	verifyLimitsSet      bool
-	redisConfig          *queue.Prepared
-	startupCtx           context.Context
-	stateDisposalContext context.Context
-	runnerIsolation      terraformHandlers.RunnerIsolationAuthority
-	mutationAuthority    handlers.MutationAdmissionAuthority
-	publicationCapacity  *state.PublicationCapacity
-	keyQueues            KeyQueues
-	metrics              *metrics.Metrics
+	verifyMaxOpenConns     int
+	verifyWriteTimeout     time.Duration
+	verifyLimitsSet        bool
+	redisConfig            *queue.Prepared
+	startupCtx             context.Context
+	stateDisposalContext   context.Context
+	runnerIsolation        terraformHandlers.RunnerIsolationAuthority
+	mutationAuthority      handlers.MutationAdmissionAuthority
+	publicationCapacity    *state.PublicationCapacity
+	keyQueues              KeyQueues
+	metrics                *metrics.Metrics
+	registryPublishLimiter *handlers.RegistryPublishLimiter
+}
+
+// WithRegistryPublishLimiter gives the registry publish routes their shared replica limit.
+func WithRegistryPublishLimiter(limiter *handlers.RegistryPublishLimiter) Option {
+	return func(c *setupConfig) { c.registryPublishLimiter = limiter }
 }
 
 // WithAuditVerifyLimits gives the audit verify routes the API's pool size and server write timeout,
@@ -316,6 +322,7 @@ func SetupV2Routes(
 	agentPoolRepo := repository.NewAgentPoolRepository(db)
 	orgHandler := handlers.NewOrganizationHandlerV2(orgRepo, teamRepo, projectRepo, agentPoolRepo, authService, activityService, rbacService, db)
 	orgHandler.SetPlatformAdmin(platformAdmin)
+	usageHandler := handlers.NewUsageHandler(db, orgRepo, platformAdmin)
 	tagBindingRepo := repository.NewTagBindingRepository(db)
 	projectHandler := handlers.NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, agentPoolRepo, tagBindingRepo, authService, activityService, rbacService)
 	projectHandler.SetLevelRefs(levelrefs.New(db))
@@ -326,6 +333,7 @@ func SetupV2Routes(
 	teamProjectAccessHandler := handlers.NewTeamProjectAccessHandlerV2(teamRepo, projectRepo, orgRepo, authService, rbacService, orgResolver)
 	workspaceHandler := terraformHandlers.NewWorkspaceHandlerV2(workspaceRepo, projectRepo, orgRepo, vcsConnectionRepo, teamRepo, agentPoolRepo, runRepo, authService, activityService, rbacService, vcsRegistry, db)
 	workspaceHandler.SetRunnerIsolationAuthority(cfg.runnerIsolation)
+	handlers.NewDeletedResourcesHandler(db, orgRepo, projectRepo, workspaceRepo, authService, rbacService, orgResolver, platformAdmin).Register(v2)
 
 	orgMembershipHandler := handlers.NewOrganizationMembershipHandlerV2(orgRepo, teamRepo, authService, rbacService)
 
@@ -515,6 +523,9 @@ func SetupV2Routes(
 	adminOrgsHandler := handlers.NewAdminOrganizationsHandlerV2(orgRepo, platformAdmin)
 	v2.GET("/admin/organizations", adminOrgsHandler.List)
 	v2.GET("/admin/organizations/:name", adminOrgsHandler.Show)
+	v2.PATCH("/admin/organizations/:name", adminOrgsHandler.Update)
+	v2.GET("/admin/organizations/:name/usage", usageHandler.AdminGet)
+	v2.GET("/admin/usage-organizations", usageHandler.AdminOrganizations)
 	// Audit chain verification (audit feature 1a, D4): an organization's owners in a browser
 	// session, and platform administrators for the platform chain or any organization's.
 	verifyConns, verifyWrite := cfg.verifyMaxOpenConns, cfg.verifyWriteTimeout
@@ -584,6 +595,8 @@ func SetupV2Routes(
 		tfWorkspaces.POST("/:workspace_name/actions/safe-delete", workspaceHandler.SafeDelete)
 	}
 
+	v2.GET("/organizations/:name/workspace-tag-values", workspaceHandler.ListTagValues)
+
 	// Terraform Workspaces (internal API using UUIDs)
 	tfWorkspacesInternal := v2.Group("/terraform/workspaces")
 	{
@@ -593,6 +606,7 @@ func SetupV2Routes(
 	// TFE-compatible: GET /api/v2/workspaces/:id (for go-tfe ReadByID)
 	// This endpoint is required by tfe_team_access and other resources that need to read workspaces by ID
 	v2.GET("/workspaces/:id", workspaceHandler.GetByID)
+	v2.GET("/workspaces/:id/project-move", workspaceHandler.PreviewProjectMove)
 	// TFE-compatible: PATCH /api/v2/workspaces/:id (for go-tfe UpdateByID, used by tfe_workspace_settings)
 	v2.PATCH("/workspaces/:id", workspaceHandler.UpdateByID)
 
@@ -707,6 +721,8 @@ func SetupV2Routes(
 		teamWorkspaceAccess.DELETE("/:id", teamWorkspaceAccessHandler.Delete) // Reuse Delete method (it accepts ID in URL)
 	}
 
+	v2.GET("/workspaces/:id/effective-team-access", teamWorkspaceAccessHandler.ListEffective)
+
 	// Legacy workspace-scoped endpoints (for backward compatibility if needed)
 	// These are NOT used by go-tfe, but kept for potential future use
 	teamWorkspaceAccessLegacy := v2.Group("/workspaces/:id/relationships/team-access")
@@ -730,6 +746,8 @@ func SetupV2Routes(
 		teamProjectAccess.DELETE("/:id", teamProjectAccessHandler.Delete) // Reuse Delete method (it accepts ID in URL)
 	}
 
+	v2.GET("/projects/:id/effective-team-access", teamProjectAccessHandler.ListEffective)
+
 	// Legacy project-scoped endpoints (for backward compatibility if needed)
 	// These are NOT used by go-tfe, but kept for potential future use
 	teamProjectAccessLegacy := v2.Group("/projects/:id/relationships/team-access")
@@ -750,19 +768,16 @@ func SetupV2Routes(
 	if err != nil {
 		logger.Warnf("Failed to initialize storage: %v (storage features will be limited)", err)
 	}
+	if storageClient != nil && cfg.startupCtx != nil {
+		lifecycleCtx, cancel := context.WithTimeout(cfg.startupCtx, 5*time.Second)
+		storage.CheckRecoveryLifecycle(lifecycleCtx, storageClient)
+		cancel()
+	}
 	// Configuration tarballs and playbook snapshots are sealed at rest by the one encrypting
 	// helper, whichever handler writes or reads them (#933, D2, AC73).
 	if storageClient != nil {
 		storageClient = storage.NewSealed(storageClient, atRestCrypto, storage.ArtifactSealRules()...)
 	}
-	// AUD-053: a delete prunes the objects of what it removes: state files, run logs, plans,
-	// configuration tarballs, playbook content and registry artifacts.
-	if storageClient != nil {
-		workspaceRepo.SetStorage(storageClient)
-		projectRepo.SetStorage(storageClient)
-		orgRepo.SetStorage(storageClient)
-	}
-
 	configVersionHandler := terraformHandlers.NewConfigurationVersionHandlerV2(configVersionRepo, workspaceRepo, authService, storageClient, rbacService)
 
 	// Initialize Redis log buffer service for log streaming
@@ -941,6 +956,8 @@ func SetupV2Routes(
 	runHandler.SetStateService(stateService)
 	if cfg.stateDisposalContext != nil {
 		go stateService.RunObjectDisposal(cfg.stateDisposalContext)
+		go repository.RunObjectDisposals(cfg.stateDisposalContext, db, storageClient)
+		go stateService.RunTombstonePurge(cfg.stateDisposalContext, svcaudit.New(db))
 	}
 
 	// State Versions Handlers (reuse same storage client as configuration versions)
@@ -978,6 +995,7 @@ func SetupV2Routes(
 	// Get encryption key for variables. Fails loud on a missing/insecure key
 	// (AUD-013); DEV_INSECURE_KEY=1 is the local-dev escape hatch.
 	variableEncryptionKeyBytes := encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY"))
+	workspaceHandler.SetProjectMoveVariableKey(variableEncryptionKeyBytes)
 	// Create variable service with workspace support for platform variables
 	// Note: variableSetRepo is created later, but we can still use workspace repo for platform vars
 	variableService := variable.NewServiceWithVariableSetsAndWorkspace(variableRepo, nil, workspaceRepo, variableEncryptionKeyBytes)
@@ -1009,6 +1027,8 @@ func SetupV2Routes(
 	jobTemplateRepo := repository.NewAnsibleJobTemplateRepository(db)
 	// projectRepo already declared above, reuse it
 	variableSetHandler := handlers.NewVariableSetHandlerV2(variableSetRepo, variableSetVariableRepo, orgRepo, projectRepo, workspaceRepo, jobTemplateRepo, authService, rbacService, variableService)
+	v2.GET("/projects/:id/varsets", variableSetHandler.ListProjectVariableSets)
+	v2.GET("/workspaces/:id/varsets", variableSetHandler.ListWorkspaceVariableSets)
 
 	// Update variable service to include variable set repo (for variable set support in GetVariablesForRun)
 	// This allows platform variables + variable sets to work together
@@ -1016,6 +1036,7 @@ func SetupV2Routes(
 	// Update the handler with the new service
 	variableHandler = terraformHandlers.NewVariableHandlerV2(variableRepo, workspaceRepo, authService, rbacService, variableService)
 	variableHandler.SetRepositories(orgRepo, projectRepo)
+	v2.GET("/workspaces/:id/all-vars", variableHandler.ListAllByWorkspace)
 
 	// Variable Sets (TFE-compatible)
 	// TFE spec: /api/v2/organizations/:organization_name/varsets
@@ -1208,6 +1229,10 @@ func SetupV2Routes(
 		githubAppManager,
 		modulePublisher,
 	)
+	if cfg.registryPublishLimiter == nil {
+		cfg.registryPublishLimiter = handlers.NewRegistryPublishLimiter()
+	}
+	registryPublishingHandler.SetRegistryPublishLimiter(cfg.registryPublishLimiter)
 	registryPublishingHandler.SetGenericGit(vcsConnectionHandler)
 
 	// VCS Connections (organization-scoped)
@@ -1225,8 +1250,10 @@ func SetupV2Routes(
 		vcsConnections.GET("/:id", vcsConnectionHandler.Get)
 		vcsConnections.GET("/:id/branches", vcsConnectionHandler.ListGenericGitBranches)
 		vcsConnections.POST("/:id/actions/test", vcsConnectionHandler.TestGenericGit)
-		vcsConnections.PATCH("/:id", vcsConnectionHandler.UpdateGenericGit)
+		vcsConnections.PATCH("/:id", vcsConnectionHandler.UpdateConnection)
 		vcsConnections.POST("/:id/actions/activate-key", vcsConnectionHandler.ActivateGitKey)
+		vcsConnections.POST("/:id/relationships/allowed-projects", vcsConnectionHandler.AddAllowedProjects)
+		vcsConnections.DELETE("/:id/relationships/allowed-projects", vcsConnectionHandler.RemoveAllowedProjects)
 		vcsConnections.DELETE("/:id", vcsConnectionHandler.Delete)
 		// How provider calls, webhooks and polls go
 		vcsConnections.GET("/:id/health", vcsConnectionHandler.GetHealth)
@@ -1460,7 +1487,7 @@ func SetupV2Routes(
 	}
 
 	// tfe_registry_provider resource CRUD (go-tfe registry-providers surface).
-	providerResourceHandler := handlers.NewRegistryProviderResourceHandler(providerRepo, orgRepo, authService, rbacService, storageClient)
+	providerResourceHandler := handlers.NewRegistryProviderResourceHandler(providerRepo, providerVersionRepo, orgRepo, authService, rbacService)
 
 	// Provider Publishing Handler (version/platform uploads with publisher-signed SHA256SUMS)
 	providerPublishingHandler := handlers.NewRegistryProviderPublishingHandler(
@@ -1472,6 +1499,8 @@ func SetupV2Routes(
 		rbacService,
 		storageClient,
 	)
+
+	providerPublishingHandler.SetRegistryPublishLimiter(cfg.registryPublishLimiter)
 
 	// Module Registry (v1) - Public endpoints
 	registryV1Modules := r.Group("/v1/modules")
@@ -1519,12 +1548,16 @@ func SetupV2Routes(
 	// tfe_registry_provider resource CRUD (Authenticated) - go-tfe registry-providers surface.
 	// List/Create on the org collection; Read/Delete by the composite :registry_name/:namespace/:name;
 	// version/platform publishing hangs off the composite provider address.
+	registryStorageHandler := handlers.NewRegistryStorageHandler(orgRepo, authService, rbacService)
+	v2.GET("/organizations/:name/registry/storage", registryStorageHandler.Show)
 	orgRegistryProviders := v2.Group("/organizations/:name/registry-providers")
 	{
 		orgRegistryProviders.POST("", providerResourceHandler.CreateProvider)
 		orgRegistryProviders.GET("", providerResourceHandler.ListProviders)
 		orgRegistryProviders.GET("/:registry_name/:namespace/:provider_name", providerResourceHandler.GetProvider)
 		orgRegistryProviders.DELETE("/:registry_name/:namespace/:provider_name", providerResourceHandler.DeleteProvider)
+		orgRegistryProviders.GET("/:registry_name/:namespace/:provider_name/versions", providerResourceHandler.ListProviderVersions)
+		orgRegistryProviders.DELETE("/:registry_name/:namespace/:provider_name/versions/:version", providerResourceHandler.DeleteProviderVersion)
 		orgRegistryProviders.POST("/:registry_name/:namespace/:provider_name/versions/:version/platforms", middleware.MaxBodyBytes(handlers.MaxProviderUploadBytes), providerPublishingHandler.PublishProviderPlatform)
 	}
 	// go-tfe read/delete-by-id form.
@@ -1562,7 +1595,7 @@ func SetupV2Routes(
 	// Initialize Ansible repositories for dashboard (needed for stats)
 	ansibleInventoryRepo := repository.NewAnsibleInventoryRepository(db)
 	ansiblePlaybookRepo := repository.NewAnsiblePlaybookRepository(db)
-	// A deleted playbook's objects (its cached snapshot and uploaded content) go with it.
+	// Playbook snapshot readers use the attached store.
 	if storageClient != nil {
 		ansiblePlaybookRepo.SetStorage(storageClient)
 	}
@@ -1606,6 +1639,7 @@ func SetupV2Routes(
 	)
 	v2.GET("/organizations/:name/analytics", analyticsHandler.GetOrganizationAnalytics)
 	v2.GET("/organizations/:name/analytics/executions", analyticsHandler.GetOrganizationExecutions)
+	v2.GET("/organizations/:name/usage", usageHandler.Get)
 
 	// ==========================================
 	// Ansible Routes Setup
@@ -1694,10 +1728,12 @@ func SetupV2Routes(
 	runnerAgentHandler.SetReportQueue(cfg.keyQueues.JobReports)
 	runnerAgentHandler.SetMetrics(cfg.metrics)
 	runnerAgentHandler.SetWorkItems(ansible.NewWorkItemRuntime(db, runnerInventoryService, ansibleServices.InventorySources))
+	runnerAgentHandler.SetHeldJobReleaser(ansibleServices.JobService)
 	// A module version from a tag is captured by a module_tag_snapshot work item and published
 	// from the snapshot it uploads (#938).
 	registryPublishingHandler.SetWorkItems(ansibleServices.WorkItems)
 	runnerAgentHandler.SetModulePublisher(modulePublisher)
+	runnerAgentHandler.SetRegistryPublishLimiter(cfg.registryPublishLimiter)
 
 	// Wire OIDC workload identity services for self-hosted runners
 	// This allows the artifacts endpoint to generate OIDC tokens for runners

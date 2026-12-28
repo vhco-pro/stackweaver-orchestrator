@@ -593,7 +593,12 @@ func (f *jobVariablesRun) endMessageOf(t *testing.T, id uuid.UUID) string {
 		t.Fatal(err)
 	}
 	defer func() { _ = only.Callback().Query().Remove(name) }()
-	ansible.NewNotificationService(repository.NewAnsibleNotificationRepository(only), repository.NewAnsibleJobRepository(only), nil).ProcessPendingNotifications(t.Context())
+	notifications := ansible.NewNotificationService(repository.NewAnsibleNotificationRepository(only), repository.NewAnsibleJobRepository(only), nil)
+	notifications.ProcessPendingNotifications(t.Context())
+	// Each organization's messages go out in a lane of their own, after the pass returned.
+	if !notifications.Wait(t.Context()) {
+		t.Fatal("the notification lanes did not finish")
+	}
 	select {
 	case body := <-received:
 		if !strings.Contains(body, id.String()) {

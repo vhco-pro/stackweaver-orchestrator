@@ -253,7 +253,7 @@ func TestSpeculativeDestroyRun(t *testing.T) {
 		})
 		create := func(t *testing.T, cv *models.ConfigurationVersion) string {
 			t.Helper()
-			rec := f.postRunDocument(t, map[string]any{"is-destroy": true}, cv.ID)
+			rec := f.postRunDocument(t, map[string]any{"is-destroy": true, "refresh": true}, cv.ID)
 			if rec.Code != http.StatusCreated {
 				t.Fatalf("create: %d %s, want 201", rec.Code, rec.Body.String())
 			}

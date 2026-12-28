@@ -23,6 +23,8 @@ type RequestKey struct {
 	Route string
 	// Changes reports whether the request makes a change, by its HTTP method or by AsChange.
 	Changes bool
+	// describes marks a check whose answer is only shown (see DescribingChange).
+	describes bool
 }
 
 // LevelUnrestricted is the level of a key that no level limits. It is stated, never the absence of a
@@ -59,6 +61,17 @@ func AsChange(ctx context.Context) context.Context {
 	return WithRequestKey(ctx, key)
 }
 
+// DescribingChange is AsChange for a response that tells the caller whether they could make a change. Nobody
+// asked for the change, so a key below the level it needs is not logged as refused.
+func DescribingChange(ctx context.Context) context.Context {
+	key, ok := requestKeyFrom(ctx)
+	if !ok {
+		return ctx
+	}
+	key.Changes, key.describes = true, true
+	return WithRequestKey(ctx, key)
+}
+
 func requestKeyFrom(ctx context.Context) (RequestKey, bool) {
 	key, ok := ctx.Value(requestKeyKey{}).(RequestKey)
 	return key, ok
@@ -72,6 +85,9 @@ func heldToKeyLevel(ctx context.Context, check string, may bool) bool {
 	key, ok := requestKeyFrom(ctx)
 	if !may || !ok || !key.Changes || LevelReaches(key.Level, "admin") {
 		return may
+	}
+	if key.describes {
+		return false
 	}
 	logger.Warn("An API key below the admin level was refused a change that administers its organization",
 		"key_id", key.ID.String(), "key_level", key.Level, "route", key.Route, "check", check)

@@ -3,20 +3,17 @@
 package handlers
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
-	"github.com/michielvha/stackweaver/core/storage"
 )
 
 // RegistryProviderResourceHandler implements the tfe_registry_provider resource, TFE-compatible
@@ -27,25 +24,25 @@ import (
 // {organization}/{registry_name}/{namespace}/{name}.
 type RegistryProviderResourceHandler struct {
 	providerRepo *repository.ProviderRepository
+	versionRepo  *repository.ProviderVersionRepository
 	orgRepo      *repository.OrganizationRepository
 	authService  *auth.Service
 	rbacService  *rbac.Service
-	storage      storage.Client
 }
 
 func NewRegistryProviderResourceHandler(
 	providerRepo *repository.ProviderRepository,
+	versionRepo *repository.ProviderVersionRepository,
 	orgRepo *repository.OrganizationRepository,
 	authService *auth.Service,
 	rbacService *rbac.Service,
-	storageClient storage.Client,
 ) *RegistryProviderResourceHandler {
 	return &RegistryProviderResourceHandler{
 		providerRepo: providerRepo,
+		versionRepo:  versionRepo,
 		orgRepo:      orgRepo,
 		authService:  authService,
 		rbacService:  rbacService,
-		storage:      storageClient,
 	}
 }
 
@@ -172,11 +169,6 @@ func (h *RegistryProviderResourceHandler) CreateProvider(c *gin.Context) {
 		}
 	}
 
-	if existing, err := h.providerRepo.GetByComposite(org.ID, registryName, namespace, name); err == nil && existing != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("provider %s/%s/%s already exists", registryName, namespace, name))
-		return
-	}
-
 	provider := &models.Provider{
 		OrganizationID: org.ID,
 		Name:           name,
@@ -184,7 +176,15 @@ func (h *RegistryProviderResourceHandler) CreateProvider(c *gin.Context) {
 		Namespace:      namespace,
 		PublishedBy:    user.ID,
 	}
-	if err := h.providerRepo.Create(provider); err != nil {
+	if err := h.providerRepo.WithContext(c.Request.Context()).Create(provider); err != nil {
+		if repository.IsUniqueViolation(err) {
+			detail := fmt.Sprintf("provider %s/%s/%s already exists", registryName, namespace, name)
+			if registryName == "private" {
+				detail = fmt.Sprintf("a private provider named %s already exists in this organization", name)
+			}
+			regProvErr(c, http.StatusConflict, jsonapi.TitleConflict, detail)
+			return
+		}
 		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
@@ -249,12 +249,10 @@ func (h *RegistryProviderResourceHandler) DeleteProvider(c *gin.Context) {
 	if !h.requireManageProviders(c, provider.OrganizationID, "Registry provider not found") {
 		return
 	}
-	files, err := h.providerRepo.Remove(provider.ID)
-	if err != nil {
+	if err := h.providerRepo.WithContext(c.Request.Context()).Delete(provider.ID); err != nil {
 		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
-	h.removeProviderFiles(c.Request.Context(), provider, files)
 	c.Status(http.StatusNoContent)
 }
 
@@ -279,33 +277,11 @@ func (h *RegistryProviderResourceHandler) DeleteProviderByID(c *gin.Context) {
 	if !h.requireManageProviders(c, provider.OrganizationID, "Registry provider not found") {
 		return
 	}
-	files, err := h.providerRepo.Remove(provider.ID)
-	if err != nil {
+	if err := h.providerRepo.WithContext(c.Request.Context()).Delete(provider.ID); err != nil {
 		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
 		return
 	}
-	h.removeProviderFiles(c.Request.Context(), provider, files)
 	c.Status(http.StatusNoContent)
-}
-
-// removeProviderFiles best-effort deletes a deleted provider's files (binaries, SHA256SUMS,
-// signatures) from object storage: the keys its own versions and platforms named, as
-// ProviderRepository.Remove returned them. The rows are already gone, so a failure here only leaves
-// objects behind - it is logged, never fatal. A file is never taken by its path: a private and a
-// public provider of one name store under the same providers/{org}/{name}/ prefix.
-func (h *RegistryProviderResourceHandler) removeProviderFiles(ctx context.Context, provider *models.Provider, files []string) {
-	if h.storage == nil || len(files) == 0 {
-		return
-	}
-	removed := 0
-	for _, key := range files {
-		if err := h.storage.Delete(ctx, key); err != nil {
-			logger.Warnf("registry provider delete: failed to remove storage object %s: %v", key, err)
-			continue
-		}
-		removed++
-	}
-	logger.Infof("registry provider delete: removed %d/%d storage objects of provider %s", removed, len(files), provider.ID)
 }
 
 // resolveComposite authenticates, resolves the org from :name, and loads the provider by the
@@ -320,7 +296,7 @@ func (h *RegistryProviderResourceHandler) resolveComposite(c *gin.Context) (*mod
 		regProvErr(c, http.StatusNotFound, "Not Found", "Organization not found")
 		return nil, false
 	}
-	provider, err := h.providerRepo.GetByComposite(org.ID, c.Param("registry_name"), c.Param("namespace"), c.Param("provider_name"))
+	provider, err := h.providerRepo.WithContext(c.Request.Context()).GetSummaryByComposite(org.ID, c.Param("registry_name"), c.Param("namespace"), c.Param("provider_name"))
 	if err != nil {
 		regProvErr(c, http.StatusNotFound, "Not Found", "Registry provider not found")
 		return nil, false

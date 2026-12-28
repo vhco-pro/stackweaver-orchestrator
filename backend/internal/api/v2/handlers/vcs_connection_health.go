@@ -64,7 +64,7 @@ type VCSPollStateAttributes struct {
 // GetHealth reports how the provider calls, webhooks and polls of a connection go.
 // GET /api/v2/vcs-connections/:id/health
 func (h *VCSConnectionHandlerV2) GetHealth(c *gin.Context) {
-	conn := h.readableConnection(c)
+	conn, _ := h.readableConnection(c)
 	if conn == nil {
 		return
 	}
@@ -100,7 +100,7 @@ func (h *VCSConnectionHandlerV2) GetHealth(c *gin.Context) {
 // ListPollStates lists the branches followed through a connection.
 // GET /api/v2/vcs-connections/:id/poll-states
 func (h *VCSConnectionHandlerV2) ListPollStates(c *gin.Context) {
-	conn := h.readableConnection(c)
+	conn, _ := h.readableConnection(c)
 	if conn == nil {
 		return
 	}
@@ -147,25 +147,6 @@ func (h *VCSConnectionHandlerV2) ListPollStates(c *gin.Context) {
 		}
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, size, total))
-}
-
-// readableConnection returns the connection the route names, or nil after writing the error when it
-// does not exist or the caller may not read it.
-func (h *VCSConnectionHandlerV2) readableConnection(c *gin.Context) *models.VCSConnection {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
-		return nil
-	}
-	conn, err := h.vcsConnectionRepo.GetByID(id)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
-		return nil
-	}
-	if !h.authorizeVCSConnectionRead(c, conn) {
-		return nil
-	}
-	return conn
 }
 
 func writeHealthError(c *gin.Context, err error) {

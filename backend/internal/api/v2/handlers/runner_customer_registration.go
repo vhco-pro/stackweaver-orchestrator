@@ -43,6 +43,8 @@ func refuseNameInUse(runner *models.Runner, host string, now time.Time) error {
 
 var errJITRegistrationConsumed = errors.New("one-time launcher registration token consumed or expired")
 
+var errRegistrationOrganizationGone = errors.New("the agent pool organization is unavailable")
+
 func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req RegisterRequest, pool *models.AgentPool, registrationKey *models.APIKey, boundPool *uuid.UUID, apiKeyUUID, userID uuid.UUID, clientIP string) (*models.Runner, string, bool, error) {
 	if h.db == nil {
 		return nil, "", false, errors.New("launcher registration storage is unavailable")
@@ -51,6 +53,13 @@ func (h *RunnerAgentHandler) registerCustomerRunner(ctx context.Context, req Reg
 	var raw string
 	var created bool
 	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var org models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
+			Take(&org, "id = ?", pool.OrganizationID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return errRegistrationOrganizationGone
+		} else if err != nil {
+			return fmt.Errorf("locking the registration organization: %w", err)
+		}
 		keys := apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil)
 		if registrationKey != nil && registrationKey.IsJITToken {
 			used, err := keys.UseJITToken(registrationKey.ID)

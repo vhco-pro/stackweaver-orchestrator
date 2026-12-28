@@ -19,20 +19,26 @@ import (
 // Metrics is the API's metrics and the registry that serves them. It is a registry of its own and
 // never the library's global one, to which any dependency can add.
 type Metrics struct {
-	registry *prometheus.Registry
-	http     httpMetrics
-	claims   *prometheus.CounterVec
+	registry        *prometheus.Registry
+	http            httpMetrics
+	claims          *prometheus.CounterVec
+	usageReconciled *prometheus.CounterVec
 	// collected is the handle the work and launcher gauges are read from.
 	collected *sql.DB
 }
 
 // New returns the metrics of one API process, with the Go runtime and the process in them.
 func New() *Metrics {
-	m := &Metrics{registry: prometheus.NewRegistry(), http: newHTTPMetrics(), claims: newClaims()}
+	m := &Metrics{
+		registry:        prometheus.NewRegistry(),
+		http:            newHTTPMetrics(),
+		claims:          newClaims(),
+		usageReconciled: newUsageReconciled(),
+	}
 	m.registry.MustRegister(
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
-		m.http.requests, m.http.duration, m.claims,
+		m.http.requests, m.http.duration, m.claims, m.usageReconciled,
 	)
 	return m
 }

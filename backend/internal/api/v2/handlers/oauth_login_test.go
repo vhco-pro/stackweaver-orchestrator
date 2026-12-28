@@ -3,7 +3,6 @@
 package handlers
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestVerifyPKCE(t *testing.T) {
@@ -88,37 +88,43 @@ func TestServiceDiscoveryAdvertisesLoginV1(t *testing.T) {
 	r := gin.New()
 	r.GET("/.well-known/terraform.json", HandleServiceDiscovery)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/.well-known/terraform.json", nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", w.Code)
-	}
-
-	body := w.Body.String()
-	for _, want := range []string{
-		`"login.v1"`,
-		`"authz":"/oauth/authorize"`,
-		`"token":"/api/v2/oauth/token"`,
-		`"client":"terraform-cli"`,
+	for _, tt := range []struct {
+		name           string
+		apiOrigin      string
+		forwardedProto string
+		appURL         string
+		authz          string
+	}{
+		{"unset app URL", "https://api.example.test", "", "", "/oauth/authorize"},
+		{"hostname root", "https://app.example.test", "", "https://app.example.test", "/oauth/authorize"},
+		{"mounted frontend", "https://app.example.test", "", "https://app.example.test/stack", "/stack/oauth/authorize"},
+		{"nested mount behind TLS proxy", "http://app.example.test", "https", "https://app.example.test/ops/console/", "/ops/console/oauth/authorize"},
+		{"split hosts", "http://api.example.test", "https", "https://app.example.test", "https://app.example.test/oauth/authorize"},
+		{"split hosts with escaped mount", "https://api.example.test", "", "https://app.example.test/ops%20console/", "https://app.example.test/ops%20console/oauth/authorize"},
+		{"different ports on one host", "http://localhost:8022", "", "http://localhost:5173", "http://localhost:5173/oauth/authorize"},
 	} {
-		if !containsJSON(body, want) {
-			t.Errorf("discovery body missing %s; got %s", want, body)
-		}
-	}
-}
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("STACKWEAVER_APP_URL", tt.appURL)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tt.apiOrigin+"/.well-known/terraform.json", nil)
+			req.Header.Set("X-Forwarded-Proto", tt.forwardedProto)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
 
-// containsJSON checks substring presence ignoring gin's key spacing.
-func containsJSON(body, want string) bool {
-	return len(body) > 0 && (indexOf(body, want) >= 0)
-}
-
-func indexOf(s, sub string) int {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return i
-		}
+			require.Equal(t, http.StatusOK, w.Code)
+			require.JSONEq(t, `{
+				"tfe.v2": "/api/v2/",
+				"tfe.v2.1": "/api/v2/",
+				"tfe.v2.2": "/api/v2/",
+				"modules.v1": "/v1/modules/",
+				"providers.v1": "/v1/providers/",
+				"login.v1": {
+					"client": "terraform-cli",
+					"grant_types": ["authz_code"],
+					"authz": "`+tt.authz+`",
+					"token": "/api/v2/oauth/token",
+					"ports": [10000, 10010]
+				}
+			}`, w.Body.String())
+		})
 	}
-	return -1
 }

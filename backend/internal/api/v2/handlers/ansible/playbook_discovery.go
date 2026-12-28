@@ -4,6 +4,7 @@ package ansible
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -14,8 +15,10 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/ansiblefiles"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	corerepo "github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 // maxBulkImportEntries caps a single bulk-import request.
@@ -86,11 +89,13 @@ func (h *PlaybookHandler) setSyncStatus(playbook *models.AnsiblePlaybook, status
 // caller's permission (manage when write, read otherwise), and the VCS
 // connection's ownership. Writes the error response and returns nil on failure.
 type discoveryContext struct {
-	org  *models.Organization
-	conn *models.VCSConnection
+	org       *models.Organization
+	conn      *models.VCSConnection
+	userID    uuid.UUID
+	projectID uuid.UUID
 }
 
-func (h *PlaybookHandler) resolveDiscoveryContext(c *gin.Context, connectionID string, write bool) *discoveryContext {
+func (h *PlaybookHandler) resolveDiscoveryContext(c *gin.Context, connectionID, destination string, write bool) *discoveryContext {
 	org, err := h.orgRepo.GetByName(c.Param("name"))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
@@ -101,14 +106,17 @@ func (h *PlaybookHandler) resolveDiscoveryContext(c *gin.Context, connectionID s
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return nil
 	}
-	var hasPermission bool
-	if write {
-		hasPermission, err = h.rbacService.CheckOrgManageAnsible(c.Request.Context(), user.ID, org.ID)
-	} else {
-		hasPermission, err = h.rbacService.CheckOrgReadAnsible(c.Request.Context(), user.ID, org.ID)
+	ctx := c.Request.Context()
+	hasPermission, err := h.rbacService.UserInOrg(ctx, user.ID, org.ID)
+	if err == nil && hasPermission {
+		if write {
+			hasPermission, err = h.rbacService.CheckOrgManageAnsible(ctx, user.ID, org.ID)
+		} else {
+			hasPermission, err = h.rbacService.CheckOrgReadAnsible(ctx, user.ID, org.ID)
+		}
 	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking playbook permissions")
 		return nil
 	}
 	if !hasPermission {
@@ -121,12 +129,57 @@ func (h *PlaybookHandler) resolveDiscoveryContext(c *gin.Context, connectionID s
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid VCS connection ID")
 		return nil
 	}
-	conn, err := h.vcsConnectionRepo.GetByID(connID)
-	if err != nil || conn.OrganizationID != org.ID {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
+	var projectID uuid.UUID
+	if write || destination != "" {
+		var ok bool
+		projectID, ok = h.resolveProjectForOrg(c, org, destination)
+		if !ok {
+			return nil
+		}
+	}
+	if !write && projectID != uuid.Nil {
+		// Like the connection list's project filter, discovery must conceal unreadable grants.
+		readable, err := h.rbacService.ProjectReadScope(ctx, user.ID, org.ID)
+		if err != nil || !readable.HasProject(projectID) {
+			writeDiscoveryConnectionMissing(c)
+			return nil
+		}
+	}
+	conn, err := h.vcsConnectionRepo.GetInOrganization(ctx, connID, org.ID)
+	if err == nil && !connectionVisibleForDiscovery(ctx, h.rbacService, user.ID, conn) {
+		err = gorm.ErrRecordNotFound
+	}
+	if err == nil && projectID != uuid.Nil {
+		conn, err = h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnectionForProject(connID, projectID)
+	}
+	if err != nil {
+		writeDiscoveryConnectionMissing(c)
 		return nil
 	}
-	return &discoveryContext{org: org, conn: conn}
+	return &discoveryContext{org: org, conn: conn, projectID: projectID, userID: user.ID}
+}
+
+func connectionVisibleForDiscovery(ctx context.Context, permissions *rbac.Service, userID uuid.UUID, conn *models.VCSConnection) bool {
+	if conn.IsOrganizationScoped() {
+		return true
+	}
+	if manages, err := permissions.CheckOrgManageVCSSettings(ctx, userID, conn.OrganizationID); err == nil && manages {
+		return true
+	}
+	readable, err := permissions.ProjectReadScope(ctx, userID, conn.OrganizationID)
+	if err != nil {
+		return false
+	}
+	for _, project := range conn.AllowedProjects {
+		if project.OrganizationID == conn.OrganizationID && readable.HasProject(project.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+func writeDiscoveryConnectionMissing(c *gin.Context) {
+	jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "VCS connection not found")
 }
 
 // findRegisteredPlaybooks returns the playbooks registered on the given
@@ -140,7 +193,7 @@ func (h *PlaybookHandler) resolveDiscoveryContext(c *gin.Context, connectionID s
 // On a GitHub connection the repository name is matched without regard to capitals, as a delivery
 // from GitHub is: a playbook stored as Acme/Infra is the one registered for acme/infra, so an import
 // does not add it a second time.
-func (h *PlaybookHandler) findRegisteredPlaybooks(conn *models.VCSConnection, projectID uuid.UUID, repository, branch string) (map[string]*models.AnsiblePlaybook, error) {
+func (h *PlaybookHandler) findRegisteredPlaybooks(conn *models.VCSConnection, projectID uuid.UUID, repository, branch string, visible func(*models.AnsiblePlaybook) bool) (map[string]*models.AnsiblePlaybook, error) {
 	connID := conn.ID
 	list := h.playbookRepo.ListByVCSRepositoryAndBranch
 	if conn.Provider == models.VCSProviderGitHub {
@@ -159,7 +212,9 @@ func (h *PlaybookHandler) findRegisteredPlaybooks(conn *models.VCSConnection, pr
 		if projectID != uuid.Nil && pb.ProjectID != projectID {
 			continue
 		}
-		registered[strings.TrimPrefix(pb.PlaybookPath, "/")] = pb
+		if visible == nil || visible(pb) {
+			registered[strings.TrimPrefix(pb.PlaybookPath, "/")] = pb
+		}
 	}
 	return registered, nil
 }
@@ -183,7 +238,7 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 		return
 	}
 
-	dc := h.resolveDiscoveryContext(c, c.Query("vcs_connection_id"), false)
+	dc := h.resolveDiscoveryContext(c, c.Query("vcs_connection_id"), c.Query("project_id"), false)
 	if dc == nil {
 		return
 	}
@@ -211,7 +266,14 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 
 	candidates := ansiblefiles.Playbooks(files, scopePath)
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn, uuid.Nil, repository, branch)
+	registered, err := h.findRegisteredPlaybooks(dc.conn, uuid.Nil, repository, branch, func(playbook *models.AnsiblePlaybook) bool {
+		if playbook.Project.OrganizationID != dc.org.ID {
+			return false
+		}
+		mayRead, err := h.rbacService.CheckAnsibleResourcePermission(c.Request.Context(), dc.userID,
+			rbac.ResourceTypeAnsiblePlaybook, playbook.ID.String(), rbac.PermissionAnsiblePlaybookRead, &playbook.ProjectID)
+		return err == nil && mayRead
+	})
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
@@ -272,6 +334,7 @@ func (r *BulkImportRequest) PrimaryType() (string, bool) {
 // an error. Name collisions (globally unique names) are resolved by walking the
 // deterministic candidate list and retrying on unique-constraint violations.
 func (h *PlaybookHandler) importOnePlaybook(
+	ctx context.Context,
 	registered map[string]*models.AnsiblePlaybook,
 	projectID uuid.UUID, connID uuid.UUID,
 	repository, branch, filePath, requestedName, sourceMode string,
@@ -295,10 +358,10 @@ func (h *PlaybookHandler) importOnePlaybook(
 			PlaybookPath:    filePath,
 			SourceMode:      normalizeSourceMode(sourceMode),
 		}
-		err := h.playbookRepo.Create(playbook)
+		err := h.playbookRepo.CreateWithVCSConnection(ctx, playbook)
 		if err == nil {
 			registered[filePath] = playbook
-			h.enqueueInitialSync(playbook)
+			h.enqueueInitialSync(playbook) //nolint:contextcheck // the sync outlives the request that asked for it
 			return playbook, true, nil
 		}
 		// corerepo, not repository: this function's `repository` parameter is a VCS repo name and
@@ -328,7 +391,7 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 		return
 	}
 
-	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, true)
+	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, req.ProjectID, true)
 	if dc == nil {
 		return
 	}
@@ -342,12 +405,7 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 		return
 	}
 
-	projectID, ok := h.resolveProjectForOrg(c, dc.org, req.ProjectID)
-	if !ok {
-		return
-	}
-
-	registered, err := h.findRegisteredPlaybooks(dc.conn, projectID, req.Repository, req.Branch)
+	registered, err := h.findRegisteredPlaybooks(dc.conn, dc.projectID, req.Repository, req.Branch, nil)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
@@ -358,8 +416,11 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 	playbooks := make([]jsonapi.Resource[PlaybookAttributes], 0, len(req.Playbooks))
 	meta := BulkImportMeta{FailedRows: []BulkImportFailure{}}
 	for _, entry := range req.Playbooks {
-		playbook, wasCreated, err := h.importOnePlaybook(registered, projectID, dc.conn.ID, req.Repository, req.Branch, entry.Path, entry.Name, req.SourceMode)
+		playbook, wasCreated, err := h.importOnePlaybook(c.Request.Context(), registered, dc.projectID, dc.conn.ID, req.Repository, req.Branch, entry.Path, entry.Name, req.SourceMode)
 		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			writeDiscoveryConnectionMissing(c)
+			return
 		case err != nil:
 			meta.Failed++
 			meta.FailedRows = append(meta.FailedRows, BulkImportFailure{Path: entry.Path, Error: err.Error()})
@@ -420,7 +481,7 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		return
 	}
 
-	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, true)
+	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, req.ProjectID, true)
 	if dc == nil {
 		return
 	}
@@ -434,20 +495,19 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		return
 	}
 
-	projectID, ok := h.resolveProjectForOrg(c, dc.org, req.ProjectID)
-	if !ok {
-		return
-	}
-
-	registered, err := h.findRegisteredPlaybooks(dc.conn, projectID, req.Repository, req.Branch)
+	registered, err := h.findRegisteredPlaybooks(dc.conn, dc.projectID, req.Repository, req.Branch, nil)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
 	}
 
-	playbook, wasCreated, err := h.importOnePlaybook(registered, projectID, dc.conn.ID, req.Repository, req.Branch, req.Path, req.Name, req.SourceMode)
+	playbook, wasCreated, err := h.importOnePlaybook(c.Request.Context(), registered, dc.projectID, dc.conn.ID, req.Repository, req.Branch, req.Path, req.Name, req.SourceMode)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		writeDiscoveryConnectionMissing(c)
+		return
+	}
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to register playbook: %v", err))
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Registering the playbook: %v", err))
 		return
 	}
 	if wasCreated {

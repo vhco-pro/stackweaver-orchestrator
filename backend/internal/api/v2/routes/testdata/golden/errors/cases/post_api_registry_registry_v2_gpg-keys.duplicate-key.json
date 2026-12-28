@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/registry/:registry/v2/gpg-keys",
+  "case": "duplicate-key",
+  "summary": "The organization already has this GPG key.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "GPG key 9FDEA9EA70FFAA2C already exists",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

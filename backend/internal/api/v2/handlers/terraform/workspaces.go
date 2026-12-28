@@ -5,6 +5,7 @@ package terraform
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/autoapply"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
@@ -54,7 +56,9 @@ type WorkspaceHandlerV2 struct {
 	// recorder writes the workspace's create, update and delete events; nil records nothing.
 	recorder coreaudit.Recorder
 	// nameChecked, set only by tests, runs after a request found its workspace name free.
-	nameChecked func()
+	nameChecked            func()
+	projectMoveVariableKey []byte
+	projectMoveStep        func(int) error // Tests can pause or interrupt the move after a numbered step.
 }
 
 func NewWorkspaceHandlerV2(
@@ -102,13 +106,16 @@ func (e *errPoolRefused) Error() string { return e.detail }
 // and a missing pool all answer "Agent pool not found", so the answer does not confirm that the
 // identifier is real. The pool row stays locked FOR SHARE until tx commits, so the write it
 // authorizes is ordered before or after a concurrent revocation (#1261, D2).
-func checkPoolLocked(tx *gorm.DB, poolID uuid.UUID, workspaceID string, projectID uuid.UUID) error {
+func checkPoolLocked(tx *gorm.DB, poolID uuid.UUID, workspaceID string, projectID uuid.UUID, create bool) error {
 	const notFound = "Agent pool not found"
 	var orgIDs []uuid.UUID
 	if err := tx.Model(&models.Project{}).Where("id = ?", projectID).Pluck("organization_id", &orgIDs).Error; err != nil {
 		return fmt.Errorf("reading the workspace's organization: %w", err)
 	}
 	if len(orgIDs) == 0 {
+		if create {
+			return gorm.ErrRecordNotFound
+		}
 		return &errPoolRefused{detail: notFound}
 	}
 	pool, err := repository.NewAgentPoolRepository(tx).PolicyFor(orgIDs[0], poolID, true)
@@ -223,6 +230,65 @@ func ApplyProviderLockMode(c *gin.Context, target *string, mode ProviderLockMode
 	return false
 }
 
+const (
+	defaultPlanExpiryHours = 336
+	maxPlanExpiryHours     = 8760
+)
+
+type autoApplyPolicyInput struct {
+	jsonapi.NotNull[string]
+}
+
+func (p *autoApplyPolicyInput) UnmarshalJSON(raw []byte) error {
+	if err := p.NotNull.UnmarshalJSON(raw); err != nil {
+		p.Value = ""
+	}
+	return nil
+}
+
+type planExpiryHoursInput struct {
+	jsonapi.NotNull[int]
+}
+
+func (h *planExpiryHoursInput) UnmarshalJSON(raw []byte) error {
+	if err := h.NotNull.UnmarshalJSON(raw); err != nil {
+		h.Value = -1
+	}
+	return nil
+}
+
+type workspaceAutoApplySettings struct {
+	AutoApplyPolicy autoApplyPolicyInput `json:"auto-apply-policy,omitempty" doc:"Use all-changes, creates-and-updates or creates-only. Defaults to all-changes on create."`
+	PlanExpiryHours planExpiryHoursInput `json:"plan-expiry-hours,omitempty" doc:"Confirmation window from 0 to 8760 hours. Zero disables expiry. Defaults to 336 on create."`
+}
+
+func (s workspaceAutoApplySettings) apply(c *gin.Context, workspace *models.Workspace, changes map[string]any) bool {
+	if s.AutoApplyPolicy.Present {
+		switch s.AutoApplyPolicy.Value {
+		case autoapply.AllChanges, autoapply.CreatesAndUpdates, autoapply.CreatesOnly:
+		default:
+			jsonapi.WriteAttributeError(c, "Invalid Attribute", "auto-apply-policy", "auto-apply-policy must be all-changes, creates-and-updates or creates-only")
+			return false
+		}
+		if changes != nil && workspace.AutoApplyPolicy != s.AutoApplyPolicy.Value {
+			changes["auto_apply_policy"] = s.AutoApplyPolicy.Value
+		}
+		workspace.AutoApplyPolicy = s.AutoApplyPolicy.Value
+	}
+	if s.PlanExpiryHours.Present {
+		hours := s.PlanExpiryHours.Value
+		if s.PlanExpiryHours.Null || hours < 0 || hours > maxPlanExpiryHours {
+			jsonapi.WriteAttributeError(c, "Invalid Attribute", "plan-expiry-hours", "plan-expiry-hours must be an integer from 0 to 8760")
+			return false
+		}
+		if changes != nil && workspace.PlanExpiryHours != hours {
+			changes["plan_expiry_hours"] = hours
+		}
+		workspace.PlanExpiryHours = hours
+	}
+	return true
+}
+
 // saveWorkspace writes a workspace in one transaction on the request context, after checking the pool
 // that becomes active under the pool lock. loaded is the workspace as the request read it, of which
 // only what the edit changed is written, or nil to create it. writeAssignment false leaves
@@ -232,13 +298,28 @@ func ApplyProviderLockMode(c *gin.Context, target *string, mode ProviderLockMode
 func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, loaded, workspace *models.Workspace, writeAssignment, decidesVCS bool, check *uuid.UUID, vcsUpdate *repository.WorkspaceVCSUpdate, changes map[string]any) bool {
 	create := loaded == nil
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		repo := repository.NewWorkspaceRepository(tx)
+		if !create {
+			if err := repo.LockMutation(workspace.ID); err != nil {
+				return err
+			}
+			var current models.Workspace
+			if err := tx.Select("project_id").Take(&current, "id = ?", workspace.ID).Error; err != nil {
+				return err
+			}
+			if current.ProjectID != workspace.ProjectID {
+				return repository.ErrWorkspaceProjectChanged
+			}
+		}
 		if check != nil {
-			if err := checkPoolLocked(tx, *check, workspace.ID, workspace.ProjectID); err != nil {
+			if err := checkPoolLocked(tx, *check, workspace.ID, workspace.ProjectID, create); err != nil {
 				return err
 			}
 		}
-		repo := repository.NewWorkspaceRepository(tx)
 		if create {
+			if err := repository.CheckWorkspaceVCSLink(tx, workspace, true); err != nil {
+				return err
+			}
 			return repo.Create(workspace)
 		}
 		if vcsUpdate == nil {
@@ -270,8 +351,18 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, loaded, workspace *mo
 		return true
 	case apierror.StateMutationConflict(c, err):
 		return false
+	case errors.Is(err, repository.ErrVCSConnectionUnavailable):
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
+	case apierror.ProjectNotFound(c, err):
+		return false
+	case create && errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
 	case errors.As(err, &refused):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", refused.detail)
+	case errors.Is(err, repository.ErrWorkspaceProjectChanged):
+		writeWorkspaceProjectChanged(c)
+	case errors.Is(err, gorm.ErrRecordNotFound) && !create:
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 	case errors.As(err, &gitSource):
 		writeInvalidGitSource(c, gitSource)
 	case errors.Is(err, repository.ErrWorkspaceVCSRepositoryRequired):
@@ -449,7 +540,11 @@ func (h *WorkspaceHandlerV2) checkIdentityBindingOffered(c *gin.Context, workspa
 	resolved := *workspace
 	if resolved.Project.ID == uuid.Nil {
 		if err := h.db.Preload("Organization").First(&resolved.Project, "id = ?", workspace.ProjectID).Error; err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			if before == nil && errors.Is(err, gorm.ErrRecordNotFound) {
+				jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+			} else {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			}
 			return false
 		}
 	}
@@ -483,7 +578,7 @@ func (h *WorkspaceHandlerV2) checkIdentityBindingOffered(c *gin.Context, workspa
 // The installation is looked up within the organization. Several organizations may be connected
 // through one GitHub App installation, each with a connection row of its own, and an unscoped
 // lookup would hand back whichever row came first.
-func (h *WorkspaceHandlerV2) vcsRepoConnectionID(c *gin.Context, repo *VCSRepoRequest, organizationID uuid.UUID) (*uuid.UUID, bool) {
+func (h *WorkspaceHandlerV2) vcsRepoConnectionID(c *gin.Context, repo *VCSRepoRequest, organizationID, projectID uuid.UUID) (*uuid.UUID, bool) {
 	switch {
 	case repo.GHAInstallationID != "":
 		conn, err := h.vcsConnectionRepo.GetByInstallationIDAndOrganization(repo.GHAInstallationID, organizationID)
@@ -502,9 +597,9 @@ func (h *WorkspaceHandlerV2) vcsRepoConnectionID(c *gin.Context, repo *VCSRepoRe
 		}
 		return nil, true
 	default:
-		conns, err := h.vcsConnectionRepo.ListByOrganization(organizationID)
+		conns, err := h.vcsConnectionRepo.OrganizationScope().WithContext(c.Request.Context()).VCSConnectionsForProject(projectID)
 		if err != nil {
-			apierror.Internal(c, "Failed to list the VCS connections", err)
+			apierror.Internal(c, "Listing the VCS connections", err)
 			return nil, false
 		}
 		switch len(conns) {
@@ -583,7 +678,7 @@ func (h *WorkspaceHandlerV2) workspaceVCSUpdate(c *gin.Context, workspace *model
 		update.IngressSubmodules = repo.IngressSubmodules
 		update.TagsRegex = repo.TagsRegex
 		if !flatConnection || repo.OAuthTokenID != "" || repo.GHAInstallationID != "" {
-			id, ok := h.vcsRepoConnectionID(c, repo, orgID)
+			id, ok := h.vcsRepoConnectionID(c, repo, orgID, workspace.ProjectID)
 			if !ok {
 				return nil, false
 			}
@@ -665,6 +760,7 @@ type CreateWorkspaceRequestV2 struct {
 			AutoApply           *bool           `json:"auto-apply,omitempty"`
 			AutoApplyRunTrigger *bool           `json:"auto-apply-run-trigger,omitempty"`
 			UnsupportedAutoDestroyOptions
+			workspaceAutoApplySettings
 			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
 			ExecutionMode              string                             `json:"execution-mode,omitempty"`
 			AgentPoolID                *string                            `json:"agent-pool-id,omitempty"`
@@ -902,6 +998,19 @@ func (h *WorkspaceHandlerV2) workspaceResponseWithTags(c *gin.Context, workspace
 	return resp
 }
 
+type workspaceUpdate struct {
+	writeAssignment bool
+	decidesVCS      bool
+	vcs             *repository.WorkspaceVCSUpdate
+	checkPool       *uuid.UUID
+	changes         map[string]any
+}
+
+// linksRepository reports that the update chose a repository, whose webhooks may need registering.
+func (u *workspaceUpdate) linksRepository() bool {
+	return u.vcs != nil && !u.vcs.Disconnect
+}
+
 // UpdateWorkspaceRequestV2 uses JSON:API format (TFE-compatible)
 type UpdateWorkspaceRequestV2 struct {
 	Data struct {
@@ -921,6 +1030,7 @@ type UpdateWorkspaceRequestV2 struct {
 			AutoApply           *bool                    `json:"auto-apply,omitempty"`
 			AutoApplyRunTrigger *bool                    `json:"auto-apply-run-trigger,omitempty"`
 			UnsupportedAutoDestroyOptions
+			workspaceAutoApplySettings
 			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
 			StatePublicationProfile    *string                            `json:"state-publication-profile,omitempty"`
 			ExecutionMode              string                             `json:"execution-mode,omitempty"`
@@ -942,7 +1052,8 @@ type UpdateWorkspaceRequestV2 struct {
 			ForceDelete                *bool                              `json:"force-delete,omitempty"`
 		} `json:"attributes"`
 		Relationships *struct {
-			TagBindings *wsTagBindingsRel `json:"tag-bindings,omitempty"`
+			TagBindings *wsTagBindingsRel          `json:"tag-bindings,omitempty"`
+			Project     jsonapi.RelationshipUpdate `json:"project,omitempty"`
 		} `json:"relationships,omitempty"`
 	} `json:"data"`
 }
@@ -1063,8 +1174,10 @@ func triggerListConflictResponse(c *gin.Context) {
 //
 // Stackweaver models tags as key/value *bindings* (not legacy flat names), so the legacy name filters
 // map onto binding *keys*: `search[tags]=env` matches workspaces whose effective tags contain key `env`
-// (any value). The key/value `filter[tagged]` path matches on exact key=value. All filters use AND
-// semantics (a workspace must satisfy every include term and no exclude term), matching TFE.
+// (any value). The `filter[tagged]` path matches an exact key and, when nonempty, an exact value.
+// Stackweaver's `filter[tagged][N][match-empty]=true` keeps that comparison exact when the value is
+// omitted or empty. All filters use AND semantics (a workspace must satisfy every include term and
+// no exclude term), matching TFE.
 
 // wsParseCommaList splits a comma-separated query value into trimmed, non-empty items.
 func wsParseCommaList(v string) []string {
@@ -1077,60 +1190,69 @@ func wsParseCommaList(v string) []string {
 	return out
 }
 
-// wsParseTaggedFilter reads filter[tagged][N][key]/[value] pairs (contiguous from index 0).
-func wsParseTaggedFilter(c *gin.Context) []models.TagBinding {
-	var out []models.TagBinding
+// parseWorkspaceSearch validates search options before reading the fleet.
+func parseWorkspaceSearch(c *gin.Context) (repository.WorkspaceSearchFilter, bool, bool, error) {
+	filter := repository.WorkspaceSearchFilter{
+		Name:           c.Query("search[name]"),
+		WildcardName:   c.Query("search[wildcard-name]"),
+		Text:           c.Query("q"),
+		IncludeTagKeys: wsParseCommaList(c.Query("search[tags]")),
+		ExcludeTagKeys: wsParseCommaList(c.Query("search[exclude-tags]")),
+	}
+	if strings.Contains(strings.TrimSuffix(strings.TrimPrefix(filter.WildcardName, "*"), "*"), "*") {
+		return filter, false, false, errors.New("search[wildcard-name] allows '*' only at the start or end")
+	}
+	if project, present := c.GetQuery("filter[project][id]"); present {
+		// Project IDs are opaque to the caller. An unrecognized ID matches nothing.
+		id, _ := uuid.Parse(project)
+		filter.ProjectID = &id
+	}
+	if statuses, present := c.GetQuery("filter[current-run][status]"); present {
+		for _, raw := range strings.Split(statuses, ",") {
+			status := models.RunStatus(strings.TrimSpace(raw))
+			if !status.IsFinal() && !status.IsNonFinal() {
+				return filter, false, false, fmt.Errorf("unknown current run status %q", status)
+			}
+			filter.RunStatuses = append(filter.RunStatuses, status)
+		}
+	}
+	group, hasGroup := c.GetQuery("filter[status-group]")
+	if hasGroup {
+		filter.StatusGroup = repository.WorkspaceStatusGroup(group)
+		switch filter.StatusGroup {
+		case repository.WorkspaceNeedsAttention, repository.WorkspaceOnHold, repository.WorkspaceErrored,
+			repository.WorkspaceRunning, repository.WorkspaceSuccess:
+		default:
+			return filter, false, false, fmt.Errorf("unknown workspace status group %q", group)
+		}
+	}
+	if order, present := c.GetQuery("sort"); present {
+		switch strings.TrimPrefix(order, "-") {
+		case "name", "current-run.created-at", "latest-change-at":
+			filter.Sort = order
+		default:
+			return filter, false, false, fmt.Errorf("unknown workspace sort %q", order)
+		}
+	}
 	for i := 0; ; i++ {
 		key := strings.TrimSpace(c.Query(fmt.Sprintf("filter[tagged][%d][key]", i)))
 		if key == "" {
 			break
 		}
-		out = append(out, models.TagBinding{Key: key, Value: c.Query(fmt.Sprintf("filter[tagged][%d][value]", i))})
-	}
-	return out
-}
-
-// wsTagFilter captures a parsed set of workspace tag filters and whether any are active.
-type wsTagFilter struct {
-	includeKeys  []string            // search[tags] → effective tags must contain these keys
-	excludeKeys  []string            // search[exclude-tags] → effective tags must NOT contain these keys
-	includePairs []models.TagBinding // filter[tagged] → effective tags must contain these key=value pairs
-}
-
-func wsParseTagFilter(c *gin.Context) wsTagFilter {
-	return wsTagFilter{
-		includeKeys:  wsParseCommaList(c.Query("search[tags]")),
-		excludeKeys:  wsParseCommaList(c.Query("search[exclude-tags]")),
-		includePairs: wsParseTaggedFilter(c),
-	}
-}
-
-func (f wsTagFilter) active() bool {
-	return len(f.includeKeys) > 0 || len(f.excludeKeys) > 0 || len(f.includePairs) > 0
-}
-
-// matches reports whether a workspace's effective tags satisfy every filter term.
-func (f wsTagFilter) matches(eff []models.TagBinding) bool {
-	byKey := make(map[string]string, len(eff))
-	for _, t := range eff {
-		byKey[t.Key] = t.Value
-	}
-	for _, k := range f.includeKeys {
-		if _, ok := byKey[k]; !ok {
-			return false
+		tag := repository.WorkspaceSearchTag{Key: key}
+		value := c.Query(fmt.Sprintf("filter[tagged][%d][value]", i))
+		if value != "" || c.Query(fmt.Sprintf("filter[tagged][%d][match-empty]", i)) == "true" {
+			tag.Value = &value
 		}
+		filter.Tags = append(filter.Tags, tag)
 	}
-	for _, p := range f.includePairs {
-		if v, ok := byKey[p.Key]; !ok || v != p.Value {
-			return false
-		}
+
+	counts, hasCounts := c.GetQuery("status-group-counts")
+	if hasCounts && counts != "true" && counts != "false" {
+		return filter, false, false, errors.New("status-group-counts must be true or false")
 	}
-	for _, k := range f.excludeKeys {
-		if _, ok := byKey[k]; ok {
-			return false
-		}
-	}
-	return true
+	_, hasText := c.GetQuery("q")
+	return filter, hasText || hasGroup || hasCounts, counts == "true", nil
 }
 
 // wsEffectiveTagsBatch computes each workspace's effective tags (project-inherited + own, own wins on a
@@ -1154,11 +1276,11 @@ func wsEffectiveTagsBatch(db *gorm.DB, workspaces []models.Workspace) (map[strin
 
 	projTags, err := tagRepo.ListByProjects(projectIDs)
 	if err != nil {
-		return nil, fmt.Errorf("failed to batch-load project tag bindings: %w", err)
+		return nil, fmt.Errorf("loading project tag bindings in a batch: %w", err)
 	}
 	ownTags, err := tagRepo.ListByWorkspaces(wsIDs)
 	if err != nil {
-		return nil, fmt.Errorf("failed to batch-load workspace tag bindings: %w", err)
+		return nil, fmt.Errorf("loading workspace tag bindings in a batch: %w", err)
 	}
 
 	result := make(map[string][]models.TagBinding, len(workspaces))
@@ -1208,192 +1330,217 @@ func wsEffTagRelation(wsID string, eff []models.TagBinding) (*jsonapi.ManyRelati
 // ListByOrganization lists workspaces by organization name (TFE-compatible)
 // GET /api/v2/organizations/:name/workspaces
 func (h *WorkspaceHandlerV2) ListByOrganization(c *gin.Context) {
-	orgName := c.Param("name")
-
-	org, err := h.orgRepo.GetByName(orgName)
+	filter, native, countGroups, err := parseWorkspaceSearch(c)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		jsonapi.WriteError(c, http.StatusBadRequest, "Invalid workspace search", err.Error())
 		return
 	}
 
-	// Get user for permission checking
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+	scope, userID, ok := h.workspaceFleetScope(c)
+	if !ok {
 		return
 	}
-
-	// A caller outside the organization is answered as for one that does not exist.
-	member, err := h.rbacService.UserInOrg(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !member {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
-		return
-	}
-
-	// Check if user has organization-level read-workspaces permission
-	hasOrgReadWorkspaces, err := h.rbacService.CheckOrgReadWorkspaces(c.Request.Context(), user.ID, org.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
+	ctx := c.Request.Context()
+	orgID := scope.OrganizationID
+	includeProject := slices.Contains(wsParseCommaList(c.Query("include")), "project")
+	var projectScope repository.ReadScope
+	if includeProject || filter.ProjectID != nil {
+		projectScope, err = h.rbacService.ProjectReadScope(ctx, userID, orgID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking project permissions")
+			return
+		}
+		if filter.ProjectID != nil && !projectScope.HasProject(*filter.ProjectID) {
+			scope = repository.ReadScope{}
+		}
 	}
 
-	// Support TFE-style pagination: page[size] and page[number]
-	pageNumber, pageSize := jsonapi.PageParams(c, 20, 100)
-	offset := jsonapi.Offset(pageNumber, pageSize)
-
-	// Tag filtering (data.tfe_workspace_ids). When active, we load the full accessible set and filter on
-	// effective tags in memory so pagination + totals reflect the *filtered* result; the DB can't express
-	// effective-tag (project-inherited) matching in one query. Otherwise keep the paginated fast path.
-	tagFilter := wsParseTagFilter(c)
+	page, size := jsonapi.PageParams(c, 20, 100)
 	includeEff := wsEffectiveTagBindingsRequested(c)
-	repoLimit, repoOffset := pageSize, offset
-	if tagFilter.active() {
-		repoLimit, repoOffset = -1, 0 // -1 disables GORM's LIMIT → load all, then filter+paginate below
+	var meta struct {
+		jsonapi.PaginationMeta
+		FleetSearch bool                              `json:"fleet-search,omitempty"`
+		Counts      *repository.WorkspaceSearchCounts `json:"status-group-counts,omitempty"`
 	}
-
-	var workspaces []models.Workspace
-	var total int64
-
-	// Every caller, a user or a team or project token, lists exactly the workspaces it could read one
-	// by one. A caller who may view all workspaces reads every one, so its listing is the whole
-	// organization, paginated in the database; anyone else's is filtered by the same rbac evaluation
-	// the single-workspace read uses.
-	if hasOrgReadWorkspaces {
-		workspaces, total, err = h.workspaceRepo.WithContext(c.Request.Context()).ListByOrganization(orgName, repoLimit, repoOffset)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workspaces")
-			return
-		}
-	} else {
-		scope, err := h.rbacService.WorkspaceReadScope(c.Request.Context(), user.ID, org.ID, rbac.PermissionWorkspaceRead)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-			return
-		}
-		workspaces, total, err = h.workspaceRepo.WithContext(c.Request.Context()).ListReadable(scope, repoLimit, repoOffset)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list workspaces")
-			return
-		}
-	}
-
-	// effByWs holds each response workspace's effective tags, populated when the caller asked to embed
-	// them (?include=effective_tag_bindings) or when a tag filter needs them for matching.
+	meta.FleetSearch = native
+	var rows []repository.WorkspaceSearchRow
+	var latestRuns, assessments map[string]*repository.LatestRunSummary
 	var effByWs map[string][]models.TagBinding
-
-	if tagFilter.active() {
-		// Compute effective tags across the full loaded set, keep only matches, then paginate in memory.
-		effAll, err := wsEffectiveTagsBatch(h.db, workspaces)
+	var installationVersion string
+	err = h.readWorkspaceFleet(ctx, func(tx *gorm.DB) error {
+		repo := repository.NewWorkspaceRepository(tx)
+		var total int64
+		rows, total, err = repo.Search(scope, filter, size, jsonapi.Offset(page, size))
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to compute effective tags")
-			return
+			return err
 		}
-		filtered := make([]models.Workspace, 0, len(workspaces))
-		for i := range workspaces {
-			if tagFilter.matches(effAll[workspaces[i].ID]) {
-				filtered = append(filtered, workspaces[i])
+		meta.PaginationMeta = jsonapi.NewPaginationMeta(page, size, total)
+		if countGroups {
+			counts, err := repo.SearchCounts(scope, filter)
+			if err != nil {
+				return err
+			}
+			meta.Counts = &counts
+		}
+
+		ids := make([]string, len(rows))
+		for i := range rows {
+			ids[i] = rows[i].ID
+		}
+		runRepo := repository.NewRunRepository(tx)
+		latestRuns, err = runRepo.GetLatestByWorkspaceIDs(ids)
+		if err != nil {
+			return fmt.Errorf("reading latest workspace runs: %w", err)
+		}
+		assessments, err = runRepo.LatestAssessmentsByWorkspaceIDs(ids)
+		if err != nil {
+			return fmt.Errorf("reading latest workspace assessments: %w", err)
+		}
+		if includeEff {
+			workspaces := make([]models.Workspace, len(rows))
+			for i := range rows {
+				workspaces[i] = rows[i].Workspace
+			}
+			effByWs, err = wsEffectiveTagsBatch(tx, workspaces)
+			if err != nil {
+				return err
 			}
 		}
-		total = int64(len(filtered))
-		// Apply the requested page over the filtered result.
-		start := offset
-		if start > len(filtered) {
-			start = len(filtered)
-		}
-		end := start + pageSize
-		if end > len(filtered) {
-			end = len(filtered)
-		}
-		workspaces = filtered[start:end]
-		effByWs = effAll // reused below; superset is fine (only paginated IDs are looked up)
-	} else if includeEff {
-		// No filtering, but the caller wants effective tags embedded for this page.
-		effByWs, err = wsEffectiveTagsBatch(h.db, workspaces)
+		// Search already preloaded each workspace's project and organization.
+		installationVersion, err = repository.ReadInstallationTofuVersion(tx)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to compute effective tags")
-			return
+			return fmt.Errorf("reading the default OpenTofu version: %w", err)
 		}
-	}
-
-	// Format workspaces in TFE-compatible JSON:API format
-	workspacesData := make([]*WorkspaceResource, len(workspaces))
-
-	// Fetch latest run per workspace in a single batch query (avoids N+1)
-	workspaceIDs := make([]string, len(workspaces))
-	for i := range workspaces {
-		workspaceIDs[i] = workspaces[i].ID
-	}
-	latestRuns, err := h.runRepo.GetLatestByWorkspaceIDs(workspaceIDs)
+		return nil
+	})
 	if err != nil {
-		// Non-fatal: log and continue without run data
-		logger.Warnf("Failed to batch-fetch latest runs for workspace list: %v", err)
-		latestRuns = map[string]*repository.LatestRunSummary{}
-	}
-
-	assessments, err := h.runRepo.LatestAssessmentsByWorkspaceIDs(workspaceIDs)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read assessment results")
+		writeWorkspaceSearchError(c, err)
 		return
 	}
+
 	includeAssessments := assessmentIncludeRequested(c)
-
+	permissions := h.permissionResolver(c)
+	includedProjects := make(map[uuid.UUID]bool)
 	var included []any
-	permissions := h.permissionResolver(c).withOrganization(org.ID, workspaces)
-	versions := h.versionRenderer()
-	for i := range workspaces {
-		wsData := formatWorkspaceResponse(&workspaces[i], h.vcsConnectionRepo)
-		wsData.Attributes.TerraformVersion = versions.version(&workspaces[i])
-		permissions.apply(wsData, &workspaces[i])
+	data := make([]*WorkspaceResource, len(rows))
+	for i := range rows {
+		ws := &rows[i].Workspace
+		conn := ws.VCSConnection
+		if conn != nil && conn.OrganizationID != orgID {
+			conn = nil
+		}
+		resource := formatWorkspaceWithConnection(ws, conn)
+		resource.Attributes.LatestChangeAt = jsonapi.FormatTime(rows[i].LatestChangeAt)
+		resource.Attributes.TerraformVersion = settings.EffectiveTofuVersion(ws, installationVersion).Value
+		permissions.projectOrg[ws.ProjectID] = orgID
+		permissions.apply(resource, ws)
 
-		// Add current-run relationship if a run exists
-		if run, ok := latestRuns[workspaces[i].ID]; ok {
-			r := jsonapi.ToOne(run.ID, "runs")
-			wsData.Relationships.CurrentRun = &r
+		if run, ok := latestRuns[ws.ID]; ok {
+			rel := jsonapi.ToOne(run.ID, "runs")
+			resource.Relationships.CurrentRun = &rel
 			included = append(included, formatRunForInclusion(run))
 		}
-
-		// Embed effective tag bindings when ?include=effective_tag_bindings was requested (the tfe
-		// provider's data.tfe_workspace_ids tag_filters path relies on this to read each workspace's tags).
 		if includeEff {
-			linkage, inc := wsEffTagRelation(workspaces[i].ID, effByWs[workspaces[i].ID])
-			wsData.Relationships.EffectiveTagBindings = linkage
-			for _, r := range inc {
-				included = append(included, r)
+			linkage, tags := wsEffTagRelation(ws.ID, effByWs[ws.ID])
+			resource.Relationships.EffectiveTagBindings = linkage
+			for _, tag := range tags {
+				included = append(included, tag)
 			}
 		}
-
-		current := assessments[workspaces[i].ID]
-		decorateAssessment(wsData, current)
+		if includeProject && !includedProjects[ws.ProjectID] && projectScope.HasProject(ws.ProjectID) {
+			includedProjects[ws.ProjectID] = true
+			included = append(included, jsonapi.Resource[workspaceProjectAttributes]{
+				ID: ws.ProjectID.String(), Type: "projects",
+				Attributes: workspaceProjectAttributes{Name: ws.Project.Name},
+			})
+		}
+		current := assessments[ws.ID]
+		decorateAssessment(resource, current)
 		if current != nil && includeAssessments {
 			included = append(included, assessmentResource(current))
 		}
-
-		workspacesData[i] = wsData
+		data[i] = resource
 	}
 
-	// TFE-compatible response format with sideloaded run data
-	response := jsonapi.Document{
-		Data: workspacesData,
-		Meta: jsonapi.NewPaginationMeta(pageNumber, pageSize, total),
-	}
+	response := jsonapi.Document{Data: data, Meta: meta}
 	if len(included) > 0 {
 		response.Included = included
 	}
 	jsonapi.WriteDoc(c, http.StatusOK, response)
 }
 
+// workspaceFleetScope checks membership and resolves the effective subject of both fleet routes.
+func (h *WorkspaceHandlerV2) workspaceFleetScope(c *gin.Context) (repository.ReadScope, uuid.UUID, bool) {
+	ctx := c.Request.Context()
+	org, err := h.orgRepo.WithContext(ctx).GetByName(c.Param("name"))
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return repository.ReadScope{}, uuid.Nil, false
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return repository.ReadScope{}, uuid.Nil, false
+	}
+	member, err := h.rbacService.UserInOrg(ctx, user.ID, org.ID)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking organization membership")
+		return repository.ReadScope{}, uuid.Nil, false
+	}
+	if !member {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return repository.ReadScope{}, uuid.Nil, false
+	}
+
+	scope, err := h.rbacService.WorkspaceReadScope(ctx, user.ID, org.ID, rbac.PermissionWorkspaceRead)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Checking workspace permissions")
+		return repository.ReadScope{}, uuid.Nil, false
+	}
+	return scope, user.ID, true
+}
+
+func (h *WorkspaceHandlerV2) readWorkspaceFleet(ctx context.Context, read func(*gorm.DB) error) error {
+	return h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL statement_timeout = '10s'").Error; err != nil {
+			return fmt.Errorf("setting workspace search timeout: %w", err)
+		}
+		return read(tx)
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+}
+
+func writeWorkspaceSearchError(c *gin.Context, err error) {
+	var dbErr interface{ SQLState() string }
+	if errors.As(err, &dbErr) && dbErr.SQLState() == "57014" && c.Request.Context().Err() == nil {
+		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Workspace search timed out", "Retry the workspace search")
+		return
+	}
+	logger.Warnf("Searching workspaces: %v", err)
+	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Searching workspaces")
+}
+
+type workspaceProjectAttributes struct {
+	Name string `json:"name"`
+}
+
 // formatWorkspaceResponse formats a workspace model into TFE-compatible JSON:API format
 // Based on: https://developer.hashicorp.com/terraform/enterprise/api-docs/workspaces
 func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*repository.VCSConnectionRepository) *WorkspaceResource {
+	var conn *models.VCSConnection
+	if len(vcsConnRepo) > 0 {
+		conn = storedVCSConnection(vcsConnRepo[0], workspace)
+	}
+	return formatWorkspaceWithConnection(workspace, conn)
+}
+
+func formatWorkspaceWithConnection(workspace *models.Workspace, storedConn *models.VCSConnection) *WorkspaceResource {
 	attrs := WorkspaceAttributes{
 		Name:               workspace.Name,
 		TerraformVersion:   workspace.TofuVersion,
 		WorkingDirectory:   workspace.WorkingDirectory,
 		AutoApply:          workspace.AutoApply,
+		AutoApplyPolicy:    workspace.AutoApplyPolicy,
+		PlanExpiryHours:    workspace.PlanExpiryHours,
 		AutoQueueRuns:      workspace.AutoQueueRuns,
 		QueueAllRuns:       workspace.QueueAllRuns,
 		SpeculativeEnabled: workspace.SpeculativeEnabled,
@@ -1440,14 +1587,6 @@ func formatWorkspaceResponse(workspace *models.Workspace, vcsConnRepo ...*reposi
 	if workspace.AgentPoolID != nil {
 		id := workspace.AgentPoolID.String()
 		attrs.AgentPoolID = &id
-	}
-
-	// The connection the response describes is loaded within the workspace's organization, not
-	// taken from the association the workspace was loaded with: a workspace row that names
-	// another organization's connection renders none of that connection's details.
-	var storedConn *models.VCSConnection
-	if len(vcsConnRepo) > 0 {
-		storedConn = storedVCSConnection(vcsConnRepo[0], workspace)
 	}
 
 	// TFE API: vcs-repo must match go-tfe's VCSRepo struct exactly; null when unwired.
@@ -1721,14 +1860,7 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		if req.Data.Attributes.VCSRepo.Branch != nil {
 			vcsBranch = *req.Data.Attributes.VCSRepo.Branch
 		}
-		// Resolve VCS connection from github-app-installation-id or oauth-token-id
-		if vcsConnectionID == nil {
-			resolved, ok := h.vcsRepoConnectionID(c, req.Data.Attributes.VCSRepo, org.ID)
-			if !ok {
-				return
-			}
-			vcsConnectionID = resolved
-		}
+
 	}
 
 	// Validate workspace name is not empty
@@ -1773,6 +1905,14 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 			// Fall back to first project if no "default" project exists
 			finalProjectID = projects[0].ID
 		}
+	}
+
+	if vcsConnectionID == nil && req.Data.Attributes.VCSRepo != nil && req.Data.Attributes.VCSRepo.Identifier != "" {
+		resolved, ok := h.vcsRepoConnectionID(c, req.Data.Attributes.VCSRepo, org.ID, finalProjectID)
+		if !ok {
+			return
+		}
+		vcsConnectionID = resolved
 	}
 
 	// Validate VCS connection if provided: it must be a connection of the workspace's own
@@ -1843,7 +1983,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		GlobalRemoteState:          false, // Default
 		StructuredRunOutputEnabled: true,  // Default
 		AssessmentsEnabled:         false, // Default
-		RunTimeout:                 0,     // Defer: project, organization, then the deployment default
+		AutoApplyPolicy:            autoapply.AllChanges,
+		PlanExpiryHours:            defaultPlanExpiryHours,
+		RunTimeout:                 0, // Defer: project, organization, then the deployment default
 	}
 
 	// Apply optional boolean fields from request (overriding defaults)
@@ -1902,6 +2044,9 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	// Set run timeout if provided (custom extension, not in TFE spec). Zero defers to the project,
 	// the organization and the deployment default (core/settings.EffectiveRunTimeout); a negative
 	// value or one above the operator's maximum is refused.
+	if !attrs.apply(c, workspace, nil) {
+		return
+	}
 	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
 		return
 	}
@@ -1987,12 +2132,9 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
-	before := targetOf(workspace)
-	loaded := *workspace
-	if !h.knownToCaller(c, workspace) || !h.authorizeWorkspaceAdmin(c, workspace) {
+	if !h.knownToCaller(c, workspace) {
 		return
 	}
-
 	var req UpdateWorkspaceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -2003,6 +2145,18 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
+	if h.maybeMoveWorkspace(c, workspace, &req, true) {
+		return
+	}
+	if !h.authorizeWorkspaceAdmin(c, workspace) {
+		return
+	}
+
+	loaded := *workspace
+	if !h.applyWorkspacePublicationProfile(c, workspace, req.Data.Attributes.StatePublicationProfile) {
+		return
+	}
+
 	// Get organization for validation
 	org, err := h.orgRepo.GetByName(orgName)
 	if err != nil {
@@ -2010,17 +2164,47 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
+	before := targetOf(workspace)
+	update := h.applyNamedWorkspaceUpdate(c, workspace, &req, org, &before)
+	if update == nil {
+		return
+	}
+	if !h.checkIdentityBindingOffered(c, workspace, &before) {
+		return
+	}
+	if !h.saveWorkspace(c, &loaded, workspace, update.writeAssignment, update.decidesVCS, update.checkPool, update.vcs, update.changes) {
+		return
+	}
+
+	// Register repository-scoped webhooks if VCS repo was set or changed.
+	if update.linksRepository() {
+		h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
+	}
+
+	// Record the committed update on the organization resolved before it, as today only when
+	// something changed.
+	if update.vcs == nil && len(update.changes) > 0 {
+		if h.recorder != nil {
+			wsID := workspace.ID
+			ev := audit.ResourceEvent("update", "workspace", wsID, workspace.Name, update.changes, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
+			if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
+				audit.ReportWriteFailure(c.Request.Context(), "update workspace", err)
+			}
+		}
+	}
+
+	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+}
+
+func (h *WorkspaceHandlerV2) applyNamedWorkspaceUpdate(c *gin.Context, workspace *models.Workspace, req *UpdateWorkspaceRequestV2, org *models.Organization, before *workspaceTarget) *workspaceUpdate {
 	// Update from JSON:API format (TFE-compatible)
 	attrs := req.Data.Attributes
 	if attrs.RefuseAutoDestroy(c) {
-		return
-	}
-	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
-		return
+		return nil
 	}
 	vcsUpdate, ok := h.workspaceVCSUpdate(c, workspace, org.ID, attrs.WorkspaceVCSUpdateAttributes)
 	if !ok {
-		return
+		return nil
 	}
 
 	// Track changes for activity logging
@@ -2030,7 +2214,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if attrs.Name != "" {
 		if attrs.Name != workspace.Name {
 			if !h.workspaceNameFree(c, org.ID, attrs.Name, workspace.ID) {
-				return
+				return nil
 			}
 			changes["name"] = attrs.Name
 		}
@@ -2048,7 +2232,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if version, ok := versionWrite(attrs.TerraformVersion); ok && strings.TrimSpace(version) != workspace.TofuVersion {
 		version, valid := h.validateTofuVersionSetting(c, version)
 		if !valid {
-			return
+			return nil
 		}
 		changes["terraform_version"] = version
 		workspace.TofuVersion = version
@@ -2080,17 +2264,24 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID.Pointer(), changes)
 	if poolDetail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
-		return
+		return nil
 	}
 
 	// Update run timeout if provided (custom extension, not in TFE spec). Zero resets it to inherit.
+	if !attrs.apply(c, workspace, changes) {
+		return nil
+	}
+	beforeLockMode := workspace.ProviderLockMode
 	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
-		return
+		return nil
+	}
+	if workspace.ProviderLockMode != beforeLockMode {
+		changes["provider_lock_mode"] = workspace.ProviderLockMode
 	}
 	if attrs.RunTimeout != nil {
 		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
 			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
-			return
+			return nil
 		}
 		if workspace.RunTimeout != *attrs.RunTimeout {
 			changes["run_timeout"] = *attrs.RunTimeout
@@ -2098,7 +2289,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 		workspace.RunTimeout = *attrs.RunTimeout
 	}
 	if !h.applyLevelRefs(c, workspace, org.ID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
-		return
+		return nil
 	}
 
 	// Update auto-apply-run-trigger
@@ -2176,7 +2367,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	// Update trigger-prefixes / trigger-patterns
 	if triggerListsConflict(attrs.TriggerPrefixes, attrs.TriggerPatterns) {
 		triggerListConflictResponse(c)
-		return
+		return nil
 	}
 	applyTriggerLists(workspace, attrs.TriggerPrefixes, attrs.TriggerPatterns, changes)
 
@@ -2194,38 +2385,14 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 			changes["execution_overwritten"] = overwritten
 		}
 		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
-		recordExecutionChanges(changes, before, workspace)
+		recordExecutionChanges(changes, *before, workspace)
 	}
 
-	if !h.checkIdentityBindingOffered(c, workspace, &before) {
-		return
-	}
 	decidesVCS := attrs.AutoQueueRuns != nil || attrs.AutoApply != nil
 	if attrs.AutoQueueRuns == nil && linksFirstRepository(workspace, vcsUpdate) {
 		workspace.AutoQueueRuns, changes["auto_queue_runs"] = true, true
 	}
-	if !h.saveWorkspace(c, &loaded, workspace, writeAssignment, decidesVCS, checkPool, vcsUpdate, changes) {
-		return
-	}
-
-	// Register repository-scoped webhooks if VCS repo was set or changed.
-	if vcsUpdate != nil && !vcsUpdate.Disconnect {
-		h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
-	}
-
-	// Record the committed update on the organization resolved before it, as today only when
-	// something changed.
-	if vcsUpdate == nil && len(changes) > 0 {
-		if h.recorder != nil {
-			wsID := workspace.ID
-			ev := audit.ResourceEvent("update", "workspace", wsID, workspace.Name, changes, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
-			if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
-				audit.ReportWriteFailure(c.Request.Context(), "update workspace", err)
-			}
-		}
-	}
-
-	jsonapi.WriteDocument(c, http.StatusOK, h.workspaceResponse(c, workspace))
+	return &workspaceUpdate{writeAssignment: writeAssignment, decidesVCS: decidesVCS, vcs: vcsUpdate, checkPool: checkPool, changes: changes}
 }
 
 // Delete deletes a workspace by organization name and workspace name (TFE-compatible)
@@ -2383,7 +2550,7 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 // safe: it removes the workspace (removeWorkspace) and records the delete, once, when this request
 // is the one that removed it. It reports false when it has answered the request with a refusal.
 func (h *WorkspaceHandlerV2) deleteWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, force bool, activeDetail string) bool {
-	removed, ok := h.removeWorkspace(c, userID, org, workspace.ID, force, activeDetail)
+	removed, ok := h.removeWorkspace(c, userID, org, workspace, force, activeDetail)
 	if !ok {
 		return false
 	}
@@ -2401,36 +2568,44 @@ func (h *WorkspaceHandlerV2) deleteWorkspace(c *gin.Context, userID uuid.UUID, o
 // still manages infrastructure is deleted only by a force delete whose caller may force: anyone who
 // may delete the workspace when the organization allows it (tfe_organization
 // allow_force_delete_workspaces), otherwise an organization owner, with an admin key if with a key.
-// That is asked only once RemoveUnmanaged has found resources, which it decides in the delete's own
+// That is asked only once TombstoneUnmanaged has found resources, which it decides in the delete's own
 // transaction, so an ordinary delete is never logged as refused for its key. activeDetail explains
 // the refusal of a delete that did not ask for force. ok is false when it has answered the request.
-func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspaceID string, force bool, activeDetail string) (removed, ok bool) {
+func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, force bool, activeDetail string) (removed, ok bool) {
+	workspaceID := workspace.ID
 	repo := h.workspaceRepo.WithContext(c.Request.Context())
-	removed, err := repo.RemoveUnmanaged(workspaceID)
-	if force && errors.Is(err, repository.ErrActiveInfrastructure) {
-		mayRemoveManaged := org.AllowForceDeleteWorkspaces
-		if !mayRemoveManaged {
-			var ownerErr error
-			if mayRemoveManaged, ownerErr = h.rbacService.IsOrgOwner(c.Request.Context(), userID, org.ID); ownerErr != nil {
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-				return false, false
+	var err error
+	var permissionErr error
+	if force {
+		removed, err = repo.TombstoneWithInfrastructureApproval(workspaceID, userID, func() (bool, error) {
+			if org.AllowForceDeleteWorkspaces {
+				return true, nil
 			}
-		}
-		if mayRemoveManaged {
-			removed, err = repo.Remove(workspaceID)
-		}
+			var owner bool
+			owner, permissionErr = h.rbacService.IsOrgOwner(c.Request.Context(), userID, org.ID)
+			return owner, permissionErr
+		}, workspace.ProjectID)
+	} else {
+		removed, err = repo.TombstoneUnmanaged(workspaceID, userID, workspace.ProjectID)
+	}
+	if permissionErr != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not check permissions")
+		return false, false
 	}
 	switch {
+	case err == nil && removed:
+		return true, true
 	case err == nil:
-		return removed, true
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 	case errors.Is(err, repository.ErrActiveInfrastructure) && force:
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force-deleting a workspace with resources under management requires organization owner permissions, or enable allow-force-delete-workspaces on the organization")
 	case errors.Is(err, repository.ErrActiveInfrastructure):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", activeDetail)
-	case apierror.StateMutationConflict(c, err):
+	case errors.Is(err, repository.ErrWorkspaceProjectChanged):
+		writeWorkspaceProjectChanged(c)
+	case apierror.TombstoneConflict(c, err):
 	default:
-		logger.Errorf("Failed to delete workspace %s: %v", workspaceID, err)
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to delete workspace: %v", err))
+		apierror.Internal(c, "There was a problem deleting the workspace.", err)
 	}
 	return false, false
 }
@@ -2720,13 +2895,9 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return
 	}
-	before := targetOf(workspace)
-	loaded := *workspace
-
-	if !h.authorizeWorkspaceAdmin(c, workspace) {
+	if !h.knownToCaller(c, workspace) {
 		return
 	}
-
 	var req UpdateWorkspaceRequestV2
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -2737,155 +2908,32 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	attrs := req.Data.Attributes
-	if attrs.RefuseAutoDestroy(c) {
-		return
-	}
-	if !h.applyWorkspacePublicationProfile(c, workspace, attrs.StatePublicationProfile) {
-		return
-	}
-	project, _ := h.projectRepo.GetByID(workspace.ProjectID)
-	vcsUpdate, ok := h.workspaceVCSUpdate(c, workspace, workspace.Project.OrganizationID, attrs.WorkspaceVCSUpdateAttributes)
-	if !ok {
+	if h.maybeMoveWorkspace(c, workspace, &req, false) {
 		return
 	}
 
-	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
-	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID.Pointer(), map[string]any{})
-	if poolDetail != "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
+	if !h.authorizeWorkspaceAdmin(c, workspace) {
 		return
 	}
 
-	// Update auto-queue-runs. This handler is the path the stock provider uses for
-	// tfe_workspace updates (go-tfe Workspaces.UpdateByID), so an attribute missing here is
-	// silently dropped on a 200 and the config drifts forever - keep it in sync with the
-	// by-name Update above. Covered by TestWorkspaceUpdateHandlersApplySameAttributes.
-	if attrs.AutoQueueRuns != nil {
-		workspace.AutoQueueRuns = *attrs.AutoQueueRuns
-	}
-
-	// Update auto-apply
-	if attrs.AutoApply != nil {
-		workspace.AutoApply = *attrs.AutoApply
-	}
-
-	// Update description: omitted keeps it, "" clears it.
-	if attrs.Description != nil {
-		workspace.Description = *attrs.Description
-	}
-
-	// Update name
-	if attrs.Name != "" && attrs.Name != workspace.Name {
-		if project != nil && !h.workspaceNameFree(c, project.OrganizationID, attrs.Name, workspace.ID) {
-			return
-		}
-		workspace.Name = attrs.Name
-	}
-
-	// Update the engine version (TFE wire attribute name is retained): a version stores it, null
-	// clears it back to inheriting, absent or "" keeps it.
-	if version, ok := versionWrite(attrs.TerraformVersion); ok && strings.TrimSpace(version) != workspace.TofuVersion {
-		version, valid := h.validateTofuVersionSetting(c, version)
-		if !valid {
-			return
-		}
-		workspace.TofuVersion = version
-	}
-
-	// Update working directory: omitted keeps it, "" clears it.
-	if attrs.WorkingDirectory != nil {
-		workspace.WorkingDirectory = *attrs.WorkingDirectory
-	}
-
-	// Update run timeout; zero resets it to inherit.
-	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
-		return
-	}
-	if attrs.RunTimeout != nil {
-		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
-			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
-			return
-		}
-		workspace.RunTimeout = *attrs.RunTimeout
-	}
-	if project != nil && !h.applyLevelRefs(c, workspace, project.OrganizationID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
+	loaded := *workspace
+	if !h.applyWorkspacePublicationProfile(c, workspace, req.Data.Attributes.StatePublicationProfile) {
 		return
 	}
 
-	// Update auto-apply-run-trigger
-	if attrs.AutoApplyRunTrigger != nil {
-		workspace.AutoApplyRunTrigger = *attrs.AutoApplyRunTrigger
-	}
-
-	// Update allow-destroy-plan
-	if attrs.AllowDestroyPlan != nil {
-		workspace.AllowDestroyPlan = *attrs.AllowDestroyPlan
-	}
-
-	// Update queue-all-runs
-	if attrs.QueueAllRuns != nil {
-		workspace.QueueAllRuns = *attrs.QueueAllRuns
-	}
-
-	// Update speculative-enabled
-	if attrs.SpeculativeEnabled != nil {
-		workspace.SpeculativeEnabled = *attrs.SpeculativeEnabled
-	}
-
-	// Update file-triggers-enabled
-	if attrs.FileTriggersEnabled != nil {
-		workspace.FileTriggersEnabled = *attrs.FileTriggersEnabled
-	}
-
-	// Update global-remote-state
-	if attrs.GlobalRemoteState != nil {
-		workspace.GlobalRemoteState = *attrs.GlobalRemoteState
-	}
-
-	// Update structured-run-output-enabled
-	if attrs.StructuredRunOutputEnabled != nil {
-		workspace.StructuredRunOutputEnabled = *attrs.StructuredRunOutputEnabled
-	}
-
-	// Update force-delete
-	if attrs.ForceDelete != nil {
-		workspace.ForceDelete = *attrs.ForceDelete
-	}
-
-	// Update assessments-enabled
-	if attrs.AssessmentsEnabled != nil {
-		workspace.AssessmentsEnabled = *attrs.AssessmentsEnabled
-	}
-
-	// Update trigger-prefixes / trigger-patterns
-	if triggerListsConflict(attrs.TriggerPrefixes, attrs.TriggerPatterns) {
-		triggerListConflictResponse(c)
+	before := targetOf(workspace)
+	update := h.applyWorkspaceUpdateByID(c, workspace, &req)
+	if update == nil {
 		return
 	}
-	applyTriggerLists(workspace, attrs.TriggerPrefixes, attrs.TriggerPatterns, nil)
-
-	// Update tag-names
-	if len(attrs.TagNames) > 0 {
-		if data, err := json.Marshal(attrs.TagNames); err == nil {
-			workspace.TagNames = string(data)
-		}
-	}
-
-	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
-	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID.Pointer()); decided {
-		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
-	}
-
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
 		return
 	}
-	decidesVCS := attrs.AutoQueueRuns != nil || attrs.AutoApply != nil
 	changes := map[string]any{}
-	if attrs.AutoQueueRuns == nil && linksFirstRepository(workspace, vcsUpdate) {
-		workspace.AutoQueueRuns, changes["auto_queue_runs"] = true, true
+	if req.Data.Attributes.AutoQueueRuns == nil && linksFirstRepository(workspace, update.vcs) {
+		changes["auto_queue_runs"] = true
 	}
-	if !h.saveWorkspace(c, &loaded, workspace, writeAssignment, decidesVCS, checkPool, vcsUpdate, changes) {
+	if !h.saveWorkspace(c, &loaded, workspace, update.writeAssignment, update.decidesVCS, update.checkPool, update.vcs, changes) {
 		return
 	}
 
@@ -2896,11 +2944,214 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 		}
 	}
 
-	if vcsUpdate != nil && !vcsUpdate.Disconnect {
+	if update.linksRepository() {
 		h.maybeRegisterADOWebhook(storedVCSConnection(h.vcsConnectionRepo, workspace), workspace.VCSRepository)
 	}
 
 	jsonapi.WriteDoc(c, http.StatusOK, h.workspaceResponseWithTags(c, workspace))
+}
+
+func (h *WorkspaceHandlerV2) applyWorkspaceUpdateByID(c *gin.Context, workspace *models.Workspace, req *UpdateWorkspaceRequestV2) *workspaceUpdate {
+	changes := map[string]any{}
+	before := targetOf(workspace)
+	attrs := req.Data.Attributes
+	if attrs.RefuseAutoDestroy(c) {
+		return nil
+	}
+	project, _ := h.projectRepo.GetByID(workspace.ProjectID)
+	vcsUpdate, ok := h.workspaceVCSUpdate(c, workspace, workspace.Project.OrganizationID, attrs.WorkspaceVCSUpdateAttributes)
+	if !ok {
+		return nil
+	}
+
+	// Execution mode and agent pool, one rule on both update routes (#1261, D2).
+	writeAssignment, checkPool, poolDetail := applyPoolAssignment(workspace, attrs.ExecutionMode, attrs.AgentPoolID.Pointer(), changes)
+	if poolDetail != "" {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Agent Pool", poolDetail)
+		return nil
+	}
+
+	// Update auto-queue-runs. This handler is the path the stock provider uses for
+	// tfe_workspace updates (go-tfe Workspaces.UpdateByID), so an attribute missing here is
+	// silently dropped on a 200 and the config drifts forever - keep it in sync with the
+	// by-name Update above. Covered by TestWorkspaceUpdateHandlersApplySameAttributes.
+	if attrs.AutoQueueRuns != nil {
+		if workspace.AutoQueueRuns != *attrs.AutoQueueRuns {
+			changes["auto_queue_runs"] = *attrs.AutoQueueRuns
+		}
+		workspace.AutoQueueRuns = *attrs.AutoQueueRuns
+	}
+
+	// Update auto-apply
+	if attrs.AutoApply != nil {
+		if workspace.AutoApply != *attrs.AutoApply {
+			changes["auto_apply"] = *attrs.AutoApply
+		}
+		workspace.AutoApply = *attrs.AutoApply
+	}
+
+	// Update description: omitted keeps it, "" clears it.
+	if attrs.Description != nil {
+		if workspace.Description != *attrs.Description {
+			changes["description"] = *attrs.Description
+		}
+		workspace.Description = *attrs.Description
+	}
+
+	// Update name
+	if attrs.Name != "" && attrs.Name != workspace.Name {
+		if project != nil && !h.workspaceNameFree(c, project.OrganizationID, attrs.Name, workspace.ID) {
+			return nil
+		}
+		changes["name"] = attrs.Name
+		workspace.Name = attrs.Name
+	}
+
+	// Update the engine version (TFE wire attribute name is retained): a version stores it, null
+	// clears it back to inheriting, absent or "" keeps it.
+	if version, ok := versionWrite(attrs.TerraformVersion); ok && strings.TrimSpace(version) != workspace.TofuVersion {
+		version, valid := h.validateTofuVersionSetting(c, version)
+		if !valid {
+			return nil
+		}
+		changes["terraform_version"] = version
+		workspace.TofuVersion = version
+	}
+
+	// Update working directory: omitted keeps it, "" clears it.
+	if attrs.WorkingDirectory != nil {
+		if workspace.WorkingDirectory != *attrs.WorkingDirectory {
+			changes["working_directory"] = *attrs.WorkingDirectory
+		}
+		workspace.WorkingDirectory = *attrs.WorkingDirectory
+	}
+
+	// Update run timeout; zero resets it to inherit.
+	if !attrs.apply(c, workspace, changes) {
+		return nil
+	}
+	beforeLockMode := workspace.ProviderLockMode
+	if !ApplyProviderLockMode(c, &workspace.ProviderLockMode, attrs.ProviderLockMode, false) {
+		return nil
+	}
+	if workspace.ProviderLockMode != beforeLockMode {
+		changes["provider_lock_mode"] = workspace.ProviderLockMode
+	}
+	if attrs.RunTimeout != nil {
+		if detail := settings.CheckRunTimeout("run-timeout", *attrs.RunTimeout, settings.RunTimeoutLimits(os.Getenv).Max); detail != "" {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "run-timeout", detail)
+			return nil
+		}
+		if workspace.RunTimeout != *attrs.RunTimeout {
+			changes["run_timeout"] = *attrs.RunTimeout
+		}
+		workspace.RunTimeout = *attrs.RunTimeout
+	}
+	if project != nil && !h.applyLevelRefs(c, workspace, project.OrganizationID, attrs.RunImageID.Pointer(), attrs.IdentityBindingID.Pointer()) {
+		return nil
+	}
+
+	// Update auto-apply-run-trigger
+	if attrs.AutoApplyRunTrigger != nil {
+		if workspace.AutoApplyRunTrigger != *attrs.AutoApplyRunTrigger {
+			changes["auto_apply_run_trigger"] = *attrs.AutoApplyRunTrigger
+		}
+		workspace.AutoApplyRunTrigger = *attrs.AutoApplyRunTrigger
+	}
+
+	// Update allow-destroy-plan
+	if attrs.AllowDestroyPlan != nil {
+		if workspace.AllowDestroyPlan != *attrs.AllowDestroyPlan {
+			changes["allow_destroy_plan"] = *attrs.AllowDestroyPlan
+		}
+		workspace.AllowDestroyPlan = *attrs.AllowDestroyPlan
+	}
+
+	// Update queue-all-runs
+	if attrs.QueueAllRuns != nil {
+		if workspace.QueueAllRuns != *attrs.QueueAllRuns {
+			changes["queue_all_runs"] = *attrs.QueueAllRuns
+		}
+		workspace.QueueAllRuns = *attrs.QueueAllRuns
+	}
+
+	// Update speculative-enabled
+	if attrs.SpeculativeEnabled != nil {
+		if workspace.SpeculativeEnabled != *attrs.SpeculativeEnabled {
+			changes["speculative_enabled"] = *attrs.SpeculativeEnabled
+		}
+		workspace.SpeculativeEnabled = *attrs.SpeculativeEnabled
+	}
+
+	// Update file-triggers-enabled
+	if attrs.FileTriggersEnabled != nil {
+		if workspace.FileTriggersEnabled != *attrs.FileTriggersEnabled {
+			changes["file_triggers_enabled"] = *attrs.FileTriggersEnabled
+		}
+		workspace.FileTriggersEnabled = *attrs.FileTriggersEnabled
+	}
+
+	// Update global-remote-state
+	if attrs.GlobalRemoteState != nil {
+		if workspace.GlobalRemoteState != *attrs.GlobalRemoteState {
+			changes["global_remote_state"] = *attrs.GlobalRemoteState
+		}
+		workspace.GlobalRemoteState = *attrs.GlobalRemoteState
+	}
+
+	// Update structured-run-output-enabled
+	if attrs.StructuredRunOutputEnabled != nil {
+		if workspace.StructuredRunOutputEnabled != *attrs.StructuredRunOutputEnabled {
+			changes["structured_run_output_enabled"] = *attrs.StructuredRunOutputEnabled
+		}
+		workspace.StructuredRunOutputEnabled = *attrs.StructuredRunOutputEnabled
+	}
+
+	// Update force-delete
+	if attrs.ForceDelete != nil {
+		if workspace.ForceDelete != *attrs.ForceDelete {
+			changes["force_delete"] = *attrs.ForceDelete
+		}
+		workspace.ForceDelete = *attrs.ForceDelete
+	}
+
+	// Update assessments-enabled
+	if attrs.AssessmentsEnabled != nil {
+		if workspace.AssessmentsEnabled != *attrs.AssessmentsEnabled {
+			changes["assessments_enabled"] = *attrs.AssessmentsEnabled
+		}
+		workspace.AssessmentsEnabled = *attrs.AssessmentsEnabled
+	}
+
+	// Update trigger-prefixes / trigger-patterns
+	if triggerListsConflict(attrs.TriggerPrefixes, attrs.TriggerPatterns) {
+		triggerListConflictResponse(c)
+		return nil
+	}
+	applyTriggerLists(workspace, attrs.TriggerPrefixes, attrs.TriggerPatterns, changes)
+
+	// Update tag-names
+	if len(attrs.TagNames) > 0 {
+		if data, err := json.Marshal(attrs.TagNames); err == nil {
+			workspace.TagNames = string(data)
+			changes["tag_names"] = attrs.TagNames
+		}
+	}
+
+	// TFE setting-overwrites, applied after the mode and pool so an explicit false wins over them.
+	if overwritten, decided := executionOverwrite(attrs.SettingOverwrites, attrs.ExecutionMode, attrs.AgentPoolID.Pointer()); decided {
+		if overwritten != workspace.ExecutionSettingsOverwritten() {
+			changes["execution_overwritten"] = overwritten
+		}
+		writeAssignment, checkPool = settleExecutionOverwrite(workspace, overwritten)
+		recordExecutionChanges(changes, before, workspace)
+	}
+
+	decidesVCS := attrs.AutoQueueRuns != nil || attrs.AutoApply != nil
+	if attrs.AutoQueueRuns == nil && linksFirstRepository(workspace, vcsUpdate) {
+		workspace.AutoQueueRuns, changes["auto_queue_runs"] = true, true
+	}
+	return &workspaceUpdate{writeAssignment: writeAssignment, decidesVCS: decidesVCS, vcs: vcsUpdate, checkPool: checkPool, changes: changes}
 }
 
 func (h *WorkspaceHandlerV2) processWorkspaceState(c *gin.Context, workspace *models.Workspace, processed bool) bool {

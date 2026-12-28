@@ -23,6 +23,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -40,7 +41,7 @@ func (f *agentPrepFixture) jobDataRouter(t *testing.T) (*gin.Engine, *apikey.Ser
 
 func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, authority MutationAdmissionAuthority) (*gin.Engine, *apikey.Service) {
 	t.Helper()
-	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
+	cs, err := crypto.NewCryptoService(secretVarsTestKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,10 +58,11 @@ func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, auth
 		storageClient:     newSnapshotStore(),
 		cryptoService:     cs,
 		mutationAuthority: authority,
+		heldJobs:          f.heldJobs,
 	}
 	if authority != nil {
 		h.SetPublicationCapacity(runnerTestPublicationCapacity(t))
-		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db), nil, nil, nil)
+		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db), nil, nil, secretVarsTestKey)
 	}
 	f.jobDataStore = h.storageClient.(*snapshotStore)
 	h.stateService = state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), h.storageClient, nil, cs)
@@ -174,6 +176,31 @@ func TestJobToken_ADeletedJobAnswersItsStatusPoll404(t *testing.T) {
 		if code, _, body := f.doJobData(t, r, key, jobDataCall{method: http.MethodGet, path: path}); code != http.StatusNotFound {
 			t.Errorf("status of a deleted job with %s: %d, want 404 (%s)", key, code, body)
 		}
+	}
+}
+
+// A run whose workspace is deleted answers its launcher in the same way, although its row stays for a restore:
+// the launcher then stops what it still runs for it.
+func TestJobToken_ARunOfADeletedWorkspaceAnswersItsStatusPoll404(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	r, _ := f.jobDataRouter(t)
+	run := f.seedRun(t, f.runnerA1)
+	path := "/api/v2/runner/jobs/" + run.ID + "/status"
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Update("status", models.RunStatusCancelled).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code, _, body := f.doJobData(t, r, "a1", jobDataCall{method: http.MethodGet, path: path}); code != http.StatusOK {
+		t.Fatalf("status of a canceled run: %d (%s)", code, body)
+	}
+	workspace := models.Workspace{ID: run.WorkspaceID}
+	dbtest.Retain(t, f.db, &workspace)
+	t.Cleanup(func() {
+		if err := f.db.Unscoped().Model(&workspace).UpdateColumn("deleted_at", nil).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	if code, ecode, body := f.doJobData(t, r, "a1", jobDataCall{method: http.MethodGet, path: path}); code != http.StatusNotFound || ecode != runnercontract.ErrorCodeJobDeleted {
+		t.Errorf("status after the delete: %d code %q, want 404 %s (%s)", code, ecode, runnercontract.ErrorCodeJobDeleted, body)
 	}
 }
 

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/relationships/team-access",
+  "case": "duplicate-team-grant",
+  "summary": "The team already has access to this workspace.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "Team has already been assigned to this workspace",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

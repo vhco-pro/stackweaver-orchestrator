@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -53,15 +54,31 @@ func (d *Dispatcher) deliver(ctx context.Context, c PushChange, reached *byOrgan
 	}
 	claim := d.Claim(ctx)
 	defer claim.Release()
+	targets := c.Targets[:0]
 	for i := range c.Targets {
 		t := &c.Targets[i]
+		if !t.Connection.IsOrganizationScoped() {
+			repo := c.Repository
+			if c.Provider == models.VCSProviderGitHub {
+				repo = strings.ToLower(repo)
+			}
+			tracked, err := d.Polls.ConnectionTracksBranch(ctx, t.Connection.ID, repo, c.Branch, c.Branch == c.DefaultBranch)
+			if err != nil {
+				return fmt.Errorf("checking the VCS scope for branch %q: %w", c.Branch, err)
+			}
+			if !tracked {
+				continue
+			}
+		}
 		if err := d.settle(ctx, claim, t, &c); err != nil {
 			logger.Warnf("Push to %s@%s: the checkpoint of VCS connection %s: %v", c.Repository, c.Branch, t.Connection.ID, err)
 		}
 		if t.NewerCommit != "" {
 			reached.superseded(t.Connection.ID, t.NewerCommit)
 		}
+		targets = append(targets, *t)
 	}
+	c.Targets = targets
 	if err := d.push(ctx, &c, reached); err != nil {
 		return err // the claim is released, so the next poll repeats the change
 	}

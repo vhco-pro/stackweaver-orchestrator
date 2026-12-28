@@ -39,7 +39,7 @@ func TestPrivateMandatoryStagesStayClosedWithoutCurrentGrant(t *testing.T) {
 	deps := taskStageDeps{
 		runRepo: runs, stageRepo: stages, resultRepo: results, taskRepo: tasks,
 		orgRepo: repository.NewOrganizationRepository(db), engine: runtask.NewEngine(runs, stages),
-		progressTimeout: time.Minute, maxDuration: time.Minute,
+		progressTimeout: time.Minute, maxDuration: time.Minute, lanes: newDeliveryLanes(),
 	}
 	for _, phase := range []string{models.TaskStagePostPlan, models.TaskStagePreApply, models.TaskStagePostApply} {
 		for _, revoke := range []bool{false, true} {
@@ -94,6 +94,7 @@ func TestPrivateMandatoryStagesStayClosedWithoutCurrentGrant(t *testing.T) {
 				}
 				// No outbound service is available to this fixture. Any delivery attempt fails the test.
 				processTaskStages(t.Context(), &deps)
+				deps.lanes.Wait(t.Context())
 				gotStage, err := stages.GetByID(stage.ID)
 				if err != nil || gotStage.Status != models.TaskStageStatusErrored || len(gotStage.TaskResults) != 1 ||
 					gotStage.TaskResults[0].Status != models.TaskResultStatusUnreachable {

@@ -144,6 +144,10 @@ func (h *WorkItemHandler) Get(c *gin.Context) {
 		return
 	}
 	org, err := h.orgRepo.GetByID(item.OrganizationID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Work item not found")
+		return
+	}
 	if err != nil {
 		apierror.Internal(c, "Failed to load the organization", err)
 		return

@@ -491,6 +491,9 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 	workflow.CreatedBy = &user.ID
 
 	if err := h.workflowRepo.Create(workflow); err != nil {
+		if apierror.ProjectNotFound(c, err) {
+			return
+		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to create workflow")
 		return
 	}

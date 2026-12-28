@@ -13,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/lanes"
 	"github.com/michielvha/stackweaver/core/services/runtask"
 )
 
@@ -62,12 +63,20 @@ type taskStageDeps struct {
 	apiURL          string // public API base (callback / plan json / config download URLs)
 	progressTimeout time.Duration
 	maxDuration     time.Duration
+	lanes           *lanes.Lanes // sends the stage webhooks, one stage at a time per organization
 
 	// continuationPage is how many finished stages one tick resumes runs behind (50 when zero), and
 	// continuationCursor is where the next tick's page starts.
 	continuationPage   int
 	continuationCursor repository.StageCursor
 }
+
+const (
+	// startablePerOrganization is how many startable stages one pass reads per organization, and
+	// settlePerPass how many stages it settles.
+	startablePerOrganization = 20
+	settlePerPass            = 200
+)
 
 func processTaskStages(ctx context.Context, d *taskStageDeps) {
 	// 1. Open pre_plan gates: pending runs with a pending pre_plan stage start their task phase.
@@ -85,23 +94,12 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 		}
 	}
 
-	// 2. Claim startable stages and fire their webhooks.
-	startable, err := d.stageRepo.ListStartable(20)
-	if err != nil {
+	// 2. Claim startable stages and fire their webhooks, apart from this loop: a task server that
+	// does not answer holds up the stages of the organization that named it and no other gate.
+	if startable, err := d.stageRepo.ListStartable(ctx, startablePerOrganization); err != nil {
 		logger.Warnf("task stages: list startable: %v", err)
-		return
-	}
-	for i := range startable {
-		stage := &startable[i]
-		claimed, err := d.stageRepo.ClaimStart(stage.ID)
-		if err != nil {
-			logger.Warnf("task stages: claim stage %s: %v", stage.ID, err)
-			continue
-		}
-		if !claimed {
-			continue // another orchestrator instance won
-		}
-		d.fireStageWebhooks(ctx, stage)
+	} else {
+		lanes.Serve(ctx, d.lanes, startable, d.startStage)
 	}
 
 	// A stage that finished without moving its run on: the process that finished it stopped, its
@@ -109,12 +107,12 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 	d.resumeUncontinued()
 
 	// 3+4. Finalize backstop and timeout sweep over running stages.
-	running, err := d.stageRepo.ListRunning(50)
+	now := time.Now()
+	running, err := d.stageRepo.ListRunningToSettle(now.Add(-d.maxDuration), now.Add(-d.progressTimeout), settlePerPass)
 	if err != nil {
 		logger.Warnf("task stages: list running: %v", err)
 		return
 	}
-	now := time.Now()
 	for i := range running {
 		stage := &running[i]
 
@@ -141,6 +139,37 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 			logger.Warnf("task stages: finalize %s: %v", stage.ID, err)
 		}
 	}
+}
+
+// startStage claims a startable stage and fires its webhooks. What the webhooks need is read before the
+// claim, so that a failed read leaves the stage for the next pass. A process that stops after the claim
+// leaves the stage running without some of its webhooks, and the timeout sweep then settles it: a
+// mandatory task without an answer fails its run.
+func (d *taskStageDeps) startStage(ctx context.Context, id string) {
+	stage, err := d.stageRepo.WithContext(ctx).GetByID(id)
+	if err != nil {
+		logger.Warnf("task stages: load stage %s: %v", id, err)
+		return
+	}
+	run, err := d.runRepo.WithContext(ctx).GetByID(stage.RunID)
+	if err != nil {
+		logger.Warnf("task stages: load run %s: %v", stage.RunID, err)
+		return
+	}
+	org, err := d.orgRepo.WithContext(ctx).GetByID(run.Workspace.Project.OrganizationID)
+	if err != nil {
+		logger.Warnf("task stages: load org for run %s: %v", stage.RunID, err)
+		return
+	}
+	claimed, err := d.stageRepo.WithContext(ctx).ClaimStart(id)
+	if err != nil {
+		logger.Warnf("task stages: claim stage %s: %v", id, err)
+		return
+	}
+	if !claimed {
+		return // another orchestrator instance won
+	}
+	d.fireStageWebhooks(ctx, stage, run, org)
 }
 
 // resumeUncontinued resumes one page of runs waiting behind a finished stage. The next tick starts
@@ -192,21 +221,13 @@ func runTaskBase(stage *models.TaskStage, run *models.Run, org *models.Organizat
 // fireStageWebhooks POSTs one signed request per task result of a freshly claimed stage. Delivery
 // failure marks that result `unreachable` (TFE semantics); the engine folds verdicts as callbacks
 // arrive (or immediately, if every delivery failed).
-func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.TaskStage) {
-	run, err := d.runRepo.GetByID(stage.RunID)
-	if err != nil {
-		logger.Warnf("task stages: load run %s: %v", stage.RunID, err)
-		return
-	}
-	org, err := d.orgRepo.GetByID(run.Workspace.Project.OrganizationID)
-	if err != nil {
-		logger.Warnf("task stages: load org for run %s: %v", stage.RunID, err)
-		return
-	}
-
+//
+// Delivery checks follow ctx, the item's time limit. Result writes and the final fold can still
+// run after the deadline.
+func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.TaskStage, run *models.Run, org *models.Organization) {
 	base := runTaskBase(stage, run, org, d.appURL)
 	if run.CreatedBy != nil {
-		if u, err := d.userRepo.GetByID(*run.CreatedBy); err == nil {
+		if u, err := d.userRepo.WithContext(ctx).GetByID(*run.CreatedBy); err == nil {
 			base.RunCreatedBy = u.Email
 		}
 	}
@@ -216,7 +237,7 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 	// configuration version of another workspace. That one is not found, and the payload carries
 	// no configuration version at all.
 	if run.ConfigurationVersionID != nil {
-		if cv, err := d.configVerRepo.GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID); err == nil && cv != nil {
+		if cv, err := d.configVerRepo.WithContext(ctx).GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID); err == nil && cv != nil {
 			cvID := cv.ID
 			base.ConfigurationVersionID = &cvID
 			dl := fmt.Sprintf("%s/api/v2/configuration-versions/%s/download", d.apiURL, cvID)
@@ -238,6 +259,20 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 	}
 
 	for i := range stage.TaskResults {
+		live, err := d.stageRepo.WithContext(ctx).CanDeliver(stage.ID)
+		if err != nil {
+			logger.Warnf("checking the delivery of stage %s: %v", stage.ID, err)
+			for _, unsent := range stage.TaskResults[i:] {
+				if _, err := d.resultRepo.SetStatus(unsent.ID, []string{models.TaskResultStatusPending},
+					models.TaskResultStatusUnreachable, "Could not check whether the task can be delivered", ""); err != nil {
+					logger.Warnf("recording unreachable task result %s: %v", unsent.ID, err)
+				}
+			}
+			break
+		}
+		if !live {
+			return
+		}
 		result := &stage.TaskResults[i]
 		token, approved := d.tokenForStage(ctx, stage, run, result)
 		if token == "" {
@@ -270,7 +305,7 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 		logger.Infof("task webhook delivered: result %s (%s, %s) for run %s", result.ID, result.TaskName, stage.Stage, run.ID)
 	}
 
-	// If every delivery failed, fold immediately instead of waiting for the sweep.
+	// Fold immediately if all results are terminal.
 	if reloaded, err := d.stageRepo.GetByID(stage.ID); err == nil {
 		if err := d.engine.FinalizeStage(reloaded); err != nil {
 			logger.Warnf("task stages: finalize after delivery for %s: %v", stage.ID, err)

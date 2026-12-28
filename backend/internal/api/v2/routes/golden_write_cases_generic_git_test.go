@@ -43,6 +43,12 @@ func init() {
 			route:          "PATCH /api/v2/vcs-connections/:id",
 			env:            env,
 			requestSecrets: []string{"data.attributes.token"},
+			responseVariants: []writeResponseVariant{{requestSecrets: []string{}, prepare: func(t *testing.T, w *writeRun) *http.Request {
+				id := infraCreateVCSConnection(t, w)
+				doc := document("vcs-connections", map[string]any{"organization-scoped": false})
+				doc["data"].(map[string]any)["relationships"] = map[string]any{"allowed-projects": platformRefs("projects", w.id("projects"))}
+				return w.jsonRequest(t, http.MethodPatch, "/api/v2/vcs-connections/"+id, doc)
+			}}},
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				id, server := goldenHTTPSConnection(t, w)
 				const candidate = "loopback-fixture-token"

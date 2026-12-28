@@ -24,7 +24,7 @@
               "properties": {
                 "allowed_projects": {
                   "type": "array",
-                  "description": "Project limits are unavailable.",
+                  "description": "Use the allowed-projects relationship in a scope edit.",
                   "nullable": true,
                   "items": {
                     "type": "string"
@@ -47,7 +47,7 @@
                 },
                 "organization_scoped": {
                   "type": "boolean",
-                  "description": "Project limits are unavailable.",
+                  "description": "Use organization-scoped in a scope edit.",
                   "nullable": true
                 },
                 "passphrase": {
@@ -109,6 +109,7 @@
         "health-status": "unknown",
         "installation_id": "",
         "known-hosts": "",
+        "organization-scoped": true,
         "pending-public-key": "",
         "provider": "git",
         "public-key": "",
@@ -120,6 +121,12 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "allowed-projects": {
+          "data": [],
+          "meta": {
+            "total": 0
+          }
+        },
         "organization": {
           "data": {
             "id": "\u003cuuid\u003e",
@@ -144,5 +151,54 @@
         }
       }
     }
-  }
+  },
+  "response_variants": [
+    {
+      "status": 200,
+      "response": {
+        "data": {
+          "attributes": {
+            "account_name": "acme-platform",
+            "account_type": "organization",
+            "capabilities": [
+              "branch-listing",
+              "commit-statuses",
+              "file-browsing",
+              "pull-requests",
+              "repository-listing",
+              "webhooks"
+            ],
+            "created_at": "\u003ctimestamp\u003e",
+            "health-status": "unknown",
+            "installation_id": "",
+            "organization-scoped": false,
+            "provider": "azure_devops",
+            "token_expires_at": "\u003ctimestamp\u003e",
+            "updated_at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cuuid\u003e",
+          "relationships": {
+            "allowed-projects": {
+              "data": [
+                {
+                  "id": "\u003cuuid\u003e",
+                  "type": "projects"
+                }
+              ],
+              "meta": {
+                "total": 1
+              }
+            },
+            "organization": {
+              "data": {
+                "id": "\u003cuuid\u003e",
+                "type": "organizations"
+              }
+            }
+          },
+          "type": "vcs-connections"
+        }
+      }
+    }
+  ]
 }

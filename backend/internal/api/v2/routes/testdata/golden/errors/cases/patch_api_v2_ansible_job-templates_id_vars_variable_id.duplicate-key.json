@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/job-templates/:id/vars/:variable_id",
+  "case": "duplicate-key",
+  "summary": "The job template already has a variable with this key.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Variable with this key already exists",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

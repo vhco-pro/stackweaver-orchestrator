@@ -220,8 +220,8 @@ func jobRefusal(pool, project, template string, source models.AgentPoolSource) s
 // settleRefusal ends a refused attempt in the token request's transaction, which h is bound to
 // (#1276, D2): what a failed start runs, with the refusal message, then the runner's load is
 // recomputed. No token is minted and no decision recorded.
-func (h *RunnerAgentHandler) settleRefusal(jobID string, runnerID uuid.UUID, message string) error {
-	kind, _, err := failStartedClaim(h.db, jobID, JobCompleteRequest{Status: "failed", ErrorMessage: message})
+func (h *RunnerAgentHandler) settleRefusal(jobID string, runnerID uuid.UUID, attempt int, message string) error {
+	kind, _, err := failStartedClaim(h.db, jobID, JobCompleteRequest{Attempt: attempt, Status: "failed", ErrorMessage: message})
 	if err != nil {
 		return fmt.Errorf("settling the refused attempt of %s: %w", jobID, err)
 	}

@@ -33,9 +33,9 @@ func TestDeleteProviderRemovesOnlyItsOwnFiles(t *testing.T) {
 	ctx := context.Background()
 	// publish stores a provider with one version and one platform the way PublishPlatform does:
 	// three files under a prefix of the organization, the provider's name and a random part.
-	publish := func(registry, namespace string) (*models.Provider, []string) {
+	publish := func(t *testing.T, name, registry, namespace string) (*models.Provider, []string) {
 		t.Helper()
-		provider := &models.Provider{ID: uuid.New(), OrganizationID: org.ID, Name: "shared-name", RegistryName: registry, Namespace: namespace}
+		provider := &models.Provider{ID: uuid.New(), OrganizationID: org.ID, Name: name, RegistryName: registry, Namespace: namespace}
 		prefix := fmt.Sprintf("providers/%s/%s/%s", org.Name, provider.Name, uuid.NewString())
 		version := &models.ProviderVersion{
 			ID: uuid.New(), ProviderID: provider.ID, Version: "1.0.0", Protocols: "5.0",
@@ -67,20 +67,38 @@ func TestDeleteProviderRemovesOnlyItsOwnFiles(t *testing.T) {
 		return len(objects) > 0
 	}
 
-	handler := NewRegistryProviderResourceHandler(repository.NewProviderRepository(db), repository.NewOrganizationRepository(db),
-		auth.NewService(repository.NewUserRepository(db)), newProviderRBAC(db), store)
+	handler := NewRegistryProviderResourceHandler(repository.NewProviderRepository(db), repository.NewProviderVersionRepository(db), repository.NewOrganizationRepository(db),
+		auth.NewService(repository.NewUserRepository(db)), newProviderRBAC(db))
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("user_id", user.ID); c.Next() })
 	router.DELETE("/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name", handler.DeleteProvider)
 	router.DELETE("/api/v2/registry-providers/:id", handler.DeleteProviderByID)
 
-	del := func(t *testing.T, path string) {
+	del := func(t *testing.T, path string, keys []string) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodDelete, path, nil))
 		if w.Code != http.StatusNoContent {
 			t.Fatalf("DELETE %s = %d %s", path, w.Code, w.Body.String())
+		}
+		var rows []models.ObjectDisposal
+		if err := db.Where("target IN ?", keys).Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			t.Cleanup(func() { db.Delete(&row) })
+		}
+		if len(rows) == 0 {
+			t.Fatal("provider deletion did not record its storage targets")
+		}
+		for _, row := range rows {
+			if !stored(row.Target) {
+				t.Errorf("provider deletion removed %q before the worker ran", row.Target)
+			}
+			if err := repository.DisposeObject(t.Context(), db, store, row.ID); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	check := func(t *testing.T, what string, keys []string, want bool) {
@@ -100,16 +118,17 @@ func TestDeleteProviderRemovesOnlyItsOwnFiles(t *testing.T) {
 	for name, path := range routes {
 		for _, first := range []string{"public", "private"} {
 			t.Run(name+", the "+first+" one first", func(t *testing.T) {
-				private, privateKeys := publish("private", org.Name)
-				public, publicKeys := publish("public", "upstream-"+uuid.NewString()[:8])
+				providerName := "shared-" + uuid.NewString()[:8]
+				private, privateKeys := publish(t, providerName, "private", org.Name)
+				public, publicKeys := publish(t, providerName, "public", "upstream-"+uuid.NewString()[:8])
 				deleted, deletedKeys, kept, keptKeys := public, publicKeys, private, privateKeys
 				if first == "private" {
 					deleted, deletedKeys, kept, keptKeys = private, privateKeys, public, publicKeys
 				}
-				del(t, path(deleted))
+				del(t, path(deleted), deletedKeys)
 				check(t, "the deleted provider", deletedKeys, false)
 				check(t, "the other provider", keptKeys, true)
-				del(t, path(kept))
+				del(t, path(kept), keptKeys)
 				check(t, "the second deleted provider", keptKeys, false)
 			})
 		}
@@ -119,8 +138,8 @@ func TestDeleteProviderRemovesOnlyItsOwnFiles(t *testing.T) {
 	// their keys between two providers of one name. A shared file stays while either names it, and a
 	// signature only a platform row names goes with its provider.
 	t.Run("keys two providers share", func(t *testing.T) {
-		private, _ := publish("private", org.Name)
-		public, _ := publish("public", "upstream-"+uuid.NewString()[:8])
+		private, _ := publish(t, "shared-name", "private", org.Name)
+		public, _ := publish(t, "shared-name", "public", "upstream-"+uuid.NewString()[:8])
 		prefix := fmt.Sprintf("providers/%s/shared-name/1.0.0", org.Name)
 		shared := []string{prefix + "/SHA256SUMS", prefix + "/SHA256SUMS.sig", prefix + "/linux_amd64.zip"}
 		own := prefix + "/public-only.sig"
@@ -146,22 +165,22 @@ func TestDeleteProviderRemovesOnlyItsOwnFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		del(t, routes["by ID"](public))
+		del(t, routes["by ID"](public), append([]string{own}, shared...))
 		check(t, "files the private provider still names", shared, true)
 		check(t, "the deleted provider's own signature", []string{own}, false)
-		del(t, routes["by ID"](private))
+		del(t, routes["by ID"](private), shared)
 		check(t, "files no provider names any more", shared, false)
 	})
 
 	// Files keep the key they were published under, which carries the organization's name of that time.
 	for name, path := range routes {
 		t.Run(name+", after the organization was renamed", func(t *testing.T) {
-			provider, keys := publish("private", org.Name)
+			provider, keys := publish(t, "renamed-"+uuid.NewString()[:8], "private", org.Name)
 			org.Name = "renamed-" + uuid.NewString()[:8]
 			if err := db.Model(&models.Organization{}).Where("id = ?", org.ID).Update("name", org.Name).Error; err != nil {
 				t.Fatal(err)
 			}
-			del(t, path(provider))
+			del(t, path(provider), keys)
 			check(t, "the deleted provider", keys, false)
 		})
 	}

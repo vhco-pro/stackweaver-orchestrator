@@ -765,7 +765,6 @@ func TestPlaybookDelete_WithWaitingJobs(t *testing.T) {
 	t.Run("playbook", func(t *testing.T) {
 		f := setupWaitingRun(t)
 		playbooks := repository.NewAnsiblePlaybookRepository(f.db)
-		playbooks.SetStorage(f.store)
 		f.publish(t, "s1")
 		claimed := f.launchDirect(t)
 		token := f.claimJob(t, claimed.ID)
@@ -819,7 +818,6 @@ func TestPlaybookDelete_WithWaitingJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 		projects := repository.NewProjectRepository(f.db)
-		projects.SetStorage(f.store)
 		if err := projects.Delete(f.projectA); err != nil {
 			t.Fatal(err)
 		}
@@ -827,6 +825,7 @@ func TestPlaybookDelete_WithWaitingJobs(t *testing.T) {
 		if err := f.db.Model(&models.AnsibleJob{}).Where("id = ?", held.ID).Count(&jobs).Error; err != nil || jobs != 0 {
 			t.Errorf("%d job row(s) are left, %v, want none", jobs, err)
 		}
+		disposePlaybookPrefix(t, f.db, f.store, models.PlaybookStoragePrefix(f.pb.ID))
 		if err := storage.Probe(t.Context(), f.store, key); !errors.Is(err, storage.ErrNotFound) {
 			t.Errorf("the snapshot is still stored: %v", err)
 		}

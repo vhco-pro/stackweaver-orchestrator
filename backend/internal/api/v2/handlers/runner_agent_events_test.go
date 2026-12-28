@@ -52,6 +52,8 @@ type agentPrepFixture struct {
 	keys map[string]*models.APIKey
 	// jobDataStore is the object store jobDataRouter's handler writes logs and snapshots to.
 	jobDataStore *snapshotStore
+	// heldJobs, when set before jobDataRouter, is told of finished jobs' templates.
+	heldJobs heldJobReleaser
 }
 
 // runnerTokenFor is the launcher token registration issues to r: its runner scopes, its
@@ -124,6 +126,8 @@ func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
 		db.Where("id IN ?", []uuid.UUID{orgA.ID, orgB.ID}).Delete(&models.Organization{})
 	})
 
+	cleanupUsageExecutions(t, db, orgA.ID, orgB.ID)
+
 	return &agentPrepFixture{
 		db: db, orgA: orgA.ID, projectA: projA.ID, poolA: poolA.ID, inventory: inv.ID, vcsConn: conn.ID,
 		runnerA1: a1, runnerA2: a2, runnerA3: a3, runnerB1: b1,
@@ -132,6 +136,15 @@ func setupAgentPrepFixtureWith(t *testing.T, db *gorm.DB) *agentPrepFixture {
 			"org": {Scopes: models.StringArray{"org:" + orgA.ID.String() + ":runner:register"}, OrganizationID: &orgA.ID},
 		},
 	}
+}
+
+func cleanupUsageExecutions(t *testing.T, db *gorm.DB, orgIDs ...uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := db.Delete(&models.UsageExecution{}, "organization_id IN ?", orgIDs).Error; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // allowProjectOn lets a project use pool, as an operator grant does, so an Ansible job of the project

@@ -19,6 +19,9 @@
         "is-unified": false,
         "job-templates-count": 0,
         "name": "data",
+        "permissions": {
+          "can-manage-team-access": true
+        },
         "playbooks-count": 0,
         "provider-lock-mode": "inherit",
         "run-timeout": 0,

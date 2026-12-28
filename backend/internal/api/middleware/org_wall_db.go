@@ -425,11 +425,7 @@ func (r *dbOrgResolver) ByVCSConnectionID(id string) (uuid.UUID, error) {
 	if err != nil {
 		return uuid.Nil, err
 	}
-	conn, err := r.vcsConnection.GetByID(connID)
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return conn.OrganizationID, nil
+	return r.vcsConnection.OrganizationID(connID)
 }
 
 func (r *dbOrgResolver) ByOIDCConfigID(id string) (uuid.UUID, error) {
@@ -827,7 +823,7 @@ func (r *dbOrgResolver) teamOfRecord(record teamRecord, id string) (*models.Team
 			return nil, err
 		}
 		return &access.Team, nil
-	case recordNotificationConfig:
+	case noTeamRecord, recordNotificationConfig:
 	}
 	return nil, fmt.Errorf("unknown team record %d", record)
 }

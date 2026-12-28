@@ -13,6 +13,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -37,6 +38,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": true,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -44,6 +47,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -60,8 +64,22 @@
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
-          "vcs-branch": "",
-          "vcs-repo": null,
+          "vcs-account-name": "golden-recording",
+          "vcs-branch": "main",
+          "vcs-connection-id": "\u003cuuid\u003e",
+          "vcs-repo": {
+            "branch": "main",
+            "display-identifier": "golden-recording/infra",
+            "github-app-installation-id": "1",
+            "identifier": "golden-recording/infra",
+            "ingress-submodules": false,
+            "oauth-token-id": "",
+            "repository-http-url": "",
+            "service-provider": "github",
+            "tags": false,
+            "tags-regex": "",
+            "webhook-url": ""
+          },
           "working-directory": ""
         },
         "id": "\u003cid\u003e",
@@ -105,6 +123,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -128,6 +147,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": true,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -135,6 +156,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -193,6 +215,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -216,6 +239,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": true,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -223,6 +248,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -281,6 +307,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -304,6 +331,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": true,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -311,6 +340,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -369,6 +399,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -392,6 +423,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": true,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -399,6 +432,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -457,6 +491,7 @@
           "allow-destroy-plan": true,
           "assessments-enabled": false,
           "auto-apply": false,
+          "auto-apply-policy": "all-changes",
           "auto-apply-run-trigger": false,
           "auto-destroy-activity-duration": null,
           "auto-destroy-at": null,
@@ -480,6 +515,8 @@
             "can-force-delete": true,
             "can-force-unlock": true,
             "can-lock": true,
+            "can-manage-team-access": true,
+            "can-move": true,
             "can-queue-destroy": true,
             "can-queue-run": true,
             "can-read-settings": true,
@@ -487,6 +524,7 @@
             "can-update": true,
             "can-update-variable": true
           },
+          "plan-expiry-hours": "\u003cinteger\u003e",
           "provider-lock-mode": "inherit",
           "queue-all-runs": true,
           "resource-count": "\u003cinteger\u003e",
@@ -699,5 +737,29 @@
         "total-pages": "\u003cinteger\u003e"
       }
     }
-  }
+  },
+  "variants": [
+    {
+      "data": [],
+      "meta": {
+        "fleet-search": true,
+        "pagination": {
+          "current-page": "\u003cinteger\u003e",
+          "next-page": null,
+          "page-size": "\u003cinteger\u003e",
+          "prev-page": null,
+          "total-count": "\u003cinteger\u003e",
+          "total-pages": "\u003cinteger\u003e"
+        },
+        "status-group-counts": {
+          "all": "\u003cinteger\u003e",
+          "errored": "\u003cinteger\u003e",
+          "needs_attention": "\u003cinteger\u003e",
+          "on_hold": "\u003cinteger\u003e",
+          "running": "\u003cinteger\u003e",
+          "success": "\u003cinteger\u003e"
+        }
+      }
+    }
+  ]
 }

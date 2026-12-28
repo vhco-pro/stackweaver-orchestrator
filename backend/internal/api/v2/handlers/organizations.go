@@ -78,6 +78,7 @@ type OrganizationAttributes struct {
 	// back to the installation default, absent or "" keeps it (#1069, Q4).
 	DefaultTerraformVersion jsonapi.Nullable[string] `json:"default-terraform-version"`
 	// Org-wide retention for finished Ansible jobs (0 = keep forever).
+	DeletionRetentionDays   *int    `json:"deletion-retention-days"`
 	AnsibleJobRetentionDays *int    `json:"ansible-job-retention-days"`
 	AnsibleAdHocModules     *string `json:"ansible-adhoc-modules" doc:"The modules Run Command may run, separated by commas. Empty means the default list. A module that writes files also lets its users read files, through diff mode."`
 	// DefaultExecutionMode is the org-wide default workspace execution mode
@@ -89,10 +90,11 @@ type OrganizationAttributes struct {
 	ProviderLockMode terraform.ProviderLockModeInput `json:"provider-lock-mode,omitempty" doc:"Use inherit, update or readonly."`
 	// Stackweaver extensions (#933, D6, D7, D8): the organization's run images, one per engine, its
 	// identity binding (null or empty clears either) and its cache bound in bytes (zero is the deployment's).
-	TofuRunImageID    jsonapi.Nullable[string] `json:"tofu-run-image-id"`
-	AnsibleRunImageID jsonapi.Nullable[string] `json:"ansible-run-image-id"`
-	IdentityBindingID jsonapi.Nullable[string] `json:"identity-binding-id"`
-	CacheSizeLimit    *int64                   `json:"cache-size-limit"`
+	TofuRunImageID       jsonapi.Nullable[string] `json:"tofu-run-image-id"`
+	AnsibleRunImageID    jsonapi.Nullable[string] `json:"ansible-run-image-id"`
+	IdentityBindingID    jsonapi.Nullable[string] `json:"identity-binding-id"`
+	CacheSizeLimit       *int64                   `json:"cache-size-limit"`
+	RegistryStorageLimit jsonapi.Nullable[int64]  `json:"registry-storage-limit" doc:"Storage limit in bytes. Set with PATCH after creating the organization. Zero uses the deployment default."`
 	// AllowStoredVCSCredentialsOnAgentPools is a Stackweaver extension (#1113, Q13): whether file
 	// syncs of inventories whose VCS connection holds a stored credential may run on agent pools.
 	AllowStoredVCSCredentialsOnAgentPools *bool `json:"allow-stored-vcs-credentials-on-agent-pools"`
@@ -152,6 +154,18 @@ func applyAnsibleJobRetentionDays(org *models.Organization, days *int) {
 	}
 }
 
+func applyDeletionRetentionDays(c *gin.Context, org *models.Organization, days *int) bool {
+	if days == nil {
+		return true
+	}
+	if *days < 1 || *days > 365 {
+		jsonapi.WriteAttributeError(c, "Invalid deletion retention", "deletion-retention-days", "Enter a number of days from 1 to 365.")
+		return false
+	}
+	org.DeletionRetentionDays = *days
+	return true
+}
+
 // applyRunTimeout copies the run-timeout of a request onto an organization or a project: zero inherits
 // the next level's, an absent attribute changes nothing, and a negative number or one above the
 // operator's maximum is refused. It writes the 422, which points at the attribute, and returns false on
@@ -168,30 +182,26 @@ func applyRunTimeout(c *gin.Context, title string, target, seconds *int) bool {
 	return true
 }
 
-// cacheLimitAllowed holds an organization's cache size limit to the deployment's (#933, D7): the
-// limit is a storage quota, so an organization owner may set it up to CACHE_SIZE_LIMIT and only a
-// platform administrator above it, as for a hosted pool's cap. Lowering a limit a platform
-// administrator raised, or resetting it to the deployment's, is always allowed. It writes the 403
-// and returns false on a refusal.
-func (h *OrganizationHandlerV2) cacheLimitAllowed(c *gin.Context, org *models.Organization, bytes *int64) bool {
-	if bytes == nil || *bytes <= org.CacheSizeLimit {
-		return true
-	}
-	ceiling := settings.DeploymentCacheSizeLimit(os.Getenv)
-	if *bytes <= ceiling {
-		return true
+// storageLimitCheck prepares the administrator verdict before the edit locks the organization.
+// The returned check also allows lowering a limit an administrator raised, or resetting it.
+func (h *OrganizationHandlerV2) storageLimitCheck(c *gin.Context, orgName, attribute string, bytes *int64, ceiling int64) func(int64) error {
+	if bytes == nil || *bytes <= ceiling {
+		return nil
 	}
 	reason := "no platform administrator verdict is configured"
 	if h.admins != nil {
 		var admin *models.User
 		if admin, reason = h.admins.Check(c); admin != nil {
-			return true
+			return nil
 		}
 	}
-	logger.Warnf("organization %s: refused a cache-size-limit above the deployment's: %s", org.Name, reason)
-	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden",
-		fmt.Sprintf("cache-size-limit above the deployment's %d bytes is set by a platform administrator only", ceiling))
-	return false
+	return func(stored int64) error {
+		if *bytes <= stored {
+			return nil
+		}
+		logger.Warnf("organization %s: refused %s above the deployment's: %s", orgName, attribute, reason)
+		return fmt.Errorf("%s above the deployment's %d bytes is set by a platform administrator only", attribute, ceiling)
+	}
 }
 
 // applyOrgLevelRefs sets the organization's run images, identity binding and cache bound, answering
@@ -353,6 +363,8 @@ type OrganizationResponseAttributes struct {
 	AnsibleRunImageID                                 *string `json:"ansible-run-image-id"`
 	IdentityBindingID                                 *string `json:"identity-binding-id"`
 	CacheSizeLimit                                    int64   `json:"cache-size-limit"`
+	RegistryStorageLimit                              int64   `json:"registry-storage-limit"`
+	DeletionRetentionDays                             int     `json:"deletion-retention-days"`
 	AnsibleJobRetentionDays                           int     `json:"ansible-job-retention-days"`
 	AnsibleAdhocModules                               string  `json:"ansible-adhoc-modules"`
 	AllowStoredVCSCredentialsOnAgentPools             bool    `json:"allow-stored-vcs-credentials-on-agent-pools"`
@@ -410,7 +422,9 @@ func buildTFEOrganizationResponse(org *models.Organization, defaultProjectID *uu
 			AnsibleRunImageID:                     levelrefs.UUIDString(org.AnsibleRunImageID),
 			IdentityBindingID:                     levelrefs.UUIDString(org.IdentityBindingID),
 			CacheSizeLimit:                        org.CacheSizeLimit,
+			RegistryStorageLimit:                  org.RegistryStorageLimit,
 			AnsibleJobRetentionDays:               org.AnsibleJobRetentionDays,
+			DeletionRetentionDays:                 org.DeletionRetentionDays,
 			AnsibleAdhocModules:                   org.AnsibleAdHocModules,
 			AllowStoredVCSCredentialsOnAgentPools: org.AllowStoredVCSCredentialsOnAgentPools,
 			SpeculativePlanManagementEnabled:      org.SpeculativePlanManagement(),
@@ -651,6 +665,10 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 
 	attrs := &req.Data.Attributes
 	name := attrs.Name
+	if attrs.RegistryStorageLimit.Present {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "Set registry-storage-limit with PATCH after creating the organization.")
+		return
+	}
 	description := attrs.Description // a Stackweaver extension; go-tfe neither sends nor reads it
 	email := attrs.Email
 	collaboratorAuthPolicy := "password" // Default per TFE spec
@@ -684,8 +702,12 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		// A Stackweaver attribute (Terraform Enterprise has no Ansible settings), read on create
 		// with the rule the update applies.
 		AnsibleJobRetentionDays: defaultAnsibleJobRetentionDays,
+		DeletionRetentionDays:   models.DefaultDeletionRetentionDays,
 	}
 	applyAnsibleJobRetentionDays(org, attrs.AnsibleJobRetentionDays)
+	if !applyDeletionRetentionDays(c, org, attrs.DeletionRetentionDays) {
+		return
+	}
 	if !terraform.ApplyProviderLockMode(c, &org.ProviderLockMode, attrs.ProviderLockMode, true) {
 		return
 	}
@@ -865,13 +887,27 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		org.DefaultTofuVersion = v.Value
 	}
 	applyAnsibleJobRetentionDays(org, attrs.AnsibleJobRetentionDays)
+	if !applyDeletionRetentionDays(c, org, attrs.DeletionRetentionDays) {
+		return
+	}
 	if !terraform.ApplyProviderLockMode(c, &org.ProviderLockMode, attrs.ProviderLockMode, true) {
 		return
 	}
 	if !applyRunTimeout(c, "Invalid Attribute", &org.RunTimeout, attrs.RunTimeout) {
 		return
 	}
-	if !h.cacheLimitAllowed(c, org, attrs.CacheSizeLimit) {
+	if check := h.storageLimitCheck(c, org.Name, "cache-size-limit", attrs.CacheSizeLimit, settings.DeploymentCacheSizeLimit(os.Getenv)); check != nil {
+		if err := check(org.CacheSizeLimit); err != nil {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", err.Error())
+			return
+		}
+	}
+	var registryStorageLimit *int64
+	if !attrs.RegistryStorageLimit.Null {
+		registryStorageLimit = attrs.RegistryStorageLimit.Pointer()
+	}
+	if registryStorageLimit != nil && *registryStorageLimit < 0 {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", invalidRegistryStorageLimit)
 		return
 	}
 	if detail, ok, err := h.applyOrgLevelRefs(org, attrs); err != nil {
@@ -901,7 +937,23 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 
 	// AUD-109: a rename passes the same permanent-reservation check as Create, so an
 	// org cannot be renamed onto a deleted org's name; same 422 as Create.
-	if err := h.orgRepo.WithContext(c.Request.Context()).Update(&loaded, org, attrs.AllowStoredVCSCredentialsOnAgentPools != nil); err != nil {
+	var limitRefusal error
+	edit := repository.OrganizationEdit{
+		DecidesStoredCredentials: attrs.AllowStoredVCSCredentialsOnAgentPools != nil,
+		DecidesRetention:         attrs.DeletionRetentionDays != nil,
+		RegistryStorageLimit:     registryStorageLimit,
+	}
+	if check := h.storageLimitCheck(c, org.Name, "registry-storage-limit", registryStorageLimit, settings.DeploymentRegistryStorageLimit(os.Getenv)); check != nil {
+		edit.ValidateRegistryStorageLimit = func(stored int64) error {
+			limitRefusal = check(stored)
+			return limitRefusal
+		}
+	}
+	if err := h.orgRepo.WithContext(c.Request.Context()).UpdateSettings(&loaded, org, edit); err != nil {
+		if limitRefusal != nil {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", limitRefusal.Error())
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -925,6 +977,12 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 		}
 		if newDescription != "" {
 			changes["description"] = newDescription
+		}
+		if attrs.DeletionRetentionDays != nil {
+			changes["deletion-retention-days"] = org.DeletionRetentionDays
+		}
+		if registryStorageLimit != nil {
+			changes["registry-storage-limit"] = org.RegistryStorageLimit
 		}
 		ev := audit.ResourceEvent("update", "organization", org.ID.String(), org.Name, changes, audit.Scope{OrganizationID: &org.ID}, audit.RequestMeta(c))
 		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
@@ -969,15 +1027,19 @@ func (h *OrganizationHandlerV2) Delete(c *gin.Context) {
 	// The name and identity are captured before the delete; the event is recorded only when this
 	// request's delete removed the organization, so one that lost a race records nothing.
 	orgID, orgName := org.ID, org.Name
-	removed, err := h.orgRepo.WithContext(c.Request.Context()).Remove(orgID)
+	removed, err := h.orgRepo.WithContext(c.Request.Context()).Tombstone(orgID, user.ID)
 	if err != nil {
-		if apierror.StateMutationConflict(c, err) {
+		if apierror.TombstoneConflict(c, err) {
 			return
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete organization")
+		apierror.Internal(c, "There was a problem deleting the organization.", err)
 		return
 	}
-	if removed && h.recorder != nil {
+	if !removed {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return
+	}
+	if h.recorder != nil {
 		ev := audit.ResourceEvent("delete", "organization", orgID.String(), orgName, nil, audit.Scope{OrganizationID: &orgID}, audit.RequestMeta(c))
 		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
 			audit.ReportWriteFailure(c.Request.Context(), "delete organization", err)

@@ -16,6 +16,7 @@
           "description": "Updated by the golden write harness",
           "email": "platform-team@example.com",
           "identity-binding-id": "\u003cuuid\u003e",
+          "registry-storage-limit": 21474836480,
           "speculative-plan-management-enabled": false,
           "tofu-run-image-id": "\u003cuuid\u003e"
         },
@@ -88,6 +89,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "deletion-retention-days": {
+                  "type": "integer",
+                  "nullable": true
+                },
                 "description": {
                   "type": "string"
                 },
@@ -104,6 +109,11 @@
                 "provider-lock-mode": {
                   "type": "string",
                   "description": "Use inherit, update or readonly."
+                },
+                "registry-storage-limit": {
+                  "type": "integer",
+                  "description": "Storage limit in bytes. Set with PATCH after creating the organization. Zero uses the deployment default.",
+                  "nullable": true
                 },
                 "run-timeout": {
                   "type": "integer",
@@ -181,6 +191,7 @@
         "created-at": "\u003ctimestamp\u003e",
         "default-execution-mode": "agent",
         "default-terraform-version": "",
+        "deletion-retention-days": 30,
         "email": "platform-team@example.com",
         "enforce-hyok": false,
         "external-id": "\u003cuuid\u003e",
@@ -224,6 +235,7 @@
           "can-view-explorer": true
         },
         "provider-lock-mode": "inherit",
+        "registry-storage-limit": 21474836480,
         "run-timeout": 0,
         "send-passing-statuses-for-untriggered-speculative-plans": false,
         "session-remember": null,

@@ -1,0 +1,127 @@
+{
+  "method": "GET",
+  "path": "/api/v2/projects/:id/effective-team-access",
+  "status": 200,
+  "body": {
+    "data": [
+      {
+        "attributes": {
+          "access": "custom",
+          "grant-id": "\u003cuuid\u003e",
+          "project-access": {
+            "settings": "read",
+            "teams": "none",
+            "variable-sets": "none"
+          },
+          "project-id": "\u003cuuid\u003e",
+          "source": "project",
+          "team-id": "\u003cuuid\u003e",
+          "team-name": "infrastructure",
+          "workspace-access": {
+            "create": false,
+            "delete": false,
+            "locking": true,
+            "move": false,
+            "run-tasks": false,
+            "runs": "read",
+            "sentinel-mocks": "none",
+            "state-versions": "none",
+            "variables": "none"
+          }
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "effective-team-access"
+      },
+      {
+        "attributes": {
+          "organization-access": {
+            "access-secret-teams": false,
+            "manage-agent-pools": false,
+            "manage-ansible": false,
+            "manage-ansible-credentials": false,
+            "manage-ansible-inventories": false,
+            "manage-ansible-job-templates": false,
+            "manage-ansible-jobs": false,
+            "manage-ansible-playbooks": false,
+            "manage-ansible-schedules": false,
+            "manage-membership": false,
+            "manage-modules": false,
+            "manage-organization-access": false,
+            "manage-policies": false,
+            "manage-policy-overrides": false,
+            "manage-projects": false,
+            "manage-providers": false,
+            "manage-run-tasks": false,
+            "manage-teams": false,
+            "manage-vcs-settings": false,
+            "manage-workspaces": false,
+            "read-ansible": false,
+            "read-ansible-credentials": false,
+            "read-ansible-inventories": false,
+            "read-ansible-job-templates": false,
+            "read-ansible-jobs": false,
+            "read-ansible-playbooks": false,
+            "read-ansible-schedules": false,
+            "read-projects": false,
+            "read-workspaces": false
+          },
+          "source": "organization",
+          "team-id": "\u003cuuid\u003e",
+          "team-name": "owners"
+        },
+        "id": "organization-\u003cuuid\u003e",
+        "type": "effective-team-access"
+      },
+      {
+        "attributes": {
+          "organization-access": {
+            "access-secret-teams": false,
+            "manage-agent-pools": false,
+            "manage-ansible": false,
+            "manage-ansible-credentials": false,
+            "manage-ansible-inventories": false,
+            "manage-ansible-job-templates": false,
+            "manage-ansible-jobs": false,
+            "manage-ansible-playbooks": false,
+            "manage-ansible-schedules": false,
+            "manage-membership": false,
+            "manage-modules": false,
+            "manage-organization-access": false,
+            "manage-policies": false,
+            "manage-policy-overrides": false,
+            "manage-projects": false,
+            "manage-providers": false,
+            "manage-run-tasks": false,
+            "manage-teams": false,
+            "manage-vcs-settings": false,
+            "manage-workspaces": false,
+            "read-ansible": false,
+            "read-ansible-credentials": false,
+            "read-ansible-inventories": false,
+            "read-ansible-job-templates": false,
+            "read-ansible-jobs": false,
+            "read-ansible-playbooks": false,
+            "read-ansible-schedules": false,
+            "read-projects": true,
+            "read-workspaces": true
+          },
+          "source": "organization",
+          "team-id": "\u003cuuid\u003e",
+          "team-name": "infrastructure"
+        },
+        "id": "organization-\u003cuuid\u003e",
+        "type": "effective-team-access"
+      }
+    ],
+    "meta": {
+      "pagination": {
+        "current-page": 1,
+        "next-page": null,
+        "page-size": 3,
+        "prev-page": null,
+        "total-count": 3,
+        "total-pages": 1
+      }
+    }
+  }
+}

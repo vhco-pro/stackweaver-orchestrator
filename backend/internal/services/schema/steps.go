@@ -412,7 +412,7 @@ func consolidateTemplateSchedules(db *gorm.DB) error {
 		       'Migrated from the job template''s embedded schedule fields',
 		       'job_template', 'enabled', t.id, t.schedule_cron, 'UTC', '{}', NOW(), NOW()
 		FROM ansible_job_templates t
-		JOIN projects p ON p.id = t.project_id
+		JOIN projects p ON p.id = t.project_id AND p.deleted_at IS NULL
 		WHERE t.schedule_enabled = true AND t.schedule_cron <> ''
 		  AND NOT EXISTS (SELECT 1 FROM ansible_schedules s WHERE s.job_template_id = t.id)`).Error; err != nil {
 		return fmt.Errorf("migrating embedded template schedules: %w", err)
@@ -484,7 +484,7 @@ func initializeResourceCounts(db *gorm.DB) error {
 		FROM workspaces z
 		CROSS JOIN LATERAL (SELECT id FROM state_versions WHERE workspace_id = z.id ORDER BY version DESC LIMIT 1) sv
 		CROSS JOIN LATERAL (SELECT count(*) AS n FROM state_version_resources WHERE state_version_id = sv.id AND mode = 'managed') latest
-		WHERE z.id = w.id AND z.resource_count = 0 AND latest.n > 0`)
+		WHERE z.id = w.id AND z.deleted_at IS NULL AND z.resource_count = 0 AND latest.n > 0`)
 	if res.Error != nil {
 		return fmt.Errorf("initializing workspace resource counts: %w", res.Error)
 	}

@@ -25,6 +25,27 @@ func Internal(c *gin.Context, publicMessage string, err error) {
 	jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", publicMessage)
 }
 
+// ProjectNotFound writes the refusal when a project's deletion wins a race with a child write.
+func ProjectNotFound(c *gin.Context, err error) bool {
+	if !errors.Is(err, repository.ErrLiveProjectNotFound) {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Project not found")
+	return true
+}
+
+// TombstoneConflict writes the refusal when work, a lock or managed infrastructure prevents a delete or restore.
+func TombstoneConflict(c *gin.Context, err error) bool {
+	var work *repository.TombstoneWorkError
+	var locked *repository.TombstoneLockError
+	var infrastructure *repository.TombstoneInfrastructureError
+	if errors.As(err, &work) || errors.As(err, &locked) || errors.As(err, &infrastructure) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return true
+	}
+	return StateMutationConflict(c, err)
+}
+
 // StateMutationConflict writes the stable refusal for a fenced workspace, for a conflicting state, or for a
 // settings edit that another write overtook.
 func StateMutationConflict(c *gin.Context, err error) bool {

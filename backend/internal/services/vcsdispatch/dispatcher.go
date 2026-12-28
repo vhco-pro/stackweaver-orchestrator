@@ -177,7 +177,7 @@ func (d *Dispatcher) KeepInventories(ctx context.Context, inventories []models.A
 		if inv.VCSConnectionID == nil || !conns[*inv.VCSConnectionID] {
 			continue
 		}
-		if _, err := coreansible.InventoryVCSConnection(d.Connections.OrganizationScope().WithContext(ctx), inv.OrganizationID, *inv.VCSConnectionID); err != nil {
+		if _, err := coreansible.InventoryVCSConnectionForProject(d.Connections.OrganizationScope().WithContext(ctx), inv.OrganizationID, *inv.VCSConnectionID, inv.ProjectID); err != nil {
 			logger.Warnf("VCS change: inventory %s does not resolve its VCS connection; skipping: %v", inv.ID, err)
 			continue
 		}

@@ -234,10 +234,10 @@ func TestOrganizationInvitationCreation(t *testing.T) {
 // token. The invitation does not contact the identity provider or object storage.
 func TestGoldenOrganizationInvitationWrite(t *testing.T) {
 	t.Setenv("STORAGE_BACKEND", "disabled")
-	recordInvitationFixture(t, setupGoldenHarness(t), organizationInvitationWrite)
+	recordDatabaseWriteFixture(t, setupGoldenHarness(t), organizationInvitationWrite)
 }
 
-func recordInvitationFixture(t *testing.T, h *goldenHarness, wc writeCase) {
+func recordDatabaseWriteFixture(t *testing.T, h *goldenHarness, wc writeCase) {
 	t.Helper()
 	binds := observeBinds(t)
 	responses := observeResponseTypes(t)
@@ -517,7 +517,7 @@ func TestGoldenAccountInvitationWrites(t *testing.T) {
 	h := setupGoldenHarness(t)
 	for _, wc := range accountInvitationWrites {
 		t.Run(wc.route, func(t *testing.T) {
-			recordInvitationFixture(t, h, wc)
+			recordDatabaseWriteFixture(t, h, wc)
 		})
 	}
 }

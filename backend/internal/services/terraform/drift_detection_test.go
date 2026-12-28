@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
 )
@@ -19,7 +20,7 @@ func (f *fakeDriftRuns) ListByWorkspace(string, int, int) ([]models.Run, int64, 
 	return f.existing, int64(len(f.existing)), nil
 }
 
-func (f *fakeDriftRuns) Create(run *models.Run) error {
+func (f *fakeDriftRuns) Create(run *models.Run, _ ...uuid.UUID) error {
 	f.created = append(f.created, run)
 	return nil
 }

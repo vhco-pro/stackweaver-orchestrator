@@ -992,14 +992,16 @@ func (s *Service) CheckProjectAdminPermission(ctx context.Context, userID, proje
 		if err != nil {
 			return false, err
 		}
-		if access == nil || access.Access == nil {
-			continue
-		}
-		if *access.Access == "admin" || (*access.Access == "custom" && access.ProjectTeams != nil && *access.ProjectTeams == "manage") {
+		if grantsProjectAdmin(access) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+func grantsProjectAdmin(access *models.TeamProjectAccess) bool {
+	return access != nil && access.Access != nil &&
+		(*access.Access == "admin" || (*access.Access == "custom" && access.ProjectTeams != nil && *access.ProjectTeams == "manage"))
 }
 
 // SameOrganizationAccess reports whether two organization access rows grant the same permissions,

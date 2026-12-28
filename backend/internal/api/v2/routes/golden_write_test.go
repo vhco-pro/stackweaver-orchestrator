@@ -206,13 +206,17 @@ type writeCase struct {
 }
 
 type writeResponseVariant struct {
-	prepare       func(t *testing.T, w *writeRun) *http.Request
-	beforeRequest func(t *testing.T, w *writeRun) func()
+	prepare        func(t *testing.T, w *writeRun) *http.Request
+	beforeRequest  func(t *testing.T, w *writeRun) func()
+	requestSecrets []string
 }
 
-// responseVariant preserves route and redaction policy while replacing only variant setup.
+// responseVariant preserves the route and redaction policy unless the variant declares its own request secrets.
 func (wc writeCase) responseVariant(variant writeResponseVariant) writeCase {
 	wc.prepare, wc.beforeRequest = variant.prepare, variant.beforeRequest
+	if variant.requestSecrets != nil {
+		wc.requestSecrets = variant.requestSecrets
+	}
 	wc.responseVariants = nil
 	return wc
 }
@@ -540,6 +544,11 @@ func newWriteRecorder(t *testing.T) *writeRecorder {
 	// it fails on the first child row. The copies inherit them from the seed.
 	if _, err := models.ReconcileFKDeleteRules(h.db); err != nil {
 		t.Fatalf("reconcile the delete rules on the seeded database: %v", err)
+	}
+	// Likewise the triggers that keep a workspace's organization on its row, which the recovery of a
+	// deleted workspace is looked up by.
+	if _, err := models.EnsureWorkspaceNamesInOrganization(h.db); err != nil {
+		t.Fatalf("install the workspace organization triggers on the seeded database: %v", err)
 	}
 
 	if sqlDB, err := h.db.DB(); err == nil {

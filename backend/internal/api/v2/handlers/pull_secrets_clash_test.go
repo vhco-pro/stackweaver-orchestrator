@@ -47,7 +47,7 @@ func TestPullSecrets_ClashAndHandOver(t *testing.T) {
 	})
 	if err := bindings.ReportInventory(pool.ID, []repository.ObjectReport{
 		{Kind: "Secret", Namespace: "stackweaver", Name: "sw-pull-argo", Present: true, ManagedBy: "external", ExternalManager: "Argo CD application platform"},
-	}); err != nil {
+	}, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +99,7 @@ func TestPullSecrets_ClashAndHandOver(t *testing.T) {
 	if err := bindings.ReportInventory(pool.ID, []repository.ObjectReport{
 		{Kind: "Secret", Namespace: "stackweaver", Name: "sw-pull-argo", Present: true, ManagedBy: "external", ExternalManager: "Argo CD application platform"},
 		{Kind: "Secret", Namespace: "stackweaver", Name: "sw-pull-internal", Present: true, ManagedBy: "external", ExternalManager: "Flux Kustomization flux-system/infra"},
-	}); err != nil {
+	}, 0); err != nil {
 		t.Fatal(err)
 	}
 	read := platformAdminCall(t, r, http.MethodGet, "/api/v2/pull-secrets/"+ours, browserAs(f.member), "")

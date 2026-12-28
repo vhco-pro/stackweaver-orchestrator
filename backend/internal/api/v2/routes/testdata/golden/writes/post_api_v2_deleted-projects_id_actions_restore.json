@@ -1,0 +1,64 @@
+{
+  "method": "POST",
+  "path": "/api/v2/deleted-projects/:id/actions/restore",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "name": "golden-write-restored"
+        },
+        "type": "deleted-projects"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "project-id": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "workspace-names": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.RestoreDeletedResourceRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "name": "golden-write-restored"
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "projects"
+    }
+  }
+}

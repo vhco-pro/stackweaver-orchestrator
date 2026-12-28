@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/workspaces/:id/tasks",
+  "case": "duplicate-attachment",
+  "summary": "The run task is already attached to this workspace.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "this task is already attached to the workspace",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

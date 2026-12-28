@@ -27,6 +27,7 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
 	"gorm.io/gorm"
@@ -229,26 +230,45 @@ func TestSweep_RemovesOldPromotions(t *testing.T) {
 	}
 }
 
-// TestSweep_RemovesTheCacheOfADeletedOrganization: entries whose organization is gone, left by a
-// delete before it removed them, are swept with their objects whatever the limit.
+// The sweep removes cache entries and objects for both removed and tombstoned organizations.
 func TestSweep_RemovesTheCacheOfADeletedOrganization(t *testing.T) {
-	db := testDB(t)
-	store := storagetest.NewMemory()
-	org := seedOrg(t, db, 0)
-	orphan := seedEntry(t, db, store, org, seedPool(t, db, org), "orphan", 100, time.Now())
-	if err := db.Where("id = ?", org).Delete(&models.Organization{}).Error; err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range []struct {
+		name      string
+		tombstone bool
+	}{
+		{name: "removed"},
+		{name: "tombstoned", tombstone: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testDB(t)
+			store := storagetest.NewMemory()
+			org := seedOrg(t, db, 0)
+			orphan := seedEntry(t, db, store, org, seedPool(t, db, org), "orphan", 100, time.Now())
+			if tc.tombstone {
+				t.Cleanup(func() {
+					if err := db.Delete(&models.ReservedOrganizationName{}, "organization_id = ?", org).Error; err != nil {
+						t.Errorf("removing the organization name reservation: %v", err)
+					}
+				})
+				removed, err := repository.NewOrganizationRepository(db).Tombstone(org, uuid.New())
+				if err != nil || !removed {
+					t.Fatalf("tombstoning the organization returned (%t, %v), want (true, nil)", removed, err)
+				}
+			} else if err := db.Delete(&models.Organization{}, "id = ?", org).Error; err != nil {
+				t.Fatalf("deleting the organization: %v", err)
+			}
 
-	j := &Janitor{DB: db, Store: store, DefaultLimit: 1 << 30}
-	if err := j.Sweep(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := remaining(t, db, org); len(got) != 0 {
-		t.Errorf("a deleted organization keeps cache entries %v", got)
-	}
-	if _, err := store.Get(t.Context(), orphan.ObjectKey()); err == nil {
-		t.Error("the deleted organization's cache object is still stored")
+			j := &Janitor{DB: db, Store: store, DefaultLimit: 1 << 30}
+			if err := j.Sweep(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := remaining(t, db, org); len(got) != 0 {
+				t.Errorf("a deleted organization keeps cache entries %v", got)
+			}
+			if stored(t, store, orphan.ObjectKey()) {
+				t.Error("the deleted organization's cache object is still stored")
+			}
+		})
 	}
 }
 

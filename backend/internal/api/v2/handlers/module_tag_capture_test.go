@@ -65,11 +65,22 @@ func moduleTarball(t *testing.T, body string) []byte {
 // not include itself while it is being written.
 func TestModuleTagCapture_AModuleWithALargeFilePublishes(t *testing.T) {
 	f := setupModuleCapture(t)
+	archive := moduleTarballWithAsset(t, 512*1024)
+	if _, err := f.publisher.PublishVersionFromTarball(t.Context(), f.module.ID, "9.0.0", bytes.NewReader(archive), int64(len(archive))); err != nil {
+		t.Fatalf("publishing a module with a large file: %v", err)
+	}
+	if !f.versions.Exists(f.module.ID, "9.0.0") {
+		t.Error("version 9.0.0 was not published")
+	}
+}
+
+func moduleTarballWithAsset(t *testing.T, assetSize int) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	// Random bytes do not compress, so the archive grows while it is written, as in R-31's probe.
-	asset := make([]byte, 512*1024)
+	asset := make([]byte, assetSize)
 	if _, err := rand.Read(asset); err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +101,7 @@ func TestModuleTagCapture_AModuleWithALargeFilePublishes(t *testing.T) {
 	if err := gz.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.publisher.PublishVersionFromTarball(t.Context(), f.module.ID, "9.0.0", bytes.NewReader(buf.Bytes()), int64(buf.Len())); err != nil {
-		t.Fatalf("a module with a %d byte file failed to publish: %v", len(asset), err)
-	}
-	if !f.versions.Exists(f.module.ID, "9.0.0") {
-		t.Error("version 9.0.0 was not published")
-	}
+	return buf.Bytes()
 }
 
 // mainTF returns main.tf from a stored module archive.
@@ -292,7 +298,7 @@ func TestModuleTagCapture_EachTagIsCapturedOnce(t *testing.T) {
 	// Reserved by a runner, then running: still one. work_items.runner_id references runners.
 	holder := &models.Runner{
 		ID: uuid.New(), Name: "tagcap-" + uuid.NewString()[:8], Kind: models.RunnerKindHosted,
-		HostedGroup: "test-" + uuid.NewString()[:8], RunnerType: models.RunnerTypeTofu, Status: models.RunnerStatusOnline,
+		HostedGroup: "test-" + uuid.NewString()[:8], RunnerType: models.RunnerTypeTofu, Status: models.RunnerStatusOnline, LastHeartbeatAt: new(time.Now()),
 	}
 	if err := f.db.Create(holder).Error; err != nil {
 		t.Fatal(err)
@@ -637,9 +643,11 @@ func TestModuleTagCapture_APublicationWithoutItsProofIsRolledBack(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The proof is recorded before the archive is written, so this failure writes no archive.
-	// (A failure after the write leaves its archive in place under owner decision Q13; see
-	// TestModuleTagCapture_AFailedPublicationLeavesTheSuccessfulArchive.)
+	// The failed proof rolls back before the archive write, so the reservation can be released immediately.
+	usage, err := repository.NewRegistryStorageRepository(f.db).Usage(t.Context(), f.orgA)
+	if err != nil || usage.RemovingBytes != 0 {
+		t.Errorf("failure before writing left usage %+v: %v", usage, err)
+	}
 	if len(left) != 0 {
 		t.Errorf("a publication refused before its archive write left %v in storage", left)
 	}
@@ -761,6 +769,7 @@ func TestModuleTagCapture_ACanceledWaiterGivesUpItsTurn(t *testing.T) {
 // the failed attempt's cleanup removes only its archive, and the published version's survives.
 func TestModuleTagCapture_AFailedPublicationLeavesTheSuccessfulArchive(t *testing.T) {
 	f := setupModuleCapture(t)
+	removeRegistryDisposals(t, f.db, f.orgA)
 	fn := "test_fail_manual_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 	// A manual upload (no source) of this module's version 6.0.0 fails at its insert, after its
 	// archive was written.
@@ -794,15 +803,15 @@ func TestModuleTagCapture_AFailedPublicationLeavesTheSuccessfulArchive(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Owner decision Q13 (R-26 F-01) replaced the cleanup this test once asserted: the failed
-	// attempt deletes nothing, so its archive stays beside the published one, and the version
-	// names the published archive.
-	keys := make([]string, 0, len(left))
-	for _, o := range left {
-		keys = append(keys, o.Key)
+	if len(left) != 2 {
+		t.Fatalf("found %d archives before cleanup, want both attempts", len(left))
 	}
-	if len(left) != 2 || !slices.Contains(keys, version.TarballPath) {
-		t.Errorf("archives of version 6.0.0 = %v, want the failed attempt's and the published one at %s", keys, version.TarballPath)
+	if errs := sweepRegistryFiles(t, f.db, f.orgA, f.store, 5*time.Minute+time.Second); len(errs) != 0 {
+		t.Fatalf("sweeping the failed archive: %v", errs)
+	}
+	left, err = f.store.List(t.Context(), "modules/"+module.Organization.Name+"/"+module.Name+"/"+module.Provider+"/6.0.0")
+	if err != nil || len(left) != 1 || left[0].Key != version.TarballPath {
+		t.Errorf("archives after cleanup = %v, want the successful archive at %s (%v)", left, version.TarballPath, err)
 	}
 }
 

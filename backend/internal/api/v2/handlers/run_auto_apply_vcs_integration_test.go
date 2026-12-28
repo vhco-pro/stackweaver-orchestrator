@@ -107,11 +107,14 @@ func TestCapturedPushRunStoresTheWorkspaceAutoApply(t *testing.T) {
 				t.Fatalf("queueCapturedRun: created %v, %v", created, err)
 			}
 			var stored models.Run
-			if err := f.db.Select("auto_apply").First(&stored, "id = ?", run.ID).Error; err != nil {
+			if err := f.db.Select("auto_apply", "auto_apply_explicit").First(&stored, "id = ?", run.ID).Error; err != nil {
 				t.Fatal(err)
 			}
 			if stored.AutoApply != tc.want {
 				t.Errorf("stored auto-apply %v, want %v", stored.AutoApply, tc.want)
+			}
+			if stored.AutoApplyExplicit {
+				t.Error("VCS capture stored an explicit approval")
 			}
 		})
 	}

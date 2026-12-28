@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "9ce38e4cfe9e0404e7139af91ae6ca4b538ecb43faa9bc8d5cd2f99e121f887d",
+  "fingerprint": "821d575cffc5ff6c934b087a96e07843807448588f91dc983f73d4a517fbf445",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -213,6 +213,38 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-admin-organizations-name-usage",
+      "method": "GET",
+      "path": "/api/v2/admin/organizations/{name}/usage",
+      "summary": "GET /api/v2/admin/organizations/:name/usage",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "month",
+          "in": "query",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/usage-summaries-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-admin-terraform-versions",
       "method": "GET",
       "path": "/api/v2/admin/terraform-versions",
@@ -278,6 +310,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/terraform-versions-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-admin-usage-organizations",
+      "method": "GET",
+      "path": "/api/v2/admin/usage-organizations",
+      "summary": "GET /api/v2/admin/usage-organizations",
+      "inputs": [
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/usage-organizations-collection"
         }
       },
       "pagination": [],
@@ -1749,6 +1807,25 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-deleted-organizations",
+      "method": "GET",
+      "path": "/api/v2/deleted-organizations",
+      "summary": "GET /api/v2/deleted-organizations",
+      "inputs": [],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/get-api-v2-deleted-organizations-79d85f"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-git-credentials-id",
       "method": "GET",
       "path": "/api/v2/git-credentials/{id}",
@@ -2782,6 +2859,58 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-organizations-name-deleted-projects",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/deleted-projects",
+      "summary": "GET /api/v2/organizations/:name/deleted-projects",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/get-api-v2-organizations-name-deleted-projects-a82a3c"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-deleted-workspaces",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/deleted-workspaces",
+      "summary": "GET /api/v2/organizations/:name/deleted-workspaces",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/get-api-v2-organizations-name-deleted-workspaces-06c7b3"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-organizations-name-effective-permissions",
       "method": "GET",
       "path": "/api/v2/organizations/{name}/effective-permissions",
@@ -3032,6 +3161,20 @@
           "required": true
         },
         {
+          "name": "filter[names]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "A comma-separated list of exact project names, ignoring case. Also matches a project named by the entire value. A nonempty filter takes precedence over q."
+        },
+        {
+          "name": "filter[permissions][update]",
+          "in": "query",
+          "type": "boolean",
+          "required": false,
+          "description": "Set to true to list only projects the caller administers."
+        },
+        {
           "name": "page",
           "in": "query",
           "type": "integer",
@@ -3058,6 +3201,13 @@
           "type": "integer",
           "required": false,
           "description": "An older spelling of page[size], read when page[size] is absent."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "A literal substring of the project name, ignoring case."
         }
       ],
       "response": {
@@ -3268,6 +3418,92 @@
       "pagination": [
         "page"
       ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-registry-providers-registry_name-namespace-provider_name-versions",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/registry-providers/{registry_name}/{namespace}/{provider_name}/versions",
+      "summary": "GET /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "registry_name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "namespace",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "provider_name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "page[number]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Which page to return, 1-based."
+        },
+        {
+          "name": "page[size]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/registry-provider-versions-collection"
+        }
+      },
+      "pagination": [
+        "page"
+      ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-registry-storage",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/registry/storage",
+      "summary": "GET /api/v2/organizations/:name/registry/storage",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/registry-storage-response"
+        }
+      },
+      "pagination": [],
       "credentials": [
         "api-token"
       ],
@@ -3579,6 +3815,12 @@
           "type": "integer",
           "required": false,
           "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -3620,6 +3862,38 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/teams-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-usage",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/usage",
+      "summary": "GET /api/v2/organizations/:name/usage",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "month",
+          "in": "query",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/usage-summaries-response"
         }
       },
       "pagination": [],
@@ -3767,6 +4041,12 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "filter[project]",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -3867,38 +4147,16 @@
       "effect": "read"
     },
     {
-      "key": "get-api-v2-organizations-name-workspaces",
+      "key": "get-api-v2-organizations-name-workspace-tag-values",
       "method": "GET",
-      "path": "/api/v2/organizations/{name}/workspaces",
-      "summary": "The OpenTofu workspaces of an organization, a page at a time, optionally filtered by tags.",
+      "path": "/api/v2/organizations/{name}/workspace-tag-values",
+      "summary": "GET /api/v2/organizations/:name/workspace-tag-values",
       "inputs": [
         {
           "name": "name",
           "in": "path",
           "type": "string",
           "required": true
-        },
-        {
-          "name": "filter[tagged][{i}][key]",
-          "in": "query",
-          "type": "string",
-          "required": false,
-          "indexed": true,
-          "description": "The key of a tag the result must carry. Tag filters are numbered pairs starting at 0 with no gaps: filter[tagged][1][key] is the second."
-        },
-        {
-          "name": "filter[tagged][{i}][value]",
-          "in": "query",
-          "type": "string",
-          "required": false,
-          "indexed": true,
-          "description": "The value the tag named by filter[tagged][0][key] must have. Leave it out to match the key alone."
-        },
-        {
-          "name": "include",
-          "in": "query",
-          "type": "string",
-          "required": false
         },
         {
           "name": "page[number]",
@@ -3915,16 +4173,154 @@
           "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
         },
         {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Returns pairs whose key or value contains this text, case-insensitive."
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/workspace-tag-values-collection"
+        }
+      },
+      "pagination": [
+        "page"
+      ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-workspaces",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/workspaces",
+      "summary": "The OpenTofu workspaces of an organization, a page at a time, optionally filtered by tags.",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "filter[current-run][status]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Keeps workspaces whose latest run has any of these comma-separated statuses. An unknown status returns 400."
+        },
+        {
+          "name": "filter[project][id]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Keeps workspaces of this project. A project ID the caller cannot read within the organization matches nothing."
+        },
+        {
+          "name": "filter[status-group]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Keeps workspaces whose latest run puts them in needs_attention, on_hold, running, errored or success. An unknown group returns 400."
+        },
+        {
+          "name": "filter[tagged][{i}][key]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "indexed": true,
+          "description": "The key of a tag the result must carry. Tag filters are numbered pairs starting at 0 with no gaps: filter[tagged][1][key] is the second."
+        },
+        {
+          "name": "filter[tagged][{i}][match-empty]",
+          "in": "query",
+          "type": "boolean",
+          "required": false,
+          "indexed": true,
+          "description": "Set to true with an omitted or empty filter[tagged][0][value] to match only tags with an empty value for this key."
+        },
+        {
+          "name": "filter[tagged][{i}][value]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "indexed": true,
+          "description": "The exact value for the tag named by filter[tagged][0][key]. You can omit it or send an empty value to match the key alone unless filter[tagged][0][match-empty] is true."
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Includes requested related resources. Use project for readable projects, effective_tag_bindings for effective tag bindings, or current_assessment_result for the latest finished assessment. Separate names with commas."
+        },
+        {
+          "name": "page[number]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Which page to return, 1-based."
+        },
+        {
+          "name": "page[size]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Keeps workspaces whose name, description or VCS repository contains this text, case-insensitive."
+        },
+        {
           "name": "search[exclude-tags]",
           "in": "query",
           "type": "string",
-          "required": false
+          "required": false,
+          "description": "Keeps workspaces carrying none of the listed effective tag keys. Separate keys with commas."
+        },
+        {
+          "name": "search[name]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Keeps workspaces whose name contains this text, case-insensitive."
         },
         {
           "name": "search[tags]",
           "in": "query",
           "type": "string",
-          "required": false
+          "required": false,
+          "description": "Keeps workspaces carrying every listed effective tag key. Separate keys with commas."
+        },
+        {
+          "name": "search[wildcard-name]",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Matches a name, case-insensitive. Use * at the start for a suffix, at the end for a prefix, or at both ends for a substring. A * in the middle returns 400."
+        },
+        {
+          "name": "sort",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "Orders by name, current-run.created-at or latest-change-at. Prefix the field with - for descending order. Workspaces without a run come last when sorting by run time, in either direction. Unknown fields return 400."
+        },
+        {
+          "name": "status-group-counts",
+          "in": "query",
+          "type": "boolean",
+          "required": false,
+          "description": "Set to true to return meta.status-group-counts for all readable workspaces matching the other filters, before paging and before applying filter[status-group]."
         }
       ],
       "response": {
@@ -4331,6 +4727,32 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-projects-id-effective-team-access",
+      "method": "GET",
+      "path": "/api/v2/projects/{id}/effective-team-access",
+      "summary": "GET /api/v2/projects/:id/effective-team-access",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/effective-team-access-collection"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-projects-id-notification-configurations",
       "method": "GET",
       "path": "/api/v2/projects/{id}/notification-configurations",
@@ -4409,6 +4831,69 @@
         }
       },
       "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-projects-id-varsets",
+      "method": "GET",
+      "path": "/api/v2/projects/{id}/varsets",
+      "summary": "GET /api/v2/projects/:id/varsets",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "An older spelling of page[number], read when page[number] is absent."
+        },
+        {
+          "name": "page[number]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Which page to return, 1-based."
+        },
+        {
+          "name": "page[size]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        },
+        {
+          "name": "per_page",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "An older spelling of page[size], read when page[size] is absent."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "A literal substring of the variable set name, ignoring case."
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/varsets-collection"
+        }
+      },
+      "pagination": [
+        "page"
+      ],
       "credentials": [
         "api-token"
       ],
@@ -5542,6 +6027,32 @@
       }
     },
     {
+      "key": "get-api-v2-workspaces-id-all-vars",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/all-vars",
+      "summary": "GET /api/v2/workspaces/:id/all-vars",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/workspace-inputs-collection"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-workspaces-id-change-requests",
       "method": "GET",
       "path": "/api/v2/workspaces/{id}/change-requests",
@@ -5659,6 +6170,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/get-api-v2-workspaces-id-effective-tag-bindings-9c10a3"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-workspaces-id-effective-team-access",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/effective-team-access",
+      "summary": "GET /api/v2/workspaces/:id/effective-team-access",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/effective-team-access-collection"
         }
       },
       "pagination": [],
@@ -6087,6 +6624,69 @@
         "api-token"
       ],
       "effect": "read"
+    },
+    {
+      "key": "get-api-v2-workspaces-id-varsets",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/varsets",
+      "summary": "GET /api/v2/workspaces/:id/varsets",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "An older spelling of page[number], read when page[number] is absent."
+        },
+        {
+          "name": "page[number]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Which page to return, 1-based."
+        },
+        {
+          "name": "page[size]",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "Rows per page. Clamped to the endpoint's maximum; a value below 1 falls back to its default."
+        },
+        {
+          "name": "per_page",
+          "in": "query",
+          "type": "integer",
+          "required": false,
+          "description": "An older spelling of page[size], read when page[size] is absent."
+        },
+        {
+          "name": "q",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "A literal substring of the variable set name, ignoring case."
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/varsets-collection"
+        }
+      },
+      "pagination": [
+        "page"
+      ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
     }
   ],
   "omitted": [
@@ -6153,6 +6753,11 @@
     {
       "method": "POST",
       "path": "/api/v2/admin/audit-events/actions/verify",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/admin/organizations/{name}",
       "reason": "not a read"
     },
     {
@@ -6526,6 +7131,36 @@
       "reason": "not a read"
     },
     {
+      "method": "POST",
+      "path": "/api/v2/deleted-organizations/{id}/actions/purge",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-organizations/{id}/actions/restore",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-projects/{id}/actions/purge",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-projects/{id}/actions/restore",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-workspaces/{id}/actions/purge",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-workspaces/{id}/actions/restore",
+      "reason": "not a read"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/git-credentials/{id}",
       "reason": "not a read"
@@ -6804,6 +7439,11 @@
       "method": "GET",
       "path": "/api/v2/organizations/{name}/registry-providers/{registry_name}/{namespace}/{provider_name}",
       "reason": "no recorded success"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/organizations/{name}/registry-providers/{registry_name}/{namespace}/{provider_name}/versions/{version}",
+      "reason": "not a read"
     },
     {
       "method": "POST",
@@ -7586,6 +8226,16 @@
       "reason": "no recorded success"
     },
     {
+      "method": "DELETE",
+      "path": "/api/v2/vcs-connections/{id}/relationships/allowed-projects",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/vcs-connections/{id}/relationships/allowed-projects",
+      "reason": "not a read"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/vcs-connections/{id}/repositories",
       "reason": "no recorded success"
@@ -7694,6 +8344,11 @@
       "method": "POST",
       "path": "/api/v2/workspaces/{id}/notification-configurations",
       "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/project-move",
+      "reason": "no recorded success"
     },
     {
       "method": "PATCH",
@@ -13770,6 +14425,245 @@
         }
       }
     },
+    "effective-team-access-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "access": {
+                    "type": "string"
+                  },
+                  "grant-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "organization-access": {
+                    "type": "object",
+                    "properties": {
+                      "access-secret-teams": {
+                        "type": "boolean"
+                      },
+                      "manage-agent-pools": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible-credentials": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible-inventories": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible-job-templates": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible-jobs": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible-playbooks": {
+                        "type": "boolean"
+                      },
+                      "manage-ansible-schedules": {
+                        "type": "boolean"
+                      },
+                      "manage-membership": {
+                        "type": "boolean"
+                      },
+                      "manage-modules": {
+                        "type": "boolean"
+                      },
+                      "manage-organization-access": {
+                        "type": "boolean"
+                      },
+                      "manage-policies": {
+                        "type": "boolean"
+                      },
+                      "manage-policy-overrides": {
+                        "type": "boolean"
+                      },
+                      "manage-projects": {
+                        "type": "boolean"
+                      },
+                      "manage-providers": {
+                        "type": "boolean"
+                      },
+                      "manage-run-tasks": {
+                        "type": "boolean"
+                      },
+                      "manage-teams": {
+                        "type": "boolean"
+                      },
+                      "manage-vcs-settings": {
+                        "type": "boolean"
+                      },
+                      "manage-workspaces": {
+                        "type": "boolean"
+                      },
+                      "read-ansible": {
+                        "type": "boolean"
+                      },
+                      "read-ansible-credentials": {
+                        "type": "boolean"
+                      },
+                      "read-ansible-inventories": {
+                        "type": "boolean"
+                      },
+                      "read-ansible-job-templates": {
+                        "type": "boolean"
+                      },
+                      "read-ansible-jobs": {
+                        "type": "boolean"
+                      },
+                      "read-ansible-playbooks": {
+                        "type": "boolean"
+                      },
+                      "read-ansible-schedules": {
+                        "type": "boolean"
+                      },
+                      "read-projects": {
+                        "type": "boolean"
+                      },
+                      "read-workspaces": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "run-tasks": {
+                        "type": "boolean"
+                      },
+                      "runs": {
+                        "type": "string"
+                      },
+                      "sentinel-mocks": {
+                        "type": "string"
+                      },
+                      "state-versions": {
+                        "type": "string"
+                      },
+                      "variables": {
+                        "type": "string"
+                      },
+                      "workspace-locking": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "project-access": {
+                    "type": "object",
+                    "properties": {
+                      "settings": {
+                        "type": "string"
+                      },
+                      "teams": {
+                        "type": "string"
+                      },
+                      "variable-sets": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "project-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "team-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "team-name": {
+                    "type": "string"
+                  },
+                  "workspace-access": {
+                    "type": "object",
+                    "properties": {
+                      "create": {
+                        "type": "boolean"
+                      },
+                      "delete": {
+                        "type": "boolean"
+                      },
+                      "locking": {
+                        "type": "boolean"
+                      },
+                      "move": {
+                        "type": "boolean"
+                      },
+                      "run-tasks": {
+                        "type": "boolean"
+                      },
+                      "runs": {
+                        "type": "string"
+                      },
+                      "sentinel-mocks": {
+                        "type": "string"
+                      },
+                      "state-versions": {
+                        "type": "string"
+                      },
+                      "variables": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "entitlement-sets-response": {
       "type": "object",
       "properties": {
@@ -14628,6 +15522,50 @@
         }
       }
     },
+    "get-api-v2-deleted-organizations-79d85f": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "get-api-v2-organizations-name-ansible-notification-templates-9820ac": {
       "type": "object",
       "properties": {
@@ -14835,6 +15773,94 @@
                   "truncated": {
                     "type": "boolean"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "get-api-v2-organizations-name-deleted-projects-a82a3c": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "get-api-v2-organizations-name-deleted-workspaces-06c7b3": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
                 }
               }
             }
@@ -17407,6 +18433,9 @@
                   "default-terraform-version": {
                     "type": "string"
                   },
+                  "deletion-retention-days": {
+                    "type": "integer"
+                  },
                   "email": {
                     "type": "string"
                   },
@@ -17546,6 +18575,9 @@
                   },
                   "provider-lock-mode": {
                     "type": "string"
+                  },
+                  "registry-storage-limit": {
+                    "type": "integer"
                   },
                   "run-timeout": {
                     "type": "integer"
@@ -17693,6 +18725,9 @@
                 "default-terraform-version": {
                   "type": "string"
                 },
+                "deletion-retention-days": {
+                  "type": "integer"
+                },
                 "email": {
                   "type": "string"
                 },
@@ -17832,6 +18867,9 @@
                 },
                 "provider-lock-mode": {
                   "type": "string"
+                },
+                "registry-storage-limit": {
+                  "type": "integer"
                 },
                 "run-timeout": {
                   "type": "integer"
@@ -18296,6 +19334,15 @@
                     "provider-lock-mode-default": {
                       "type": "string"
                     },
+                    "registry-max-concurrent-publishes": {
+                      "type": "integer"
+                    },
+                    "registry-max-concurrent-publishes-per-organization": {
+                      "type": "integer"
+                    },
+                    "registry-storage-limit": {
+                      "type": "integer"
+                    },
                     "run-timeout-default": {
                       "type": "integer"
                     },
@@ -18386,6 +19433,14 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-manage-team-access": {
+                        "type": "boolean"
+                      }
+                    }
                   },
                   "provider-lock-mode": {
                     "type": "string"
@@ -18561,6 +19616,14 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "permissions": {
+                  "type": "object",
+                  "properties": {
+                    "can-manage-team-access": {
+                      "type": "boolean"
+                    }
+                  }
                 },
                 "playbooks-count": {
                   "type": "integer"
@@ -19033,6 +20096,137 @@
         }
       }
     },
+    "registry-provider-versions-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "key-id": {
+                    "type": "string"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-delete": {
+                        "type": "boolean"
+                      },
+                      "can-upload-asset": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "protocols": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "shasums-sig-uploaded": {
+                    "type": "boolean"
+                  },
+                  "shasums-uploaded": {
+                    "type": "boolean"
+                  },
+                  "size-bytes": {
+                    "type": "integer"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "platforms": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  },
+                  "registry-provider": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "registry-providers-collection": {
       "type": "object",
       "properties": {
@@ -19196,6 +20390,40 @@
                   }
                 }
               }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "registry-storage-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "limit-bytes": {
+                  "type": "integer"
+                },
+                "limit-level": {
+                  "type": "string"
+                },
+                "removing-bytes": {
+                  "type": "integer"
+                },
+                "used-bytes": {
+                  "type": "integer"
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
             },
             "type": {
               "type": "string"
@@ -19850,6 +21078,9 @@
                       }
                     }
                   },
+                  "addresses-redacted": {
+                    "type": "boolean"
+                  },
                   "allow-empty-apply": {
                     "type": "boolean"
                   },
@@ -19908,6 +21139,10 @@
                       }
                     }
                   },
+                  "plan-expires-at": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "plan-only": {
                     "type": "boolean"
                   },
@@ -19920,6 +21155,13 @@
                   "refresh-only": {
                     "type": "boolean"
                   },
+                  "replace-addrs": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "source": {
                     "type": "string"
                   },
@@ -19928,6 +21170,9 @@
                     "format": "date-time"
                   },
                   "status": {
+                    "type": "string"
+                  },
+                  "status-detail": {
                     "type": "string"
                   },
                   "status-timestamps": {
@@ -19961,6 +21206,13 @@
                         "type": "string",
                         "format": "date-time"
                       }
+                    }
+                  },
+                  "target-addrs": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
                     }
                   },
                   "updated-at": {
@@ -20097,6 +21349,9 @@
                     }
                   }
                 },
+                "addresses-redacted": {
+                  "type": "boolean"
+                },
                 "agent-pool-id": {
                   "type": "string",
                   "format": "uuid"
@@ -20162,6 +21417,10 @@
                     }
                   }
                 },
+                "plan-expires-at": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "plan-only": {
                   "type": "boolean"
                 },
@@ -20174,6 +21433,13 @@
                 "refresh-only": {
                   "type": "boolean"
                 },
+                "replace-addrs": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "source": {
                   "type": "string"
                 },
@@ -20182,6 +21448,9 @@
                   "format": "date-time"
                 },
                 "status": {
+                  "type": "string"
+                },
+                "status-detail": {
                   "type": "string"
                 },
                 "status-timestamps": {
@@ -20205,9 +21474,31 @@
                     }
                   }
                 },
+                "target-addrs": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "updated-at": {
                   "type": "string",
                   "format": "date-time"
+                },
+                "variables": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  }
                 }
               }
             },
@@ -22633,6 +23924,140 @@
         }
       }
     },
+    "usage-organizations-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "organization-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "usage-summaries-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "hosted": {
+                  "type": "object",
+                  "properties": {
+                    "jobs": {
+                      "type": "integer"
+                    },
+                    "minutes": {
+                      "type": "integer"
+                    },
+                    "runs": {
+                      "type": "integer"
+                    },
+                    "seconds": {
+                      "type": "number"
+                    },
+                    "syncs": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "member-count": {
+                  "type": "integer"
+                },
+                "month": {
+                  "type": "string"
+                },
+                "organization-name": {
+                  "type": "string"
+                },
+                "own": {
+                  "type": "object",
+                  "properties": {
+                    "jobs": {
+                      "type": "integer"
+                    },
+                    "minutes": {
+                      "type": "integer"
+                    },
+                    "runs": {
+                      "type": "integer"
+                    },
+                    "seconds": {
+                      "type": "integer"
+                    },
+                    "syncs": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "users-collection": {
       "type": "object",
       "properties": {
@@ -23133,6 +24558,26 @@
                       }
                     }
                   },
+                  "projects": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
                   "vars": {
                     "type": "object",
                     "properties": {
@@ -23450,6 +24895,9 @@
                   "installation_id": {
                     "type": "string"
                   },
+                  "organization-scoped": {
+                    "type": "boolean"
+                  },
                   "provider": {
                     "type": "string"
                   },
@@ -23470,6 +24918,26 @@
               "relationships": {
                 "type": "object",
                 "properties": {
+                  "allowed-projects": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      },
+                      "meta": {
+                        "type": "object",
+                        "properties": {
+                          "total": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  },
                   "organization": {
                     "type": "object",
                     "properties": {
@@ -23550,12 +25018,6 @@
                 "account_type": {
                   "type": "string"
                 },
-                "auth-method": {
-                  "type": "string"
-                },
-                "ca-certificate": {
-                  "type": "string"
-                },
                 "capabilities": {
                   "type": "array",
                   "items": {
@@ -23572,34 +25034,17 @@
                 "installation_id": {
                   "type": "string"
                 },
-                "known-hosts": {
-                  "type": "string"
-                },
-                "pending-public-key": {
-                  "type": "string"
+                "organization-scoped": {
+                  "type": "boolean"
                 },
                 "provider": {
                   "type": "string"
                 },
-                "public-key": {
-                  "type": "string"
-                },
                 "token_expires_at": {
-                  "type": "string",
-                  "format": "date-time",
-                  "nullable": true
-                },
-                "updated_at": {
                   "type": "string",
                   "format": "date-time"
                 },
-                "url": {
-                  "type": "string"
-                },
-                "username": {
-                  "type": "string"
-                },
-                "verified-at": {
+                "updated_at": {
                   "type": "string",
                   "format": "date-time"
                 }
@@ -23612,6 +25057,26 @@
             "relationships": {
               "type": "object",
               "properties": {
+                "allowed-projects": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                },
                 "organization": {
                   "type": "object",
                   "properties": {
@@ -24248,6 +25713,164 @@
         }
       }
     },
+    "workspace-inputs-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string"
+                  },
+                  "hcl": {
+                    "type": "boolean"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "sensitive": {
+                    "type": "boolean"
+                  },
+                  "value": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "configurable": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "workspace-tag-values-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "workspace-count": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "workspace_change_requests-collection": {
       "type": "object",
       "properties": {
@@ -24456,6 +26079,9 @@
                   "auto-apply": {
                     "type": "boolean"
                   },
+                  "auto-apply-policy": {
+                    "type": "string"
+                  },
                   "auto-apply-run-trigger": {
                     "type": "boolean"
                   },
@@ -24535,6 +26161,12 @@
                       "can-lock": {
                         "type": "boolean"
                       },
+                      "can-manage-team-access": {
+                        "type": "boolean"
+                      },
+                      "can-move": {
+                        "type": "boolean"
+                      },
                       "can-queue-destroy": {
                         "type": "boolean"
                       },
@@ -24554,6 +26186,9 @@
                         "type": "boolean"
                       }
                     }
+                  },
+                  "plan-expiry-hours": {
+                    "type": "integer"
                   },
                   "provider-lock-mode": {
                     "type": "string"
@@ -24616,8 +26251,15 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "vcs-account-name": {
+                    "type": "string"
+                  },
                   "vcs-branch": {
                     "type": "string"
+                  },
+                  "vcs-connection-id": {
+                    "type": "string",
+                    "format": "uuid"
                   },
                   "vcs-repo": {
                     "type": "object",
@@ -24838,6 +26480,9 @@
         "meta": {
           "type": "object",
           "properties": {
+            "fleet-search": {
+              "type": "boolean"
+            },
             "pagination": {
               "type": "object",
               "properties": {
@@ -24862,6 +26507,29 @@
                 "total-pages": {
                   "type": "integer",
                   "nullable": true
+                }
+              }
+            },
+            "status-group-counts": {
+              "type": "object",
+              "properties": {
+                "all": {
+                  "type": "integer"
+                },
+                "errored": {
+                  "type": "integer"
+                },
+                "needs_attention": {
+                  "type": "integer"
+                },
+                "on_hold": {
+                  "type": "integer"
+                },
+                "running": {
+                  "type": "integer"
+                },
+                "success": {
+                  "type": "integer"
                 }
               }
             }
@@ -24898,6 +26566,9 @@
                 },
                 "auto-apply": {
                   "type": "boolean"
+                },
+                "auto-apply-policy": {
+                  "type": "string"
                 },
                 "auto-apply-run-trigger": {
                   "type": "boolean"
@@ -24978,6 +26649,12 @@
                     "can-lock": {
                       "type": "boolean"
                     },
+                    "can-manage-team-access": {
+                      "type": "boolean"
+                    },
+                    "can-move": {
+                      "type": "boolean"
+                    },
                     "can-queue-destroy": {
                       "type": "boolean"
                     },
@@ -24997,6 +26674,9 @@
                       "type": "boolean"
                     }
                   }
+                },
+                "plan-expiry-hours": {
+                  "type": "integer"
                 },
                 "provider-lock-mode": {
                   "type": "string"

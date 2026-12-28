@@ -87,6 +87,13 @@ const goldenDir = "testdata/golden"
 // on purpose: the whole point is that it does not move.
 const goldenSeedInstant = "2026-09-01T12:00:00Z"
 
+const (
+	goldenWorkspaceList       = "GET /api/v2/organizations/:name/workspaces"
+	goldenWorkspaceTags       = "GET /api/v2/organizations/:name/workspace-tag-values"
+	goldenWorkspaceTagKey     = "golden-fleet-tag"
+	goldenWorkspaceCountQuery = "q=golden-unmatched-workspace&status-group-counts=true"
+)
+
 // goldenExclusions names every route deliberately not covered by a fixture, with the reason.
 // This list is the spec's "gaps are named" rule made executable: TestGoldenCoverage fails on
 // any registered route that is neither covered nor listed here, so a gap cannot open silently.
@@ -174,6 +181,10 @@ var goldenQueries = map[string]string{
 	"GET /api/v2/admin/users":                              "filter%5Badmin%5D=true",
 	"GET /api/v2/organizations/:name/analytics":            "until=" + goldenSeedInstant,
 	"GET /api/v2/organizations/:name/analytics/executions": "until=" + goldenSeedInstant,
+	"GET /api/v2/organizations/:name/usage":                "month=" + goldenUsageMonth,
+	"GET /api/v2/admin/organizations/:name/usage":          "month=" + goldenUsageMonth,
+	"GET /api/v2/admin/usage-organizations":                "q=demo",
+	goldenWorkspaceTags:                                    "q=" + goldenWorkspaceTagKey,
 	// The upcoming-runs list form answers the schedules it is asked for, and the preview needs
 	// the timing to preview; a ":param" in a query is resolved like a path parameter. The three
 	// upcoming routes count from a clock the harness pins (seedUpcomingRecording), and the single
@@ -191,6 +202,7 @@ var goldenQueryParam = regexp.MustCompile(`:([a-z_]+)`)
 // its path and its golden query: the upcoming-runs reads record a recording schedule rather than
 // the first seeded one (seedUpcomingRecording).
 var goldenParamOverrides = map[string]map[string]string{
+	"GET /api/v2/admin/organizations/:name/usage":                     {"name": "organization_id"},
 	"GET /api/v2/ansible/schedules/:schedule_id/upcoming-runs":        {"schedule_id": "recording_moved_schedule_id"},
 	"GET /api/v2/organizations/:name/ansible/schedules/upcoming-runs": {"schedule_id": "recording_moved_schedule_id"},
 	// Only the routes that read the connection from the database: the repository reads would ask
@@ -643,6 +655,18 @@ func seedVCSConnection(t *testing.T, db *gorm.DB) {
 			t.Fatalf("seed %T: %v", row, err)
 		}
 	}
+	// Give the retained checkpoint a live consumer, as the poll-state route only lists tracked branches.
+	var workspace models.Workspace
+	if err := db.Select("workspaces.id").Joins("JOIN projects ON projects.id = workspaces.project_id").
+		Where("projects.organization_id = ?", org.ID).Order("workspaces.name DESC, workspaces.id").Take(&workspace).Error; err != nil {
+		t.Fatalf("finding a workspace for the recorded poll target: %v", err)
+	}
+	if err := db.Model(&workspace).Updates(map[string]any{
+		"vcs_connection_id": conn.ID, "vcs_provider": string(conn.Provider),
+		"vcs_repository": target.Repository, "vcs_branch": "main",
+	}).Error; err != nil {
+		t.Fatalf("linking a workspace to the recorded poll target: %v", err)
+	}
 }
 
 // The messages of the runs seedPlanAndAssessment adds, which resolvePrefixParams looks them up by.
@@ -887,6 +911,7 @@ func fixtureName(method, routePath string) string {
 // --- harness ----------------------------------------------------------------
 
 type goldenHarness struct {
+	userID   uuid.UUID
 	db       *gorm.DB
 	router   *gin.Engine
 	token    string
@@ -1134,6 +1159,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	seedCredentialType(t, db)
 	seedPlanAndAssessment(t, db)
 	seedVCSConnection(t, db)
+	seedGoldenUsage(t, db)
 
 	// Real auth, not an impersonation shim: `tfe-` tokens are verified against the database
 	// by apikey.Service with no Zitadel involvement, so the harness can exercise the same
@@ -1179,12 +1205,28 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	router := buildHarnessRouterWithGitHub(t, db, authService, identityFromEnv(), githubApp)
 
 	return &goldenHarness{
+		userID:   seedUser.ID,
 		db:       db,
 		router:   router,
 		token:    token,
 		families: resolveFamilies(db),
 		named:    resolveNamedParams(db),
 		prefixed: resolvePrefixParams(t, db),
+	}
+}
+
+const goldenUsageMonth = "2026-08"
+
+func seedGoldenUsage(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.Exec(`
+		INSERT INTO usage_executions
+		    (organization_id, organization_name, kind, work_id, attempt, capacity, started_at, ended_at, closed_by)
+		SELECT id, name, 'plan', 'run-golden-usage', 1, 'hosted',
+		    '2026-08-03T00:00:00Z'::timestamptz, '2026-08-03T00:01:05.5Z'::timestamptz, 'claim'
+		FROM organizations WHERE name = 'demo'
+	`).Error; err != nil {
+		t.Fatalf("seeding a usage record: %v", err)
 	}
 }
 
@@ -1411,6 +1453,11 @@ func resolvePrefixParams(t *testing.T, db *gorm.DB) map[string]map[string]string
 			"name":      prov.Name,
 			"version":   prov.Version,
 		}
+		out["/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions"] = map[string]string{
+			"name":          prov.Namespace,
+			"namespace":     prov.Namespace,
+			"provider_name": prov.Name,
+		}
 	}
 
 	// One real module coordinate.
@@ -1488,6 +1535,9 @@ func runIDByMessage(db *gorm.DB, message string) (string, bool) {
 // namedParams covers parameters whose own name determines the value, independent of family.
 func resolveNamedParams(db *gorm.DB) map[string]string {
 	p := map[string]string{}
+	if id, ok := firstID(db, "organizations"); ok {
+		p["organization_id"] = id
+	}
 	if name, ok := firstCol(db, "organizations", "name"); ok {
 		p["name"] = name // only reached when the family lookup misses
 		p["org_name"] = name
@@ -1740,12 +1790,23 @@ func (h *goldenHarness) capture(t *testing.T, router http.Handler, method, route
 		got.Variants = append(got.Variants, alternate.Body)
 		got.NullTypes = append(got.NullTypes, alternate.NullTypes...)
 	}
+	if key == goldenWorkspaceList {
+		// Record the optional native metadata without changing the stock list fixture.
+		alternate := h.captureWithQuery(t, router, method, routePath, nil, goldenWorkspaceCountQuery)
+		got.Variants = append(got.Variants, alternate.Body)
+		got.NullTypes = append(got.NullTypes, alternate.NullTypes...)
+	}
 	return got
 }
 
 // captureWith records one request to the route, resolving each parameter named in overrides to
 // the named parameter it maps to, in the path and in the golden query.
 func (h *goldenHarness) captureWith(t *testing.T, router http.Handler, method, routePath string, overrides map[string]string) goldenFixture {
+	t.Helper()
+	return h.captureWithQuery(t, router, method, routePath, overrides, goldenQueries[method+" "+routePath])
+}
+
+func (h *goldenHarness) captureWithQuery(t *testing.T, router http.Handler, method, routePath string, overrides map[string]string, query string) goldenFixture {
 	t.Helper()
 	resolve := func(p string) string {
 		segs := strings.Split(p, "/")
@@ -1761,11 +1822,11 @@ func (h *goldenHarness) captureWith(t *testing.T, router http.Handler, method, r
 		return h.buildPath(strings.Join(segs, "/"))
 	}
 	target := resolve(routePath)
-	if q, ok := goldenQueries[method+" "+routePath]; ok {
-		q = goldenQueryParam.ReplaceAllStringFunc(q, func(param string) string {
+	if query != "" {
+		query = goldenQueryParam.ReplaceAllStringFunc(query, func(param string) string {
 			return strings.TrimPrefix(resolve("/"+param), "/")
 		})
-		target += "?" + q
+		target += "?" + query
 	}
 	req := httptest.NewRequest(method, target, nil)
 	req.Header.Set("Authorization", "Bearer "+h.token)
@@ -1800,6 +1861,20 @@ func (h *goldenHarness) captureWith(t *testing.T, router http.Handler, method, r
 		}
 	}
 	return got
+}
+
+func seedGoldenWorkspaceTag(t *testing.T, h *goldenHarness) {
+	t.Helper()
+	orgName := h.buildPath("/organizations/:name")
+	var workspace models.Workspace
+	if err := h.db.Select("workspaces.id").
+		Joins("JOIN projects ON projects.id = workspaces.project_id").
+		Joins("JOIN organizations ON organizations.id = projects.organization_id").
+		Where("organizations.name = ?", strings.TrimPrefix(orgName, "/organizations/")).
+		Order("workspaces.name, workspaces.id").Take(&workspace).Error; err != nil {
+		t.Fatalf("finding a workspace for the golden tag: %v", err)
+	}
+	createWorkspaceSearchRow(t, h.db, &models.TagBinding{WorkspaceID: &workspace.ID, Key: goldenWorkspaceTagKey, Value: "prod"})
 }
 
 // --- tests ------------------------------------------------------------------
@@ -1928,11 +2003,29 @@ func TestGoldenResponses(t *testing.T) {
 		}
 		rt := rt
 		t.Run(route, func(t *testing.T) {
+			switch route {
+			case "GET /api/v2/organizations/:name/registry/storage", "GET /api/v2/platform/settings":
+				t.Setenv("STACKWEAVER_REGISTRY_STORAGE_LIMIT", "50Gi")
+				t.Setenv("STACKWEAVER_REGISTRY_MAX_CONCURRENT_PUBLISHES", "4")
+				t.Setenv("STACKWEAVER_REGISTRY_MAX_CONCURRENT_PUBLISHES_PER_ORGANIZATION", "2")
+			}
+			if route == goldenWorkspaceTags {
+				seedGoldenWorkspaceTag(t, h)
+			}
 			router := h.router
 			endpoint, useOIDCFixture := goldenOIDCEndpoints[route]
 			var requested *atomic.Bool
 			if useOIDCFixture {
 				router, requested = buildGoldenOIDCRouter(t, h.db, endpoint)
+			}
+			switch route {
+			case "GET /api/v2/workspaces/:id/effective-team-access", "GET /api/v2/projects/:id/effective-team-access":
+				recordGoldenRead(t, captureEffectiveTeamAccess(t, h, rt.Path), nullTypes)
+				return
+			case "GET /api/v2/projects/:id/varsets", "GET /api/v2/workspaces/:id/varsets", "GET /api/v2/workspaces/:id/all-vars":
+				fixture := seedTFEReadTarget(t, h.db, h.userID)
+				recordGoldenRead(t, fixture.capture(t, h, router, rt.Path), nullTypes)
+				return
 			}
 			got := h.capture(t, router, rt.Method, rt.Path)
 			if route == "GET /api/v2/runs/:id" {
@@ -1983,58 +2076,7 @@ func TestGoldenResponses(t *testing.T) {
 					t.Fatalf("OIDC upstream fixture %s: expected a nonempty JSON object in the response", endpoint.upstreamPath)
 				}
 			}
-			path := filepath.Join(goldenDir, fixtureName(rt.Method, rt.Path))
-
-			if *updateGolden {
-				buf, err := json.MarshalIndent(got, "", "  ")
-				if err != nil {
-					t.Fatalf("marshal fixture: %v", err)
-				}
-				if err := os.WriteFile(path, append(buf, '\n'), 0o644); err != nil {
-					t.Fatalf("write fixture: %v", err)
-				}
-				nullTypes[route] = got.NullTypes
-				return
-			}
-
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("missing golden fixture %s - run with -args -update to record it: %v", path, err)
-			}
-			var want goldenFixture
-			if err := json.Unmarshal(raw, &want); err != nil {
-				t.Fatalf("parse fixture %s: %v", path, err)
-			}
-
-			if !useOIDCFixture {
-				skipIfAuthUpstreamUnreachable(t, rt.Path, got.Status, want.Status)
-			}
-
-			if got.Status != want.Status {
-				t.Errorf("status changed: got %d, want %d", got.Status, want.Status)
-			}
-			// Deep equality on parsed values: key order may move, nothing else may.
-			if !reflect.DeepEqual(got.Body, want.Body) {
-				gotJSON, _ := json.MarshalIndent(got.Body, "", "  ")
-				wantJSON, _ := json.MarshalIndent(want.Body, "", "  ")
-				t.Errorf("response body changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
-			}
-			if !reflect.DeepEqual(got.Variants, want.Variants) {
-				gotJSON, _ := json.MarshalIndent(got.Variants, "", "  ")
-				wantJSON, _ := json.MarshalIndent(want.Variants, "", "  ")
-				t.Errorf("variant bodies changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
-			}
-			gotTypes, err := json.Marshal(got.NullTypes)
-			if err != nil {
-				t.Fatalf("marshalling observed response types: %v", err)
-			}
-			wantTypes, err := json.Marshal(nullTypes[route])
-			if err != nil {
-				t.Fatalf("marshalling committed response types: %v", err)
-			}
-			if string(gotTypes) != string(wantTypes) {
-				t.Errorf("response null types changed\nwant %s\n got %s", wantTypes, gotTypes)
-			}
+			recordGoldenRead(t, got, nullTypes)
 		})
 		captured++
 	}
@@ -2047,6 +2089,69 @@ func TestGoldenResponses(t *testing.T) {
 		t.Fatal("captured no routes - the router did not build, or every route was excluded")
 	}
 	t.Logf("captured %d safe-method routes", captured)
+}
+
+// recordGoldenRead records or compares one fixture. nullTypes holds the manifest's types of the members
+// recorded as null, by route; a caller that does not own the manifest passes nil.
+func recordGoldenRead(t *testing.T, got goldenFixture, nullTypes map[string][]*openapi.Schema) {
+	t.Helper()
+	path := filepath.Join(goldenDir, fixtureName(got.Method, got.Path))
+
+	if *updateGolden {
+		buf, err := json.MarshalIndent(got, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal fixture: %v", err)
+		}
+		if err := os.WriteFile(path, append(buf, '\n'), 0o644); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+		if nullTypes != nil {
+			nullTypes[got.Method+" "+got.Path] = got.NullTypes
+		}
+		return
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing golden fixture %s - run with -args -update to record it: %v", path, err)
+	}
+	var want goldenFixture
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatalf("parse fixture %s: %v", path, err)
+	}
+
+	if _, useOIDCFixture := goldenOIDCEndpoints[got.Method+" "+got.Path]; !useOIDCFixture {
+		skipIfAuthUpstreamUnreachable(t, got.Path, got.Status, want.Status)
+	}
+
+	if got.Status != want.Status {
+		t.Errorf("status changed: got %d, want %d", got.Status, want.Status)
+	}
+	// Deep equality on parsed values: key order may move, nothing else may.
+	if !reflect.DeepEqual(got.Body, want.Body) {
+		gotJSON, _ := json.MarshalIndent(got.Body, "", "  ")
+		wantJSON, _ := json.MarshalIndent(want.Body, "", "  ")
+		t.Errorf("response body changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
+	}
+	if !reflect.DeepEqual(got.Variants, want.Variants) {
+		gotJSON, _ := json.MarshalIndent(got.Variants, "", "  ")
+		wantJSON, _ := json.MarshalIndent(want.Variants, "", "  ")
+		t.Errorf("variant bodies changed\n--- want ---\n%s\n--- got ---\n%s", wantJSON, gotJSON)
+	}
+	if nullTypes == nil {
+		return
+	}
+	gotTypes, err := json.Marshal(got.NullTypes)
+	if err != nil {
+		t.Fatalf("marshalling observed response types: %v", err)
+	}
+	wantTypes, err := json.Marshal(nullTypes[got.Method+" "+got.Path])
+	if err != nil {
+		t.Fatalf("marshalling committed response types: %v", err)
+	}
+	if string(gotTypes) != string(wantTypes) {
+		t.Errorf("response null types changed\nwant %s\n got %s", wantTypes, gotTypes)
+	}
 }
 
 // unseededFamilies are resource families the demo seeder does not create, so their routes are

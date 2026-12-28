@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -143,8 +144,10 @@ func stateVersionContractRouterWithService(db *gorm.DB, store *storagetest.Memor
 	r.POST("/workspaces/:id/state-versions/remove-resource", h.RemoveResource)
 	r.DELETE("/state-versions/:id", h.Delete)
 	r.GET("/state-versions/:id/download", h.Download)
+	r.GET("/state-versions/:id/outputs", h.GetOutputs)
 	r.GET("/workspaces/:id/current-state-version", h.CurrentStateVersion)
 	r.GET("/workspaces/:id/current-state-version-outputs", h.CurrentStateVersionOutputs)
+	r.GET("/workspaces/:id/current-state-version-resources", h.CurrentStateVersionResources)
 	return r
 }
 
@@ -498,6 +501,67 @@ func TestStateVersionContract(t *testing.T) {
 			t.Errorf("remove-resource answered %+v, want the new, third version", v)
 		}
 	})
+}
+
+func TestStateVersionContract_LongNamesRoundTrip(t *testing.T) {
+	f := setupStateVersionContract(t)
+	f.lockBy(t, &f.owner.ID)
+
+	// Use a low-compressibility identifier that also exceeds the B-tree entry limit.
+	random := rand.New(rand.NewPCG(1, 2))
+	outputName := make([]byte, 4096)
+	for i := range outputName {
+		outputName[i] = 'a' + byte(random.IntN(26))
+	}
+	resourceName := strings.Repeat("resource", 40)
+	resourceType := "test_" + strings.Repeat("type", 70)
+	module := strings.Repeat("module.nested.", 25) + "module.leaf"
+	raw := fmt.Sprintf(`{"version":4,"serial":1,"lineage":"long-names","outputs":{%q:{"value":"west","type":"string"}},"resources":[{"mode":"managed","type":%q,"name":%q,"module":%q}]}`,
+		outputName, resourceType, resourceName, module)
+	sum := md5.Sum([]byte(raw)) //nolint:gosec // see the import
+	document := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"serial":1,"md5":%q,"state":%q}}}`,
+		hex.EncodeToString(sum[:]), base64.StdEncoding.EncodeToString([]byte(raw)))
+	workspacePath := "/workspaces/" + f.workspace.ID
+	code, body := f.call(t, f.owner.ID, http.MethodPost, workspacePath+"/state-versions", document)
+	if code != http.StatusCreated {
+		t.Fatalf("upload: got %d %s, want 201", code, body)
+	}
+	version := decodeStateVersion(t, body)
+
+	for _, read := range []struct {
+		name, path, resourceType string
+		attributes               map[string]string
+	}{
+		{
+			"outputs", "/state-versions/" + version.ID + "/outputs", "state-version-outputs",
+			map[string]string{"name": string(outputName), "value": "west"},
+		},
+		{
+			"resources", workspacePath + "/current-state-version-resources?mode=managed", "state-version-resources",
+			map[string]string{"name": resourceName, "type": resourceType, "module": module, "address": module + "." + resourceType + "." + resourceName},
+		},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			code, body := f.call(t, f.owner.ID, http.MethodGet, read.path, "")
+			if code != http.StatusOK {
+				t.Fatalf("read: got %d %s, want 200", code, body)
+			}
+			var doc struct {
+				Data []stateVersionResource `json:"data"`
+			}
+			if err := json.Unmarshal(body, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Data) != 1 || doc.Data[0].Type != read.resourceType {
+				t.Fatalf("want one %s resource, got %s", read.resourceType, body)
+			}
+			for key, want := range read.attributes {
+				if got := doc.Data[0].Attributes[key]; got != want {
+					t.Errorf("%s did not round-trip: got %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
 }
 
 func TestStateVersionContract_FinalizedBindingServesDownloadAndRemoval(t *testing.T) {

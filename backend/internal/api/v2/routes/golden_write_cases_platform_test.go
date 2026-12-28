@@ -102,12 +102,20 @@ func init() {
 						"speculative-plan-management-enabled": false,
 						"assessments-enforced":                true,
 						// The organization's run images, identity binding and cache bound (#933).
-						"tofu-run-image-id":    goldenRunImage(t, w, "tofu"),
-						"ansible-run-image-id": goldenRunImage(t, w, "ansible"),
-						"identity-binding-id":  w.id("identity-bindings"),
-						"cache-size-limit":     21474836480,
+						"tofu-run-image-id":      goldenRunImage(t, w, "tofu"),
+						"ansible-run-image-id":   goldenRunImage(t, w, "ansible"),
+						"identity-binding-id":    w.id("identity-bindings"),
+						"cache-size-limit":       21474836480,
+						"registry-storage-limit": int64(20) << 30,
 					}),
 					"default-agent-pool", "agent-pools", w.id("agent-pools")))
+			},
+		},
+		writeCase{
+			route: "PATCH /api/v2/admin/organizations/:name",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				return w.jsonRequest(t, http.MethodPatch, "/api/v2/admin/organizations/"+w.org(),
+					document("organizations", map[string]any{"registry-storage-limit": int64(100) << 30}))
 			},
 		},
 		writeCase{
@@ -735,4 +743,19 @@ func platformEmptyProject(t *testing.T, w *writeRun) *models.Project {
 		t.Fatalf("creating an empty project: %v", err)
 	}
 	return project
+}
+
+// These settings writes need only the seeded database and its platform administrator token.
+func TestGoldenOrganizationSettingsWrites(t *testing.T) {
+	t.Setenv("STORAGE_BACKEND", "disabled")
+	t.Setenv("CACHE_SIZE_LIMIT", "50Gi")
+	t.Setenv("STACKWEAVER_REGISTRY_STORAGE_LIMIT", "50Gi")
+	for _, wc := range writeCases {
+		switch wc.route {
+		case "POST /api/v2/organizations", "PATCH /api/v2/organizations/:name", "PATCH /api/v2/admin/organizations/:name":
+			t.Run(wc.route, func(t *testing.T) {
+				recordDatabaseWriteFixture(t, setupGoldenHarness(t), wc)
+			})
+		}
+	}
 }

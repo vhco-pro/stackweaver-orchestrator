@@ -102,6 +102,34 @@ func (l *comparisonLockTrace) Trace(_ context.Context, _ time.Time, sql func() (
 	l.statements = append(l.statements, strings.ToLower(statement))
 }
 
+func TestWorkspaceComparisonTakesMutationGuardBeforeItsRow(t *testing.T) {
+	db := testDB(t)
+	f := newTenant(t, db, repoName())
+	g := newRig(t, db, newRemote(), f)
+	trace := &comparisonLockTrace{Interface: gormlog.Default}
+	source := repository.ComparisonEffectSource{
+		VCSComparisonEffect: models.VCSComparisonEffect{ResourceType: "workspace", ResourceID: f.workspace.ID},
+		OrganizationID:      f.org.ID, ConnectionID: f.conn.ID, Repository: f.repo, Branch: "main",
+	}
+	if err := db.WithContext(t.Context()).Session(&gorm.Session{Logger: trace}).Transaction(func(tx *gorm.DB) error {
+		return g.dispatcher.DispatchComparisonEffect(t.Context(), tx, &source, time.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+	guard, row := -1, -1
+	for i, stmt := range trace.statements {
+		if strings.Contains(stmt, "pg_advisory_xact_lock(") && strings.Contains(stmt, "'"+strings.ToLower(f.workspace.ID)+"'") {
+			guard = i
+		}
+		if strings.Contains(stmt, `from "workspaces"`) && strings.Contains(stmt, "for no key update") {
+			row = i
+		}
+	}
+	if guard < 0 || row < 0 || guard >= row {
+		t.Fatalf("comparison effect took the mutation guard at %d and the workspace row at %d", guard, row)
+	}
+}
+
 func TestComparisonConnectionDeleteLockTrace(t *testing.T) {
 	db := testDB(t)
 	for _, uninstall := range []bool{false, true} {

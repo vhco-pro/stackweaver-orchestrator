@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -32,10 +33,11 @@ import (
 
 type hostedRunnerFixture struct {
 	*agentPrepFixture
-	group  string
-	runner *models.Runner
-	r      *gin.Engine
-	svc    *apikey.Service
+	group   string
+	runner  *models.Runner
+	handler *RunnerAgentHandler
+	r       *gin.Engine
+	svc     *apikey.Service
 }
 
 func setupHostedRunnerFixture(t *testing.T) *hostedRunnerFixture {
@@ -43,7 +45,7 @@ func setupHostedRunnerFixture(t *testing.T) *hostedRunnerFixture {
 	f := setupAgentPrepFixture(t)
 	sfx := uuid.NewString()[:8]
 	group := "test-" + sfx
-	runner := &models.Runner{ID: uuid.New(), Kind: models.RunnerKindHosted, HostedGroup: group, Name: "hosted-mo-" + sfx, Status: models.RunnerStatusOnline, MaxConcurrentJobs: 4, RunnerType: models.RunnerTypeTofu}
+	runner := &models.Runner{ID: uuid.New(), Kind: models.RunnerKindHosted, HostedGroup: group, Name: "hosted-mo-" + sfx, Status: models.RunnerStatusOnline, LastHeartbeatAt: new(time.Now()), MaxConcurrentJobs: 4, RunnerType: models.RunnerTypeTofu}
 	if err := f.db.Create(runner).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,7 @@ func setupHostedRunnerFixture(t *testing.T) *hostedRunnerFixture {
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
 		authed.GET("/jobs/:id/status", h.GetJobStatus)
 	})
-	return &hostedRunnerFixture{agentPrepFixture: f, group: group, runner: runner, r: r, svc: svc}
+	return &hostedRunnerFixture{agentPrepFixture: f, group: group, runner: runner, handler: h, r: r, svc: svc}
 }
 
 // hostedOrgRun makes an organization with a hosted pool of the fixture's group and one pending
@@ -93,6 +95,7 @@ func (f *hostedRunnerFixture) hostedOrgRun(t *testing.T, name string) (orgID uui
 		f.db.Where("id = ?", pool.ID).Delete(&models.AgentPool{})
 		f.db.Where("id = ?", org.ID).Delete(&models.Organization{})
 	})
+	cleanupUsageExecutions(t, f.db, org.ID)
 	return org.ID, run.ID
 }
 

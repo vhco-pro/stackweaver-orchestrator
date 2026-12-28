@@ -56,6 +56,11 @@ func setupOrgVersionFixture(t *testing.T, orgNames ...string) *orgVersionFixture
 	if err := testschema.Ensure(db); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
+	return orgVersionFixtureOn(t, db)
+}
+
+func orgVersionFixtureOn(t *testing.T, db *gorm.DB) *orgVersionFixture {
+	t.Helper()
 	sfx := uuid.NewString()[:8]
 	creator := &models.User{ID: uuid.New(), ZitadelSubject: "orgver-" + sfx, Email: "orgver-" + sfx + "@test.local"}
 	if err := db.Create(creator).Error; err != nil {

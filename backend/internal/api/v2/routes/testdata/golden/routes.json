@@ -140,6 +140,21 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminOrganizationsHandlerV2).Show-fm"
     },
     {
+      "method": "PATCH",
+      "path": "/api/v2/admin/organizations/:name",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminOrganizationsHandlerV2).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/organizations/:name/usage",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*UsageHandler).AdminGet-fm",
+      "query": [
+        "month"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/v2/admin/terraform-versions",
       "mutating": false,
@@ -174,6 +189,15 @@
       "path": "/api/v2/admin/terraform-versions/:id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminTofuVersionsHandler).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/usage-organizations",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*UsageHandler).AdminOrganizations-fm",
+      "query": [
+        "q"
+      ]
     },
     {
       "method": "GET",
@@ -1858,6 +1882,48 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DashboardHandler).GetStats-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/deleted-organizations",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).list.func1"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-organizations/:id/actions/purge",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).action.func1"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-organizations/:id/actions/restore",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).action.func1"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-projects/:id/actions/purge",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).action.func1"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-projects/:id/actions/restore",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).action.func1"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-workspaces/:id/actions/purge",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).action.func1"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/deleted-workspaces/:id/actions/restore",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).action.func1"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/git-credentials/:id",
       "mutating": true,
@@ -2798,6 +2864,7 @@
       "query": [
         "branch",
         "path",
+        "project_id",
         "repository",
         "vcs_connection_id"
       ]
@@ -2882,6 +2949,18 @@
           }
         }
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/deleted-projects",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).list.func1"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/deleted-workspaces",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*DeletedResourcesHandler).list.func1"
     },
     {
       "method": "GET",
@@ -3039,10 +3118,13 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*ProjectHandlerV2).List-fm",
       "query": [
+        "filter[names]",
+        "filter[permissions][update]",
         "page",
         "page[number]",
         "page[size]",
-        "per_page"
+        "per_page",
+        "q"
       ],
       "response_null_types": [
         {
@@ -3191,6 +3273,22 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryProviderResourceHandler).GetProvider-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryProviderResourceHandler).ListProviderVersions-fm",
+      "query": [
+        "page[number]",
+        "page[size]"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryProviderResourceHandler).DeleteProviderVersion-fm"
+    },
+    {
       "method": "POST",
       "path": "/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms",
       "mutating": true,
@@ -3247,6 +3345,12 @@
       "path": "/api/v2/organizations/:name/registry/modules/:module_name/:provider/versions/:version",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryPublishingHandler).DeleteModuleVersion-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/registry/storage",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryStorageHandler).Show-fm"
     },
     {
       "method": "GET",
@@ -3346,6 +3450,21 @@
                       },
                       "engine-version": {
                         "type": "string"
+                      },
+                      "plan-expires-at": {
+                        "type": "string"
+                      },
+                      "replace-addrs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "target-addrs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     }
                   }
@@ -3397,7 +3516,8 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamHandlerV2).List-fm",
       "query": [
         "page[number]",
-        "page[size]"
+        "page[size]",
+        "q"
       ],
       "response_null_types": [
         {
@@ -3459,6 +3579,15 @@
       "path": "/api/v2/organizations/:name/teams/:teamName",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamHandlerV2).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/organizations/:name/usage",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*UsageHandler).Get-fm",
+      "query": [
+        "month"
+      ]
     },
     {
       "method": "GET",
@@ -3548,7 +3677,10 @@
       "method": "GET",
       "path": "/api/v2/organizations/:name/vcs-connections",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).List-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).List-fm",
+      "query": [
+        "filter[project]"
+      ]
     },
     {
       "method": "POST",
@@ -3654,17 +3786,37 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/organizations/:name/workspace-tag-values",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).ListTagValues-fm",
+      "query": [
+        "page[number]",
+        "page[size]",
+        "q"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/organizations/:name/workspaces",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).ListByOrganization-fm",
       "query": [
+        "filter[current-run][status]",
+        "filter[project][id]",
+        "filter[status-group]",
         "filter[tagged][0][key]",
+        "filter[tagged][0][match-empty]",
         "filter[tagged][0][value]",
         "include",
         "page[number]",
         "page[size]",
+        "q",
         "search[exclude-tags]",
-        "search[tags]"
+        "search[name]",
+        "search[tags]",
+        "search[wildcard-name]",
+        "sort",
+        "status-group-counts"
       ],
       "response_null_types": [
         {
@@ -3905,7 +4057,11 @@
       "method": "PATCH",
       "path": "/api/v2/organizations/:name/workspaces/:workspace_name",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Update-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).Update-fm",
+      "query": [
+        "expected-workspace-version",
+        "include"
+      ]
     },
     {
       "method": "POST",
@@ -4147,6 +4303,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/projects/:id/effective-team-access",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamProjectAccessHandlerV2).ListEffective-fm"
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/projects/:id/notification-configurations",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*NotificationConfigurationHandlerV2).ListForProject-fm"
@@ -4201,6 +4363,19 @@
       "path": "/api/v2/projects/:id/tag-bindings",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TagBindingHandlerV2).PatchProjectTagBindings-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/projects/:id/varsets",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VariableSetHandlerV2).ListProjectVariableSets-fm",
+      "query": [
+        "page",
+        "page[number]",
+        "page[size]",
+        "per_page",
+        "q"
+      ]
     },
     {
       "method": "DELETE",
@@ -4558,6 +4733,21 @@
                   "properties": {
                     "engine-version": {
                       "type": "string"
+                    },
+                    "plan-expires-at": {
+                      "type": "string"
+                    },
+                    "replace-addrs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "target-addrs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   }
                 }
@@ -5365,7 +5555,7 @@
       "method": "PATCH",
       "path": "/api/v2/vcs-connections/:id",
       "mutating": true,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).UpdateGenericGit-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).UpdateConnection-fm"
     },
     {
       "method": "POST",
@@ -5419,6 +5609,18 @@
         "page[size]",
         "per_page"
       ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v2/vcs-connections/:id/relationships/allowed-projects",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).RemoveAllowedProjects-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/vcs-connections/:id/relationships/allowed-projects",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).AddAllowedProjects-fm"
     },
     {
       "method": "GET",
@@ -5649,6 +5851,7 @@
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).UpdateByID-fm",
       "query": [
+        "expected-workspace-version",
         "include"
       ]
     },
@@ -5693,6 +5896,31 @@
       "path": "/api/v2/workspaces/:id/actions/verify-runner-isolation",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).VerifyRunnerIsolation-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/all-vars",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*VariableHandlerV2).ListAllByWorkspace-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "value": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -5797,6 +6025,12 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/workspaces/:id/effective-team-access",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamWorkspaceAccessHandlerV2).ListEffective-fm"
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/workspaces/:id/notification-configurations",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*NotificationConfigurationHandlerV2).List-fm"
@@ -5812,6 +6046,15 @@
       "path": "/api/v2/workspaces/:id/platform-variables",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*VariableHandlerV2).GetPlatformVariableKeys-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/project-move",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*WorkspaceHandlerV2).PreviewProjectMove-fm",
+      "query": [
+        "filter[project]"
+      ]
     },
     {
       "method": "PATCH",
@@ -5925,6 +6168,21 @@
                       },
                       "engine-version": {
                         "type": "string"
+                      },
+                      "plan-expires-at": {
+                        "type": "string"
+                      },
+                      "replace-addrs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "target-addrs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     }
                   }
@@ -6034,6 +6292,19 @@
       "path": "/api/v2/workspaces/:id/vars/:variable_id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*VariableHandlerV2).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/varsets",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VariableSetHandlerV2).ListWorkspaceVariableSets-fm",
+      "query": [
+        "page",
+        "page[number]",
+        "page[size]",
+        "per_page",
+        "q"
+      ]
     },
     {
       "method": "DELETE",

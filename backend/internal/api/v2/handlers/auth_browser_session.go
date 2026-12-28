@@ -279,7 +279,9 @@ func (p *AuthProxy) forgetSignIns(c *gin.Context, ended *models.BrowserSession) 
 // browser, when that is a host the proxy trusts, or else the app itself.
 func (p *AuthProxy) signOutRedirect(c *gin.Context) string {
 	postLogout := "/"
-	if u, err := url.Parse(p.signInRedirectURI()); err == nil && u.Scheme != "" && u.Host != "" {
+	if u, err := url.Parse(p.config.PublicFrontendURL); err == nil && u.Scheme != "" && u.Host != "" {
+		postLogout = u.Scheme + "://" + u.Host + strings.TrimRight(u.EscapedPath(), "/")
+	} else if u, err := url.Parse(p.signInRedirectURI()); err == nil && u.Scheme != "" && u.Host != "" {
 		postLogout = u.Scheme + "://" + u.Host
 	}
 	form := url.Values{"client_id": {p.config.BFFClientID}, "post_logout_redirect_uri": {postLogout}}

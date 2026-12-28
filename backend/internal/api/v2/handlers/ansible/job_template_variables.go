@@ -427,6 +427,9 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, jsonapi.TitleNotFound, "Variable not found")
 		return
+	case repository.IsUniqueViolation(err):
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Variable with this key already exists")
+		return
 	case err != nil:
 		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to update variable")
 		return

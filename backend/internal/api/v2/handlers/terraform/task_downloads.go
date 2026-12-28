@@ -108,6 +108,7 @@ func taskTokenAuthorized(c *gin.Context) bool {
 // body approximates the raw plan JSON that TFE serves.
 var planJSONComputedKeys = map[string]bool{
 	"AddCount": true, "ChangeCount": true, "DestroyCount": true, "OutputChangeCount": true,
+	models.PlanOutputRefreshOnlyKey: true,
 }
 
 // GetPlanJSONOutput handles GET /plans/:id/json-output (plan ID = run ID). TFE redirects to an

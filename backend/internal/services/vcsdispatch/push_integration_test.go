@@ -18,6 +18,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -95,7 +96,7 @@ func newTenant(t *testing.T, db *gorm.DB, repo string) *tenant {
 		db.Delete(&models.AnsibleJob{}, "project_id = ?", project.ID)
 		db.Delete(&models.WorkItem{}, "organization_id = ?", f.org.ID)
 		db.Delete(&models.AnsibleJobTemplate{}, "project_id = ?", project.ID)
-		db.Delete(&models.Organization{}, "id = ?", f.org.ID)
+		db.Unscoped().Delete(&models.Organization{}, "id = ?", f.org.ID)
 	})
 	create(t, db, models.NewHostedPool(f.org.ID), &project, &f.conn, &f.workspace, &f.playbook, &f.inventory, &plain, &f.template)
 	return f
@@ -293,4 +294,86 @@ func TestPushMatchesGitHubNamesInAnyCapitals(t *testing.T) {
 	if got := f.did(t, db); got.runs != 1 {
 		t.Errorf("%d runs, want 1: another provider's names are compared as they are", got.runs)
 	}
+}
+
+func TestPolledPushRetriesAfterWorkspaceProjectMove(t *testing.T) {
+	db := testDB(t)
+	repo := "acme/dispatch-" + uuid.NewString()[:8]
+	f := newTenant(t, db, repo)
+	pool := models.AgentPool{OrganizationID: f.org.ID, OrganizationScoped: true, Name: "move-poll-pool"}
+	destination := models.Project{
+		OrganizationID: f.org.ID, Name: "move-poll-destination", SettingsOverwritten: true,
+		DefaultExecutionMode: "agent",
+	}
+	create(t, db, &pool)
+	destination.DefaultAgentPoolID = &pool.ID
+	create(t, db, &destination)
+	t.Cleanup(func() {
+		require.NoError(t, db.Model(&f.workspace).Update("project_id", f.workspace.ProjectID).Error)
+	})
+	require.NoError(t, db.Model(&f.workspace).Updates(map[string]any{
+		"vcs_branch": "", "execution_mode": "",
+	}).Error)
+	dispatch := newDispatcher(db)
+	change := push(repo, commitA, Target{Connection: f.conn, WorkspacesOnly: true})
+	change.DefaultBranch = change.Branch
+	change.Files = Files{Paths: []string{"infra/main.tf"}, Complete: true}
+	move := db.Begin()
+	require.NoError(t, move.Error)
+	t.Cleanup(func() { move.Rollback() })
+	workspaces := repository.NewWorkspaceRepository(move)
+	require.NoError(t, workspaces.LockForProjectMove(f.workspace.ID))
+	require.NoError(t, workspaces.MoveProject(f.workspace.ID, f.workspace.ProjectID, destination.ID))
+	done := make(chan struct{})
+	var pushErr error
+	go func() {
+		defer close(done)
+		_, pushErr = dispatch.Push(t.Context(), change)
+	}()
+	dbtest.WaitUntilBlocked(t, db, dbtest.BackendPID(t, move), done)
+	require.NoError(t, move.Commit().Error)
+	<-done
+	require.NoError(t, pushErr)
+	var run models.Run
+	require.NoError(t, db.Take(&run, "workspace_id = ?", f.workspace.ID).Error, "the polled push should queue after the move")
+	require.Equal(t, &pool.ID, run.AgentPoolID)
+	var capture models.WorkItem
+	require.NoError(t, db.Take(&capture, "run_id = ? AND kind = ?", run.ID, models.WorkItemConfigurationSnapshot).Error)
+	require.Equal(t, &destination.ID, capture.ProjectID)
+}
+
+func TestPushSkipsDeliveryWhenOrganizationWasRetiredAfterAttribution(t *testing.T) {
+	db := testDB(t)
+	repo := "acme/retained-" + uuid.NewString()[:8]
+	f := newTenant(t, db, repo)
+	if removed, err := repository.NewOrganizationRepository(db).Tombstone(f.org.ID, uuid.New()); err != nil || !removed {
+		t.Fatalf("retaining the organization: %v, %v", removed, err)
+	}
+	d := newDispatcher(db)
+	if _, err := d.Push(t.Context(), push(repo, commitA, Target{Connection: f.conn})); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.did(t, db); got != (did{}) {
+		t.Errorf("push started work for a retained organization: %+v", got)
+	}
+	if got := f.events(t, db); len(got) != 0 {
+		t.Errorf("push recorded %d events for a retained organization", len(got))
+	}
+}
+
+func TestPolledPushRequestsItsCapture(t *testing.T) {
+	db := testDB(t)
+	repo := "acme/dispatch-" + uuid.NewString()[:8]
+	f := newTenant(t, db, repo)
+	change := push(repo, commitA, Target{Connection: f.conn, WorkspacesOnly: true})
+	change.Files = Files{Paths: []string{"infra/main.tf"}, Complete: true}
+	_, err := newDispatcher(db).Push(t.Context(), change)
+	require.NoError(t, err)
+	var run models.Run
+	require.NoError(t, db.Take(&run, "workspace_id = ?", f.workspace.ID).Error)
+	var capture models.WorkItem
+	require.NoError(t, db.Take(&capture, "run_id = ? AND kind = ?", run.ID, models.WorkItemConfigurationSnapshot).Error,
+		"the polled push should request its capture in the same transaction as the run")
+	require.Equal(t, &f.workspace.ProjectID, capture.ProjectID)
+	require.Equal(t, f.org.ID, capture.OrganizationID)
 }

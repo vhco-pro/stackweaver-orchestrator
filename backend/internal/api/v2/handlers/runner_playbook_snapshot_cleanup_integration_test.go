@@ -91,20 +91,18 @@ func TestPlaybookAssignment_PrunesLateUploadAfterOwnerDeletion(t *testing.T) {
 			switch scope {
 			case "playbook":
 				repo := repository.NewAnsiblePlaybookRepository(f.db)
-				repo.SetStorage(f.store)
 				err = repo.Delete(playbook.ID)
 			case "project":
 				repo := repository.NewProjectRepository(f.db)
-				repo.SetStorage(f.store)
 				err = repo.Delete(f.projectA)
 			case "organization":
 				repo := repository.NewOrganizationRepository(f.db)
-				repo.SetStorage(f.store)
 				err = repo.Delete(f.orgA)
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
+			disposePlaybookPrefix(t, f.db, f.store, models.PlaybookStoragePrefix(playbook.ID))
 			if err := storage.Probe(t.Context(), f.store, legacyKey); !errors.Is(err, storage.ErrNotFound) {
 				t.Fatalf("owner deletion did not prune its prefix: %v", err)
 			}
@@ -203,4 +201,15 @@ func TestPlaybookAssignment_FirstVerifiedUploadWinsConcurrentReceipts(t *testing
 		t.Errorf("the published archive changed during cleanup: %q %v", data, err)
 	}
 	t.Cleanup(func() { f.db.Delete(&models.PlaybookSnapshotUpload{}, "playbook_id = ?", playbook.ID) })
+}
+
+func disposePlaybookPrefix(t *testing.T, db *gorm.DB, store storage.Client, prefix string) {
+	t.Helper()
+	var row models.ObjectDisposal
+	if err := db.Take(&row, "target = ? AND is_prefix", prefix).Error; err != nil {
+		t.Fatalf("reading the disposal of %q: %v", prefix, err)
+	}
+	if err := repository.DisposeObject(t.Context(), db, store, row.ID); err != nil {
+		t.Fatalf("disposing %q: %v", prefix, err)
+	}
 }

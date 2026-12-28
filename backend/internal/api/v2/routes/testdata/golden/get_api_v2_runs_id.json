@@ -28,19 +28,24 @@
           "can-force-cancel": true,
           "can-force-execute": true
         },
+        "plan-expires-at": null,
         "plan-only": false,
         "position-in-queue": 0,
         "refresh": true,
         "refresh-only": false,
+        "replace-addrs": null,
         "source": "tfe-api",
         "started-at": "\u003ctimestamp\u003e",
         "status": "canceled",
+        "status-detail": "",
         "status-timestamps": {
           "canceled-at": "\u003ctimestamp\u003e",
           "plan-queueable-at": "\u003ctimestamp\u003e",
           "planning-at": "\u003ctimestamp\u003e"
         },
-        "updated-at": "\u003ctimestamp\u003e"
+        "target-addrs": null,
+        "updated-at": "\u003ctimestamp\u003e",
+        "variables": []
       },
       "id": "\u003cid\u003e",
       "relationships": {
@@ -93,19 +98,24 @@
             "can-force-cancel": true,
             "can-force-execute": true
           },
+          "plan-expires-at": null,
           "plan-only": false,
           "position-in-queue": 0,
           "refresh": true,
           "refresh-only": false,
+          "replace-addrs": null,
           "source": "tfe-api",
           "started-at": "\u003ctimestamp\u003e",
           "status": "canceled",
+          "status-detail": "",
           "status-timestamps": {
             "canceled-at": "\u003ctimestamp\u003e",
             "plan-queueable-at": "\u003ctimestamp\u003e",
             "planning-at": "\u003ctimestamp\u003e"
           },
-          "updated-at": "\u003ctimestamp\u003e"
+          "target-addrs": null,
+          "updated-at": "\u003ctimestamp\u003e",
+          "variables": []
         },
         "id": "\u003cid\u003e",
         "relationships": {

@@ -87,8 +87,8 @@ func TestOpenAPIProjectDeleteConflict(t *testing.T) {
 						t.Errorf("DELETE %s 409 example error = %v, want status 409 and title Conflict", route, item)
 					}
 					detail, _ := item["detail"].(string)
-					if !strings.Contains(detail, "workspaces") {
-						t.Errorf("DELETE %s 409 example detail = %q, want workspaces named", route, detail)
+					if !strings.Contains(detail, "Ansible inventories") {
+						t.Errorf("DELETE %s 409 example detail = %q, want Ansible inventories named", route, detail)
 					}
 					if strings.Contains(detail, "Delete what it owns") {
 						t.Errorf("DELETE %s 409 example detail %q still gives blanket 'Delete what it owns' advice", route, detail)

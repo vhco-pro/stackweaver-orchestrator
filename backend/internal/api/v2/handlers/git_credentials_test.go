@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"golang.org/x/crypto/ssh"
@@ -65,6 +66,11 @@ func newTestPrivateKey(t *testing.T, passphrase string) string {
 }
 
 func setupGitCredFixture(t *testing.T) *gitCredFixture {
+	t.Helper()
+	return setupGitCredFixtureWithAudit(t, nil)
+}
+
+func setupGitCredFixtureWithAudit(t *testing.T, recorder coreaudit.Recorder) *gitCredFixture {
 	t.Helper()
 	db := setupAuthzTestDB(t)
 	sfx := uuid.NewString()[:8]
@@ -135,7 +141,7 @@ func setupGitCredFixture(t *testing.T) *gitCredFixture {
 	projectRepo := repository.NewProjectRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo)
-	h := NewGitCredentialHandler(repo, orgRepo, repository.NewVCSConnectionRepository(db), authService, rbacService, fakeCipher{}, nil)
+	h := NewGitCredentialHandler(repo, orgRepo, repository.NewVCSConnectionRepository(db), authService, rbacService, fakeCipher{}, recorder)
 	wsHandler := terraform.NewWorkspaceHandlerV2(repository.NewWorkspaceRepository(db), projectRepo, orgRepo,
 		repository.NewVCSConnectionRepository(db), repository.NewTeamRepository(db), nil, nil, authService, nil, rbacService, nil, db)
 

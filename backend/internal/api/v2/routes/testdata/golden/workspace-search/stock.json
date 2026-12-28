@@ -1,0 +1,476 @@
+{
+  "data": [
+    {
+      "attributes": {
+        "actions": {
+          "is-destroyable": true
+        },
+        "agent-pool-id": null,
+        "allow-destroy-plan": false,
+        "assessments-enabled": false,
+        "auto-apply": false,
+        "auto-apply-policy": "all-changes",
+        "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
+        "auto-queue-runs": false,
+        "created-at": "\u003ctimestamp\u003e",
+        "description": "",
+        "environment": "default",
+        "execution-mode": "remote",
+        "execution-overwritten": false,
+        "file-triggers-enabled": false,
+        "force-delete": false,
+        "global-remote-state": false,
+        "identity-binding-id": null,
+        "latest-change-at": "\u003ctimestamp\u003e",
+        "locked": false,
+        "locked-reason": null,
+        "name": "fleet-alpha",
+        "operations": true,
+        "permissions": {
+          "can-destroy": true,
+          "can-force-delete": true,
+          "can-force-unlock": true,
+          "can-lock": true,
+          "can-manage-team-access": true,
+          "can-move": true,
+          "can-queue-destroy": false,
+          "can-queue-run": true,
+          "can-read-settings": true,
+          "can-unlock": true,
+          "can-update": true,
+          "can-update-variable": true
+        },
+        "plan-expiry-hours": 0,
+        "provider-lock-mode": "inherit",
+        "queue-all-runs": false,
+        "resource-count": 0,
+        "run-image-id": null,
+        "setting-overwrites": {
+          "agent-pool": false,
+          "execution-mode": false
+        },
+        "source": "tfe-api",
+        "speculative-enabled": false,
+        "structured-run-output-enabled": false,
+        "tag-names": [],
+        "terraform-version": "1.13.12",
+        "trigger-patterns": [],
+        "trigger-prefixes": [],
+        "updated-at": "\u003ctimestamp\u003e",
+        "vcs-branch": "",
+        "vcs-repo": null,
+        "working-directory": ""
+      },
+      "id": "\u003cid\u003e",
+      "relationships": {
+        "agent-pool": {
+          "data": null
+        },
+        "current-assessment-result": {
+          "data": null
+        },
+        "organization": {
+          "data": {
+            "id": "fleet-list",
+            "type": "organizations"
+          }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "workspaces"
+    },
+    {
+      "attributes": {
+        "actions": {
+          "is-destroyable": true
+        },
+        "agent-pool-id": null,
+        "allow-destroy-plan": false,
+        "assessments-enabled": false,
+        "auto-apply": false,
+        "auto-apply-policy": "all-changes",
+        "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
+        "auto-queue-runs": false,
+        "created-at": "\u003ctimestamp\u003e",
+        "description": "",
+        "environment": "default",
+        "execution-mode": "remote",
+        "execution-overwritten": false,
+        "file-triggers-enabled": false,
+        "force-delete": false,
+        "global-remote-state": false,
+        "identity-binding-id": null,
+        "latest-change-at": "\u003ctimestamp\u003e",
+        "locked": false,
+        "locked-reason": null,
+        "name": "fleet-bravo",
+        "operations": true,
+        "permissions": {
+          "can-destroy": true,
+          "can-force-delete": true,
+          "can-force-unlock": true,
+          "can-lock": true,
+          "can-manage-team-access": true,
+          "can-move": true,
+          "can-queue-destroy": false,
+          "can-queue-run": true,
+          "can-read-settings": true,
+          "can-unlock": true,
+          "can-update": true,
+          "can-update-variable": true
+        },
+        "plan-expiry-hours": 0,
+        "provider-lock-mode": "inherit",
+        "queue-all-runs": false,
+        "resource-count": 0,
+        "run-image-id": null,
+        "setting-overwrites": {
+          "agent-pool": false,
+          "execution-mode": false
+        },
+        "source": "tfe-api",
+        "speculative-enabled": false,
+        "structured-run-output-enabled": false,
+        "tag-names": [],
+        "terraform-version": "1.13.12",
+        "trigger-patterns": [],
+        "trigger-prefixes": [],
+        "updated-at": "\u003ctimestamp\u003e",
+        "vcs-branch": "",
+        "vcs-repo": null,
+        "working-directory": ""
+      },
+      "id": "\u003cid\u003e",
+      "relationships": {
+        "agent-pool": {
+          "data": null
+        },
+        "current-assessment-result": {
+          "data": null
+        },
+        "organization": {
+          "data": {
+            "id": "fleet-list",
+            "type": "organizations"
+          }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "workspaces"
+    },
+    {
+      "attributes": {
+        "actions": {
+          "is-destroyable": true
+        },
+        "agent-pool-id": null,
+        "allow-destroy-plan": false,
+        "assessments-enabled": false,
+        "auto-apply": false,
+        "auto-apply-policy": "all-changes",
+        "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
+        "auto-queue-runs": false,
+        "created-at": "\u003ctimestamp\u003e",
+        "description": "",
+        "environment": "default",
+        "execution-mode": "remote",
+        "execution-overwritten": false,
+        "file-triggers-enabled": false,
+        "force-delete": false,
+        "global-remote-state": false,
+        "identity-binding-id": null,
+        "latest-change-at": "\u003ctimestamp\u003e",
+        "locked": false,
+        "locked-reason": null,
+        "name": "fleet-charlie",
+        "operations": true,
+        "permissions": {
+          "can-destroy": true,
+          "can-force-delete": true,
+          "can-force-unlock": true,
+          "can-lock": true,
+          "can-manage-team-access": true,
+          "can-move": true,
+          "can-queue-destroy": false,
+          "can-queue-run": true,
+          "can-read-settings": true,
+          "can-unlock": true,
+          "can-update": true,
+          "can-update-variable": true
+        },
+        "plan-expiry-hours": 0,
+        "provider-lock-mode": "inherit",
+        "queue-all-runs": false,
+        "resource-count": 0,
+        "run-image-id": null,
+        "setting-overwrites": {
+          "agent-pool": false,
+          "execution-mode": false
+        },
+        "source": "tfe-api",
+        "speculative-enabled": false,
+        "structured-run-output-enabled": false,
+        "tag-names": [],
+        "terraform-version": "1.13.12",
+        "trigger-patterns": [],
+        "trigger-prefixes": [],
+        "updated-at": "\u003ctimestamp\u003e",
+        "vcs-branch": "",
+        "vcs-repo": null,
+        "working-directory": ""
+      },
+      "id": "\u003cid\u003e",
+      "relationships": {
+        "agent-pool": {
+          "data": null
+        },
+        "current-assessment-result": {
+          "data": null
+        },
+        "organization": {
+          "data": {
+            "id": "fleet-list",
+            "type": "organizations"
+          }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "workspaces"
+    },
+    {
+      "attributes": {
+        "actions": {
+          "is-destroyable": true
+        },
+        "agent-pool-id": null,
+        "allow-destroy-plan": false,
+        "assessments-enabled": false,
+        "auto-apply": false,
+        "auto-apply-policy": "all-changes",
+        "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
+        "auto-queue-runs": false,
+        "created-at": "\u003ctimestamp\u003e",
+        "description": "",
+        "environment": "default",
+        "execution-mode": "remote",
+        "execution-overwritten": false,
+        "file-triggers-enabled": false,
+        "force-delete": false,
+        "global-remote-state": false,
+        "identity-binding-id": null,
+        "latest-change-at": "\u003ctimestamp\u003e",
+        "locked": false,
+        "locked-reason": null,
+        "name": "fleet-echo",
+        "operations": true,
+        "permissions": {
+          "can-destroy": true,
+          "can-force-delete": true,
+          "can-force-unlock": true,
+          "can-lock": true,
+          "can-manage-team-access": true,
+          "can-move": true,
+          "can-queue-destroy": false,
+          "can-queue-run": true,
+          "can-read-settings": true,
+          "can-unlock": true,
+          "can-update": true,
+          "can-update-variable": true
+        },
+        "plan-expiry-hours": 0,
+        "provider-lock-mode": "inherit",
+        "queue-all-runs": false,
+        "resource-count": 0,
+        "run-image-id": null,
+        "setting-overwrites": {
+          "agent-pool": false,
+          "execution-mode": false
+        },
+        "source": "tfe-api",
+        "speculative-enabled": false,
+        "structured-run-output-enabled": false,
+        "tag-names": [],
+        "terraform-version": "1.13.12",
+        "trigger-patterns": [],
+        "trigger-prefixes": [],
+        "updated-at": "\u003ctimestamp\u003e",
+        "vcs-branch": "",
+        "vcs-repo": null,
+        "working-directory": ""
+      },
+      "id": "\u003cid\u003e",
+      "relationships": {
+        "agent-pool": {
+          "data": null
+        },
+        "current-assessment-result": {
+          "data": null
+        },
+        "organization": {
+          "data": {
+            "id": "fleet-list",
+            "type": "organizations"
+          }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "workspaces"
+    },
+    {
+      "attributes": {
+        "actions": {
+          "is-destroyable": true
+        },
+        "agent-pool-id": null,
+        "allow-destroy-plan": false,
+        "assessments-enabled": false,
+        "auto-apply": false,
+        "auto-apply-policy": "all-changes",
+        "auto-apply-run-trigger": false,
+        "auto-destroy-activity-duration": null,
+        "auto-destroy-at": null,
+        "auto-queue-runs": false,
+        "created-at": "\u003ctimestamp\u003e",
+        "description": "",
+        "environment": "default",
+        "execution-mode": "remote",
+        "execution-overwritten": false,
+        "file-triggers-enabled": false,
+        "force-delete": false,
+        "global-remote-state": false,
+        "identity-binding-id": null,
+        "latest-change-at": "\u003ctimestamp\u003e",
+        "locked": false,
+        "locked-reason": null,
+        "name": "fleet-zulu",
+        "operations": true,
+        "permissions": {
+          "can-destroy": true,
+          "can-force-delete": true,
+          "can-force-unlock": true,
+          "can-lock": true,
+          "can-manage-team-access": true,
+          "can-move": true,
+          "can-queue-destroy": false,
+          "can-queue-run": true,
+          "can-read-settings": true,
+          "can-unlock": true,
+          "can-update": true,
+          "can-update-variable": true
+        },
+        "plan-expiry-hours": 0,
+        "provider-lock-mode": "inherit",
+        "queue-all-runs": false,
+        "resource-count": 0,
+        "run-image-id": null,
+        "setting-overwrites": {
+          "agent-pool": false,
+          "execution-mode": false
+        },
+        "source": "tfe-api",
+        "speculative-enabled": false,
+        "structured-run-output-enabled": false,
+        "tag-names": [],
+        "terraform-version": "1.13.12",
+        "trigger-patterns": [],
+        "trigger-prefixes": [],
+        "updated-at": "\u003ctimestamp\u003e",
+        "vcs-branch": "",
+        "vcs-repo": null,
+        "working-directory": ""
+      },
+      "id": "\u003cid\u003e",
+      "relationships": {
+        "agent-pool": {
+          "data": null
+        },
+        "current-assessment-result": {
+          "data": null
+        },
+        "current-run": {
+          "data": {
+            "id": "\u003cid\u003e",
+            "type": "runs"
+          }
+        },
+        "organization": {
+          "data": {
+            "id": "fleet-list",
+            "type": "organizations"
+          }
+        },
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "workspaces"
+    }
+  ],
+  "included": [
+    {
+      "attributes": {
+        "actions": {
+          "is-confirmable": false
+        },
+        "created-at": "\u003ctimestamp\u003e",
+        "has-changes": false,
+        "is-destroy": false,
+        "operation": "plan-and-apply",
+        "plan-only": false,
+        "status": "errored",
+        "updated-at": "\u003ctimestamp\u003e"
+      },
+      "id": "\u003cid\u003e",
+      "relationships": {
+        "workspace": {
+          "data": {
+            "id": "\u003cid\u003e",
+            "type": "workspaces"
+          }
+        }
+      },
+      "type": "runs"
+    }
+  ],
+  "meta": {
+    "pagination": {
+      "current-page": 1,
+      "next-page": null,
+      "page-size": 20,
+      "prev-page": null,
+      "total-count": 5,
+      "total-pages": 1
+    }
+  }
+}

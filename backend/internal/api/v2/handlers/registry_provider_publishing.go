@@ -11,6 +11,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -24,8 +25,10 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Keep the platform and filename validation used by the provider install protocol.
@@ -60,6 +63,12 @@ type RegistryProviderPublishingHandler struct {
 	rbacService         *rbac.Service
 	gpgService          *registry.GPGService
 	storage             storage.Client
+	publishLimiter      *RegistryPublishLimiter
+}
+
+// SetRegistryPublishLimiter shares the API process's limit with the other registry publish paths.
+func (h *RegistryProviderPublishingHandler) SetRegistryPublishLimiter(limiter *RegistryPublishLimiter) {
+	h.publishLimiter = limiter
 }
 
 func NewRegistryProviderPublishingHandler(
@@ -128,17 +137,23 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		return
 	}
 
+	finish, ok := h.publishLimiter.admit(c, org.ID)
+	if !ok {
+		return
+	}
+	defer finish()
+
 	if !parseRegistryUpload(c) {
 		return
 	}
-	os := c.PostForm("os")
+	platformOS := c.PostForm("os")
 	arch := c.PostForm("arch")
-	if os == "" || arch == "" {
+	if platformOS == "" || arch == "" {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "os and arch are required")
 		return
 	}
 	// OS and architecture are path segments in the public download URL.
-	if !platformSegmentRE.MatchString(os) || !platformSegmentRE.MatchString(arch) {
+	if !platformSegmentRE.MatchString(platformOS) || !platformSegmentRE.MatchString(arch) {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "os and arch must match [a-z0-9_]+")
 		return
 	}
@@ -220,7 +235,7 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	}
 
 	platform := &models.ProviderPlatform{
-		OS:         os,
+		OS:         platformOS,
 		Arch:       arch,
 		Filename:   filename,
 		Shasum:     shasum,
@@ -228,48 +243,92 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		GPGKeyID:   keyID,
 	}
 	ctx := c.Request.Context()
+	platformConflict := func() {
+		regProvErr(c, http.StatusConflict, jsonapi.TitleConflict, fmt.Sprintf("platform %s/%s already exists for this version", platformOS, arch))
+	}
+	if _, err := unpublishedProviderPlatform(h.providerVersionRepo.WithContext(ctx), provider.ID, version, platformOS, arch); err != nil {
+		if errors.Is(err, errProviderPlatformExists) {
+			platformConflict()
+		} else {
+			logger.Warnf("checking provider %s version %s: %v", provider.ID, version, err)
+			regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "Checking the provider version failed")
+		}
+		return
+	}
+
+	// Each attempt writes fresh keys, including when a platform replaces the checksum pair.
+	prefix := fmt.Sprintf("providers/%s/%s/%s", org.Name, provider.Name, uuid.NewString())
+	platform.BinaryPath = prefix + "/binary.zip"
+	shasumsPath := prefix + "/SHA256SUMS"
+	sigPath := repository.RegistryChecksumSignatureKey(prefix, sigFile.Size)
+	quota := h.orgRepo.RegistryStorage()
+	reservation, err := quota.Reserve(ctx, org.ID, settings.DeploymentRegistryStorageLimit(os.Getenv), []repository.RegistryStorageFile{
+		{Key: platform.BinaryPath, SizeBytes: file.Size},
+		{Key: shasumsPath, SizeBytes: shasumsFile.Size},
+		{Key: sigPath, SizeBytes: sigFile.Size},
+	})
+	if writeRegistryStorageLimit(c, err) {
+		return
+	}
+	if err != nil {
+		logger.Warnf("reserving registry storage for provider %s: %v", provider.ID, err)
+		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "Reserving registry storage failed")
+		return
+	}
+	writeStarted, committed := false, false
+	defer func() {
+		if !committed {
+			if err := quota.CancelPublish(ctx, reservation, writeStarted); err != nil {
+				logger.Warnf("canceling the registry reservation for provider %s: %v", provider.ID, err)
+			}
+		}
+	}()
 	err = h.providerVersionRepo.WithPublishLockContext(ctx, provider.ID, version, func(tx *gorm.DB) error {
+		var publishingOrg models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
+			Take(&publishingOrg, "id = ?", org.ID).Error; err != nil {
+			return fmt.Errorf("locking the publishing organization: %w", err)
+		}
+		var parent models.Provider
+		if err := tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Select("id").
+			Take(&parent, "id = ? AND organization_id = ?", provider.ID, org.ID).Error; err != nil {
+			return fmt.Errorf("locking the publishing provider: %w", err)
+		}
 		versions := repository.NewProviderVersionRepository(tx)
 		platforms := repository.NewProviderPlatformRepository(tx)
-		providerVersion, err := versions.GetByProviderAndVersion(provider.ID, version)
-		newVersion := errors.Is(err, gorm.ErrRecordNotFound)
-		switch {
-		case newVersion:
-			providerVersion = &models.ProviderVersion{ProviderID: provider.ID, Version: version}
-		case err != nil:
+		providerVersion, err := unpublishedProviderPlatform(versions, provider.ID, version, platformOS, arch)
+		if err != nil {
 			return err
-		default:
-			_, err := platforms.GetByVersionAndPlatform(providerVersion.ID, os, arch)
-			if err == nil {
-				return errProviderPlatformExists
+		}
+		newVersion := providerVersion.ID == uuid.Nil
+		txQuota := repository.NewRegistryStorageRepository(tx)
+		if !newVersion {
+			replaced, err := repository.RegistryChecksumFiles(*providerVersion)
+			if err != nil {
+				return err
 			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := txQuota.Enqueue(ctx, org.ID, replaced); err != nil {
 				return err
 			}
 		}
-
-		// Each attempt writes new keys. A failed write or uncertain commit cannot overwrite
-		// referenced artifacts. Keys of an attempt that stored no row, and the SHA256SUMS pair a
-		// later platform upload replaces, stay until the organization is deleted.
-		prefix := fmt.Sprintf("providers/%s/%s/%s", org.Name, provider.Name, uuid.NewString())
-		platform.BinaryPath = prefix + "/binary.zip"
-		providerVersion.ShasumsPath = prefix + "/SHA256SUMS"
-		providerVersion.ShasumsSigPath = prefix + "/SHA256SUMS.sig"
 		for _, upload := range []struct {
 			file *multipart.FileHeader
 			key  string
 		}{
 			{file, platform.BinaryPath},
-			{shasumsFile, providerVersion.ShasumsPath},
-			{sigFile, providerVersion.ShasumsSigPath},
+			{shasumsFile, shasumsPath},
+			{sigFile, sigPath},
 		} {
-			if err := h.storeUpload(ctx, upload.file, upload.key); err != nil {
+			if err := h.storeUpload(ctx, upload.file, upload.key, &writeStarted); err != nil {
 				return err
 			}
 		}
 
 		providerVersion.Protocols = protocols
 		providerVersion.KeyID = keyID
+		providerVersion.ShasumsPath = shasumsPath
+		providerVersion.ShasumsSigPath = sigPath
+		providerVersion.ChecksumsSize = shasumsFile.Size + sigFile.Size
 		if newVersion {
 			err = versions.Create(providerVersion)
 		} else {
@@ -279,18 +338,29 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 			return err
 		}
 		platform.ProviderVersionID = providerVersion.ID
-		return platforms.Create(platform)
+		if err := platforms.Create(platform); err != nil {
+			return err
+		}
+		released, err := txQuota.Release(ctx, reservation)
+		if err != nil {
+			return err
+		}
+		if !released {
+			return repository.ErrRegistryReservationLost
+		}
+		return nil
 	})
 	if errors.Is(err, errProviderPlatformExists) {
-		regProvErr(c, http.StatusConflict, jsonapi.TitleConflict, fmt.Sprintf("platform %s/%s already exists for this version", os, arch))
+		platformConflict()
 		return
 	}
 	if err != nil {
-		logger.Warnf("publishing provider %s version %s platform %s/%s: %v", provider.ID, version, os, arch, err)
-		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "failed to publish provider platform")
+		logger.Warnf("publishing provider %s version %s platform %s/%s: %v", provider.ID, version, platformOS, arch, err)
+		regProvErr(c, http.StatusInternalServerError, "Internal Server Error", "Publishing the provider platform failed")
 		return
 	}
 
+	committed = true
 	jsonapi.WriteDocument(c, http.StatusCreated, jsonapi.Resource[ProviderPlatformAckAttributes]{
 		ID:   platform.ID.String(),
 		Type: "registry-provider-platforms",
@@ -302,6 +372,23 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 			ProviderBinaryUploaded: true,
 		},
 	})
+}
+
+// unpublishedProviderPlatform checks for a duplicate and returns the version to create or update.
+func unpublishedProviderPlatform(versions *repository.ProviderVersionRepository, providerID uuid.UUID, version, os, arch string) (*models.ProviderVersion, error) {
+	current, err := versions.GetByProviderAndVersion(providerID, version)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return &models.ProviderVersion{ProviderID: providerID, Version: version}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, existing := range current.Platforms {
+		if existing.OS == os && existing.Arch == arch {
+			return nil, errProviderPlatformExists
+		}
+	}
+	return current, nil
 }
 
 // readUpload reads a small uploaded file (SHA256SUMS or its detached signature) fully
@@ -355,7 +442,7 @@ func shasumsListsBinary(shasums []byte, sha, filename string) bool {
 	return false
 }
 
-func (h *RegistryProviderPublishingHandler) storeUpload(ctx context.Context, fh *multipart.FileHeader, key string) error {
+func (h *RegistryProviderPublishingHandler) storeUpload(ctx context.Context, fh *multipart.FileHeader, key string, writeStarted *bool) error {
 	src, err := fh.Open()
 	if err != nil {
 		return fmt.Errorf("opening upload %s: %w", key, err)
@@ -366,6 +453,7 @@ func (h *RegistryProviderPublishingHandler) storeUpload(ctx context.Context, fh 
 		}
 	}()
 
+	*writeStarted = true
 	if err := h.storage.PutStream(ctx, key, src, fh.Size); err != nil {
 		return fmt.Errorf("storing upload %s: %w", key, err)
 	}

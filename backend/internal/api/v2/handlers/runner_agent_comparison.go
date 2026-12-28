@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -38,9 +39,11 @@ func (h *RunnerAgentHandler) comparisonArtifacts(ctx context.Context, item *mode
 		return fmt.Errorf("loading the comparison's repository: %w", err)
 	}
 	gate.comparison = capture
-	art.Clone, err = h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
-		return scope.VCSConnection(capture.ConnectionID, item.OrganizationID)
-	}, capture.Repository, capture.Branch)
+	conn, err := repository.NewVCSConnectionRepository(h.db).GetInOrganization(ctx, capture.ConnectionID, item.OrganizationID)
+	if err != nil {
+		return err
+	}
+	art.Clone, err = h.cloneSource(ctx, item, gate, conn, capture.Repository, capture.Branch)
 	if err != nil {
 		return err
 	}
@@ -50,7 +53,8 @@ func (h *RunnerAgentHandler) comparisonArtifacts(ctx context.Context, item *mode
 
 // lockComparisonConnection orders handout before or after a connection deletion or scope change.
 func lockComparisonConnection(tx *gorm.DB, item *models.WorkItem, capture *repository.ComparisonCapture) error {
-	return tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&models.VCSConnection{},
+	var key struct{ ID uuid.UUID }
+	return tx.Model(&models.VCSConnection{}).Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Take(&key,
 		"id = ? AND organization_id = ? AND provider = ?", capture.ConnectionID, item.OrganizationID, models.VCSProviderGit).Error
 }
 

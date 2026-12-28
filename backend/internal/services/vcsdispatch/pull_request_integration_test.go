@@ -14,12 +14,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // postedStatus is a commit status GitHub received.
@@ -164,4 +168,79 @@ func TestPullRequestSaysWhyItPlannedNothing(t *testing.T) {
 	if events := f.events(t, db); len(events) != 3 || events[0].Status != "ignored" {
 		t.Errorf("%d events, want 3 ignored", len(events))
 	}
+}
+
+func TestRetargetDoesNotCancelPlansUsingThePreviousProject(t *testing.T) {
+	t.Run("repository link changed", func(t *testing.T) { retargetAfterMove(t, false) })
+	t.Run("limited connection", func(t *testing.T) { retargetAfterMove(t, true) })
+}
+
+func retargetAfterMove(t *testing.T, limited bool) {
+	db := testDB(t)
+	repo := "acme/retarget-" + uuid.NewString()[:8]
+	f := newTenant(t, db, repo)
+	destination := models.Project{OrganizationID: f.org.ID, Name: "move-retarget"}
+	create(t, db, &destination)
+	workspaces := repository.NewWorkspaceRepository(db)
+	t.Cleanup(func() {
+		require.NoError(t, workspaces.MoveProject(f.workspace.ID, destination.ID, f.workspace.ProjectID))
+	})
+	readDB := testDB(t)
+	var once sync.Once
+	var newRun models.Run
+	require.NoError(t, readDB.Callback().Query().After("gorm:after_query").Register("move_before_canceling_retargeted_plans", func(tx *gorm.DB) {
+		if tx.Statement.Table != "workspaces" {
+			return
+		}
+		once.Do(func() {
+			err := db.WithContext(t.Context()).Transaction(func(tx *gorm.DB) error {
+				repo := repository.NewWorkspaceRepository(tx)
+				if err := repo.LockForProjectMove(f.workspace.ID); err != nil {
+					return err
+				}
+				if err := repo.MoveProject(f.workspace.ID, f.workspace.ProjectID, destination.ID); err != nil {
+					return err
+				}
+				if !limited {
+					branch := "new-base"
+					_, _, err := repo.UpdateVCSLink(t.Context(), f.workspace.ID, repository.WorkspaceVCSUpdate{Branch: &branch})
+					return err
+				}
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			cv := &models.ConfigurationVersion{
+				WorkspaceID: f.workspace.ID, Status: models.ConfigurationVersionStatusFetching, CommitHash: commitA,
+				Speculative: true, PRNumber: 7,
+			}
+			current, err := workspaces.GetByID(f.workspace.ID)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			newRun = models.Run{WorkspaceID: current.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
+			if err := repository.NewRunRepository(db).CreateRunCapture(t.Context(), cv, &newRun, current, nil); err != nil {
+				t.Error(err)
+			}
+			if limited {
+				require.NoError(t, db.Model(&f.conn).UpdateColumn("organization_scoped", false).Error)
+				require.NoError(t, db.Exec("INSERT INTO vcs_connection_allowed_projects (vcs_connection_id, project_id) VALUES (?, ?)", f.conn.ID, f.workspace.ProjectID).Error)
+			}
+		})
+	}))
+	d := newDispatcher(db)
+	d.Workspaces = repository.NewWorkspaceRepository(readDB)
+	change := PullRequestChange{
+		Targets: TargetsOf([]models.VCSConnection{f.conn}), Repository: repo, Provider: models.VCSProviderGitHub, Number: 7,
+	}
+	canceled, err := d.cancelPullRequestPlans(t.Context(), change, "new-base", newByOrganization(change.Targets))
+	require.NoError(t, err)
+	require.NotEmpty(t, newRun.ID)
+	require.False(t, canceled)
+	var stored models.Run
+	require.NoError(t, db.Take(&stored, "id = ?", newRun.ID).Error)
+	require.Equal(t, models.RunStatusPending, stored.Status)
 }

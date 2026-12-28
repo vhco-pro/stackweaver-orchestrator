@@ -28,9 +28,12 @@ type DeploymentSettingsAttributes struct {
 	SyncTimeout       int   `json:"sync-timeout"`
 	JobLogMaxBytes    int64 `json:"job-log-max-bytes"`
 	// CacheSizeLimit is the per-organization cache bound in bytes when an organization sets none (D7).
-	CacheSizeLimit  int64      `json:"cache-size-limit"`
-	RunnerRateLimit RateBudget `json:"runner-rate-limit"`
-	JobRateLimit    RateBudget `json:"job-rate-limit"`
+	CacheSizeLimit                                int64      `json:"cache-size-limit"`
+	RegistryStorageLimit                          int64      `json:"registry-storage-limit"`
+	RegistryMaxConcurrentPublishes                int        `json:"registry-max-concurrent-publishes"`
+	RegistryMaxConcurrentPublishesPerOrganization int        `json:"registry-max-concurrent-publishes-per-organization"`
+	RunnerRateLimit                               RateBudget `json:"runner-rate-limit"`
+	JobRateLimit                                  RateBudget `json:"job-rate-limit"`
 	// Mirror is the deployment's mirror block (D2), nil when jobs use the public upstreams.
 	Mirror *DeploymentMirror `json:"mirror"`
 }
@@ -88,18 +91,22 @@ func providerLockDefault(getenv func(string) string) string {
 func deploymentSettings(getenv func(string) string, readFile func(string) ([]byte, error)) DeploymentSettingsAttributes {
 	budgets := middleware.RunnerRateBudgetsFrom(getenv)
 	mode := providerLockDefault(getenv)
+	totalPublishes, orgPublishes := settings.RegistryPublishLimits(getenv)
 	out := DeploymentSettingsAttributes{
-		ImagesAllowedRegistries:        settings.AllowedRegistries(getenv),
-		SubmodulePublicHosts:           settings.SubmodulePublicHosts(getenv),
-		HostedDefaultMaxConcurrentJobs: settings.HostedDefaultMaxConcurrentJobs(getenv),
-		ProviderLockModeDefault:        mode,
-		RunTimeoutDefault:              settings.DeploymentRunTimeout(getenv),
-		RunTimeoutMax:                  settings.RunTimeoutLimits(getenv).Max,
-		SyncTimeout:                    settings.SyncTimeout(getenv),
-		JobLogMaxBytes:                 settings.JobLogMaxBytes(getenv),
-		CacheSizeLimit:                 settings.DeploymentCacheSizeLimit(getenv),
-		RunnerRateLimit:                RateBudget{RPS: budgets.RunnerRPS, Burst: budgets.RunnerBurst},
-		JobRateLimit:                   RateBudget{RPS: budgets.JobRPS, Burst: budgets.JobBurst},
+		ImagesAllowedRegistries:                       settings.AllowedRegistries(getenv),
+		SubmodulePublicHosts:                          settings.SubmodulePublicHosts(getenv),
+		HostedDefaultMaxConcurrentJobs:                settings.HostedDefaultMaxConcurrentJobs(getenv),
+		ProviderLockModeDefault:                       mode,
+		RunTimeoutDefault:                             settings.DeploymentRunTimeout(getenv),
+		RunTimeoutMax:                                 settings.RunTimeoutLimits(getenv).Max,
+		SyncTimeout:                                   settings.SyncTimeout(getenv),
+		JobLogMaxBytes:                                settings.JobLogMaxBytes(getenv),
+		CacheSizeLimit:                                settings.DeploymentCacheSizeLimit(getenv),
+		RegistryStorageLimit:                          settings.DeploymentRegistryStorageLimit(getenv),
+		RegistryMaxConcurrentPublishes:                totalPublishes,
+		RegistryMaxConcurrentPublishesPerOrganization: orgPublishes,
+		RunnerRateLimit:                               RateBudget{RPS: budgets.RunnerRPS, Burst: budgets.RunnerBurst},
+		JobRateLimit:                                  RateBudget{RPS: budgets.JobRPS, Burst: budgets.JobBurst},
 	}
 	if out.ImagesAllowedRegistries == nil {
 		out.ImagesAllowedRegistries = []string{}

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/admin/terraform-versions",
+  "case": "duplicate-version",
+  "summary": "The Terraform version is already registered.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "The Terraform version is already registered",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

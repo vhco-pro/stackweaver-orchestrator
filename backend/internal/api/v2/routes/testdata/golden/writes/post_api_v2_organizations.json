@@ -75,6 +75,10 @@
                   "type": "string",
                   "nullable": true
                 },
+                "deletion-retention-days": {
+                  "type": "integer",
+                  "nullable": true
+                },
                 "description": {
                   "type": "string"
                 },
@@ -91,6 +95,11 @@
                 "provider-lock-mode": {
                   "type": "string",
                   "description": "Use inherit, update or readonly."
+                },
+                "registry-storage-limit": {
+                  "type": "integer",
+                  "description": "Storage limit in bytes. Set with PATCH after creating the organization. Zero uses the deployment default.",
+                  "nullable": true
                 },
                 "run-timeout": {
                   "type": "integer",
@@ -144,6 +153,7 @@
         "created-at": "\u003ctimestamp\u003e",
         "default-execution-mode": "remote",
         "default-terraform-version": "",
+        "deletion-retention-days": 30,
         "email": "platform-team@example.com",
         "enforce-hyok": false,
         "external-id": "\u003cuuid\u003e",
@@ -187,6 +197,7 @@
           "can-view-explorer": true
         },
         "provider-lock-mode": "inherit",
+        "registry-storage-limit": 0,
         "run-timeout": 0,
         "send-passing-statuses-for-untriggered-speculative-plans": false,
         "session-remember": null,

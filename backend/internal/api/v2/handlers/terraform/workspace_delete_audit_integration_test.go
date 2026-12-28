@@ -14,6 +14,7 @@ package terraform
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -66,7 +67,7 @@ func TestWorkspaceDeleteIsRecordedOnEveryRoute(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := f.db.Where("id = ?", ws.ID).Delete(&models.Workspace{}).Error; err != nil {
+			if err := f.db.Unscoped().Where("id = ?", ws.ID).Delete(&models.Workspace{}).Error; err != nil {
 				t.Errorf("removing workspace %s: %v", ws.ID, err)
 			}
 		})
@@ -85,6 +86,30 @@ func TestWorkspaceDeleteIsRecordedOnEveryRoute(t *testing.T) {
 	} {
 		t.Run(route, func(t *testing.T) {
 			ws := workspace(t)
+			var team models.Team
+			if err := f.db.Take(&team, "organization_id = ? AND name = ?", f.org.ID, "owners").Error; err != nil {
+				t.Fatal(err)
+			}
+			rows := []any{
+				&models.StateVersion{WorkspaceID: ws.ID, Version: 1},
+				&models.StateVersion{WorkspaceID: ws.ID, Version: 2},
+				&models.ConfigurationVersion{WorkspaceID: ws.ID},
+				&models.Run{WorkspaceID: ws.ID, Status: models.RunStatusPlannedAndFinished},
+				&models.Variable{WorkspaceID: ws.ID, Key: "region", Value: "test"},
+				&models.TeamWorkspaceAccess{WorkspaceID: ws.ID, TeamID: team.ID},
+			}
+			snapshots := make([]any, 0, len(rows))
+			for _, row := range rows {
+				if err := f.db.Create(row).Error; err != nil {
+					t.Fatalf("creating %T: %v", row, err)
+				}
+				id := reflect.ValueOf(row).Elem().FieldByName("ID").Interface()
+				before := reflect.New(reflect.TypeOf(row).Elem()).Interface()
+				if err := f.db.Take(before, "id = ?", id).Error; err != nil {
+					t.Fatalf("reading %T: %v", row, err)
+				}
+				snapshots = append(snapshots, before)
+			}
 			kept.take()
 			method, path := request(ws)
 			if code := wsAuthzReq(t, f, method, path, "", f.owner.ID); code != http.StatusNoContent {
@@ -99,6 +124,19 @@ func TestWorkspaceDeleteIsRecordedOnEveryRoute(t *testing.T) {
 				ev.OrganizationID == nil || *ev.OrganizationID != f.org.ID || ev.ProjectID == nil || *ev.ProjectID != f.project.ID ||
 				ev.Details["resource_name"] != ws.Name {
 				t.Errorf("recorded %+v, want the delete of workspace %s (%s) in its organization and project", ev, ws.ID, ws.Name)
+			}
+
+			var stored models.Workspace
+			if err := f.db.Unscoped().Take(&stored, "id = ?", ws.ID).Error; err != nil || !stored.DeletedAt.Valid ||
+				stored.DeletedBy == nil || *stored.DeletedBy != f.owner.ID {
+				t.Errorf("workspace tombstone with the delete actor missing: %v", err)
+			}
+			for _, before := range snapshots {
+				id := reflect.ValueOf(before).Elem().FieldByName("ID").Interface()
+				after := reflect.New(reflect.TypeOf(before).Elem()).Interface()
+				if err := f.db.Take(after, "id = ?", id).Error; err != nil || !reflect.DeepEqual(before, after) {
+					t.Errorf("delete changed %T %v: %v", before, id, err)
+				}
 			}
 
 			// A delete that removes nothing records nothing: the workspace is gone.

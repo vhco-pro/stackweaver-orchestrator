@@ -77,6 +77,10 @@ var d15Routes = []d15Route{
 	{"GET", "/api/v2/work-items/:id", "resource:id", false},
 	// The placement record beside the run, which keeps the TFE run resource unchanged (D4, D13).
 	{"GET", "/api/v2/runs/:id/placement", "resource:id", false},
+	// Usage metering (#1650).
+	{"GET", "/api/v2/organizations/:name/usage", "org-by-name", false},
+	{"GET", "/api/v2/admin/organizations/:name/usage", "agnostic", false},
+	{"GET", "/api/v2/admin/usage-organizations", "agnostic", false},
 }
 
 // d15Attributes are the attributes the table puts on existing routes, by OpenAPI operation.

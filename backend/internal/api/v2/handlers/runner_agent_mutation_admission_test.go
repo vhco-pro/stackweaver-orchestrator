@@ -20,7 +20,11 @@ func TestRunnerMutationAdmission_EphemeralVariables(t *testing.T) {
 		{"missing only", []string{"missing"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testVerifiedMutation(t, tc.names, tc.hcl)
+			testVerifiedMutation(t, tc.names, tc.hcl, false)
 		})
 	}
+}
+
+func TestRunnerMutationAdmission_RunVariableOverridesWorkspace(t *testing.T) {
+	testVerifiedMutation(t, []string{"token"}, true, true)
 }

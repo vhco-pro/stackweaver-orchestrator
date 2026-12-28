@@ -10,6 +10,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 // PullRequestChange describes a pull request delivery or a change seen by the poller.
@@ -72,14 +73,11 @@ func (d *Dispatcher) cancelPullRequestPlans(ctx context.Context, c PullRequestCh
 	canceled := false
 	var errs []error
 	for _, ws := range d.KeepWorkspaces(workspaces, connections(c.Targets, current)) {
-		if keepBranch != "" && (followsBranch(&ws, keepBranch, c.DefaultBranch) || !ws.Project.Organization.SpeculativePlanManagement()) {
-			continue
-		}
 		r := byOrg.of(*ws.VCSConnectionID)
-		r.matchedCancellation = true
 		captureCtx, cancel := d.captureTime(ctx)
-		changed, err := d.Runs.CancelPendingPullRequestRuns(captureCtx, ws.ID, c.Number)
+		changed, matched, err := d.cancelWorkspacePullRequestPlans(captureCtx, &ws, c, keepBranch)
 		cancel()
+		r.matchedCancellation = r.matchedCancellation || matched
 		canceled = canceled || changed
 		if err != nil {
 			r.failedCancellations = append(r.failedCancellations, fmt.Sprintf("Error canceling plans for workspace %s", ws.Name))
@@ -87,6 +85,33 @@ func (d *Dispatcher) cancelPullRequestPlans(ctx context.Context, c PullRequestCh
 		}
 	}
 	return canceled, errors.Join(errs...)
+}
+
+func (d *Dispatcher) cancelWorkspacePullRequestPlans(ctx context.Context, ws *models.Workspace, c PullRequestChange, keepBranch string) (changed, matched bool, err error) {
+	for attempt := range 2 {
+		if keepBranch != "" && (followsBranch(ws, keepBranch, c.DefaultBranch) || !ws.Project.Organization.SpeculativePlanManagement()) {
+			return false, false, nil
+		}
+		changed, err = d.Runs.CancelPendingPullRequestRunsForLink(ctx, ws, c.Number)
+		if errors.Is(err, repository.ErrCaptureLinkChanged) {
+			return false, false, nil
+		}
+		if !errors.Is(err, repository.ErrWorkspaceProjectChanged) || attempt == 1 {
+			return changed, true, err
+		}
+		current, err := d.Workspaces.WithContext(ctx).GetByID(ws.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, false, nil
+		}
+		if err != nil {
+			return false, true, err
+		}
+		if current.VCSLinkGeneration != ws.VCSLinkGeneration || current.VCSConnectionID == nil {
+			return false, false, nil
+		}
+		ws = current
+	}
+	return false, false, nil
 }
 
 // PullRequest queues a speculative plan at the pull request's head for each workspace on its base

@@ -1,5 +1,5 @@
-version: 50
-inputs: ea4cb619f1faed74ff3585804d81421e85c5f3f169792f45b85caee8dda1a972
+version: 60
+inputs: 2d9a412b82537375fac65d21bfd8d56dda053dbaa56f95ad420a82d1f187aa09
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -784,6 +784,12 @@ column notification_configurations.triggers jsonb nullable=YES default '[]'::jso
 column notification_configurations.updated_at timestamp with time zone nullable=YES
 column notification_configurations.url text nullable=YES
 column notification_configurations.workspace_id character varying(20) nullable=YES
+column object_disposals.id bigint nullable=NO default nextval('object_disposals_id_seq'::regclass)
+column object_disposals.is_prefix boolean nullable=NO
+column object_disposals.next_attempt_at timestamp with time zone nullable=NO default now()
+column object_disposals.organization_id uuid nullable=YES
+column object_disposals.size_bytes bigint nullable=NO default 0
+column object_disposals.target text nullable=NO
 column organization_members.created_at timestamp with time zone nullable=YES
 column organization_members.id uuid nullable=NO default uuid_generate_v4()
 column organization_members.organization_id uuid nullable=NO
@@ -803,12 +809,18 @@ column organizations.created_at timestamp with time zone nullable=YES
 column organizations.default_agent_pool_id uuid nullable=YES
 column organizations.default_execution_mode character varying(20) nullable=YES default 'remote'::character varying
 column organizations.default_tofu_version character varying(50) nullable=YES
+column organizations.deleted_at timestamp with time zone nullable=YES
+column organizations.deleted_by uuid nullable=YES
+column organizations.deleted_with character varying(36) nullable=YES
+column organizations.deletion_retention_days bigint nullable=NO default 30
 column organizations.description text nullable=YES
 column organizations.email character varying(255) nullable=YES
 column organizations.id uuid nullable=NO default uuid_generate_v4()
 column organizations.identity_binding_id uuid nullable=YES
 column organizations.name character varying(255) nullable=NO
 column organizations.provider_lock_mode character varying(16) nullable=NO default ''::character varying
+column organizations.purge_after timestamp with time zone nullable=YES
+column organizations.registry_storage_limit bigint nullable=NO default 0
 column organizations.run_timeout bigint nullable=YES default 0
 column organizations.send_passing_statuses_for_untriggered_speculative_plans boolean nullable=YES default false
 column organizations.speculative_plan_management_enabled boolean nullable=YES default true
@@ -830,6 +842,8 @@ column playbook_snapshot_uploads.sha256 character varying(64) nullable=NO
 column playbook_snapshot_uploads.size_bytes bigint nullable=NO
 column playbook_snapshot_uploads.stored_at timestamp with time zone nullable=YES
 column playbook_snapshot_uploads.work_item_id character varying(64) nullable=NO
+column pool_inventory_watermarks.agent_pool_id uuid nullable=NO
+column pool_inventory_watermarks.collected_at timestamp with time zone nullable=NO
 column pool_object_reports.agent_pool_id uuid nullable=NO
 column pool_object_reports.external_manager character varying(255) nullable=YES
 column pool_object_reports.kind character varying(40) nullable=NO
@@ -842,12 +856,17 @@ column projects.ansible_run_image_id uuid nullable=YES
 column projects.created_at timestamp with time zone nullable=YES
 column projects.default_agent_pool_id uuid nullable=YES
 column projects.default_execution_mode character varying(20) nullable=YES default 'remote'::character varying
+column projects.deleted_at timestamp with time zone nullable=YES
+column projects.deleted_by uuid nullable=YES
+column projects.deleted_name character varying(255) nullable=YES
+column projects.deleted_with character varying(36) nullable=YES
 column projects.description text nullable=YES
 column projects.id uuid nullable=NO default uuid_generate_v4()
 column projects.identity_binding_id uuid nullable=YES
 column projects.name character varying(255) nullable=NO
 column projects.organization_id uuid nullable=NO
 column projects.provider_lock_mode character varying(16) nullable=NO default ''::character varying
+column projects.purge_after timestamp with time zone nullable=YES
 column projects.run_timeout bigint nullable=YES default 0
 column projects.settings_overwritten boolean nullable=YES default false
 column projects.tofu_run_image_id uuid nullable=YES
@@ -871,6 +890,7 @@ column provider_platforms.os character varying(50) nullable=NO
 column provider_platforms.provider_version_id uuid nullable=NO
 column provider_platforms.shasum character varying(64) nullable=NO
 column provider_platforms.updated_at timestamp with time zone nullable=YES
+column provider_versions.checksums_size bigint nullable=NO default 0
 column provider_versions.created_at timestamp with time zone nullable=YES
 column provider_versions.downloads bigint nullable=YES default 0
 column provider_versions.id uuid nullable=NO default uuid_generate_v4()
@@ -953,6 +973,10 @@ column run_triggers.created_at timestamp with time zone nullable=YES
 column run_triggers.id character varying(20) nullable=NO
 column run_triggers.sourceable_id character varying(20) nullable=NO
 column run_triggers.workspace_id character varying(20) nullable=NO
+column run_variables.id bigint nullable=NO default nextval('run_variables_id_seq'::regclass)
+column run_variables.key text nullable=NO
+column run_variables.run_id character varying(20) nullable=NO
+column run_variables.value text nullable=NO
 column runner_blob_fetches.attempt bigint nullable=NO
 column runner_blob_fetches.created_at timestamp with time zone nullable=YES
 column runner_blob_fetches.id uuid nullable=NO default uuid_generate_v4()
@@ -1074,6 +1098,7 @@ column runs.assessment boolean nullable=NO default false
 column runs.attempt bigint nullable=NO default 0
 column runs.auto_apply boolean nullable=YES default false
 column runs.auto_apply_after_plan boolean nullable=YES default false
+column runs.auto_apply_explicit boolean nullable=NO default false
 column runs.auto_apply_resolved boolean nullable=YES default false
 column runs.claim_recovery boolean nullable=NO default false
 column runs.claimed_phase character varying(10) nullable=NO default ''::character varying
@@ -1101,13 +1126,19 @@ column runs.placement_image_level character varying(32) nullable=YES
 column runs.placement_node character varying(255) nullable=YES
 column runs.placement_placement_id character varying(255) nullable=YES
 column runs.plan_completed_at timestamp with time zone nullable=YES
+column runs.plan_expires_at timestamp with time zone nullable=YES
 column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
+column runs.refresh_only boolean nullable=NO default false
+column runs.replace_addrs jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
+column runs.skip_refresh boolean nullable=NO default false
 column runs.source character varying(50) nullable=NO default ''::character varying
 column runs.started_at timestamp with time zone nullable=YES
 column runs.status character varying(50) nullable=NO default 'pending'::character varying
+column runs.status_detail text nullable=NO default ''::text
+column runs.target_addrs jsonb nullable=YES
 column runs.updated_at timestamp with time zone nullable=YES
 column runs.workspace_id character varying(20) nullable=NO
 column schema_migration_seed.cutover_cutoff timestamp with time zone nullable=NO
@@ -1170,7 +1201,7 @@ column state_recoveries.upload_owner_id uuid nullable=NO
 column state_recoveries.workspace_id character varying(20) nullable=NO
 column state_version_outputs.created_at timestamp with time zone nullable=YES
 column state_version_outputs.id character varying(24) nullable=NO
-column state_version_outputs.name character varying(255) nullable=NO
+column state_version_outputs.name text nullable=NO
 column state_version_outputs.sensitive boolean nullable=NO default false
 column state_version_outputs.state_version_id character varying(20) nullable=NO
 column state_version_outputs.type text nullable=YES
@@ -1182,10 +1213,10 @@ column state_version_resources.id character varying(24) nullable=NO
 column state_version_resources.instance_count bigint nullable=NO
 column state_version_resources.mode character varying(16) nullable=NO
 column state_version_resources.module text nullable=YES
-column state_version_resources.name character varying(255) nullable=NO
+column state_version_resources.name text nullable=NO
 column state_version_resources.provider text nullable=YES
 column state_version_resources.state_version_id character varying(20) nullable=NO
-column state_version_resources.type character varying(255) nullable=NO
+column state_version_resources.type text nullable=NO
 column state_versions.commit_hash character varying(255) nullable=YES
 column state_versions.committer character varying(255) nullable=YES
 column state_versions.created_at timestamp with time zone nullable=YES
@@ -1351,6 +1382,15 @@ column tofu_versions.updated_at timestamp with time zone nullable=YES
 column tofu_versions.url text nullable=YES
 column tofu_versions.usage bigint nullable=YES default 0
 column tofu_versions.version character varying(50) nullable=NO
+column usage_executions.attempt bigint nullable=NO
+column usage_executions.capacity text nullable=NO
+column usage_executions.closed_by text nullable=YES
+column usage_executions.ended_at timestamp with time zone nullable=YES
+column usage_executions.kind text nullable=NO
+column usage_executions.organization_id uuid nullable=NO
+column usage_executions.organization_name character varying(255) nullable=NO
+column usage_executions.started_at timestamp with time zone nullable=NO
+column usage_executions.work_id text nullable=NO
 column users.bio text nullable=YES
 column users.company character varying(255) nullable=YES
 column users.created_at timestamp with time zone nullable=YES
@@ -1434,6 +1474,8 @@ column vcs_comparisons.requested_at timestamp with time zone nullable=NO
 column vcs_comparisons.result character varying(16) nullable=NO default ''::character varying
 column vcs_comparisons.status character varying(16) nullable=NO
 column vcs_comparisons.work_item_id character varying(64) nullable=YES
+column vcs_connection_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
+column vcs_connection_allowed_projects.vcs_connection_id uuid nullable=NO default uuid_generate_v4()
 column vcs_connection_git_remotes.auth_method character varying(16) nullable=NO
 column vcs_connection_git_remotes.ca_certificate text nullable=NO default ''::text
 column vcs_connection_git_remotes.credentials_version bigint nullable=NO default 1
@@ -1471,6 +1513,7 @@ column vcs_connections.created_at timestamp with time zone nullable=YES
 column vcs_connections.id uuid nullable=NO default uuid_generate_v4()
 column vcs_connections.installation_id character varying(255) nullable=YES
 column vcs_connections.organization_id uuid nullable=NO
+column vcs_connections.organization_scoped boolean nullable=NO default true
 column vcs_connections.provider character varying(50) nullable=NO
 column vcs_connections.refresh_token text nullable=YES
 column vcs_connections.token_expires_at timestamp with time zone nullable=YES
@@ -1585,9 +1628,14 @@ column workspaces.allow_destroy_plan boolean nullable=NO
 column workspaces.assessments_enabled boolean nullable=YES default false
 column workspaces.auto_apply boolean nullable=YES default false
 column workspaces.auto_apply_branch character varying(255) nullable=YES
+column workspaces.auto_apply_policy character varying(32) nullable=NO default 'all-changes'::character varying
 column workspaces.auto_apply_run_trigger boolean nullable=YES default false
 column workspaces.auto_queue_runs boolean nullable=YES default false
 column workspaces.created_at timestamp with time zone nullable=YES
+column workspaces.deleted_at timestamp with time zone nullable=YES
+column workspaces.deleted_by uuid nullable=YES
+column workspaces.deleted_name character varying(255) nullable=YES
+column workspaces.deleted_with character varying(36) nullable=YES
 column workspaces.description text nullable=YES
 column workspaces.drift_detection_enabled boolean nullable=YES default false
 column workspaces.drift_detection_schedule character varying(100) nullable=YES
@@ -1608,8 +1656,10 @@ column workspaces.locked_reason text nullable=YES
 column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
 column workspaces.organization_id uuid nullable=YES
+column workspaces.plan_expiry_hours bigint nullable=NO default 336
 column workspaces.project_id uuid nullable=NO
 column workspaces.provider_lock_mode character varying(16) nullable=NO default ''::character varying
+column workspaces.purge_after timestamp with time zone nullable=YES
 column workspaces.queue_all_runs boolean nullable=NO
 column workspaces.resource_count bigint nullable=YES default 0
 column workspaces.run_image_id uuid nullable=YES
@@ -1856,6 +1906,8 @@ index CREATE INDEX idx_notification_configurations_project_id ON public.notifica
 index CREATE INDEX idx_notification_configurations_team_id ON public.notification_configurations USING btree (team_id)
 index CREATE INDEX idx_notification_configurations_workspace_id ON public.notification_configurations USING btree (workspace_id)
 index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notification_configurations USING btree (id)
+index CREATE INDEX idx_object_disposals_due ON public.object_disposals USING btree (next_attempt_at, id)
+index CREATE UNIQUE INDEX object_disposals_pkey ON public.object_disposals USING btree (id)
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
@@ -1866,8 +1918,9 @@ index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree
 index CREATE INDEX idx_playbook_snapshot_uploads_playbook_id ON public.playbook_snapshot_uploads USING btree (playbook_id)
 index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook_snapshot_uploads USING btree (work_item_id)
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
+index CREATE UNIQUE INDEX pool_inventory_watermarks_pkey ON public.pool_inventory_watermarks USING btree (agent_pool_id)
 index CREATE UNIQUE INDEX pool_object_reports_pkey ON public.pool_object_reports USING btree (agent_pool_id, kind, name)
-index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name)
+index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name) WHERE (deleted_at IS NULL)
 index CREATE INDEX idx_projects_default_agent_pool_id ON public.projects USING btree (default_agent_pool_id)
 index CREATE INDEX idx_projects_organization_id ON public.projects USING btree (organization_id)
 index CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)
@@ -1901,6 +1954,8 @@ index CREATE UNIQUE INDEX idx_run_trigger_pair ON public.run_triggers USING btre
 index CREATE INDEX idx_run_triggers_sourceable_id ON public.run_triggers USING btree (sourceable_id)
 index CREATE INDEX idx_run_triggers_workspace_id ON public.run_triggers USING btree (workspace_id)
 index CREATE UNIQUE INDEX run_triggers_pkey ON public.run_triggers USING btree (id)
+index CREATE INDEX idx_run_variables_run_id ON public.run_variables USING btree (run_id)
+index CREATE UNIQUE INDEX run_variables_pkey ON public.run_variables USING btree (id)
 index CREATE UNIQUE INDEX idx_runner_blob_fetch ON public.runner_blob_fetches USING btree (job_id, attempt, name)
 index CREATE UNIQUE INDEX runner_blob_fetches_pkey ON public.runner_blob_fetches USING btree (id)
 index CREATE INDEX idx_runner_job_executions_job_id ON public.runner_job_executions USING btree (job_id)
@@ -1932,6 +1987,7 @@ index CREATE INDEX idx_runs_runner_id ON public.runs USING btree (runner_id)
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
 index CREATE INDEX idx_runs_unfired_triggers ON public.runs USING btree (completed_at) WHERE (((status)::text = 'applied'::text) AND (run_triggers_fired_at IS NULL) AND (completed_at IS NOT NULL))
 index CREATE INDEX idx_runs_workspace_id ON public.runs USING btree (workspace_id)
+index CREATE INDEX idx_runs_workspace_latest ON public.runs USING btree (workspace_id, created_at DESC, id DESC)
 index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_steps_pkey ON public.schema_migration_steps USING btree (name)
@@ -1949,7 +2005,6 @@ index CREATE UNIQUE INDEX idx_state_recoveries_credential_id ON public.state_rec
 index CREATE INDEX idx_state_recoveries_workspace_id ON public.state_recoveries USING btree (workspace_id)
 index CREATE UNIQUE INDEX state_recoveries_pkey ON public.state_recoveries USING btree (id)
 index CREATE UNIQUE INDEX uq_active_state_recovery ON public.state_recoveries USING btree (hold_id) WHERE (retired_at IS NULL)
-index CREATE UNIQUE INDEX idx_state_version_output_name ON public.state_version_outputs USING btree (state_version_id, name)
 index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_version_outputs USING btree (state_version_id)
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
@@ -1993,6 +2048,8 @@ index CREATE UNIQUE INDEX teams_pkey ON public.teams USING btree (id)
 index CREATE UNIQUE INDEX uni_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USING btree (version)
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
+index CREATE UNIQUE INDEX idx_usage_executions_attempt ON public.usage_executions USING btree (kind, work_id, attempt)
+index CREATE INDEX idx_usage_executions_org_ended ON public.usage_executions USING btree (organization_id, ended_at)
 index CREATE UNIQUE INDEX idx_users_account_email_lower ON public.users USING btree (lower((email)::text)) WHERE (((email)::text <> ''::text) AND ((zitadel_subject)::text !~~ 'invited-%'::text))
 index CREATE UNIQUE INDEX idx_users_zitadel_subject ON public.users USING btree (zitadel_subject)
 index CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
@@ -2021,6 +2078,8 @@ index CREATE INDEX idx_vcs_comparisons_organization_id ON public.vcs_comparisons
 index CREATE INDEX idx_vcs_comparisons_status ON public.vcs_comparisons USING btree (status)
 index CREATE UNIQUE INDEX idx_vcs_comparisons_work_item_id ON public.vcs_comparisons USING btree (work_item_id)
 index CREATE UNIQUE INDEX vcs_comparisons_pkey ON public.vcs_comparisons USING btree (id)
+index CREATE INDEX idx_vcs_connection_allowed_projects_project_id ON public.vcs_connection_allowed_projects USING btree (project_id)
+index CREATE UNIQUE INDEX vcs_connection_allowed_projects_pkey ON public.vcs_connection_allowed_projects USING btree (vcs_connection_id, project_id)
 index CREATE INDEX idx_vcs_connection_git_remotes_organization_id ON public.vcs_connection_git_remotes USING btree (organization_id)
 index CREATE UNIQUE INDEX vcs_connection_git_remotes_pkey ON public.vcs_connection_git_remotes USING btree (vcs_connection_id)
 index CREATE INDEX idx_vcs_connection_health_organization_id ON public.vcs_connection_health USING btree (organization_id)
@@ -2058,8 +2117,8 @@ index CREATE UNIQUE INDEX idx_workspace_task ON public.workspace_tasks USING btr
 index CREATE INDEX idx_workspace_tasks_task_id ON public.workspace_tasks USING btree (task_id)
 index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks USING btree (workspace_id)
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
-index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name)
-index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
+index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name) WHERE (deleted_at IS NULL)
+index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name) WHERE (deleted_at IS NULL)
 index CREATE INDEX idx_workspaces_agent_pool_id ON public.workspaces USING btree (agent_pool_id)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
@@ -2222,12 +2281,15 @@ constraint notification_configurations fk_notification_configurations_project FO
 constraint notification_configurations fk_notification_configurations_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint notification_configurations fk_notification_configurations_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint notification_configurations notification_configurations_pkey PRIMARY KEY (id)
+constraint object_disposals object_disposals_pkey PRIMARY KEY (id)
 constraint organization_members fk_organization_members_user FOREIGN KEY (user_id) REFERENCES users(id)
 constraint organization_members fk_organizations_members FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint organization_members organization_members_pkey PRIMARY KEY (id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
+constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
+constraint pool_inventory_watermarks pool_inventory_watermarks_pkey PRIMARY KEY (agent_pool_id)
 constraint pool_object_reports pool_object_reports_pkey PRIMARY KEY (agent_pool_id, kind, name)
 constraint projects fk_organizations_projects FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint projects fk_projects_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
@@ -2289,6 +2351,8 @@ constraint run_tasks run_tasks_pkey PRIMARY KEY (id)
 constraint run_triggers fk_run_triggers_sourceable FOREIGN KEY (sourceable_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint run_triggers fk_run_triggers_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint run_triggers run_triggers_pkey PRIMARY KEY (id)
+constraint run_variables fk_runs_variables FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint run_variables run_variables_pkey PRIMARY KEY (id)
 constraint schema_migration_seed schema_migration_seed_id_check CHECK ((id = 1))
 constraint schema_migration_seed schema_migration_seed_pkey PRIMARY KEY (id)
 constraint schema_migration_steps schema_migration_steps_pkey PRIMARY KEY (name)
@@ -2368,6 +2432,9 @@ constraint vcs_comparisons fk_vcs_comparisons_checkpoint FOREIGN KEY (checkpoint
 constraint vcs_comparisons fk_vcs_comparisons_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vcs_comparisons fk_vcs_comparisons_work_item FOREIGN KEY (work_item_id) REFERENCES work_items(id) ON DELETE SET NULL
 constraint vcs_comparisons vcs_comparisons_pkey PRIMARY KEY (id)
+constraint vcs_connection_allowed_projects fk_vcs_connection_allowed_projects_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+constraint vcs_connection_allowed_projects fk_vcs_connection_allowed_projects_vcs_connection FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_connection_allowed_projects vcs_connection_allowed_projects_pkey PRIMARY KEY (vcs_connection_id, project_id)
 constraint vcs_connection_git_remotes fk_vcs_connection_git_remotes_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vcs_connection_git_remotes fk_vcs_connections_git_remote FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
 constraint vcs_connection_git_remotes vcs_connection_git_remotes_pkey PRIMARY KEY (vcs_connection_id)
@@ -3216,6 +3283,12 @@ column notification_configurations.triggers jsonb nullable=YES default '[]'::jso
 column notification_configurations.updated_at timestamp with time zone nullable=YES
 column notification_configurations.url text nullable=YES
 column notification_configurations.workspace_id character varying(20) nullable=YES
+column object_disposals.id bigint nullable=NO default nextval('object_disposals_id_seq'::regclass)
+column object_disposals.is_prefix boolean nullable=NO
+column object_disposals.next_attempt_at timestamp with time zone nullable=NO default now()
+column object_disposals.organization_id uuid nullable=YES
+column object_disposals.size_bytes bigint nullable=NO default 0
+column object_disposals.target text nullable=NO
 column organization_members.created_at timestamp with time zone nullable=YES
 column organization_members.id uuid nullable=NO default uuid_generate_v4()
 column organization_members.organization_id uuid nullable=NO
@@ -3235,12 +3308,18 @@ column organizations.created_at timestamp with time zone nullable=YES
 column organizations.default_agent_pool_id uuid nullable=YES
 column organizations.default_execution_mode character varying(20) nullable=YES default 'remote'::character varying
 column organizations.default_tofu_version character varying(50) nullable=YES
+column organizations.deleted_at timestamp with time zone nullable=YES
+column organizations.deleted_by uuid nullable=YES
+column organizations.deleted_with character varying(36) nullable=YES
+column organizations.deletion_retention_days bigint nullable=NO default 30
 column organizations.description text nullable=YES
 column organizations.email character varying(255) nullable=YES
 column organizations.id uuid nullable=NO default uuid_generate_v4()
 column organizations.identity_binding_id uuid nullable=YES
 column organizations.name character varying(255) nullable=NO
 column organizations.provider_lock_mode character varying(16) nullable=NO default ''::character varying
+column organizations.purge_after timestamp with time zone nullable=YES
+column organizations.registry_storage_limit bigint nullable=NO default 0
 column organizations.run_timeout bigint nullable=YES default 0
 column organizations.send_passing_statuses_for_untriggered_speculative_plans boolean nullable=YES default false
 column organizations.speculative_plan_management_enabled boolean nullable=YES default true
@@ -3262,6 +3341,8 @@ column playbook_snapshot_uploads.sha256 character varying(64) nullable=NO
 column playbook_snapshot_uploads.size_bytes bigint nullable=NO
 column playbook_snapshot_uploads.stored_at timestamp with time zone nullable=YES
 column playbook_snapshot_uploads.work_item_id character varying(64) nullable=NO
+column pool_inventory_watermarks.agent_pool_id uuid nullable=NO
+column pool_inventory_watermarks.collected_at timestamp with time zone nullable=NO
 column pool_object_reports.agent_pool_id uuid nullable=NO
 column pool_object_reports.external_manager character varying(255) nullable=YES
 column pool_object_reports.kind character varying(40) nullable=NO
@@ -3274,12 +3355,17 @@ column projects.ansible_run_image_id uuid nullable=YES
 column projects.created_at timestamp with time zone nullable=YES
 column projects.default_agent_pool_id uuid nullable=YES
 column projects.default_execution_mode character varying(20) nullable=YES default 'remote'::character varying
+column projects.deleted_at timestamp with time zone nullable=YES
+column projects.deleted_by uuid nullable=YES
+column projects.deleted_name character varying(255) nullable=YES
+column projects.deleted_with character varying(36) nullable=YES
 column projects.description text nullable=YES
 column projects.id uuid nullable=NO default uuid_generate_v4()
 column projects.identity_binding_id uuid nullable=YES
 column projects.name character varying(255) nullable=NO
 column projects.organization_id uuid nullable=NO
 column projects.provider_lock_mode character varying(16) nullable=NO default ''::character varying
+column projects.purge_after timestamp with time zone nullable=YES
 column projects.run_timeout bigint nullable=YES default 0
 column projects.settings_overwritten boolean nullable=YES default false
 column projects.tofu_run_image_id uuid nullable=YES
@@ -3303,6 +3389,7 @@ column provider_platforms.os character varying(50) nullable=NO
 column provider_platforms.provider_version_id uuid nullable=NO
 column provider_platforms.shasum character varying(64) nullable=NO
 column provider_platforms.updated_at timestamp with time zone nullable=YES
+column provider_versions.checksums_size bigint nullable=NO default 0
 column provider_versions.created_at timestamp with time zone nullable=YES
 column provider_versions.downloads bigint nullable=YES default 0
 column provider_versions.id uuid nullable=NO default uuid_generate_v4()
@@ -3385,6 +3472,10 @@ column run_triggers.created_at timestamp with time zone nullable=YES
 column run_triggers.id character varying(20) nullable=NO
 column run_triggers.sourceable_id character varying(20) nullable=NO
 column run_triggers.workspace_id character varying(20) nullable=NO
+column run_variables.id bigint nullable=NO default nextval('run_variables_id_seq'::regclass)
+column run_variables.key text nullable=NO
+column run_variables.run_id character varying(20) nullable=NO
+column run_variables.value text nullable=NO
 column runner_blob_fetches.attempt bigint nullable=NO
 column runner_blob_fetches.created_at timestamp with time zone nullable=YES
 column runner_blob_fetches.id uuid nullable=NO default uuid_generate_v4()
@@ -3506,6 +3597,7 @@ column runs.assessment boolean nullable=NO default false
 column runs.attempt bigint nullable=NO default 0
 column runs.auto_apply boolean nullable=YES default false
 column runs.auto_apply_after_plan boolean nullable=YES default false
+column runs.auto_apply_explicit boolean nullable=NO default false
 column runs.auto_apply_resolved boolean nullable=YES default false
 column runs.claim_recovery boolean nullable=NO default false
 column runs.claimed_phase character varying(10) nullable=NO default ''::character varying
@@ -3533,13 +3625,19 @@ column runs.placement_image_level character varying(32) nullable=YES
 column runs.placement_node character varying(255) nullable=YES
 column runs.placement_placement_id character varying(255) nullable=YES
 column runs.plan_completed_at timestamp with time zone nullable=YES
+column runs.plan_expires_at timestamp with time zone nullable=YES
 column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
+column runs.refresh_only boolean nullable=NO default false
+column runs.replace_addrs jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
 column runs.runner_id uuid nullable=YES
+column runs.skip_refresh boolean nullable=NO default false
 column runs.source character varying(50) nullable=NO default ''::character varying
 column runs.started_at timestamp with time zone nullable=YES
 column runs.status character varying(50) nullable=NO default 'pending'::character varying
+column runs.status_detail text nullable=NO default ''::text
+column runs.target_addrs jsonb nullable=YES
 column runs.updated_at timestamp with time zone nullable=YES
 column runs.workspace_id character varying(20) nullable=NO
 column schema_migration_seed.cutover_cutoff timestamp with time zone nullable=NO
@@ -3602,7 +3700,7 @@ column state_recoveries.upload_owner_id uuid nullable=NO
 column state_recoveries.workspace_id character varying(20) nullable=NO
 column state_version_outputs.created_at timestamp with time zone nullable=YES
 column state_version_outputs.id character varying(24) nullable=NO
-column state_version_outputs.name character varying(255) nullable=NO
+column state_version_outputs.name text nullable=NO
 column state_version_outputs.sensitive boolean nullable=NO default false
 column state_version_outputs.state_version_id character varying(20) nullable=NO
 column state_version_outputs.type text nullable=YES
@@ -3614,10 +3712,10 @@ column state_version_resources.id character varying(24) nullable=NO
 column state_version_resources.instance_count bigint nullable=NO
 column state_version_resources.mode character varying(16) nullable=NO
 column state_version_resources.module text nullable=YES
-column state_version_resources.name character varying(255) nullable=NO
+column state_version_resources.name text nullable=NO
 column state_version_resources.provider text nullable=YES
 column state_version_resources.state_version_id character varying(20) nullable=NO
-column state_version_resources.type character varying(255) nullable=NO
+column state_version_resources.type text nullable=NO
 column state_versions.commit_hash character varying(255) nullable=YES
 column state_versions.committer character varying(255) nullable=YES
 column state_versions.created_at timestamp with time zone nullable=YES
@@ -3783,6 +3881,15 @@ column tofu_versions.updated_at timestamp with time zone nullable=YES
 column tofu_versions.url text nullable=YES
 column tofu_versions.usage bigint nullable=YES default 0
 column tofu_versions.version character varying(50) nullable=NO
+column usage_executions.attempt bigint nullable=NO
+column usage_executions.capacity text nullable=NO
+column usage_executions.closed_by text nullable=YES
+column usage_executions.ended_at timestamp with time zone nullable=YES
+column usage_executions.kind text nullable=NO
+column usage_executions.organization_id uuid nullable=NO
+column usage_executions.organization_name character varying(255) nullable=NO
+column usage_executions.started_at timestamp with time zone nullable=NO
+column usage_executions.work_id text nullable=NO
 column users.bio text nullable=YES
 column users.company character varying(255) nullable=YES
 column users.created_at timestamp with time zone nullable=YES
@@ -3866,6 +3973,8 @@ column vcs_comparisons.requested_at timestamp with time zone nullable=NO
 column vcs_comparisons.result character varying(16) nullable=NO default ''::character varying
 column vcs_comparisons.status character varying(16) nullable=NO
 column vcs_comparisons.work_item_id character varying(64) nullable=YES
+column vcs_connection_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
+column vcs_connection_allowed_projects.vcs_connection_id uuid nullable=NO default uuid_generate_v4()
 column vcs_connection_git_remotes.auth_method character varying(16) nullable=NO
 column vcs_connection_git_remotes.ca_certificate text nullable=NO default ''::text
 column vcs_connection_git_remotes.credentials_version bigint nullable=NO default 1
@@ -3903,6 +4012,7 @@ column vcs_connections.created_at timestamp with time zone nullable=YES
 column vcs_connections.id uuid nullable=NO default uuid_generate_v4()
 column vcs_connections.installation_id character varying(255) nullable=YES
 column vcs_connections.organization_id uuid nullable=NO
+column vcs_connections.organization_scoped boolean nullable=NO default true
 column vcs_connections.provider character varying(50) nullable=NO
 column vcs_connections.refresh_token text nullable=YES
 column vcs_connections.token_expires_at timestamp with time zone nullable=YES
@@ -4017,9 +4127,14 @@ column workspaces.allow_destroy_plan boolean nullable=NO
 column workspaces.assessments_enabled boolean nullable=YES default false
 column workspaces.auto_apply boolean nullable=YES default false
 column workspaces.auto_apply_branch character varying(255) nullable=YES
+column workspaces.auto_apply_policy character varying(32) nullable=NO default 'all-changes'::character varying
 column workspaces.auto_apply_run_trigger boolean nullable=YES default false
 column workspaces.auto_queue_runs boolean nullable=YES default false
 column workspaces.created_at timestamp with time zone nullable=YES
+column workspaces.deleted_at timestamp with time zone nullable=YES
+column workspaces.deleted_by uuid nullable=YES
+column workspaces.deleted_name character varying(255) nullable=YES
+column workspaces.deleted_with character varying(36) nullable=YES
 column workspaces.description text nullable=YES
 column workspaces.drift_detection_enabled boolean nullable=YES default false
 column workspaces.drift_detection_schedule character varying(100) nullable=YES
@@ -4040,8 +4155,10 @@ column workspaces.locked_reason text nullable=YES
 column workspaces.name character varying(255) nullable=NO
 column workspaces.next_drift_check_at timestamp with time zone nullable=YES
 column workspaces.organization_id uuid nullable=YES
+column workspaces.plan_expiry_hours bigint nullable=NO default 336
 column workspaces.project_id uuid nullable=NO
 column workspaces.provider_lock_mode character varying(16) nullable=NO default ''::character varying
+column workspaces.purge_after timestamp with time zone nullable=YES
 column workspaces.queue_all_runs boolean nullable=NO
 column workspaces.resource_count bigint nullable=YES default 0
 column workspaces.run_image_id uuid nullable=YES
@@ -4293,6 +4410,8 @@ index CREATE INDEX idx_notification_configurations_project_id ON public.notifica
 index CREATE INDEX idx_notification_configurations_team_id ON public.notification_configurations USING btree (team_id)
 index CREATE INDEX idx_notification_configurations_workspace_id ON public.notification_configurations USING btree (workspace_id)
 index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notification_configurations USING btree (id)
+index CREATE INDEX idx_object_disposals_due ON public.object_disposals USING btree (next_attempt_at, id)
+index CREATE UNIQUE INDEX object_disposals_pkey ON public.object_disposals USING btree (id)
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
@@ -4303,8 +4422,9 @@ index CREATE UNIQUE INDEX organizations_pkey ON public.organizations USING btree
 index CREATE INDEX idx_playbook_snapshot_uploads_playbook_id ON public.playbook_snapshot_uploads USING btree (playbook_id)
 index CREATE INDEX idx_playbook_snapshot_uploads_work_item_id ON public.playbook_snapshot_uploads USING btree (work_item_id)
 index CREATE UNIQUE INDEX playbook_snapshot_uploads_pkey ON public.playbook_snapshot_uploads USING btree (id)
+index CREATE UNIQUE INDEX pool_inventory_watermarks_pkey ON public.pool_inventory_watermarks USING btree (agent_pool_id)
 index CREATE UNIQUE INDEX pool_object_reports_pkey ON public.pool_object_reports USING btree (agent_pool_id, kind, name)
-index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name)
+index CREATE UNIQUE INDEX idx_org_project ON public.projects USING btree (organization_id, name) WHERE (deleted_at IS NULL)
 index CREATE INDEX idx_projects_default_agent_pool_id ON public.projects USING btree (default_agent_pool_id)
 index CREATE INDEX idx_projects_organization_id ON public.projects USING btree (organization_id)
 index CREATE UNIQUE INDEX projects_pkey ON public.projects USING btree (id)
@@ -4338,6 +4458,8 @@ index CREATE UNIQUE INDEX idx_run_trigger_pair ON public.run_triggers USING btre
 index CREATE INDEX idx_run_triggers_sourceable_id ON public.run_triggers USING btree (sourceable_id)
 index CREATE INDEX idx_run_triggers_workspace_id ON public.run_triggers USING btree (workspace_id)
 index CREATE UNIQUE INDEX run_triggers_pkey ON public.run_triggers USING btree (id)
+index CREATE INDEX idx_run_variables_run_id ON public.run_variables USING btree (run_id)
+index CREATE UNIQUE INDEX run_variables_pkey ON public.run_variables USING btree (id)
 index CREATE UNIQUE INDEX idx_runner_blob_fetch ON public.runner_blob_fetches USING btree (job_id, attempt, name)
 index CREATE UNIQUE INDEX runner_blob_fetches_pkey ON public.runner_blob_fetches USING btree (id)
 index CREATE INDEX idx_runner_job_executions_job_id ON public.runner_job_executions USING btree (job_id)
@@ -4369,6 +4491,7 @@ index CREATE INDEX idx_runs_runner_id ON public.runs USING btree (runner_id)
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
 index CREATE INDEX idx_runs_unfired_triggers ON public.runs USING btree (completed_at) WHERE (((status)::text = 'applied'::text) AND (run_triggers_fired_at IS NULL) AND (completed_at IS NOT NULL))
 index CREATE INDEX idx_runs_workspace_id ON public.runs USING btree (workspace_id)
+index CREATE INDEX idx_runs_workspace_latest ON public.runs USING btree (workspace_id, created_at DESC, id DESC)
 index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_steps_pkey ON public.schema_migration_steps USING btree (name)
@@ -4386,7 +4509,6 @@ index CREATE UNIQUE INDEX idx_state_recoveries_credential_id ON public.state_rec
 index CREATE INDEX idx_state_recoveries_workspace_id ON public.state_recoveries USING btree (workspace_id)
 index CREATE UNIQUE INDEX state_recoveries_pkey ON public.state_recoveries USING btree (id)
 index CREATE UNIQUE INDEX uq_active_state_recovery ON public.state_recoveries USING btree (hold_id) WHERE (retired_at IS NULL)
-index CREATE UNIQUE INDEX idx_state_version_output_name ON public.state_version_outputs USING btree (state_version_id, name)
 index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_version_outputs USING btree (state_version_id)
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
@@ -4430,6 +4552,8 @@ index CREATE UNIQUE INDEX teams_pkey ON public.teams USING btree (id)
 index CREATE UNIQUE INDEX uni_teams_sso_team_id ON public.teams USING btree (sso_team_id)
 index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USING btree (version)
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
+index CREATE UNIQUE INDEX idx_usage_executions_attempt ON public.usage_executions USING btree (kind, work_id, attempt)
+index CREATE INDEX idx_usage_executions_org_ended ON public.usage_executions USING btree (organization_id, ended_at)
 index CREATE UNIQUE INDEX idx_users_account_email_lower ON public.users USING btree (lower((email)::text)) WHERE (((email)::text <> ''::text) AND ((zitadel_subject)::text !~~ 'invited-%'::text))
 index CREATE UNIQUE INDEX idx_users_zitadel_subject ON public.users USING btree (zitadel_subject)
 index CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
@@ -4458,6 +4582,8 @@ index CREATE INDEX idx_vcs_comparisons_organization_id ON public.vcs_comparisons
 index CREATE INDEX idx_vcs_comparisons_status ON public.vcs_comparisons USING btree (status)
 index CREATE UNIQUE INDEX idx_vcs_comparisons_work_item_id ON public.vcs_comparisons USING btree (work_item_id)
 index CREATE UNIQUE INDEX vcs_comparisons_pkey ON public.vcs_comparisons USING btree (id)
+index CREATE INDEX idx_vcs_connection_allowed_projects_project_id ON public.vcs_connection_allowed_projects USING btree (project_id)
+index CREATE UNIQUE INDEX vcs_connection_allowed_projects_pkey ON public.vcs_connection_allowed_projects USING btree (vcs_connection_id, project_id)
 index CREATE INDEX idx_vcs_connection_git_remotes_organization_id ON public.vcs_connection_git_remotes USING btree (organization_id)
 index CREATE UNIQUE INDEX vcs_connection_git_remotes_pkey ON public.vcs_connection_git_remotes USING btree (vcs_connection_id)
 index CREATE INDEX idx_vcs_connection_health_organization_id ON public.vcs_connection_health USING btree (organization_id)
@@ -4495,8 +4621,8 @@ index CREATE UNIQUE INDEX idx_workspace_task ON public.workspace_tasks USING btr
 index CREATE INDEX idx_workspace_tasks_task_id ON public.workspace_tasks USING btree (task_id)
 index CREATE INDEX idx_workspace_tasks_workspace_id ON public.workspace_tasks USING btree (workspace_id)
 index CREATE UNIQUE INDEX workspace_tasks_pkey ON public.workspace_tasks USING btree (id)
-index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name)
-index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name)
+index CREATE UNIQUE INDEX idx_organization_workspace ON public.workspaces USING btree (organization_id, name) WHERE (deleted_at IS NULL)
+index CREATE UNIQUE INDEX idx_project_workspace ON public.workspaces USING btree (project_id, name) WHERE (deleted_at IS NULL)
 index CREATE INDEX idx_workspaces_agent_pool_id ON public.workspaces USING btree (agent_pool_id)
 index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (project_id)
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
@@ -4660,12 +4786,15 @@ constraint notification_configurations fk_notification_configurations_project FO
 constraint notification_configurations fk_notification_configurations_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint notification_configurations fk_notification_configurations_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint notification_configurations notification_configurations_pkey PRIMARY KEY (id)
+constraint object_disposals object_disposals_pkey PRIMARY KEY (id)
 constraint organization_members fk_organization_members_user FOREIGN KEY (user_id) REFERENCES users(id)
 constraint organization_members fk_organizations_members FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint organization_members organization_members_pkey PRIMARY KEY (id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
+constraint pool_inventory_watermarks fk_pool_inventory_watermarks_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
+constraint pool_inventory_watermarks pool_inventory_watermarks_pkey PRIMARY KEY (agent_pool_id)
 constraint pool_object_reports pool_object_reports_pkey PRIMARY KEY (agent_pool_id, kind, name)
 constraint projects fk_organizations_projects FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint projects fk_projects_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
@@ -4727,6 +4856,8 @@ constraint run_tasks run_tasks_pkey PRIMARY KEY (id)
 constraint run_triggers fk_run_triggers_sourceable FOREIGN KEY (sourceable_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint run_triggers fk_run_triggers_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint run_triggers run_triggers_pkey PRIMARY KEY (id)
+constraint run_variables fk_runs_variables FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+constraint run_variables run_variables_pkey PRIMARY KEY (id)
 constraint schema_migration_seed schema_migration_seed_id_check CHECK ((id = 1))
 constraint schema_migration_seed schema_migration_seed_pkey PRIMARY KEY (id)
 constraint schema_migration_steps schema_migration_steps_pkey PRIMARY KEY (name)
@@ -4806,6 +4937,9 @@ constraint vcs_comparisons fk_vcs_comparisons_checkpoint FOREIGN KEY (checkpoint
 constraint vcs_comparisons fk_vcs_comparisons_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vcs_comparisons fk_vcs_comparisons_work_item FOREIGN KEY (work_item_id) REFERENCES work_items(id) ON DELETE SET NULL
 constraint vcs_comparisons vcs_comparisons_pkey PRIMARY KEY (id)
+constraint vcs_connection_allowed_projects fk_vcs_connection_allowed_projects_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+constraint vcs_connection_allowed_projects fk_vcs_connection_allowed_projects_vcs_connection FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
+constraint vcs_connection_allowed_projects vcs_connection_allowed_projects_pkey PRIMARY KEY (vcs_connection_id, project_id)
 constraint vcs_connection_git_remotes fk_vcs_connection_git_remotes_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint vcs_connection_git_remotes fk_vcs_connections_git_remote FOREIGN KEY (vcs_connection_id) REFERENCES vcs_connections(id) ON DELETE CASCADE
 constraint vcs_connection_git_remotes vcs_connection_git_remotes_pkey PRIMARY KEY (vcs_connection_id)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/michielvha/stackweaver/core/models"
@@ -54,13 +55,38 @@ func (d *Dispatcher) captureTime(ctx context.Context) (context.Context, context.
 }
 
 // QueueRun creates ws's run for a change together with a configuration version in status fetching,
-// pinned to the change's commit (#938). Nothing is cloned here: the orchestrator requests the run's
-// configuration_snapshot work item, and an executor fetches the commit with the workspace's own
+// pinned to the change's commit (#938). The transaction queues a configuration_snapshot work item.
+// An executor fetches the commit with the workspace's own
 // connection. created is false when the commit already has a run. The error is errStalePush for a push the
 // branch has left behind, and repository.ErrCaptureLinkChanged for a workspace the change is not for any more.
 //
 // The captures of one workspace wait for each other in Captures, so the caller holds no database connection.
 func (d *Dispatcher) QueueRun(ctx context.Context, ws *models.Workspace, c Capture, supersede Supersede) (run *models.Run, created bool, err error) {
+	ctx, cancel := d.captureTime(ctx)
+	defer cancel()
+	run, created, err = d.queueRun(ctx, ws, c, supersede)
+	if !errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+		return run, created, err
+	}
+	current, err := d.Workspaces.WithContext(ctx).GetByID(ws.ID)
+	if err != nil {
+		return nil, false, fmt.Errorf("reloading the delivered run's workspace: %w", err)
+	}
+	// A move can also edit the settings used to match the delivery. Keep its decision only
+	// when the repository, branch and path rules still match the workspace that was read.
+	if current.VCSLinkGeneration != ws.VCSLinkGeneration || current.VCSRepository != ws.VCSRepository ||
+		current.VCSBranch != ws.VCSBranch || !reflect.DeepEqual(current.VCSConnectionID, ws.VCSConnectionID) ||
+		current.AutoQueueRuns != ws.AutoQueueRuns || current.SpeculativeEnabled != ws.SpeculativeEnabled ||
+		current.FileTriggersEnabled != ws.FileTriggersEnabled || current.WorkingDirectory != ws.WorkingDirectory ||
+		current.TriggerPatterns != ws.TriggerPatterns || current.TriggerPrefixes != ws.TriggerPrefixes ||
+		current.QueueAllRuns != ws.QueueAllRuns {
+		return nil, false, repository.ErrCaptureLinkChanged
+	}
+	// Admission rechecks the connection in the current project under the capture lock.
+	return d.queueRun(ctx, current, c, supersede)
+}
+
+func (d *Dispatcher) queueRun(ctx context.Context, ws *models.Workspace, c Capture, supersede Supersede) (run *models.Run, created bool, err error) {
 	if gitargs.CommitSHARe.FindString(c.Commit) == "" {
 		return nil, false, fmt.Errorf("delivered commit %q is not a commit id", c.Commit)
 	}
@@ -92,8 +118,6 @@ func (d *Dispatcher) QueueRun(ctx context.Context, ws *models.Workspace, c Captu
 	} else {
 		supersede = withCurrentAutoApply(run, supersede)
 	}
-	ctx, cancel := d.captureTime(ctx)
-	defer cancel()
 	match := repository.CaptureMatch{Workspace: ws, Branch: &c.Branch, IsDefaultBranch: c.IsDefaultBranch}
 	if c.Speculative {
 		err = d.captureInTurn(ctx, ws.ID, func() (err error) {

@@ -658,12 +658,15 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		playbook.VCSBranch = branch
 	}
 
-	if err := h.playbookRepo.Create(playbook); err != nil {
-		if repository.IsUniqueViolation(err) {
+	if err := h.playbookRepo.CreateWithVCSConnection(c.Request.Context(), playbook); err != nil {
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
+		case repository.IsUniqueViolation(err):
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A playbook with this name already exists in the project")
-			return
+		default:
+			apierror.Internal(c, "Creating the playbook", err)
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create playbook")
 		return
 	}
 
@@ -800,6 +803,13 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		case clearConnection:
 			columns["vcs_connection_id"] = nil
 		case newConnectionID != nil:
+			if err := repository.LockVCSConnectionForReference(tx, *newConnectionID); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
+					return nil, errUpdateAnswered
+				}
+				return nil, err
+			}
 			var ok bool
 			conn, ok = bound.vcsConnectionAccepted(c, playbook.ProjectID, *newConnectionID)
 			if !ok {

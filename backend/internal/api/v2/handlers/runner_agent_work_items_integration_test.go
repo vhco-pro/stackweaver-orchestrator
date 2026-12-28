@@ -33,6 +33,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 type workItemRunnerFixture struct {
@@ -591,4 +592,41 @@ func TestWorkItemRunner_ConfigurationSnapshotGatesTheRun(t *testing.T) {
 	if got := offeredRuns(); !slices.Contains(got, run.ID) {
 		t.Errorf("the run was not offered once it had its configuration: %v", got)
 	}
+}
+
+func TestLegacySnapshotUploadTakesWorkspaceGuardBeforeWorkItem(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	ws, run := f.storedWorkspaceNaming(t, f.vcsConn)
+	item := models.WorkItem{
+		OrganizationID: f.orgA, ProjectID: &ws.ProjectID, RunID: &run.ID,
+		Kind: models.WorkItemConfigurationSnapshot, Status: models.WorkItemStatusRunning,
+		RunnerID: &f.runnerA2.ID, Attempt: 1,
+	}
+	if err := f.db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&item).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	log := &statementLog{Interface: gormlogger.Discard}
+	handler := *f.h
+	handler.db = f.db.Session(&gorm.Session{Logger: log})
+	reply := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(reply)
+	ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+	handler.storeRunConfiguration(ctx, &item, "feedface", nil, []byte("config tarball"))
+	if reply.Code != http.StatusOK {
+		t.Fatalf("snapshot upload: %d %s", reply.Code, reply.Body.String())
+	}
+	for _, statement := range log.statements {
+		switch {
+		case strings.Contains(statement, "pg_advisory_xact_lock(") && strings.Contains(statement, "'"+ws.ID+"'"):
+			return
+		case strings.Contains(statement, `FROM "work_items"`) && strings.Contains(statement, "FOR UPDATE"):
+			t.Fatal("snapshot upload locked the work item before the workspace mutation guard")
+		}
+	}
+	t.Fatal("snapshot upload did not take the workspace mutation guard")
 }

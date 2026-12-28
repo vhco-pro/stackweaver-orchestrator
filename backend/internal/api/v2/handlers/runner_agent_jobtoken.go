@@ -311,7 +311,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			return nil, false
 		}
 		if message != "" {
-			if err := h.settleRefusal(jobID, runner.ID, message); err != nil {
+			if err := h.settleRefusal(jobID, runner.ID, attempt, message); err != nil {
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return nil, false
 			}
@@ -328,7 +328,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		}
 		if version == "" {
 			message := repository.RunErrorNoMatchingEngineVersion
-			if err := h.settleRefusal(jobID, runner.ID, message); err != nil {
+			if err := h.settleRefusal(jobID, runner.ID, attempt, message); err != nil {
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return nil, false
 			}
@@ -348,7 +348,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 				// executor has reported in and the launcher names no placement, so the attempt ends here with the reason. A plain refusal would
 				// leave it open: an admitted attempt can be reported failed only with a job token.
 				message := err.Error()
-				if err := h.settleRefusal(jobID, runner.ID, message); err != nil {
+				if err := h.settleRefusal(jobID, runner.ID, attempt, message); err != nil {
 					jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 					return nil, false
 				}
@@ -451,11 +451,11 @@ func (h *RunnerAgentHandler) jobOrganizationID(jobID string) (uuid.UUID, error) 
 	var q *gorm.DB
 	switch {
 	case isWorkItem(jobID):
-		q = h.db.Table("work_items").Select("organization_id AS id").Where("id = ?", jobID)
+		q = h.db.Table("work_items").Scopes(repository.LiveScope("work_items")).Select("organization_id AS id").Where("id = ?", jobID)
 	case strings.HasPrefix(jobID, "run-"):
 		q = h.db.Table("runs").Select("projects.organization_id AS id").
-			Joins("JOIN workspaces ON workspaces.id = runs.workspace_id").
-			Joins("JOIN projects ON projects.id = workspaces.project_id").
+			Joins("JOIN workspaces ON workspaces.id = runs.workspace_id AND workspaces.deleted_at IS NULL").
+			Joins("JOIN projects ON projects.id = workspaces.project_id AND projects.deleted_at IS NULL").
 			Where("runs.id = ?", jobID)
 	default:
 		id, err := uuid.Parse(jobID)
@@ -463,7 +463,7 @@ func (h *RunnerAgentHandler) jobOrganizationID(jobID string) (uuid.UUID, error) 
 			return uuid.Nil, gorm.ErrRecordNotFound
 		}
 		q = h.db.Table("ansible_jobs").Select("projects.organization_id AS id").
-			Joins("JOIN projects ON projects.id = ansible_jobs.project_id").
+			Joins("JOIN projects ON projects.id = ansible_jobs.project_id AND projects.deleted_at IS NULL").
 			Where("ansible_jobs.id = ?", id)
 	}
 	if err := q.Take(&org).Error; err != nil {

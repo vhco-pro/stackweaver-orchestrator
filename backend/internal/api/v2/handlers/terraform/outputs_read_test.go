@@ -50,11 +50,9 @@ func TestOutputsRead(t *testing.T) {
 
 			f.router = stateVersionContractRouterWithService(db, f.store, svc)
 			f.router.GET("/state-versions/:id", h.Get)
-			f.router.GET("/state-versions/:id/outputs", h.GetOutputs)
 			f.router.GET("/runs/:id/outputs", runs.GetOutputs)
 			f.router.GET("/workspaces/:id", ws.GetByID)
 			f.router.GET("/organizations/:name/workspaces/:workspace_name", ws.GetByOrganizationAndName)
-			f.router.GET("/workspaces/:id/current-state-version-resources", h.CurrentStateVersionResources)
 			v := &models.StateVersion{WorkspaceID: f.workspace.ID, RunID: &f.runID, Version: 1, ResourcesProcessed: new(bool)}
 			if err := db.Create(v).Error; err != nil {
 				t.Fatal(err)

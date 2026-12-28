@@ -89,6 +89,96 @@ func TestHandWriteAnswers_BusyInventoryIs409(t *testing.T) {
 	}
 }
 
+func TestHandWriteAnswers_CommitHasItsOwnTimeout(t *testing.T) {
+	t.Setenv("SERVER_WRITE_TIMEOUT", "12s") // 4 seconds for the body, 6 seconds for COMMIT
+	f := setupHandWriteAnswers(t)
+	name := "test_slow_commit_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := f.db.Exec("CREATE FUNCTION " + name + `() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			CASE NEW.description
+				WHEN 'slow commit' THEN PERFORM pg_sleep(4.3);
+				WHEN 'failed commit' THEN RAISE lock_not_available;
+				WHEN 'stuck commit' THEN
+					PERFORM pg_sleep(8);
+					RAISE EXCEPTION 'COMMIT ran past its ceiling';
+			END CASE;
+			RETURN NEW;
+		END $$`).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Exec("DROP FUNCTION " + name + "() CASCADE").Error; err != nil {
+			t.Error(err)
+		}
+	})
+	// This trigger delays only COMMIT and only for this test's host.
+	if err := f.db.Exec("CREATE CONSTRAINT TRIGGER " + name + `
+		AFTER UPDATE ON ansible_inventory_hosts DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW WHEN (NEW.id = '` + f.host.ID.String() + "') EXECUTE FUNCTION " + name + "()").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("commits past the lock wait bound", func(t *testing.T) {
+		code, body := f.patchDescription(t, "slow commit")
+		if code != http.StatusOK {
+			t.Fatalf("PATCH with a slow COMMIT = %d %s, want 200", code, body)
+		}
+		var stored models.AnsibleInventoryHost
+		if err := f.db.First(&stored, "id = ?", f.host.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stored.Description != "slow commit" {
+			t.Errorf("stored description = %q, want %q", stored.Description, "slow commit")
+		}
+	})
+	t.Run("commit failure is 500", func(t *testing.T) {
+		code, body := f.patchDescription(t, "failed commit")
+		if code != http.StatusInternalServerError || !strings.Contains(body, "SQLSTATE 55P03") {
+			t.Fatalf("PATCH with a failed COMMIT = %d %s, want 500 with SQLSTATE 55P03", code, body)
+		}
+	})
+	t.Run("commit timeout is 500", func(t *testing.T) {
+		code, body := f.patchDescription(t, "stuck commit")
+		if code != http.StatusInternalServerError || !strings.Contains(body, "context canceled") {
+			t.Fatalf("PATCH with a stuck COMMIT = %d %s, want 500 with commit cancellation", code, body)
+		}
+	})
+}
+
+func TestHandWriteAnswers_DeadlineBeforeCommitIs409(t *testing.T) {
+	t.Setenv("SERVER_WRITE_TIMEOUT", "12s")
+	f := setupHandWriteAnswers(t)
+	// Let the last statement finish successfully, then expire the body deadline before
+	// handing control back to HandWrite.
+	bodyFinished := false
+	if err := f.db.Callback().Raw().After("gorm:raw").Register("expire_hand_write_deadline", func(tx *gorm.DB) {
+		if tx.Error == nil && tx.Statement.SQL.String() == "SET LOCAL lock_timeout TO DEFAULT" {
+			if _, ok := tx.Statement.Context.Deadline(); !ok {
+				t.Fatal("the last hand write statement has no deadline")
+			}
+			<-tx.Statement.Context.Done()
+			bodyFinished = true
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	code, body := f.patchDescription(t, "past the wait deadline")
+	if !bodyFinished {
+		t.Fatal("the last hand write statement did not finish")
+	}
+	if code != http.StatusConflict || !strings.Contains(body, `"code":"inventory-busy"`) {
+		t.Fatalf("PATCH whose deadline expired before COMMIT = %d %s, want 409 inventory-busy", code, body)
+	}
+	var stored models.AnsibleInventoryHost
+	if err := f.db.First(&stored, "id = ?", f.host.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Description != f.host.Description {
+		t.Errorf("stored description = %q, want %q", stored.Description, f.host.Description)
+	}
+}
+
 func TestHandWriteAnswers_DuplicateNameIs409(t *testing.T) {
 	f := setupHandWriteAnswers(t)
 	code, body := storedAsSentCall(t, f.router, http.MethodPost, "/api/v2/ansible/inventories/"+f.inventoryID+"/hosts", f.owner.ID,

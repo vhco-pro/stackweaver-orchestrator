@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -19,7 +20,7 @@ import (
 // driftRunStore is the part of the run repository a drift check needs.
 type driftRunStore interface {
 	ListByWorkspace(workspaceID string, limit, offset int) ([]models.Run, int64, error)
-	Create(run *models.Run) error
+	Create(run *models.Run, expectedProject ...uuid.UUID) error
 }
 
 // driftConfigVersionStore is the part of the configuration version repository a drift check needs.
@@ -192,6 +193,22 @@ func (s *DriftDetectionService) processDueDriftChecks() {
 
 // executeDriftCheck creates a plan-only run to detect drift
 func (s *DriftDetectionService) executeDriftCheck(ctx context.Context, workspace *models.Workspace) error {
+	err := s.queueDriftCheck(workspace)
+	if !errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+		return err
+	}
+	current, err := s.workspaceRepo.WithContext(ctx).GetByID(workspace.ID)
+	if err != nil {
+		return fmt.Errorf("reloading the drift workspace: %w", err)
+	}
+	if (!current.DriftDetectionEnabled || current.DriftDetectionSchedule == "") &&
+		!current.AssessmentsEnabled && !current.Project.Organization.AssessmentsEnforced {
+		return nil
+	}
+	return s.queueDriftCheck(current)
+}
+
+func (s *DriftDetectionService) queueDriftCheck(workspace *models.Workspace) error {
 	logger.Infof("Executing drift check for workspace: %s (%s)", workspace.Name, workspace.ID)
 
 	// Check if workspace is locked (has an active run)
@@ -244,7 +261,7 @@ func (s *DriftDetectionService) executeDriftCheck(ctx context.Context, workspace
 		Source:                 models.RunSourceAPI,         // queued by the platform, not by a VCS provider
 	}
 
-	if err := s.runRepo.Create(run); err != nil {
+	if err := s.runRepo.Create(run, workspace.ProjectID); err != nil {
 		return fmt.Errorf("creating drift detection run: %w", err)
 	}
 

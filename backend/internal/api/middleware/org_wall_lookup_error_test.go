@@ -142,16 +142,17 @@ func TestOrgWall_ConcealedPolicyLookupError(t *testing.T) {
 			outsider bool
 			want     string
 		}{
-			"user tokens off":                  {resolver: fakeResolver{userTokensOff: true, seesTeam: true}, want: absent},
-			"policy failed, team seen":         {resolver: fakeResolver{policyErr: down, seesTeam: true}, want: undecidable},
-			"owner failed, team seen":          {resolver: fakeResolver{userTokensOff: true, ownerErr: down, seesTeam: true}, want: undecidable},
-			"policy failed, team not seen":     {resolver: fakeResolver{policyErr: down}, want: absent},
-			"owner failed, team not seen":      {resolver: fakeResolver{userTokensOff: true, ownerErr: down}, want: absent},
-			"policy and team lookup failed":    {resolver: fakeResolver{policyErr: down, seesErr: down}, want: undecidable},
-			"team lookup failed":               {resolver: fakeResolver{seesErr: down}, want: undecidable},
-			"outsider":                         {outsider: true, want: absent},
-			"outsider while team lookups fail": {resolver: fakeResolver{seesErr: down}, outsider: true, want: undecidable},
-			"the record went after its lookup": {resolver: fakeResolver{policyErr: down, seesErr: gorm.ErrRecordNotFound}, want: absent},
+			"user tokens off":                            {resolver: fakeResolver{userTokensOff: true, seesTeam: true}, want: absent},
+			"policy failed, team seen":                   {resolver: fakeResolver{policyErr: down, seesTeam: true}, want: undecidable},
+			"organization deleted after membership read": {resolver: fakeResolver{policyErr: gorm.ErrRecordNotFound, seesTeam: true}, want: absent},
+			"owner failed, team seen":                    {resolver: fakeResolver{userTokensOff: true, ownerErr: down, seesTeam: true}, want: undecidable},
+			"policy failed, team not seen":               {resolver: fakeResolver{policyErr: down}, want: absent},
+			"owner failed, team not seen":                {resolver: fakeResolver{userTokensOff: true, ownerErr: down}, want: absent},
+			"policy and team lookup failed":              {resolver: fakeResolver{policyErr: down, seesErr: down}, want: undecidable},
+			"team lookup failed":                         {resolver: fakeResolver{seesErr: down}, want: undecidable},
+			"outsider":                                   {outsider: true, want: absent},
+			"outsider while team lookups fail":           {resolver: fakeResolver{seesErr: down}, outsider: true, want: undecidable},
+			"the record went after its lookup":           {resolver: fakeResolver{policyErr: down, seesErr: gorm.ErrRecordNotFound}, want: absent},
 		} {
 			tc.resolver.org, tc.resolver.member = org, !tc.outsider
 			if name == "the record went after its lookup" {

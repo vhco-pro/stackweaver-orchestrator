@@ -1,0 +1,14 @@
+{
+  "method": "GET",
+  "path": "/api/v2/workspaces/:id/project-move",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "you must administer both projects to move the workspace",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

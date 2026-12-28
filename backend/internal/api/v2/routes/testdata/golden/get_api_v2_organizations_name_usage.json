@@ -1,0 +1,30 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/usage",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "hosted": {
+          "jobs": 0,
+          "minutes": 2,
+          "runs": 1,
+          "seconds": 65.5,
+          "syncs": 0
+        },
+        "member-count": 4,
+        "month": "2026-08",
+        "organization-name": "demo",
+        "own": {
+          "jobs": 0,
+          "minutes": 0,
+          "runs": 0,
+          "seconds": 0,
+          "syncs": 0
+        }
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "usage-summaries"
+    }
+  }
+}

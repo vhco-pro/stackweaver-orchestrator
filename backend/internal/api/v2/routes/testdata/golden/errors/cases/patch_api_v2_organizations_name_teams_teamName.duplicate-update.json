@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/organizations/:name/teams/:teamName",
+  "case": "duplicate-update",
+  "summary": "The organization already has a team with this name.",
+  "status": 409,
+  "body": {
+    "errors": [
+      {
+        "detail": "Team with this name already exists in this organization",
+        "status": "409",
+        "title": "Conflict"
+      }
+    ]
+  }
+}

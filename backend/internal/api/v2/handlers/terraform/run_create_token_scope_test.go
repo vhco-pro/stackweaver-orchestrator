@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -38,6 +39,7 @@ import (
 
 type runCreateScopeFixture struct {
 	router    *gin.Engine
+	handler   *RunHandlerV2
 	db        *gorm.DB // for cases that need rows of their own; cleanup stays row-scoped
 	runRepo   *repository.RunRepository
 	orgA      uuid.UUID // holds the workspace
@@ -129,14 +131,19 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db))
 
+	sealer, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := NewRunHandlerV2(
 		runRepo, repository.NewWorkspaceRepository(db), orgRepo, authService,
-		nil, repository.NewConfigurationVersionRepository(db), repository.NewVCSConnectionRepository(db), nil, nil, repository.NewRunPhaseStateRepository(db), rbacService, nil, nil, nil, repository.NewTaskStageRepository(db), nil,
+		nil, repository.NewConfigurationVersionRepository(db), repository.NewVCSConnectionRepository(db), nil, nil, repository.NewRunPhaseStateRepository(db), rbacService, nil, nil, sealer, repository.NewTaskStageRepository(db), nil,
 		middleware.NewDBOrgResolver(db),
 	)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	router.Use(middleware.DefaultBodyLimit(nil))
 	router.Use(func(c *gin.Context) {
 		// Seed the context the way AuthMiddleware does for an api-key request. The caller is
 		// the fixture's owner unless a case names another user.
@@ -165,7 +172,7 @@ func setupRunCreateScope(t *testing.T) *runCreateScopeFixture {
 	router.GET("/api/v2/applies/:id", h.GetApply)
 
 	return &runCreateScopeFixture{
-		router: router, db: db, runRepo: runRepo,
+		router: router, handler: h, db: db, runRepo: runRepo,
 		orgA: orgA.ID, orgB: orgB.ID, ownerID: owner.ID, projectA: projA.ID, workspace: wsA.ID, baseline: baseline.ID,
 	}
 }

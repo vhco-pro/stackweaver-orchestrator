@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -14,6 +15,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 type TeamWorkspaceAccessHandlerV2 struct {
@@ -100,6 +102,15 @@ type UpdateTeamWorkspaceAccessRequestV2 struct {
 	} `json:"data" binding:"required"`
 }
 
+func defaultTeamWorkspacePermissions() TeamWorkspacePermissions {
+	return TeamWorkspacePermissions{
+		Runs:          "read",
+		Variables:     "none",
+		StateVersions: "none",
+		SentinelMocks: "none",
+	}
+}
+
 // formatTeamWorkspaceAccessResponse formats a team workspace access in TFE-compatible JSON:API format
 // TFE uses type "team-workspaces" (not "team-workspace-accesses")
 func formatTeamWorkspaceAccessResponse(access *models.TeamWorkspaceAccess) jsonapi.Resource[TeamWorkspaceAccessAttributes] {
@@ -114,12 +125,7 @@ func formatTeamWorkspaceAccessResponse(access *models.TeamWorkspaceAccess) jsona
 	if hasCustomPermissions {
 		// Custom permissions: set access to "custom", with TFE's defaults where unspecified
 		attributes.Access = "custom"
-		permissions := &TeamWorkspacePermissions{
-			Runs:          "read",
-			Variables:     "none",
-			StateVersions: "none",
-			SentinelMocks: "none",
-		}
+		permissions := defaultTeamWorkspacePermissions()
 		if access.Runs != nil {
 			permissions.Runs = *access.Runs
 		}
@@ -138,7 +144,7 @@ func formatTeamWorkspaceAccessResponse(access *models.TeamWorkspaceAccess) jsona
 		if access.RunTasks != nil {
 			permissions.RunTasks = *access.RunTasks
 		}
-		attributes.Permissions = permissions
+		attributes.Permissions = &permissions
 	} else if access.Access != nil {
 		// Fixed access level: use the access value
 		attributes.Access = *access.Access
@@ -162,14 +168,18 @@ func formatTeamWorkspaceAccessResponse(access *models.TeamWorkspaceAccess) jsona
 // GET /api/v2/team-workspaces?filter[workspace][id]=ws-... (TFE-compatible)
 // GET /api/v2/workspaces/:id/relationships/team-access (legacy)
 func (h *TeamWorkspaceAccessHandlerV2) List(c *gin.Context) {
-	// TFE-compatible: workspace ID comes from query param filter[workspace][id]
 	workspaceID := c.Query("filter[workspace][id]")
-
-	// Legacy: workspace ID comes from URL param
 	if workspaceID == "" {
 		workspaceID = c.Param("id")
 	}
+	h.list(c, workspaceID, false)
+}
 
+func (h *TeamWorkspaceAccessHandlerV2) ListEffective(c *gin.Context) {
+	h.list(c, c.Param("id"), true)
+}
+
+func (h *TeamWorkspaceAccessHandlerV2) list(c *gin.Context, workspaceID string, effective bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -219,6 +229,11 @@ func (h *TeamWorkspaceAccessHandlerV2) List(c *gin.Context) {
 	// See team_access_visibility.go for the TFE rule this implements.
 	viewer, ok := h.teamAccessReader(c, user.ID, org.ID, workspace)
 	if !ok {
+		return
+	}
+
+	if effective {
+		writeEffectiveTeamAccess(c, h.teamRepo, viewer, org.ID, project.ID, workspace.ID)
 		return
 	}
 
@@ -476,24 +491,25 @@ func (h *TeamWorkspaceAccessHandlerV2) Create(c *gin.Context) {
 	// Check if access already exists
 	existingAccess, _ := h.teamRepo.GetWorkspaceAccessByTeamAndWorkspace(teamID, workspaceID)
 	if existingAccess != nil {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Team access already exists for this workspace")
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Team has already been assigned to this workspace")
 		return
 	}
 
 	// Create access entry
-	if err := h.teamRepo.CreateWorkspaceAccess(accessEntry); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create team workspace access")
+	if err := h.teamRepo.WithContext(c.Request.Context()).CreateWorkspaceAccess(accessEntry); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+			return
+		}
+		if repository.IsUniqueViolation(err) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "Team has already been assigned to this workspace")
+			return
+		}
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not create team workspace access")
 		return
 	}
 
-	// Reload with relationships
-	createdAccess, err := h.teamRepo.GetWorkspaceAccessByID(accessEntry.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve created access")
-		return
-	}
-
-	jsonapi.WriteDocument(c, http.StatusCreated, formatTeamWorkspaceAccessResponse(createdAccess))
+	jsonapi.WriteDocument(c, http.StatusCreated, formatTeamWorkspaceAccessResponse(accessEntry))
 }
 
 // accessFromRoute loads the team workspace access a by-id request addresses. Two route shapes
@@ -645,34 +661,60 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// Check if user has permission to manage teams (team workspace access requires team management permission)
-	hasPermission, err := h.rbacService.CheckOrgManageTeams(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !hasPermission {
-		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only organization admins can update team workspace access", "Team workspace access not found")
+	var req UpdateTeamWorkspaceAccessRequestV2
+	bindErr := c.ShouldBindJSON(&req)
+	updated, err := h.teamRepo.WithContext(c.Request.Context()).EditWorkspaceAccess(access,
+		func(tx *gorm.DB, current *models.TeamWorkspaceAccess) bool {
+			permissions := rbac.NewServiceWithTeams(repository.NewOrganizationRepository(tx),
+				repository.NewTeamRepository(tx), repository.NewProjectRepository(tx))
+			return applyTeamWorkspaceAccessPatch(c, permissions, user.ID, org.ID, workspace, current, req, bindErr)
+		})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team workspace access not found")
 		return
+	}
+	if err != nil {
+		if apierror.StateMutationConflict(c, err) {
+			return
+		}
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not update team workspace access")
+		return
+	}
+	if updated != nil {
+		jsonapi.WriteDocument(c, http.StatusOK, formatTeamWorkspaceAccessResponse(updated))
+	}
+}
+
+func applyTeamWorkspaceAccessPatch(c *gin.Context, permissions *rbac.Service, userID, orgID uuid.UUID,
+	workspace *models.Workspace, access *models.TeamWorkspaceAccess, req UpdateTeamWorkspaceAccessRequestV2, bindErr error,
+) bool {
+	// Check if user has permission to manage teams (team workspace access requires team management permission)
+	hasPermission, err := permissions.CheckOrgManageTeams(c.Request.Context(), userID, orgID)
+	if err != nil || !hasPermission {
+		apierror.RefuseInProject(c, permissions, userID, workspace.ProjectID, "Only organization admins can update team workspace access", "Team workspace access not found")
+		return false
 	}
 	// Managing teams decides who is on one; what a team may do to a workspace is its administrators' call.
-	admin, err := h.rbacService.CheckWorkspaceAdminPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID)
+	admin, err := permissions.CheckWorkspaceAdminPermission(c.Request.Context(), userID, workspace.ID, workspace.ProjectID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
+		return false
 	}
 	if !admin {
-		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Only administrators of this workspace can change a team's access to it", "Team workspace access not found")
-		return
+		apierror.RefuseInProject(c, permissions, userID, workspace.ProjectID, "Only administrators of this workspace can change a team's access to it", "Team workspace access not found")
+		return false
 	}
 
-	var req UpdateTeamWorkspaceAccessRequestV2
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return
+	if bindErr != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", bindErr.Error())
+		return false
 	}
 
 	// Validate JSON:API format
 	// TFE uses "team-workspaces" as the type, but we also accept "team-workspace-accesses" for backward compatibility
 	if req.Data.Type != "team-workspaces" && req.Data.Type != "team-workspace-accesses" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'team-workspaces' or 'team-workspace-accesses'")
-		return
+		return false
 	}
 
 	// Validate: either access OR custom permissions, not both (unless access is "custom")
@@ -688,18 +730,16 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 
 	if hasAccess && hasCustomPermissions && !isCustomAccess {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Cannot provide both 'access' and custom permission attributes unless access is 'custom'. Use either 'access' OR custom permission attributes")
-		return
+		return false
 	}
 
-	// The edit is made on a copy: only what it changes is written.
-	loaded := *access
 	// Update access level or custom permissions
 	if hasAccess && !isCustomAccess {
 		accessVal := *attrs.Access
 		// Validate access level (excluding "custom" which is handled separately)
 		if accessVal != "admin" && accessVal != "read" && accessVal != "plan" && accessVal != "write" {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "access must be one of: admin, read, plan, write, custom")
-			return
+			return false
 		}
 		// Clear custom permissions and set access
 		access.Access = &accessVal
@@ -710,12 +750,26 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		access.WorkspaceLocking = nil
 		access.RunTasks = nil
 	} else if hasCustomPermissions || isCustomAccess {
+		if access.Access != nil {
+			if !isCustomAccess {
+				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "This grant has a fixed access level. Reopen the grant to see its current access.")
+				return false
+			}
+			defaults := defaultTeamWorkspacePermissions()
+			access.Runs = &defaults.Runs
+			access.Variables = &defaults.Variables
+			access.StateVersions = &defaults.StateVersions
+			access.SentinelMocks = &defaults.SentinelMocks
+			access.WorkspaceLocking = &defaults.WorkspaceLocking
+			access.RunTasks = &defaults.RunTasks
+		}
+
 		// Parse custom permissions (top-level attributes)
 		if attrs.Runs != nil {
 			runsVal := *attrs.Runs
 			if runsVal != "read" && runsVal != "plan" && runsVal != "apply" {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "runs must be one of: read, plan, apply")
-				return
+				return false
 			}
 			access.Runs = &runsVal
 		}
@@ -724,7 +778,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 			variablesVal := *attrs.Variables
 			if variablesVal != "none" && variablesVal != "read" && variablesVal != "write" {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "variables must be one of: none, read, write")
-				return
+				return false
 			}
 			access.Variables = &variablesVal
 		}
@@ -733,7 +787,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 			stateVersionsVal := *attrs.StateVersions
 			if stateVersionsVal != "none" && stateVersionsVal != "read" && stateVersionsVal != "read-outputs" && stateVersionsVal != "write" {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state-versions must be one of: none, read, read-outputs, write")
-				return
+				return false
 			}
 			access.StateVersions = &stateVersionsVal
 		}
@@ -742,7 +796,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 			sentinelMocksVal := *attrs.SentinelMocks
 			if sentinelMocksVal != "none" && sentinelMocksVal != "read" {
 				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "sentinel-mocks must be one of: none, read")
-				return
+				return false
 			}
 			access.SentinelMocks = &sentinelMocksVal
 		}
@@ -759,23 +813,7 @@ func (h *TeamWorkspaceAccessHandlerV2) Update(c *gin.Context) {
 		access.Access = nil
 	}
 
-	// Update access entry
-	if err := h.teamRepo.WithContext(c.Request.Context()).UpdateWorkspaceAccess(&loaded, access); err != nil {
-		if apierror.StateMutationConflict(c, err) {
-			return
-		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team workspace access")
-		return
-	}
-
-	// Reload with relationships
-	updatedAccess, err := h.teamRepo.GetWorkspaceAccessByID(access.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve updated access")
-		return
-	}
-
-	jsonapi.WriteDocument(c, http.StatusOK, formatTeamWorkspaceAccessResponse(updatedAccess))
+	return true
 }
 
 // Delete deletes team workspace access
