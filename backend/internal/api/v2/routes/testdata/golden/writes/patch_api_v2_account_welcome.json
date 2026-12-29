@@ -1,0 +1,104 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/account/welcome",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "step": "people"
+        },
+        "relationships": {
+          "organization": {
+            "data": {
+              "id": "demo",
+              "type": "organizations"
+            }
+          }
+        },
+        "type": "account-welcomes"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "tools": {
+                  "type": "array",
+                  "nullable": true,
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "organization": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.UpdateAccountWelcomeRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "active": true,
+        "step": "people",
+        "tools": [
+          "ansible",
+          "opentofu"
+        ],
+        "variant": "combined"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "organization": {
+          "data": {
+            "id": "demo",
+            "type": "organizations"
+          }
+        }
+      },
+      "type": "account-welcomes"
+    }
+  }
+}

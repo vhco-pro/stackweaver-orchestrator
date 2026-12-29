@@ -1,6 +1,64 @@
 {
   "components": {
     "schemas": {
+      "account-welcomes-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "active": {
+                    "type": "boolean"
+                  },
+                  "step": {
+                    "type": "string"
+                  },
+                  "tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "variant": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "adhoc-modules-response": {
         "type": "object",
         "properties": {
@@ -9651,6 +9709,50 @@
           }
         }
       },
+      "get-api-v2-account-organization-name-check-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-account-welcome-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-activities-2699a0": {
         "type": "object",
         "properties": {
@@ -17258,6 +17360,30 @@
           }
         }
       },
+      "organization-name-checks-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "available": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "organizations-collection": {
         "type": "object",
         "properties": {
@@ -17899,6 +18025,83 @@
                   "username": {
                     "type": "string",
                     "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "patch-api-v2-account-welcome-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-account-welcome-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "tools": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "organization": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -26701,6 +26904,9 @@
                   },
                   "organization-creation": {
                     "type": "string"
+                  },
+                  "welcome-variant": {
+                    "type": "string"
                   }
                 }
               },
@@ -26825,6 +27031,45 @@
             }
           }
         }
+      },
+      "post-api-v2-account-welcome-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-account-welcome-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-admin-audit-events-actions-verify-error-503": {
         "type": "object",
@@ -48391,6 +48636,57 @@
           }
         }
       },
+      "welcome-results-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "variants": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "connected-git": {
+                          "type": "integer"
+                        },
+                        "created-organization": {
+                          "type": "integer"
+                        },
+                        "finished": {
+                          "type": "integer"
+                        },
+                        "invited": {
+                          "type": "integer"
+                        },
+                        "median-seconds-to-organization": {
+                          "type": "number",
+                          "nullable": true
+                        },
+                        "started": {
+                          "type": "integer"
+                        },
+                        "variant": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "work-items-collection": {
         "type": "object",
         "properties": {
@@ -50615,6 +50911,48 @@
         ]
       }
     },
+    "/api/v2/account/organization-name-check": {
+      "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
+        "operationId": "get-api-v2-account-organization-name-check",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/organization-name-checks-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-account-organization-name-check-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/v2/account/organization-name-check",
+        "tags": [
+          "account"
+        ]
+      }
+    },
     "/api/v2/account/update": {
       "patch": {
         "operationId": "patch-api-v2-account-update",
@@ -50665,6 +51003,139 @@
           }
         },
         "summary": "PATCH /api/v2/account/update",
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/api/v2/account/welcome": {
+      "get": {
+        "description": "Answers only a signed-in browser session: the success response was recorded as one, and an API token is refused with 403.",
+        "operationId": "get-api-v2-account-welcome",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/account-welcomes-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-account-welcome-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "GET /api/v2/account/welcome",
+        "tags": [
+          "account"
+        ]
+      },
+      "patch": {
+        "operationId": "patch-api-v2-account-welcome",
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "step": "people"
+                  },
+                  "relationships": {
+                    "organization": {
+                      "data": {
+                        "id": "demo",
+                        "type": "organizations"
+                      }
+                    }
+                  },
+                  "type": "account-welcomes"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-account-welcome-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/account-welcomes-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-account-welcome-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "PATCH /api/v2/account/welcome",
+        "tags": [
+          "account"
+        ]
+      },
+      "post": {
+        "operationId": "post-api-v2-account-welcome",
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "type": "account-welcomes"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-account-welcome-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/account-welcomes-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-account-welcome-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/account/welcome",
         "tags": [
           "account"
         ]
@@ -51726,6 +52197,36 @@
         "tags": [
           "admin"
         ]
+      }
+    },
+    "/api/v2/admin/welcome-results": {
+      "get": {
+        "operationId": "get-api-v2-admin-welcome-results",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/welcome-results-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/admin/welcome-results",
+        "tags": [
+          "admin"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-admin-welcome-results",
+          "pagination": []
+        }
       }
     },
     "/api/v2/agent-pools/{id}": {

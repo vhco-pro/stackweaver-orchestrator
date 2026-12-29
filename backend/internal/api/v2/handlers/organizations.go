@@ -684,9 +684,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 		collaboratorAuthPolicy = "password"
 	}
 
-	// Validate name length
-	if len(name) == 0 || len(name) > 200 {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Name must be between 1 and 200 characters")
+	if !allowOrganizationName(c, name) {
 		return
 	}
 
@@ -736,7 +734,7 @@ func (h *OrganizationHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Add creator to organization (no role - roles are deprecated)
-	if err := h.orgRepo.AddMember(org.ID, user.ID); err != nil {
+	if err := h.orgRepo.AddCreator(org.ID, user.ID); err != nil {
 		errStr := strings.ToLower(err.Error())
 		// AUD-023: a benign "already a member" duplicate must CONTINUE the bootstrap (add to the
 		// owners team, create the default project), not `return` out of the handler. The old code
@@ -861,7 +859,10 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	newAnsibleAdHocModules := attrs.AnsibleAdHocModules
 
 	previousName := org.Name
-	if newName != "" {
+	if newName != "" && newName != previousName {
+		if !allowOrganizationName(c, newName) {
+			return
+		}
 		org.Name = newName
 	}
 	if newDescription != "" {

@@ -1,0 +1,55 @@
+{
+  "method": "POST",
+  "path": "/api/v2/account/welcome",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "type": "account-welcomes"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.StartAccountWelcomeRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "active": true,
+        "step": "git",
+        "tools": [
+          "ansible",
+          "opentofu"
+        ],
+        "variant": "combined"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "organization": {
+          "data": {
+            "id": "demo",
+            "type": "organizations"
+          }
+        }
+      },
+      "type": "account-welcomes"
+    }
+  }
+}

@@ -42,6 +42,34 @@
       ]
     }
   },
+  "/api/v2/account/organization-name-check": {
+    "read": 403,
+    "write": 403,
+    "admin": 403,
+    "body": {
+      "errors": [
+        {
+          "detail": "this endpoint requires an interactive sign-in and cannot be used with an API token",
+          "status": "403",
+          "title": "Forbidden"
+        }
+      ]
+    }
+  },
+  "/api/v2/account/welcome": {
+    "read": 403,
+    "write": 403,
+    "admin": 403,
+    "body": {
+      "errors": [
+        {
+          "detail": "this endpoint requires an interactive sign-in and cannot be used with an API token",
+          "status": "403",
+          "title": "Forbidden"
+        }
+      ]
+    }
+  },
   "/api/v2/activities": {
     "read": 200,
     "write": 200,
@@ -183,6 +211,19 @@
     }
   },
   "/api/v2/admin/users": {
+    "read": 404,
+    "write": 404,
+    "admin": 404,
+    "body": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "Not Found"
+        }
+      ]
+    }
+  },
+  "/api/v2/admin/welcome-results": {
     "read": 404,
     "write": 404,
     "admin": 404,
@@ -15370,7 +15411,8 @@
             "submodule-public-hosts": [],
             "sync-timeout": "\u003cinteger\u003e"
           },
-          "organization-creation": "everyone"
+          "organization-creation": "everyone",
+          "welcome-variant": "rotate"
         },
         "id": "platform",
         "type": "platform-settings"

@@ -553,6 +553,7 @@ func TestPatchBodyID(t *testing.T) {
 		})
 	}
 	// These contracts have no primary resource ID to match against the route parameter.
+	seed(&models.AccountWelcome{UserID: user.ID, Variant: "combined"})
 	tagBody := `{"data":[{"type":"tag-bindings","id":"tag-binding-id","attributes":{"key":"owner","value":"platform"}}]}`
 	for _, route := range []struct {
 		path, body, response string
@@ -563,6 +564,7 @@ func TestPatchBodyID(t *testing.T) {
 		{"/api/v2/workspaces/change-requests/" + change.ID, "", `"archived-by":"` + user.ID.String() + `"`, false},
 		{"/api/registry/private/v2/gpg-keys/" + org.Name + "/" + gpg.KeyID, `{"data":{"type":"gpg-keys","id":"gpg-keys","attributes":{"namespace":"` + org.Name + `"}}}`, gpg.KeyID, false},
 		{"/api/v2/account/update", `{"data":{"type":"users","id":"other-user","attributes":{"bio":"edited bio"}}}`, `"bio":"edited bio"`, true},
+		{"/api/v2/account/welcome", `{"data":{"type":"account-welcomes","id":"other-user","attributes":{"tools":["ansible"]}}}`, `"tools":["ansible"]`, true},
 	} {
 		t.Run(covered(route.path), func(t *testing.T) {
 			send := f.send

@@ -53,6 +53,8 @@ type Config struct {
 	Declared Declared
 	// OrganizationCreation is who may create organizations; empty means everyone.
 	OrganizationCreation OrganizationCreation
+	// WelcomeVariant is the presentation of the welcome page new people get; empty means rotate.
+	WelcomeVariant WelcomeVariant
 }
 
 // Service is the platform administrator: the one place the flag on the user row is interpreted.

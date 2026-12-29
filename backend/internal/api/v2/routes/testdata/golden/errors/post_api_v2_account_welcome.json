@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/api/v2/account/welcome",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "this endpoint requires an interactive sign-in and cannot be used with an API token",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

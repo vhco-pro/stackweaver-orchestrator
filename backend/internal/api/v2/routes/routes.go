@@ -1190,6 +1190,14 @@ func SetupV2Routes(
 	v2.POST("/account/organization-invitations/:id/actions/accept", middleware.InteractiveOnly(), accountInvitations.Accept)
 	v2.POST("/account/organization-invitations/:id/actions/decline", middleware.InteractiveOnly(), accountInvitations.Decline)
 
+	// The welcome page of a person without an organization (#1685).
+	accountWelcome := handlers.NewAccountWelcomeHandler(repository.NewAccountWelcomeRepository(db), authService, platformAdmin)
+	v2.GET("/account/welcome", middleware.InteractiveOnly(), accountWelcome.Show)
+	v2.POST("/account/welcome", middleware.InteractiveOnly(), accountWelcome.Start)
+	v2.PATCH("/account/welcome", middleware.InteractiveOnly(), accountWelcome.Update)
+	v2.GET("/account/organization-name-check", middleware.InteractiveOnly(), orgHandler.CheckName)
+	v2.GET("/admin/welcome-results", accountWelcome.Results)
+
 	// Organization authentication token: one per org (tfe_organization_token). Org-owner only.
 	orgTokenHandler := handlers.NewOrganizationTokenHandlerV2(tokenAPIKeyService, authService, rbacService, orgRepo)
 	v2.POST("/organizations/:name/authentication-token", orgTokenHandler.Create)

@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "8da278f37af5eae1d9afe38d31fbf77326c75fa6f148978135caf9accabedcbe",
+  "fingerprint": "7b6c20d0a85a2bcef6474dc96a3c74611bed0926de4ee65bb60bdda5e8fd0a6f",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -438,6 +438,25 @@
       "pagination": [
         "page"
       ],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-admin-welcome-results",
+      "method": "GET",
+      "path": "/api/v2/admin/welcome-results",
+      "summary": "GET /api/v2/admin/welcome-results",
+      "inputs": [],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/welcome-results-response"
+        }
+      },
+      "pagination": [],
       "credentials": [
         "api-token"
       ],
@@ -6998,8 +7017,28 @@
       "reason": "not a read"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/account/organization-name-check",
+      "reason": "no recorded success"
+    },
+    {
       "method": "PATCH",
       "path": "/api/v2/account/update",
+      "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/account/welcome",
+      "reason": "no recorded success"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/account/welcome",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/account/welcome",
       "reason": "not a read"
     },
     {
@@ -20272,6 +20311,9 @@
                 },
                 "organization-creation": {
                   "type": "string"
+                },
+                "welcome-variant": {
+                  "type": "string"
                 }
               }
             },
@@ -26552,6 +26594,57 @@
                   "nullable": true
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "welcome-results-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "connected-git": {
+                        "type": "integer"
+                      },
+                      "created-organization": {
+                        "type": "integer"
+                      },
+                      "finished": {
+                        "type": "integer"
+                      },
+                      "invited": {
+                        "type": "integer"
+                      },
+                      "median-seconds-to-organization": {
+                        "type": "number",
+                        "nullable": true
+                      },
+                      "started": {
+                        "type": "integer"
+                      },
+                      "variant": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
             }
           }
         }
