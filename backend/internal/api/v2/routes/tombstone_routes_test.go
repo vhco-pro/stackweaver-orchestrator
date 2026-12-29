@@ -5,6 +5,9 @@
 package routes_test
 
 import (
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,11 +15,15 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/runtask"
+	"github.com/michielvha/stackweaver/core/storage"
+	"github.com/michielvha/stackweaver/core/storage/storagetest"
 )
 
 func TestTombstoneRoutes(t *testing.T) {
@@ -231,6 +238,59 @@ func TestTombstoneRemoteStateRead(t *testing.T) {
 	for _, path := range []string{current, download} {
 		if rec := f.do(t, token, http.MethodGet, path, nil); rec.Code != http.StatusNotFound {
 			t.Errorf("reading state through %s = HTTP %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+// A router without storage says so when a state is downloaded, as the other storage routes do.
+func TestStateDownloadWithoutStorage(t *testing.T) {
+	f := setupScopedTokens(t)
+	version := models.StateVersion{WorkspaceID: f.wsInP.ID, Version: 1}
+	if err := f.h.db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do(t, f.stateToken(t, "read"), http.MethodGet, "/api/v2/state-versions/"+version.ID+"/download", nil)
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Storage client not initialized") {
+		t.Errorf("downloading a state without storage = HTTP %d: %s", rec.Code, rec.Body)
+	}
+}
+
+// brokenStore fails every request the way an Azure or S3 client does, with the service's address in
+// the error. Its text also holds the words that once decided a status.
+type brokenStore struct{ *storagetest.Memory }
+
+var errBrokenStore = errors.New("GET https://internalaccount.blob.example/internalcontainer: 403, tenant not found, account locked")
+
+func (brokenStore) Get(context.Context, string) ([]byte, error) { return nil, errBrokenStore }
+
+func (brokenStore) GetStream(context.Context, string) (io.ReadCloser, error) {
+	return nil, errBrokenStore
+}
+
+func (brokenStore) Stat(context.Context, string) (storage.ObjectInfo, error) {
+	return storage.ObjectInfo{}, errBrokenStore
+}
+
+func (brokenStore) Put(context.Context, string, []byte) error { return errBrokenStore }
+
+// TestStorageErrorsStayOutOfAnswers: a storage failure is a 500 with a fixed text. The error itself
+// names the platform's account and container, which no tenant may read.
+func TestStorageErrorsStayOutOfAnswers(t *testing.T) {
+	f := setupScopedTokens(t, v2routes.WithStorage(brokenStore{storagetest.NewMemory()}))
+	version := models.StateVersion{WorkspaceID: f.wsInP.ID, Version: 1}
+	upload := models.ConfigurationVersion{WorkspaceID: f.wsInP.ID, Status: models.ConfigurationVersionStatusPending, UploadToken: uuid.NewString()}
+	for _, row := range []any{&version, &upload} {
+		if err := f.h.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := map[string]any{"data": map[string]any{"type": "state-versions", "attributes": map[string]any{"address": "null_resource.a"}}}
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"removing a resource":       f.do(t, f.stateToken(t, "write"), http.MethodPost, "/api/v2/workspaces/"+f.wsInP.ID+"/state-versions/remove-resource", remove),
+		"uploading a configuration": f.do(t, "", http.MethodPut, "/api/v2/configuration-versions/"+upload.ID+"/upload?token="+upload.UploadToken, "configuration"),
+	} {
+		if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "internal"+"account") {
+			t.Errorf("%s = HTTP %d: %s, want a 500 without the storage error", name, rec.Code, rec.Body)
 		}
 	}
 }

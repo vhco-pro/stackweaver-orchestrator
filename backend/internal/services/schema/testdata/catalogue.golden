@@ -1,5 +1,5 @@
-version: 69
-inputs: 87b345fd24c0389decccb2ff169d7c4be6040fb6ba3fb6a75068b8b1746c1e81
+version: 70
+inputs: fff6a14e3acd9fc8a035ff5d6b2cd8e55d1857c295b5dd39dca8a5abcbbdd924
 baseline: core/v0.634.0
 == fresh
 column account_welcomes.compared boolean nullable=NO
@@ -1981,6 +1981,7 @@ index CREATE INDEX idx_change_requests_workspace_id ON public.change_requests US
 index CREATE UNIQUE INDEX configuration_versions_pkey ON public.configuration_versions USING btree (id)
 index CREATE INDEX idx_configuration_versions_status ON public.configuration_versions USING btree (status)
 index CREATE INDEX idx_configuration_versions_upload_token ON public.configuration_versions USING btree (upload_token)
+index CREATE INDEX idx_configuration_versions_uploaded_newest ON public.configuration_versions USING btree (created_at, id) WHERE ((status)::text = 'uploaded'::text)
 index CREATE INDEX idx_configuration_versions_workspace_id ON public.configuration_versions USING btree (workspace_id)
 index CREATE UNIQUE INDEX gcpo_id_c_configurations_pkey ON public.gcpo_id_c_configurations USING btree (id)
 index CREATE INDEX idx_gcpo_id_c_configurations_organization_id ON public.gcpo_id_c_configurations USING btree (organization_id)
@@ -2085,6 +2086,8 @@ index CREATE UNIQUE INDEX uq_runner_mutation_run_attempt ON public.runner_mutati
 index CREATE UNIQUE INDEX uq_runner_mutation_workspace_unsettled ON public.runner_mutation_attempts USING btree (workspace_id) WHERE (settled_at IS NULL)
 index CREATE UNIQUE INDEX runner_mutation_isolations_pkey ON public.runner_mutation_isolations USING btree (hold_id)
 index CREATE INDEX idx_runner_plan_artifacts_input_id ON public.runner_plan_artifacts USING btree (input_id)
+index CREATE INDEX idx_runner_plan_artifacts_modules_newest ON public.runner_plan_artifacts USING btree (created_at, id) WHERE (length(modules_digest) > 0)
+index CREATE INDEX idx_runner_plan_artifacts_newest ON public.runner_plan_artifacts USING btree (created_at, id)
 index CREATE UNIQUE INDEX runner_plan_artifacts_pkey ON public.runner_plan_artifacts USING btree (id)
 index CREATE UNIQUE INDEX uq_runner_plan_artifact_attempt ON public.runner_plan_artifacts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX runner_plan_inputs_pkey ON public.runner_plan_inputs USING btree (id)
@@ -2101,6 +2104,7 @@ index CREATE INDEX idx_runs_configuration_version_id ON public.runs USING btree 
 index CREATE INDEX idx_runs_created_by ON public.runs USING btree (created_by)
 index CREATE INDEX idx_runs_dispatched_at ON public.runs USING btree (dispatched_at)
 index CREATE INDEX idx_runs_notify ON public.runs USING btree (updated_at) WHERE ((status)::text <> (notified_status)::text)
+index CREATE INDEX idx_runs_private_plan_newest ON public.runs USING btree (created_at, id) WHERE ((plan_json_digest)::text <> ''::text)
 index CREATE INDEX idx_runs_run_triggers_fired_at ON public.runs USING btree (run_triggers_fired_at)
 index CREATE INDEX idx_runs_runner_id ON public.runs USING btree (runner_id)
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
@@ -2118,6 +2122,7 @@ index CREATE UNIQUE INDEX state_locks_pkey ON public.state_locks USING btree (id
 index CREATE INDEX idx_pending_state_object_disposal ON public.state_object_disposals USING btree (created_at) WHERE (disposed_at IS NULL)
 index CREATE INDEX idx_state_disposal_workspace_version ON public.state_object_disposals USING btree (workspace_id, version)
 index CREATE UNIQUE INDEX state_object_disposals_pkey ON public.state_object_disposals USING btree (state_version_id)
+index CREATE INDEX idx_state_publications_open_newest ON public.state_publications USING btree (created_at, id) WHERE (finalized_at IS NULL)
 index CREATE INDEX idx_state_publications_workspace_id ON public.state_publications USING btree (workspace_id)
 index CREATE UNIQUE INDEX state_publications_pkey ON public.state_publications USING btree (id)
 index CREATE UNIQUE INDEX uq_state_publication_authority ON public.state_publications USING btree (owner_kind, owner_id)
@@ -2130,6 +2135,7 @@ index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_ve
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
 index CREATE UNIQUE INDEX state_version_resources_pkey ON public.state_version_resources USING btree (id)
+index CREATE INDEX idx_state_versions_newest ON public.state_versions USING btree (created_at, id)
 index CREATE UNIQUE INDEX idx_state_versions_publication_id ON public.state_versions USING btree (publication_id)
 index CREATE INDEX idx_state_versions_run_id ON public.state_versions USING btree (run_id)
 index CREATE INDEX idx_state_versions_workspace_id ON public.state_versions USING btree (workspace_id)
@@ -4637,6 +4643,7 @@ index CREATE INDEX idx_change_requests_workspace_id ON public.change_requests US
 index CREATE UNIQUE INDEX configuration_versions_pkey ON public.configuration_versions USING btree (id)
 index CREATE INDEX idx_configuration_versions_status ON public.configuration_versions USING btree (status)
 index CREATE INDEX idx_configuration_versions_upload_token ON public.configuration_versions USING btree (upload_token)
+index CREATE INDEX idx_configuration_versions_uploaded_newest ON public.configuration_versions USING btree (created_at, id) WHERE ((status)::text = 'uploaded'::text)
 index CREATE INDEX idx_configuration_versions_workspace_id ON public.configuration_versions USING btree (workspace_id)
 index CREATE UNIQUE INDEX gcpo_id_c_configurations_pkey ON public.gcpo_id_c_configurations USING btree (id)
 index CREATE INDEX idx_gcpo_id_c_configurations_organization_id ON public.gcpo_id_c_configurations USING btree (organization_id)
@@ -4741,6 +4748,8 @@ index CREATE UNIQUE INDEX uq_runner_mutation_run_attempt ON public.runner_mutati
 index CREATE UNIQUE INDEX uq_runner_mutation_workspace_unsettled ON public.runner_mutation_attempts USING btree (workspace_id) WHERE (settled_at IS NULL)
 index CREATE UNIQUE INDEX runner_mutation_isolations_pkey ON public.runner_mutation_isolations USING btree (hold_id)
 index CREATE INDEX idx_runner_plan_artifacts_input_id ON public.runner_plan_artifacts USING btree (input_id)
+index CREATE INDEX idx_runner_plan_artifacts_modules_newest ON public.runner_plan_artifacts USING btree (created_at, id) WHERE (length(modules_digest) > 0)
+index CREATE INDEX idx_runner_plan_artifacts_newest ON public.runner_plan_artifacts USING btree (created_at, id)
 index CREATE UNIQUE INDEX runner_plan_artifacts_pkey ON public.runner_plan_artifacts USING btree (id)
 index CREATE UNIQUE INDEX uq_runner_plan_artifact_attempt ON public.runner_plan_artifacts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX runner_plan_inputs_pkey ON public.runner_plan_inputs USING btree (id)
@@ -4757,6 +4766,7 @@ index CREATE INDEX idx_runs_configuration_version_id ON public.runs USING btree 
 index CREATE INDEX idx_runs_created_by ON public.runs USING btree (created_by)
 index CREATE INDEX idx_runs_dispatched_at ON public.runs USING btree (dispatched_at)
 index CREATE INDEX idx_runs_notify ON public.runs USING btree (updated_at) WHERE ((status)::text <> (notified_status)::text)
+index CREATE INDEX idx_runs_private_plan_newest ON public.runs USING btree (created_at, id) WHERE ((plan_json_digest)::text <> ''::text)
 index CREATE INDEX idx_runs_run_triggers_fired_at ON public.runs USING btree (run_triggers_fired_at)
 index CREATE INDEX idx_runs_runner_id ON public.runs USING btree (runner_id)
 index CREATE INDEX idx_runs_status ON public.runs USING btree (status)
@@ -4774,6 +4784,7 @@ index CREATE UNIQUE INDEX state_locks_pkey ON public.state_locks USING btree (id
 index CREATE INDEX idx_pending_state_object_disposal ON public.state_object_disposals USING btree (created_at) WHERE (disposed_at IS NULL)
 index CREATE INDEX idx_state_disposal_workspace_version ON public.state_object_disposals USING btree (workspace_id, version)
 index CREATE UNIQUE INDEX state_object_disposals_pkey ON public.state_object_disposals USING btree (state_version_id)
+index CREATE INDEX idx_state_publications_open_newest ON public.state_publications USING btree (created_at, id) WHERE (finalized_at IS NULL)
 index CREATE INDEX idx_state_publications_workspace_id ON public.state_publications USING btree (workspace_id)
 index CREATE UNIQUE INDEX state_publications_pkey ON public.state_publications USING btree (id)
 index CREATE UNIQUE INDEX uq_state_publication_authority ON public.state_publications USING btree (owner_kind, owner_id)
@@ -4786,6 +4797,7 @@ index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_ve
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
 index CREATE UNIQUE INDEX state_version_resources_pkey ON public.state_version_resources USING btree (id)
+index CREATE INDEX idx_state_versions_newest ON public.state_versions USING btree (created_at, id)
 index CREATE UNIQUE INDEX idx_state_versions_publication_id ON public.state_versions USING btree (publication_id)
 index CREATE INDEX idx_state_versions_run_id ON public.state_versions USING btree (run_id)
 index CREATE INDEX idx_state_versions_workspace_id ON public.state_versions USING btree (workspace_id)

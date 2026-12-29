@@ -27,6 +27,7 @@ import (
 	tfe "github.com/hashicorp/go-tfe"
 	tfejsonapi "github.com/hashicorp/jsonapi"
 	tfhandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
@@ -35,6 +36,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -47,7 +49,8 @@ type runPermissionsFixture struct {
 	sessions *auth.Sessions
 }
 
-func newRunPermissionsFixture(t *testing.T, storageBackend string) *runPermissionsFixture {
+// newRunPermissionsFixture builds the router on store, or without storage when store is nil.
+func newRunPermissionsFixture(t *testing.T, store storage.Client) *runPermissionsFixture {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -61,7 +64,6 @@ func newRunPermissionsFixture(t *testing.T, storageBackend string) *runPermissio
 		t.Fatal(err)
 	}
 	t.Setenv("DEV_INSECURE_KEY", "1")
-	t.Setenv("STORAGE_BACKEND", storageBackend)
 	if redisDB := os.Getenv("TEST_REDIS_DB"); redisDB != "" {
 		t.Setenv("REDIS_DB", redisDB)
 	}
@@ -71,7 +73,8 @@ func newRunPermissionsFixture(t *testing.T, storageBackend string) *runPermissio
 	service.SetAPIKeyService(keys)
 	gin.SetMode(gin.TestMode)
 	return &runPermissionsFixture{
-		db: db, keys: keys, router: buildHarnessRouter(t, db, service, harnessIdentity{Issuer: "http://127.0.0.1:1"}),
+		db: db, keys: keys,
+		router:   buildHarnessRouterWithGitHub(t, db, service, harnessIdentity{Issuer: "http://127.0.0.1:1"}, nil, v2routes.WithStorage(store)),
 		sessions: auth.NewSessions(repository.NewBrowserSessionRepository(db), auth.DefaultSessionLimits, time.Now),
 	}
 }
@@ -327,14 +330,8 @@ func TestRunPermissions_CustomReads(t *testing.T) {
 	})
 	store := httptest.NewServer(objects)
 	t.Cleanup(store.Close)
-	t.Setenv("STORAGE_ENDPOINT", strings.TrimPrefix(store.URL, "http://"))
-	t.Setenv("STORAGE_BUCKET", "run-rights")
-	t.Setenv("STORAGE_ACCESS_KEY", "fixture")
-	t.Setenv("STORAGE_SECRET_KEY", "fixture")
-	t.Setenv("STORAGE_USE_SSL", "false")
-	t.Setenv("STORAGE_FORCE_PATH_STYLE", "true")
 
-	f := newRunPermissionsFixture(t, "s3")
+	f := newRunPermissionsFixture(t, openTestStorage(t, store.URL, "run-rights"))
 	o := f.organization(t)
 	ws := "/api/v2/workspaces/" + o.workspace.ID
 	require.NoError(t, f.db.Model(&o.workspace).Updates(map[string]any{
@@ -498,7 +495,7 @@ func TestRunPermissions_CustomReads(t *testing.T) {
 }
 
 func TestRunPermissions_ActionsAndFlags(t *testing.T) {
-	f := newRunPermissionsFixture(t, "disabled")
+	f := newRunPermissionsFixture(t, nil)
 	first := f.organization(t)
 	second := f.organization(t)
 	firstCallers, secondCallers := f.callers(t, first), f.callers(t, second)
@@ -752,7 +749,7 @@ func (f *runPermissionsFixture) workspaceRows(t *testing.T, ws string, table any
 }
 
 func TestRunPermissions_CreateMatrix(t *testing.T) {
-	f := newRunPermissionsFixture(t, "disabled")
+	f := newRunPermissionsFixture(t, nil)
 	a, b := f.organization(t), f.organization(t)
 	aCallers, bCallers := f.callers(t, a), f.callers(t, b)
 	for _, target := range []struct {
@@ -838,7 +835,7 @@ func (f *runPermissionsFixture) checkCreates(t *testing.T, caller runPermissions
 }
 
 func TestRunPermissions_FlagsWithUnsuitableStatusAndSettings(t *testing.T) {
-	f := newRunPermissionsFixture(t, "disabled")
+	f := newRunPermissionsFixture(t, nil)
 	o := f.organization(t)
 	writer, _ := f.workspaceTeam(t, o, "write")
 	caller := f.credential(t, runPermissionsCaller{name: "Write team token"}, func() (*models.APIKey, string, error) {
@@ -910,14 +907,8 @@ func TestRunPermissions_PlanUploadAndDestroy(t *testing.T) {
 		}
 	}))
 	t.Cleanup(store.Close)
-	t.Setenv("STORAGE_ENDPOINT", strings.TrimPrefix(store.URL, "http://"))
-	t.Setenv("STORAGE_BUCKET", "run-rights")
-	t.Setenv("STORAGE_ACCESS_KEY", "fixture")
-	t.Setenv("STORAGE_SECRET_KEY", "fixture")
-	t.Setenv("STORAGE_USE_SSL", "false")
-	t.Setenv("STORAGE_FORCE_PATH_STYLE", "true")
 
-	f := newRunPermissionsFixture(t, "s3")
+	f := newRunPermissionsFixture(t, openTestStorage(t, store.URL, "run-rights"))
 	o := f.organization(t)
 	_, planner := f.workspaceTeam(t, o, "plan")
 	plan := f.browser(t, "Plan browser", planner, false, false)
@@ -999,7 +990,7 @@ func TestRunPermissions_PlanUploadAndDestroy(t *testing.T) {
 }
 
 func TestRunPermissions_PlanCreationKeepsOtherRuns(t *testing.T) {
-	f := newRunPermissionsFixture(t, "disabled")
+	f := newRunPermissionsFixture(t, nil)
 	for _, tc := range []struct {
 		name string
 		vcs  bool
@@ -1067,9 +1058,9 @@ func TestRunPermissions_PlanCreationKeepsOtherRuns(t *testing.T) {
 }
 
 func TestRunPermissions_CreateThroughPlanCompletion(t *testing.T) {
-	objects := runPermissionsObjectStore(t)
+	objects, store := runPermissionsObjectStore(t)
 	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
-	f := newRunPermissionsFixture(t, "s3")
+	f := newRunPermissionsFixture(t, store)
 	// Runner reads install real HTTP write deadlines.
 	api := httptest.NewServer(f.router)
 	t.Cleanup(api.Close)
@@ -1333,7 +1324,7 @@ func (f *runPermissionsFixture) assertNonUserRunCredential(t *testing.T, caller 
 	}
 }
 
-func runPermissionsObjectStore(t *testing.T) *sync.Map {
+func runPermissionsObjectStore(t *testing.T) (*sync.Map, storage.Client) {
 	t.Helper()
 	objects := &sync.Map{}
 	mux := http.NewServeMux()
@@ -1359,11 +1350,5 @@ func runPermissionsObjectStore(t *testing.T) *sync.Map {
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	t.Setenv("STORAGE_ENDPOINT", strings.TrimPrefix(server.URL, "http://"))
-	t.Setenv("STORAGE_BUCKET", "run-rights")
-	t.Setenv("STORAGE_ACCESS_KEY", "fixture")
-	t.Setenv("STORAGE_SECRET_KEY", "fixture")
-	t.Setenv("STORAGE_USE_SSL", "false")
-	t.Setenv("STORAGE_FORCE_PATH_STYLE", "true")
-	return objects
+	return objects, openTestStorage(t, server.URL, "run-rights")
 }

@@ -3,16 +3,19 @@
 package terraform
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
 	"github.com/michielvha/stackweaver/core/storage"
@@ -156,5 +159,42 @@ func TestFetchPhaseLogs_ReadsAPartialLogOnlyOfAnEndedPhase(t *testing.T) {
 	}
 	if got := read(0); got != "the whole log" {
 		t.Errorf("read %q, want the archive", got)
+	}
+}
+
+// failingStore answers every read with an error that is not storage.ErrNotFound.
+type failingStore struct{ *storagetest.Memory }
+
+func (failingStore) Get(context.Context, string) ([]byte, error) {
+	return nil, errors.New("storage is down")
+}
+
+// The page of a run asks for its log every two seconds, also before there is one. That is no news, so
+// it is logged at debug level only; a storage failure still shows.
+func TestFetchPhaseLogs_LogsAMissingLogOnlyAtDebugLevel(t *testing.T) {
+	for _, tc := range []struct {
+		name, level, want string
+		code              int
+		handler           RunHandlerV2
+	}{
+		{name: "missing at info", level: "info", code: http.StatusOK, handler: RunHandlerV2{storageClient: storagetest.NewMemory()}},
+		{name: "missing at debug", level: "debug", want: "run-1 has no apply log yet", code: http.StatusOK, handler: RunHandlerV2{storageClient: storagetest.NewMemory()}},
+		{name: "storage failure at info", level: "info", want: "storage is down", code: http.StatusServiceUnavailable, handler: RunHandlerV2{storageClient: failingStore{storagetest.NewMemory()}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			logger.InitWithOptions(logger.Options{Level: tc.level, Output: &out})
+			t.Cleanup(func() { logger.Init("") })
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			_, _, ok := tc.handler.fetchPhaseLogs(c, &models.Run{ID: "run-1", Status: models.RunStatusApplying}, "apply", 0, 0)
+			if ok || rec.Code != tc.code || (rec.Body.Len() == 0) != (tc.code == http.StatusOK) {
+				t.Errorf("answered %d %q, want %d, empty only for a 200", rec.Code, rec.Body, tc.code)
+			}
+			if got := out.String(); (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+				t.Errorf("logged %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

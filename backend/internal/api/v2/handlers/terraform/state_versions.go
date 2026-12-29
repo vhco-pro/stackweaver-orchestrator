@@ -456,6 +456,10 @@ func (h *StateVersionHandlerV2) Download(c *gin.Context) {
 		if apierror.StatePublication(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
 			return
 		}
+		if errors.Is(err, state.ErrStorageUnavailable) {
+			jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "Storage client not initialized")
+			return
+		}
 		if err != nil {
 			logger.Warnf("State version %s download: %v", id, err)
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load state")
@@ -1157,19 +1161,24 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 		if apierror.StateMutationConflict(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
 			return
 		}
-		// Check if it's a "not found" error
-		if strings.Contains(err.Error(), "not found") {
+		// Only these errors carry a text for the caller. A storage error names the platform's account.
+		if errors.Is(err, state.ErrResourceNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", err.Error())
 			return
 		}
 
-		// Check if it's a "locked" error
-		if strings.Contains(err.Error(), "locked") {
+		var locked *repository.StateLockedError
+		if errors.As(err, &locked) || errors.Is(err, repository.ErrWorkspaceLockedByRun) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 			return
 		}
 
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		if errors.Is(err, state.ErrSerialOverflow) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+			return
+		}
+
+		apierror.Internal(c, "Failed to remove the resource from the state", err)
 		return
 	}
 
@@ -1234,13 +1243,13 @@ func (h *StateVersionHandlerV2) Delete(c *gin.Context) {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
-		// Check if it's a "locked" error
-		if strings.Contains(err.Error(), "locked") {
+		var locked *repository.StateLockedError
+		if errors.As(err, &locked) || errors.Is(err, repository.ErrWorkspaceLockedByRun) {
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 			return
 		}
 
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		apierror.Internal(c, "Failed to delete the state version", err)
 		return
 	}
 

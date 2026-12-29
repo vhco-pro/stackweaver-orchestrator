@@ -17,9 +17,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/apiclient"
 	"github.com/michielvha/stackweaver/backend/internal/apiclient/catalogue"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/storage"
 )
 
 // The client catalogue's proofs against the real router (#1218): the dispatcher reads through the
@@ -282,13 +284,18 @@ func TestCatalogueDispatcherReadsTheRealAPI(t *testing.T) {
 
 // AC-06: a run log's tail through the dispatcher. Reading past the end of the log buffer falls
 // through to object storage, which answers "no more bytes" with an empty 200
-// (RunHandlerV2.fetchPhaseLogs). The golden harness has no storage unless the API's STORAGE_*
-// settings are in the environment, as they are for a worktree slot (scripts/agent-slot.sh env).
+// (RunHandlerV2.fetchPhaseLogs). This test gives the harness the worktree slot's storage client.
 func TestCatalogueReadsARunLogTail(t *testing.T) {
 	if os.Getenv("STORAGE_ACCESS_KEY") == "" || os.Getenv("STORAGE_BUCKET") == "" {
 		t.Skip("needs the API's STORAGE_* settings (a slot's bucket) so the router can answer the end of a log")
 	}
-	h := setupGoldenHarness(t)
+	cfg := storage.ConfigFromEnv()
+	cfg.S3.RequireExistingBucket = true
+	store, err := storage.NewClient(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("opening storage for the run log tail: %v", err)
+	}
+	h := setupGoldenHarness(t, v2routes.WithStorage(store))
 	srv := httptest.NewServer(h.router)
 	t.Cleanup(srv.Close)
 	c := catalogueClient(t, srv.URL, h.token)
