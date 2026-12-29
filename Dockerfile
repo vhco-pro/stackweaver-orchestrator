@@ -21,6 +21,7 @@ FROM gcr.io/distroless/static:nonroot@sha256:e3f945647ffb95b5839c07038d64f9811ad
 
 COPY --from=builder /build/stackweaver-orchestrator /stackweaver-orchestrator
 COPY licenses/stackweaver-distribution.LICENSE /usr/share/licenses/stackweaver/LICENSE
+COPY LICENSE NOTICE /usr/share/licenses/stackweaver/source/
 
 LABEL org.opencontainers.image.source="https://github.com/vhco-pro/stackweaver-orchestrator"
 LABEL org.opencontainers.image.licenses="BUSL-1.1"
