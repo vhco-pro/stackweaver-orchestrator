@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/oidc-configurations",
+  "case": "requires-owner-permission",
+  "summary": "The caller lacks permission to create an OIDC configuration.",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "You do not have permission to manage OIDC configurations. This requires membership of the organization's owners team.",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

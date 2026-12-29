@@ -1,11 +1,8 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
 // The Ansible configuration reads, through the router the server mounts, with real API tokens.
-// An ansible.cfg can hold credentials (a Galaxy server token, for one), so reading the
-// organization's or a project's configuration requires what reading the organization's Ansible
-// resources requires, or what writing the configuration requires. The effective configuration
-// is resolved inside the organization the route names: a project or workspace of another
-// organization is not found there.
+// The routes require Ansible read access and only show the original file to a caller who
+// can edit it. Effective configuration stays within the organization named in the route.
 
 //go:build integration
 
@@ -20,10 +17,91 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
+
+var ansibleConfigReadErrors = []errorCase{
+	{
+		route:   "GET /api/v2/organizations/:name/ansible-config",
+		name:    "no-organization-config",
+		summary: "When the organization has no saved file, the response includes the caller's write permission for this scope.",
+		status:  http.StatusNotFound,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			return w.jsonRequest(t, http.MethodGet, w.path("/api/v2/organizations/:name/ansible-config"), nil)
+		},
+	},
+	{
+		route:   "GET /api/v2/projects/:id/ansible-config",
+		name:    "no-project-config",
+		summary: "When the project has no saved file, the response includes the caller's write permission for this scope.",
+		status:  http.StatusNotFound,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			return w.jsonRequest(t, http.MethodGet, w.path("/api/v2/projects/:id/ansible-config"), nil)
+		},
+	},
+	{
+		route:   "GET /api/v2/organizations/:name/ansible-config/effective",
+		name:    "no-effective-config",
+		summary: "No file is saved at any of the requested scopes.",
+		status:  http.StatusNotFound,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			return w.jsonRequest(t, http.MethodGet, w.path("/api/v2/organizations/:name/ansible-config/effective"), nil)
+		},
+	},
+	{
+		route:   "GET /api/v2/organizations/:name/ansible-config/effective",
+		name:    "conflicting-selectors",
+		summary: "The workspace belongs to a different project than the requested project.",
+		status:  http.StatusBadRequest,
+		prepare: func(t *testing.T, w *writeRun) *http.Request {
+			project := platformEmptyProject(t, w)
+			workspace := models.Workspace{ProjectID: project.ID, Name: project.Name}
+			if err := w.db.Create(&workspace).Error; err != nil {
+				t.Fatalf("creating the workspace: %v", err)
+			}
+			path := w.path("/api/v2/organizations/:name/ansible-config/effective")
+			return w.jsonRequest(t, http.MethodGet, path+"?project_id="+w.id("projects")+"&workspace_id="+workspace.ID, nil)
+		},
+	},
+}
+
+func init() {
+	registerErrorCases(ansibleConfigReadErrors...)
+}
+
+func TestGoldenAnsibleConfigReadErrors(t *testing.T) {
+	t.Setenv("STORAGE_BACKEND", "disabled")
+	h := setupGoldenHarness(t)
+	listed := goldenListed(t)
+	for _, ec := range ansibleConfigReadErrors {
+		t.Run(ec.name, func(t *testing.T) {
+			w := &writeRun{t: t, db: h.db, router: h.router, token: h.token, resolve: h}
+			status, body := captureGoldenHTTP(t, h.router, ec.prepare(t, w))
+			_, data, err := checkCaseResponse(ec, status, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			method, path, _ := strings.Cut(ec.route, " ")
+			name := errorcases.CaseFileName(method, path, ec.name)
+			if *updateGolden {
+				if err := writeGoldenCaseFile(name, data); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			committed, err := readGoldenCaseFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := compareCase(ec, name, committed, data, listed); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 	h := setupGoldenHarness(t)
@@ -53,7 +131,7 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 	rows := []any{
 		&project, &otherOrg, &otherOwners, &otherProject,
 		&models.TeamMember{TeamID: otherOwners.ID, UserID: owner.ID},
-		&models.AnsibleConfig{ProjectID: &project.ID, ConfigContent: "[defaults]\nforks=5\n", CreatedByID: owner.ID, UpdatedByID: owner.ID},
+		&models.AnsibleConfig{ProjectID: &project.ID, ConfigContent: "[defaults]\nforks=5\nremote_user=reader-hidden-fixture\n", CreatedByID: owner.ID, UpdatedByID: owner.ID},
 		&models.AnsibleConfig{ProjectID: &otherProject.ID, ConfigContent: otherContent, CreatedByID: owner.ID, UpdatedByID: owner.ID},
 	}
 	// The seeded organization may already hold an organization-level configuration.
@@ -102,9 +180,9 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 		}
 		return token
 	}
-	orgToken := func(bound uuid.UUID) string {
+	orgToken := func(bound uuid.UUID, level string) string {
 		t.Helper()
-		_, token, err := keys.CreateAPIKey(owner.ID, "acfg-"+uuid.NewString()[:8], []string{"org:" + bound.String() + ":admin"}, nil)
+		_, token, err := keys.CreateAPIKey(owner.ID, "acfg-"+uuid.NewString()[:8], []string{"org:" + bound.String() + ":" + level}, nil)
 		if err != nil {
 			t.Fatalf("mint an organization token: %v", err)
 		}
@@ -135,14 +213,13 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 			"a member without Ansible access", member(models.TeamOrganizationAccess{}, ""),
 			map[string]int{"organization": refused, "project": refused, "effective": refused},
 		},
-		// Project write access carries Ansible read in that project, not in the organization; the
-		// effective configuration can be the organization's.
+		// Project write access carries Ansible read for that project and its effective configuration.
 		{
 			"a project member", member(models.TeamOrganizationAccess{}, "write"),
-			map[string]int{"organization": refused, "project": ok, "effective": refused},
+			map[string]int{"organization": refused, "project": ok, "effective": ok},
 		},
 		{
-			"a token bound to another organization", orgToken(otherOrg.ID),
+			"a token bound to another organization", orgToken(otherOrg.ID, "admin"),
 			map[string]int{"organization": absent, "project": absent, "effective": absent},
 		},
 		{
@@ -151,7 +228,7 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 		},
 		{
 			"a member who manages workspaces", member(models.TeamOrganizationAccess{ManageWorkspaces: true}, ""),
-			map[string]int{"organization": ok, "project": ok, "effective": ok},
+			map[string]int{"organization": refused, "project": refused, "effective": refused},
 		},
 		{
 			"the owner", h.token,
@@ -169,10 +246,22 @@ func TestAnsibleConfigRoutes_ReadsRequireAnsibleRead(t *testing.T) {
 		}
 	}
 
+	t.Run("a read token cannot see the full file of its owner", func(t *testing.T) {
+		rec := get(t, orgToken(org.ID, "read"), reads["project"])
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "reader-hidden-fixture") ||
+			!strings.Contains(rec.Body.String(), `"masked":true`) {
+			t.Errorf("GET with a read token = %d: %s", rec.Code, rec.Body.String())
+		}
+		rec = get(t, h.token, reads["project"])
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "reader-hidden-fixture") {
+			t.Errorf("GET as the owner = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
 	// The organization's own token names another organization's project in the query.
 	t.Run("effective configuration of another organization's project", func(t *testing.T) {
 		path := "/api/v2/organizations/" + org.Name + "/ansible-config/effective?project_id=" + otherProject.ID.String()
-		rec := get(t, orgToken(org.ID), path)
+		rec := get(t, orgToken(org.ID, "admin"), path)
 		if rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404.\nbody: %s", path, rec.Code, rec.Body.String())
 		}

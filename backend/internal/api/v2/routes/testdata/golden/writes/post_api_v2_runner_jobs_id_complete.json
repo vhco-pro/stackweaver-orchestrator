@@ -93,6 +93,9 @@
             }
           }
         },
+        "never_started": {
+          "type": "boolean"
+        },
         "output": {
           "type": "string"
         },

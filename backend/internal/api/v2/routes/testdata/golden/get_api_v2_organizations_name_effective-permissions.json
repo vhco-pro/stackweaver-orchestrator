@@ -32,6 +32,7 @@
         "org:manage-run-tasks": true,
         "org:manage-teams": true,
         "org:manage-vcs-settings": true,
+        "org:manage-workload-identity": true,
         "org:manage-workspaces": true,
         "org:read-ansible": true,
         "org:read-projects": true,

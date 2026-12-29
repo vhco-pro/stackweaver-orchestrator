@@ -78,7 +78,7 @@ func TestReportedPermissions_AreClassified(t *testing.T) {
 		classified("custom project access at "+tc.level, s.reachOfProjectAccess(access).perms, tc.readsOnly)
 	}
 
-	// What the five checks of the Design table ask for, and nothing else, is at admin.
+	// Pin the permissions that need admin scope.
 	var admin []Permission
 	for perm, level := range permissionLevels {
 		if level == "admin" {
@@ -89,6 +89,7 @@ func TestReportedPermissions_AreClassified(t *testing.T) {
 	if want := []Permission{
 		PermissionOrgAdmin, PermissionOrgManageAgentPools, PermissionOrgManageMembership,
 		PermissionOrgManageOrganizationAccess, PermissionOrgManageTeams, PermissionOrgManageVCSSettings,
+		PermissionOrgManageWorkloadIdentity,
 	}; !slices.Equal(admin, want) {
 		t.Errorf("the permissions at admin are %v, want %v", admin, want)
 	}

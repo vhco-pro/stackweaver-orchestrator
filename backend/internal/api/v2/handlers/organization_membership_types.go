@@ -57,9 +57,10 @@ type IncludedUserAttributes struct {
 
 // IncludedTeamAttributes is the sideloaded team payload.
 type IncludedTeamAttributes struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Visibility  string `json:"visibility"`
+	Name          string  `json:"name"`
+	Description   string  `json:"description"`
+	Visibility    string  `json:"visibility"`
+	SSOProviderID *string `json:"sso-provider-id"`
 }
 
 // Typed team wire shapes (#760).
@@ -116,7 +117,10 @@ type TeamAttributes struct {
 	AllowMemberTokenManagement bool                             `json:"allow-member-token-management"`
 	OrganizationAccess         TeamOrganizationAccessAttributes `json:"organization-access"`
 	SSOTeamID                  *string                          `json:"sso-team-id"`
-	Permissions                TeamPermissions                  `json:"permissions"`
+	// SSOProviderID is the Zitadel identity provider whose sign-ins manage the team, null for none.
+	// The key is always present, which is how a client knows the API has the attribute.
+	SSOProviderID *string         `json:"sso-provider-id"`
+	Permissions   TeamPermissions `json:"permissions"`
 }
 
 // TeamAuthTokenRelationship is TFE's authentication-token relation: an empty meta object.
@@ -756,6 +760,7 @@ type ActivityAttributes struct {
 type AnsibleConfigAttributes struct {
 	Scope         string `json:"scope"`
 	ConfigContent string `json:"config-content"`
+	Masked        bool   `json:"masked,omitempty"`
 	CreatedAt     string `json:"created-at"`
 	UpdatedAt     string `json:"updated-at"`
 }

@@ -67,6 +67,7 @@ const (
 	PermissionOrgReadWorkspaces           Permission = "org:read-workspaces"            // Read workspaces
 	PermissionOrgReadProjects             Permission = "org:read-projects"              // Read projects
 	PermissionOrgManageVCSSettings        Permission = "org:manage-vcs-settings"        // Manage VCS connections
+	PermissionOrgManageWorkloadIdentity   Permission = "org:manage-workload-identity"   // Manage OIDC configurations, the cloud identities of every job; held by the owners team only
 	PermissionOrgManageProviders          Permission = "org:manage-providers"           // Manage provider registrations
 	PermissionOrgManageModules            Permission = "org:manage-modules"             // Manage module registrations
 	PermissionOrgManagePolicies           Permission = "org:manage-policies"            // Manage Sentinel policies
@@ -1261,6 +1262,7 @@ func ownerPermissions() map[Permission]bool {
 		PermissionOrgManageTeams:              true,
 		PermissionOrgManageMembership:         true,
 		PermissionOrgManageVCSSettings:        true,
+		PermissionOrgManageWorkloadIdentity:   true,
 		PermissionOrgManageProviders:          true,
 		PermissionOrgManageModules:            true,
 		PermissionOrgManagePolicies:           true,
@@ -1373,6 +1375,13 @@ func (s *Service) CheckOrgManageVCSSettings(ctx context.Context, userID, organiz
 	return heldToKeyLevel(ctx, "CheckOrgManageVCSSettings", may), err
 }
 
+// CheckOrgManageWorkloadIdentity checks if user can manage the organization's OIDC configurations.
+// Only the owners team holds it: no organization access setting grants it.
+func (s *Service) CheckOrgManageWorkloadIdentity(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
+	may, err := s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgManageWorkloadIdentity)
+	return heldToKeyLevel(ctx, "CheckOrgManageWorkloadIdentity", may), err
+}
+
 // CheckOrgReadProjects checks if user can read projects
 func (s *Service) CheckOrgReadProjects(ctx context.Context, userID, organizationID uuid.UUID) (bool, error) {
 	return s.checkOrgPermission(ctx, userID, organizationID, PermissionOrgReadProjects)
@@ -1444,7 +1453,9 @@ func (s *Service) GetEffectivePermissions(ctx context.Context, userID, organizat
 		}
 	}
 
-	allPermissions := make(map[Permission]bool)
+	// Stated even when it is not held, so a client can tell a caller without it from an API that does
+	// not know the permission.
+	allPermissions := map[Permission]bool{PermissionOrgManageWorkloadIdentity: false}
 	for _, team := range teams {
 		var orgAccess *models.TeamOrganizationAccess
 		if team.OrganizationAccess != nil {

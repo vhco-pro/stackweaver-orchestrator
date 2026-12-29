@@ -13,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
@@ -55,6 +56,14 @@ func NewOIDCConfigDispatchHandler(
 	}
 }
 
+// SetRecorder sets the audit recorder every provider's writers use.
+func (h *OIDCConfigDispatchHandler) SetRecorder(r coreaudit.Recorder) {
+	h.azure.SetRecorder(r)
+	h.aws.SetRecorder(r)
+	h.gcp.SetRecorder(r)
+	h.vault.SetRecorder(r)
+}
+
 // List returns all OIDC configurations (every provider) for an organization, merged.
 // GET /api/v2/organizations/:name/oidc-configurations
 func (h *OIDCConfigDispatchHandler) List(c *gin.Context) {
@@ -64,14 +73,7 @@ func (h *OIDCConfigDispatchHandler) List(c *gin.Context) {
 		return
 	}
 
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to read OIDC configurations")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, org.ID) {
 		return
 	}
 

@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/oidc-configurations/:id",
+  "case": "invalid-vault-ca-certificate",
+  "summary": "The Vault CA value must contain a usable PEM certificate or be empty.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "encoded-cacert must contain a usable PEM certificate, either as text or base64-encoded",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

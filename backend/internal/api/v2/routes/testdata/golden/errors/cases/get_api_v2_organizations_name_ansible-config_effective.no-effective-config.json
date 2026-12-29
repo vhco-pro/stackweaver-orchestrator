@@ -1,0 +1,15 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/ansible-config/effective",
+  "case": "no-effective-config",
+  "summary": "No file is saved at any of the requested scopes.",
+  "status": 404,
+  "body": {
+    "errors": [
+      {
+        "status": "404",
+        "title": "No ansible config found at any scope"
+      }
+    ]
+  }
+}

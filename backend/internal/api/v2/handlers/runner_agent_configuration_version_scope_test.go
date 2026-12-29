@@ -83,6 +83,12 @@ func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T)
 		variableService: variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db),
 			nil, repository.NewWorkspaceRepository(f.db), secretVarsTestKey),
 	}
+	// Fixture credentials must stay off the customer pool.
+	h.SetMirror(&runnercontract.Mirror{
+		ProviderNetworkMirror: "https://operator:fixture@mirror.example.test/providers/",
+		GalaxyServers:         []runnercontract.GalaxyServer{{URL: "https://galaxy.example.test", Token: "fixture-token"}},
+	})
+
 	router := f.router(func(authed *gin.RouterGroup) {
 		authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts)
 	})
@@ -104,6 +110,11 @@ func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T)
 		if got, ok := doc.GeneratedTFCEnvironment[key]; !ok || got != want {
 			t.Errorf("run %s: %s = %q (present %t), want %q", run.ID, key, got, ok, want)
 		}
+		if doc.Mirror == nil || doc.Mirror.ProviderNetworkMirror != "https://mirror.example.test/providers/" ||
+			len(doc.Mirror.GalaxyServers) != 1 || doc.Mirror.GalaxyServers[0].Token != "" {
+			t.Error("the OpenTofu job did not receive only the mirror addresses")
+		}
+
 		return doc.ConfigTarball, doc.ConfigTarball != ""
 	}
 

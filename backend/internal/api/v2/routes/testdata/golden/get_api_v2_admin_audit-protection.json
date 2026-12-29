@@ -1,0 +1,14 @@
+{
+  "method": "GET",
+  "path": "/api/v2/admin/audit-protection",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "mode": "trigger-only"
+      },
+      "id": "current",
+      "type": "audit-protections"
+    }
+  }
+}

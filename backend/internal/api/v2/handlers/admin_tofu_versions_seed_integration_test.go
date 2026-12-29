@@ -17,14 +17,18 @@
 package handlers
 
 import (
+	"bytes"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -142,4 +146,68 @@ func TestSeedOfficialVersions_HoldsTheInstallationDefaultEnabled(t *testing.T) {
 			t.Errorf("seeding under latest inserted %s", latest)
 		}
 	})
+}
+
+// The seed log names the version index without its credentials, whether it answered or not.
+func TestSeedOfficialVersions_LogsTheIndexWithoutCredentials(t *testing.T) {
+	db := seedTestDB(t)
+	withCredentials := func(address string) string {
+		return strings.Replace(address, "http://", "http://reader:index-pass@", 1) + "?token=index-query"
+	}
+	for _, index := range []string{withCredentials(stubIndex(t)), withCredentials("http://127.0.0.1:1")} {
+		t.Setenv(tofu.EnvVersionIndexURL, index)
+		cleanupSeededRows(t, db, append([]string{tofu.BundledVersion}, models.OfficialTofuVersions...))
+		var logs bytes.Buffer
+		logger.InitWithOptions(logger.Options{Output: &logs})
+		t.Cleanup(func() { logger.Init("") })
+		SeedOfficialVersions(db, func(string) string { return "" })
+		for _, secret := range []string{"index-pass", "index-query"} {
+			if strings.Contains(logs.String(), secret) {
+				t.Errorf("the seed log carries %q:\n%s", secret, logs.String())
+			}
+		}
+		if !strings.Contains(logs.String(), "127.0.0.1") {
+			t.Errorf("the seed log does not name the index:\n%s", logs.String())
+		}
+	}
+}
+
+func TestListEnabledOmitsMirrorCredentials(t *testing.T) {
+	db := seedTestDB(t)
+	version := fmt.Sprintf("1.%d.9", 100000+rand.IntN(800000))
+	const mirror = "https://catalogue-fixture-user:catalogue-fixture-password@mirror.example.test/tofu"
+	const address = "https://mirror.example.test/tofu"
+	const query = "?token=fixture-query#fixture-fragment"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") != "fixture-query" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"versions":[{"id":%q,"files":[]}]}`, version)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv(tofu.EnvReleasesURL, mirror)
+	t.Setenv(tofu.EnvVersionIndexURL, srv.URL+query)
+	cleanupSeededRows(t, db, append([]string{version}, models.OfficialTofuVersions...))
+	SeedOfficialVersions(db, func(string) string { return settings.TofuDefaultLatest })
+	row, ok := catalogueRow(t, db, version)
+	if !ok || !strings.HasPrefix(row.URL, mirror+"/") {
+		t.Fatal("the catalogue did not store the configured download URL")
+	}
+	archs := `[{"url":"` + mirror + "/arm64.zip" + query + `","os":"linux","arch":"arm64","sha":"fixture"}]`
+	if err := db.Model(&row).Updates(map[string]any{"archs_json": archs, "url": row.URL + query}).Error; err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v2/terraform-versions", nil)
+	(&AdminTofuVersionsHandler{db: db}).ListEnabled(ctx)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, address+"/v"+version+"/") || !strings.Contains(body, address+"/arm64.zip") {
+		t.Error("the enabled version response did not contain both credential-free download addresses")
+	}
+	if strings.Contains(body, "catalogue-fixture-user") || strings.Contains(body, "catalogue-fixture-password") ||
+		strings.Contains(body, "fixture-query") || strings.Contains(body, "fixture-fragment") {
+		t.Error("the enabled version response contains mirror credentials")
+	}
 }

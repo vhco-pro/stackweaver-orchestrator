@@ -5,11 +5,13 @@
 package routes_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -79,7 +81,6 @@ func newProjectionFixtureWith(t *testing.T, shape *audittest.LegacyShape, record
 		&models.TeamMember{ID: uuid.New(), TeamID: owners.ID, UserID: f.owner.ID},
 		&models.TeamMember{ID: uuid.New(), TeamID: devs.ID, UserID: f.member.ID},
 		&models.TeamProjectAccess{ID: uuid.New(), TeamID: devs.ID, ProjectID: f.open.ID, Access: &read},
-		&models.TeamWorkspaceAccess{ID: uuid.New(), TeamID: devs.ID, WorkspaceID: f.openWS.ID, Access: &read},
 	} {
 		if err := db.Create(obj).Error; err != nil {
 			t.Fatalf("seed %T: %v", obj, err)
@@ -409,6 +410,97 @@ func TestActivityProjection(t *testing.T) {
 		if len(rows) != 4 {
 			t.Fatalf("%d rows, want the 4 new resource rows", len(rows))
 		}
+	})
+
+	t.Run("a project-only member loses access to the project activity when it is deleted", func(t *testing.T) {
+		repo := repository.NewAuditLogRepository(f.db)
+		window := repository.AnalyticsWindow{Since: time.Now().Add(-48 * time.Hour), Until: time.Now().Add(time.Hour)}
+		usage := func() map[string]int64 {
+			t.Helper()
+			counts, err := repo.ActivityByColumnForOrganization(f.org.ID, window, "action", 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			byAction := make(map[string]int64, len(counts))
+			for _, count := range counts {
+				byAction[count.Label] = count.Count
+			}
+			return byAction
+		}
+		before := usage()
+		projectPath := "/api/v2/projects/" + f.open.ID.String()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, projectPath,
+			bytes.NewBufferString(`{"data":{"type":"projects","attributes":{"description":"before deletion"}}}`))
+		req.Header.Set("Authorization", "Bearer "+f.ownerTok)
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		w := httptest.NewRecorder()
+		f.router.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("updating the project: %d %s", w.Code, w.Body.String())
+		}
+		var events []models.AuditLog
+		if err := f.db.Find(&events, "project_id = ? AND resource_type = 'project' AND action IN ('create', 'update')", f.open.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids := make(map[string]string, len(events))
+		for _, event := range events {
+			if _, ok := event.Details["workspace_id"]; ok {
+				t.Errorf("project %s %s has details.workspace_id", event.Action, event.ID)
+			}
+			ids[event.Action] = event.ID.String()
+		}
+		if len(events) != 2 || len(ids) != 2 {
+			t.Fatalf("stored project events: %v, want one create and one update", ids)
+		}
+		assertFeed := func(label string, code int, rows []listedActivity) {
+			t.Helper()
+			if code != http.StatusOK {
+				t.Fatalf("%s: status %d", label, code)
+			}
+			for _, action := range []string{"create", "update"} {
+				if !slices.ContainsFunc(rows, func(row listedActivity) bool { return row.ID == ids[action] }) {
+					t.Errorf("%s lacks project %s %s", label, action, ids[action])
+				}
+			}
+		}
+		assertUsage := func(label string) {
+			t.Helper()
+			counts := usage()
+			// The create is the only one in the fixture, and the PATCH adds one update.
+			if counts["create"] != 1 || counts["update"] != before["update"]+1 {
+				t.Errorf("usage %s: %d creates and %d updates, want 1 and %d",
+					label, counts["create"], counts["update"], before["update"]+1)
+			}
+		}
+		code, live := f.list(t, orgQ, f.memberTok)
+		assertFeed("member's feed before deletion", code, live)
+		assertUsage("before deletion")
+		req = httptest.NewRequestWithContext(t.Context(), http.MethodDelete, projectPath, nil)
+		req.Header.Set("Authorization", "Bearer "+f.ownerTok)
+		w = httptest.NewRecorder()
+		f.router.ServeHTTP(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("deleting the project: %d %s", w.Code, w.Body.String())
+		}
+		code, retired := f.list(t, orgQ, f.memberTok)
+		if code != http.StatusOK {
+			t.Fatalf("member's organization feed after deletion: %d", code)
+		}
+		for _, row := range retired {
+			if row.ProjectID == f.open.ID.String() || row.ID == ids["create"] || row.ID == ids["update"] {
+				t.Errorf("member's feed retained activity from the deleted project: %+v", row)
+			}
+		}
+		code, owner := f.list(t, orgQ, f.ownerTok)
+		assertFeed("owner's feed after deletion", code, owner)
+		if !slices.ContainsFunc(owner, func(row listedActivity) bool {
+			return row.ProjectID == f.open.ID.String() && row.Type == "project" && row.Action == "delete"
+		}) {
+			t.Error("the owner's feed lacked the project delete event")
+		}
+		code, personal := f.list(t, "/api/v2/activities", f.ownerTok)
+		assertFeed("actor's personal feed after deletion", code, personal)
+		assertUsage("after deletion")
 	})
 }
 

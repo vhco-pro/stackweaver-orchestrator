@@ -15,7 +15,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
@@ -73,7 +72,7 @@ func NewAnalyticsHandler(
 // "Read all projects" permission, and the organization API token"; membership alone is not enough.
 func (h *AnalyticsHandler) mayReadAnalytics(c *gin.Context, userID, orgID uuid.UUID) bool {
 	ctx := c.Request.Context()
-	if kind, _ := c.Get("token_kind"); kind == models.APIKeyKindOrg {
+	if rbac.IsOrganizationToken(ctx) {
 		return true // the org wall has bound an organization token to this organization
 	}
 	readWorkspaces, err := h.rbacService.CheckOrgReadWorkspaces(ctx, userID, orgID)

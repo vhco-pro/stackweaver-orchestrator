@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -1205,9 +1204,12 @@ func requestOrigin(c *gin.Context) string {
 	return scheme + "://" + cmp.Or(c.GetHeader("Host"), c.Request.Host, "localhost:5173")
 }
 
-// runURL is the SPA page of a run, by names when the workspace carries its organization.
+// runURL returns the run detail link when a public app address is configured.
 func runURL(ws *models.Workspace, runID string) string {
-	origin := strings.TrimRight(cmp.Or(os.Getenv("STACKWEAVER_BASE_URL"), os.Getenv("STACKWEAVER_APP_URL"), "http://localhost:5173"), "/")
+	origin := vcsdispatch.StatusAppURL()
+	if origin == "" {
+		return ""
+	}
 	if org := ws.Project.Organization.Name; org != "" {
 		return fmt.Sprintf("%s/app/%s/workspaces/%s/runs/%s", origin, org, ws.Name, runID)
 	}

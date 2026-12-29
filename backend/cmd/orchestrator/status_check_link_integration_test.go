@@ -49,6 +49,8 @@ func TestPRStatusUsesRecordedLink(t *testing.T) {
 	require.NoError(t, err)
 	for _, provider := range []models.VCSProvider{models.VCSProviderGitHub, models.VCSProviderAzureDevOps} {
 		t.Run(string(provider), func(t *testing.T) {
+			t.Setenv("STACKWEAVER_APP_URL", "https://app.example.com/")
+			t.Setenv("STACKWEAVER_BASE_URL", "https://api.example.com")
 			create := func(row any, id func() any) {
 				t.Helper()
 				require.NoError(t, db.Create(row).Error)
@@ -109,12 +111,21 @@ func TestPRStatusUsesRecordedLink(t *testing.T) {
 			if !assertSingleLinkStatus(t, rec, wantPath, wantState, "All 1 workspace plans passed") {
 				return
 			}
+			wantURL := "https://app.example.com/app/" + org.Name + "/workspaces/" + ws.Name + "/runs/" + first.ID
+			if got := rec.posts[0].targetURL; got != wantURL {
+				t.Errorf("status target URL = %q, want %q", got, wantURL)
+			}
 
+			t.Setenv("STACKWEAVER_APP_URL", "")
+			t.Setenv("STACKWEAVER_BASE_URL", "")
 			require.NoError(t, db.Model(ws).Updates(map[string]any{"vcs_connection_id": replacement.ID, "vcs_repository": "infra/second"}).Error)
 			send(repository.PRStatusRun{Run: *other})
 			require.Len(t, rec.posts, 2)
 			require.Contains(t, rec.posts[1].path, "/second/")
 			require.Equal(t, "1 of 1 workspace plans failed", rec.posts[1].description)
+			if rec.posts[1].hasTargetURL {
+				t.Errorf("status includes target URL %q without a configured address", rec.posts[1].targetURL)
+			}
 			require.NoError(t, db.Model(first).Update("last_commit_status_state", "").Error)
 			rec.posts = nil
 			send(stale)

@@ -317,11 +317,13 @@ func (h *RunnerAgentHandler) tofuWorkloadIdentityEnv(run *models.Run, env map[st
 			setDefaults(env, map[string]string{
 				"TFC_WORKLOAD_IDENTITY_TOKEN": token,
 				"ARM_OIDC_TOKEN":              token,
-				"ARM_CLIENT_ID":               cfg.ClientID,
 				"ARM_SUBSCRIPTION_ID":         cfg.SubscriptionID,
 				"ARM_TENANT_ID":               cfg.TenantID,
 				"ARM_USE_OIDC":                "true",
 			})
+			if env["ARM_CLIENT_ID"] == "" && env["ARM_CLIENT_ID_FILE_PATH"] == "" {
+				env["ARM_CLIENT_ID"] = cfg.ClientID
+			}
 		},
 	}, env)
 }

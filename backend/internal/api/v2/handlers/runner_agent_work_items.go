@@ -119,6 +119,9 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 	ctx := c.Request.Context()
 	var gate handoutGate
 	art, prepErr := h.workItemArtifacts(ctx, item, &gate)
+	if art != nil {
+		art.Mirror = h.jobMirror()
+	}
 	// A missing required source or invalid configuration ends this work item.
 	settle := prepErr != nil && (errors.Is(prepErr, ansible.ErrInvalidInput) || errors.Is(prepErr, gorm.ErrRecordNotFound) || errors.Is(prepErr, repository.ErrVCSConnectionUnavailable))
 	var refusal string
@@ -357,7 +360,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 	// The sync and the identity tokens it is given run under at most the operator's current maximum.
 	item.TimeoutSeconds = settings.SyncTimeoutLimits(os.Getenv).Stored(item.TimeoutSeconds)
 	art := &runnercontract.WorkItemArtifacts{
-		ContractVersion: runnercontract.Version, JobID: item.ID, Kind: item.Kind, Mirror: h.mirror, TimeoutSeconds: item.TimeoutSeconds,
+		ContractVersion: runnercontract.Version, JobID: item.ID, Kind: item.Kind, TimeoutSeconds: item.TimeoutSeconds,
 	}
 	switch item.Kind {
 	case models.WorkItemRepositoryComparison:

@@ -538,7 +538,12 @@ func TestRunnerJobArtifacts_AnsibleCarriesEveryPerRunToken(t *testing.T) {
 	h.SetOIDCServices(repository.NewAzureOIDCConfigurationRepository(f.db), repository.NewAWSOIDCConfigurationRepository(f.db),
 		repository.NewGCPOIDCConfigurationRepository(f.db), repository.NewVaultOIDCConfigurationRepository(f.db),
 		oidc.NewTokenService(signingKey, "https://stackweaver.example.com"))
-	h.SetMirror(&runnercontract.Mirror{ProviderNetworkMirror: "https://mirror.example.test/providers/", PipIndexURL: "https://pip.example.test/simple"})
+	// These are fixture credentials.
+	h.SetMirror(&runnercontract.Mirror{
+		ProviderNetworkMirror: "https://operator:fixture@mirror.example.test/providers/",
+		PipIndexURL:           "https://operator:fixture@pip.example.test/simple",
+		GalaxyServers:         []runnercontract.GalaxyServer{{URL: "https://operator:fixture@galaxy.example.test/api/", Token: "fixture-token"}},
+	})
 	r := f.router(func(authed *gin.RouterGroup) { authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts) })
 
 	job := f.seedJob(t, nil, nil)
@@ -555,6 +560,14 @@ func TestRunnerJobArtifacts_AnsibleCarriesEveryPerRunToken(t *testing.T) {
 	mirror, _ := doc["mirror"].(map[string]any)
 	if mirror["provider_network_mirror"] != "https://mirror.example.test/providers/" || mirror["pip_index_url"] != "https://pip.example.test/simple" {
 		t.Errorf("mirror block = %v", doc["mirror"])
+	}
+	servers, _ := mirror["galaxy_servers"].([]any)
+	if len(servers) != 1 {
+		t.Fatalf("Galaxy servers = %v, want one", servers)
+	}
+	server, _ := servers[0].(map[string]any)
+	if server["url"] != "https://galaxy.example.test/api/" || server["token"] != nil {
+		t.Errorf("pool job's Galaxy server = %v, want only its address", server)
 	}
 }
 

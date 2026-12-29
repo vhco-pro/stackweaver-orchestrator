@@ -177,8 +177,8 @@ func (h *RunnerAgentHandler) jobLogLimits() logbuffer.Limits {
 	return logbuffer.Limits{MaxBytes: settings.JobLogMaxBytes(os.Getenv), TailBytes: logbuffer.DefaultTailBytes}
 }
 
-// SetMirror sets the deployment's mirror, proxy and CA block, served in every job's artifacts so a
-// job never depends on its launcher host's environment (#933, D2).
+// SetMirror sets the deployment's mirror, proxy and CA block. Job artifacts
+// receive the addresses and CA settings they need (#933, D2).
 func (h *RunnerAgentHandler) SetMirror(m *runnercontract.Mirror) {
 	h.mirror = m
 }
@@ -740,7 +740,11 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 		resp.HostedDepth = h.hostedDepth(runner)
 		resp.ReapRunners = h.lostPeers(runner)
 		if resp.CachePromotions = h.pendingPromotions(runner); len(resp.CachePromotions) > 0 {
-			resp.Mirror = h.mirror
+			if runner.IsHosted() {
+				resp.Mirror = h.mirror
+			} else {
+				resp.Mirror = h.jobMirror()
+			}
 		}
 	}
 	c.JSON(http.StatusOK, resp)
@@ -2213,7 +2217,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			JobID:           job.ID.String(),
 			JobType:         "ansible_job",
 			ContractVersion: runnercontract.Version,
-			Mirror:          h.mirror,
+			Mirror:          h.jobMirror(),
 			JobConfig: &AnsibleJobConfig{
 				JobType:        wireJobType(job),
 				Limit:          job.Limit,
@@ -2361,7 +2365,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 				}
 				// The stored file itself stays here. One saved before its Galaxy part was checked can
 				// break a rule, and then nothing of it is handed over.
-				stored, err := ansible.SplitStoredCfg(config.ConfigContent)
+				stored, err := ansible.SplitStoredCfg(string(config.ConfigContent))
 				if err != nil {
 					jobFailure = fmt.Sprintf("The %s's stored ansible.cfg has Galaxy settings that cannot be used: %v. Save the file again.", response.AnsibleCfgLevel, err)
 					jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
@@ -2637,7 +2641,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		WorkingDirectory: run.Workspace.WorkingDirectory,
 		Plan:             plan,
 		ProviderLock:     assignment,
-		Mirror:           h.mirror,
+		Mirror:           h.jobMirror(),
 	}
 	if !applying && (len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly) {
 		response.PlanOptions = &runnercontract.TofuPlanOptions{

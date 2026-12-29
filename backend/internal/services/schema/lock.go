@@ -40,7 +40,7 @@ var sessionSettings = []string{
 // bound to that connection. Afterwards it unlocks and discards the physical connection, so neither the
 // lock nor the session settings can reach the pool. A broken session fails every later statement:
 // a *sql.Conn never reconnects.
-func withLockedSession(ctx context.Context, db *gorm.DB, fn func(conn *gorm.DB) error) error {
+func withLockedSession(ctx context.Context, db *gorm.DB, twoRole bool, fn func(conn *gorm.DB) error) error {
 	return db.WithContext(ctx).Connection(func(pinned *gorm.DB) error {
 		sqlConn, _ := pinned.Statement.ConnPool.(*sql.Conn)
 		defer discard(sqlConn)
@@ -50,6 +50,11 @@ func withLockedSession(ctx context.Context, db *gorm.DB, fn func(conn *gorm.DB) 
 		for _, s := range sessionSettings {
 			if err := conn.Exec(s).Error; err != nil {
 				return fmt.Errorf("preparing the migration session: %w", err)
+			}
+		}
+		if twoRole {
+			if err := checkMigrationSearchPath(conn); err != nil {
+				return err
 			}
 		}
 		if err := takeLock(ctx, conn); err != nil {
@@ -72,7 +77,7 @@ const lockPollInterval = 500 * time.Millisecond
 func takeLock(ctx context.Context, conn *gorm.DB) error {
 	for waiting := false; ; waiting = true {
 		var got bool
-		if err := conn.Raw(`SELECT pg_try_advisory_lock(hashtextextended(?, 0))`, lockKey).Scan(&got).Error; err != nil {
+		if err := conn.Raw(`SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended(?, 0))`, lockKey).Scan(&got).Error; err != nil {
 			return fmt.Errorf("taking the migration lock: %w", err)
 		}
 		if got {
@@ -92,9 +97,9 @@ func takeLock(ctx context.Context, conn *gorm.DB) error {
 // checkLockHeld fails with ErrSessionAffinity when the current backend does not hold the lock.
 func checkLockHeld(db *gorm.DB) error {
 	var held bool
-	err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_locks
-		WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
-		  AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0))`, lockKey).Scan(&held).Error
+	err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+		WHERE locktype = 'advisory' AND pid = pg_catalog.pg_backend_pid() AND granted
+		  AND ((classid::bigint << 32) | objid::bigint) = pg_catalog.hashtextextended(?, 0))`, lockKey).Scan(&held).Error
 	if err != nil {
 		return fmt.Errorf("checking the migration lock: %w", err)
 	}
@@ -111,7 +116,7 @@ func unlock(parent context.Context, conn *sql.Conn) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, lockKey); err != nil {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended($1, 0))`, lockKey); err != nil {
 		logger.Warnf("Releasing the migration lock: %v (the connection is discarded, which releases it)", err)
 	}
 }

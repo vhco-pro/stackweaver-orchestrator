@@ -594,8 +594,7 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 		if err := edit.Check(storedValue); err != nil {
 			return nil, err
 		}
-		// AUD-044: a sensitivity change with no new value (a round-tripped mask included) also
-		// re-encrypts the stored value, so encrypted always says how it is stored.
+		// Seal retained sensitive plaintext even if the request edits only metadata.
 		sensitive := locked.Sensitive
 		if attrs.Sensitive != nil {
 			sensitive = *attrs.Sensitive

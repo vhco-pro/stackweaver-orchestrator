@@ -1049,6 +1049,9 @@
                     "type": "string",
                     "format": "date-time"
                   },
+                  "masked": {
+                    "type": "boolean"
+                  },
                   "scope": {
                     "type": "string"
                   },
@@ -6147,6 +6150,30 @@
           }
         }
       },
+      "audit-protections-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "audit-verifications-response": {
         "type": "object",
         "properties": {
@@ -7326,6 +7353,28 @@
         }
       },
       "delete-api-v2-notification-configurations-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-oidc-configurations-id-error-403": {
         "type": "object",
         "properties": {
           "errors": {
@@ -8953,6 +9002,9 @@
                     "type": "boolean"
                   },
                   "org:manage-vcs-settings": {
+                    "type": "boolean"
+                  },
+                  "org:manage-workload-identity": {
                     "type": "boolean"
                   },
                   "org:manage-workspaces": {
@@ -10867,6 +10919,25 @@
           }
         }
       },
+      "get-api-v2-organizations-name-ansible-config-effective-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-organizations-name-ansible-config-effective-error-404": {
         "type": "object",
         "properties": {
@@ -10894,12 +10965,23 @@
             "items": {
               "type": "object",
               "properties": {
+                "detail": {
+                  "type": "string"
+                },
                 "status": {
                   "type": "string"
                 },
                 "title": {
                   "type": "string"
                 }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "can-write": {
+                "type": "boolean"
               }
             }
           }
@@ -11672,12 +11754,23 @@
             "items": {
               "type": "object",
               "properties": {
+                "detail": {
+                  "type": "string"
+                },
                 "status": {
                   "type": "string"
                 },
                 "title": {
                   "type": "string"
                 }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "can-write": {
+                "type": "boolean"
               }
             }
           }
@@ -16954,6 +17047,10 @@
                     "name": {
                       "type": "string"
                     },
+                    "sso-provider-id": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "username": {
                       "type": "string"
                     },
@@ -20970,7 +21067,51 @@
           }
         }
       },
+      "patch-api-v2-oidc-configurations-id-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-oidc-configurations-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-oidc-configurations-id-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -21623,6 +21764,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "sso-provider-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "sso-team-id": {
                     "type": "string",
                     "nullable": true
@@ -21712,6 +21857,28 @@
         }
       },
       "patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -24212,6 +24379,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "sso-provider-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "sso-team-id": {
                     "type": "string",
                     "nullable": true
@@ -24305,6 +24476,28 @@
         }
       },
       "patch-api-v2-varsets-id-relationships-vars-variable_id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-varsets-id-relationships-vars-variable_id-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -25921,6 +26114,28 @@
         }
       },
       "patch-api-v2-workspaces-id-vars-variable_id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-workspaces-id-vars-variable_id-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -32693,7 +32908,51 @@
           "data"
         ]
       },
+      "post-api-v2-organizations-name-oidc-configurations-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-oidc-configurations-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-oidc-configurations-error-422": {
         "type": "object",
         "properties": {
           "errors": {
@@ -33710,6 +33969,10 @@
                   "organization-access": {
                     "type": "object",
                     "additionalProperties": true
+                  },
+                  "sso-provider-id": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "sso-team-id": {
                     "type": "string",
@@ -35756,6 +36019,9 @@
                 "type": "string"
               }
             }
+          },
+          "never_started": {
+            "type": "boolean"
           },
           "output": {
             "type": "string"
@@ -39678,25 +39944,7 @@
       },
       "post-api-v2-zitadel-actions-complement-token-55ebdc": {
         "type": "object",
-        "properties": {
-          "append_claims": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "key": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        }
+        "additionalProperties": true
       },
       "post-api-v2-zitadel-actions-complement-token-error-401": {
         "type": "object",
@@ -39778,20 +40026,6 @@
                   },
                   "isVerified": {
                     "type": "boolean"
-                  }
-                }
-              },
-              "metadata": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "key": {
-                      "type": "string"
-                    },
-                    "value": {
-                      "type": "string"
-                    }
                   }
                 }
               },
@@ -45964,6 +46198,10 @@
                         }
                       }
                     },
+                    "sso-provider-id": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "sso-team-id": {
                       "type": "string",
                       "nullable": true
@@ -46200,6 +46438,10 @@
                         "type": "boolean"
                       }
                     }
+                  },
+                  "sso-provider-id": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "sso-team-id": {
                     "type": "string",
@@ -50597,6 +50839,36 @@
         "tags": [
           "admin"
         ]
+      }
+    },
+    "/api/v2/admin/audit-protection": {
+      "get": {
+        "operationId": "get-api-v2-admin-audit-protection",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/audit-protections-response"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/admin/audit-protection",
+        "tags": [
+          "admin"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-admin-audit-protection",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/organizations": {
@@ -60539,6 +60811,30 @@
           "204": {
             "description": "Success. No content."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "requires-owner-permission": {
+                    "summary": "Only organization owners may change an OIDC configuration.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "You do not have permission to manage OIDC configurations. This requires membership of the organization's owners team.",
+                          "status": "403",
+                          "title": "Forbidden"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-oidc-configurations-id-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -60650,6 +60946,30 @@
             },
             "description": "Bad Request"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "requires-owner-permission": {
+                    "summary": "Only organization owners may change an OIDC configuration.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "You do not have permission to manage OIDC configurations. This requires membership of the organization's owners team.",
+                          "status": "403",
+                          "title": "Forbidden"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-oidc-configurations-id-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -60659,6 +60979,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "invalid-vault-ca-certificate": {
+                    "summary": "The Vault CA value must contain a usable PEM certificate or be empty.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "encoded-cacert must contain a usable PEM certificate, either as text or base64-encoded",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-oidc-configurations-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/oidc-configurations/:id",
@@ -61397,9 +61741,36 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-configs-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "no-organization-config": {
+                    "summary": "When the organization has no saved file, the response includes the caller's write permission for this scope.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "No configuration is saved for this scope.",
+                          "status": "404",
+                          "title": "Ansible config not found"
+                        }
+                      ],
+                      "meta": {
+                        "can-write": true
+                      }
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/get-api-v2-organizations-name-ansible-config-error-404"
                 }
@@ -61408,10 +61779,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "GET /api/v2/organizations/:name/ansible-config",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-organizations-name-ansible-config",
+          "pagination": []
+        }
       },
       "put": {
         "operationId": "put-api-v2-organizations-name-ansible-config",
@@ -61502,9 +61882,55 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-configs-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-selectors": {
+                    "summary": "The workspace belongs to a different project than the requested project.",
+                    "value": {
+                      "errors": [
+                        {
+                          "status": "400",
+                          "title": "The workspace does not belong to the requested project"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-organizations-name-ansible-config-effective-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "no-effective-config": {
+                    "summary": "No file is saved at any of the requested scopes.",
+                    "value": {
+                      "errors": [
+                        {
+                          "status": "404",
+                          "title": "No ansible config found at any scope"
+                        }
+                      ]
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/get-api-v2-organizations-name-ansible-config-effective-error-404"
                 }
@@ -61513,10 +61939,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "GET /api/v2/organizations/:name/ansible-config/effective",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-organizations-name-ansible-config-effective",
+          "pagination": []
+        }
       }
     },
     "/api/v2/organizations/{name}/ansible/adhoc-modules": {
@@ -64690,6 +65125,30 @@
             },
             "description": "Success"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "requires-owner-permission": {
+                    "summary": "The caller lacks permission to create an OIDC configuration.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "You do not have permission to manage OIDC configurations. This requires membership of the organization's owners team.",
+                          "status": "403",
+                          "title": "Forbidden"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-oidc-configurations-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -64699,6 +65158,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "provider-already-registered": {
+                    "summary": "The organization already has a configuration for this provider.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "The organization already has a GCP OIDC configuration. Update that one, or delete it first.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-oidc-configurations-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/oidc-configurations",
@@ -68347,6 +68830,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sensitive-needs-value": {
+                    "summary": "The edit makes a sensitive variable non-sensitive without supplying a new value.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "A sensitive variable's stored value cannot be revealed. Enter a new value to make the variable non-sensitive.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/organizations/:name/varsets/:id/relationships/vars/:variable_id",
@@ -70206,9 +70713,36 @@
           }
         ],
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ansible-configs-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
           "404": {
             "content": {
               "application/json": {
+                "examples": {
+                  "no-project-config": {
+                    "summary": "When the project has no saved file, the response includes the caller's write permission for this scope.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "No configuration is saved for this scope.",
+                          "status": "404",
+                          "title": "Ansible config not found"
+                        }
+                      ],
+                      "meta": {
+                        "can-write": true
+                      }
+                    }
+                  }
+                },
                 "schema": {
                   "$ref": "#/components/schemas/get-api-v2-projects-id-ansible-config-error-404"
                 }
@@ -70217,10 +70751,19 @@
             "description": "Not Found"
           }
         },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
         "summary": "GET /api/v2/projects/:id/ansible-config",
         "tags": [
           "ansible-config"
-        ]
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-projects-id-ansible-config",
+          "pagination": []
+        }
       },
       "put": {
         "operationId": "put-api-v2-projects-id-ansible-config",
@@ -76591,6 +77134,7 @@
                     "allow-member-token-management": false,
                     "description": "Updated by the golden write harness",
                     "name": "golden-write-renamed",
+                    "sso-provider-id": "golden-write-idp",
                     "sso-team-id": "golden-write-idp-group",
                     "visibility": "secret"
                   },
@@ -77899,6 +78443,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sensitive-needs-value": {
+                    "summary": "The edit makes a sensitive variable non-sensitive without supplying a new value.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "A sensitive variable's stored value cannot be revealed. Enter a new value to make the variable non-sensitive.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-varsets-id-relationships-vars-variable_id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/varsets/:id/relationships/vars/:variable_id",
@@ -82602,6 +83170,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "sensitive-needs-value": {
+                    "summary": "The edit makes a sensitive variable non-sensitive without supplying a new value.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "A sensitive variable's stored value cannot be revealed. Enter a new value to make the variable non-sensitive.",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-vars-variable_id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/workspaces/:id/vars/:variable_id",

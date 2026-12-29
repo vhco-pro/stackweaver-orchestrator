@@ -3,15 +3,14 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -371,14 +370,7 @@ func mapRunStatusToCheckState(run *models.Run) (vcs.StatusState, string, bool) {
 	case models.RunStatusPlanned, models.RunStatusPostPlanCompleted, models.RunStatusPlannedAndFinished:
 		return vcs.StatusStateSuccess, buildPlannedDescription(run), true
 	case models.RunStatusErrored:
-		desc := "Terraform plan failed"
-		if run.ErrorMessage != "" {
-			desc = fmt.Sprintf("Terraform plan failed: %s", run.ErrorMessage)
-			if len(desc) > 140 {
-				desc = desc[:137] + "..."
-			}
-		}
-		return vcs.StatusStateFailure, desc, true
+		return vcs.StatusStateFailure, "Terraform plan failed", true
 	case models.RunStatusCancelled, models.RunStatusForceCanceled:
 		return vcs.StatusStateError, "Terraform plan was cancelled", true
 	case models.RunStatusDiscarded:
@@ -420,9 +412,12 @@ func buildPlannedDescription(run *models.Run) string {
 	return "planned: no changes"
 }
 
-// buildTargetURL generates the run detail URL for status check links.
+// buildTargetURL returns the run detail link when a public app address is configured.
 func buildTargetURL(workspace *models.Workspace, runID string) string {
-	baseURL := strings.TrimRight(cmp.Or(os.Getenv("STACKWEAVER_BASE_URL"), os.Getenv("STACKWEAVER_APP_URL"), "http://localhost:5173"), "/")
+	baseURL := vcsdispatch.StatusAppURL()
+	if baseURL == "" {
+		return ""
+	}
 	if workspace.Project.ID != (uuid.UUID{}) && workspace.Project.Organization.ID != (uuid.UUID{}) && workspace.Project.Organization.Name != "" {
 		return fmt.Sprintf("%s/app/%s/workspaces/%s/runs/%s", baseURL, workspace.Project.Organization.Name, workspace.Name, runID)
 	}

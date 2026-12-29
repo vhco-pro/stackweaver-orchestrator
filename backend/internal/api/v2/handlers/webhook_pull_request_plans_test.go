@@ -7,6 +7,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -185,37 +186,89 @@ func TestWebhookRetargetsPullRequestWithoutANewHead(t *testing.T) {
 }
 
 func TestWebhookPullRequestStatusUsesConfiguredAppURL(t *testing.T) {
-	f := setupCapture(t)
-	t.Setenv("STACKWEAVER_BASE_URL", "")
-	t.Setenv("STACKWEAVER_APP_URL", "https://app.example.test/")
-	f.handler.statusService = vcs.NewGitHubStatusService(f.githubManager.GetService())
-	posted := make(chan string, 1)
-	f.githubMux.HandleFunc("POST /repos/{owner}/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
-		var status struct {
-			TargetURL string `json:"target_url"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&status); err != nil {
-			http.Error(w, "invalid status", http.StatusBadRequest)
-			return
-		}
-		posted <- status.TargetURL
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{}`))
-	})
+	for _, tc := range []struct {
+		name, base, app, wantBase string
+	}{
+		{name: "app only", app: "https://app.example.test/", wantBase: "https://app.example.test"},
+		{name: "app takes precedence", base: "https://api.example.test", app: "https://app.example.test/stack/", wantBase: "https://app.example.test/stack"},
+		{name: "neither set"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupCapture(t)
+			t.Setenv("STACKWEAVER_BASE_URL", tc.base)
+			t.Setenv("STACKWEAVER_APP_URL", tc.app)
+			f.handler.statusService = vcs.NewGitHubStatusService(f.githubManager.GetService())
+			captureStatus := func(posted chan<- map[string]json.RawMessage) http.HandlerFunc {
+				return func(w http.ResponseWriter, r *http.Request) {
+					var status map[string]json.RawMessage
+					if err := json.NewDecoder(r.Body).Decode(&status); err != nil || status == nil {
+						http.Error(w, "invalid status", http.StatusBadRequest)
+						return
+					}
+					posted <- status
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{}`))
+				}
+			}
+			githubPosted := make(chan map[string]json.RawMessage, 1)
+			f.githubMux.HandleFunc("POST /repos/{owner}/{repo}/statuses/{sha}", captureStatus(githubPosted))
 
-	f.github(t, "pull_request", f.githubPullRequest(captureHead))
-	pairs := f.pairs(t, f.wsApp)
-	if len(pairs) != 1 {
-		t.Fatalf("queued %d runs, want one", len(pairs))
-	}
-	want := "https://app.example.test/app/" + f.org.Name + "/workspaces/" + f.wsApp.Name + "/runs/" + pairs[0].run.ID
-	select {
-	case got := <-posted:
-		if got != want {
-			t.Errorf("status link = %q, want %q", got, want)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no pending status was posted")
+			azurePosted := make(chan map[string]json.RawMessage, 1)
+			azureMux := http.NewServeMux()
+			azureMux.HandleFunc("POST dev.azure.com/"+f.adoOrg+"/infra/_apis/git/repositories/{repo}/pullRequests/7/statuses", captureStatus(azurePosted))
+			azure, err := vcs.NewAzureDevOpsManagerWithHTTPClient(http.Client{
+				Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+					w := httptest.NewRecorder()
+					azureMux.ServeHTTP(w, r)
+					return w.Result(), nil
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.handler.adoStatusService = vcs.NewAzureDevOpsStatusService(azure, nil)
+
+			for _, provider := range []struct {
+				name, targetKey string
+				workspace       *models.Workspace
+				deliver         func(*testing.T)
+				posted          <-chan map[string]json.RawMessage
+			}{
+				{"GitHub", "target_url", f.wsApp, func(t *testing.T) { f.github(t, "pull_request", f.githubPullRequest(captureHead)) }, githubPosted},
+				{"Azure DevOps", "targetUrl", f.wsADO, func(t *testing.T) { f.azure(t, f.adoPullRequest(captureHead)) }, azurePosted},
+			} {
+				t.Run(provider.name, func(t *testing.T) {
+					provider.deliver(t)
+					pairs := f.pairs(t, provider.workspace)
+					if len(pairs) != 1 {
+						t.Fatalf("queued %d runs, want one", len(pairs))
+					}
+					select {
+					case status := <-provider.posted:
+						if string(status["state"]) != `"pending"` {
+							t.Errorf("status state = %s, want pending", status["state"])
+						}
+						rawURL, present := status[provider.targetKey]
+						if tc.wantBase == "" {
+							if present {
+								t.Errorf("status includes %s = %s, want key omitted", provider.targetKey, rawURL)
+							}
+							return
+						}
+						want := tc.wantBase + "/app/" + f.org.Name + "/workspaces/" + provider.workspace.Name + "/runs/" + pairs[0].run.ID
+						if !present {
+							t.Fatalf("status omits %s, want %q", provider.targetKey, want)
+						}
+						var got string
+						if err := json.Unmarshal(rawURL, &got); err != nil || got != want {
+							t.Errorf("status %s = %s, want %q", provider.targetKey, rawURL, want)
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("no pending status was posted")
+					}
+				})
+			}
+		})
 	}
 }

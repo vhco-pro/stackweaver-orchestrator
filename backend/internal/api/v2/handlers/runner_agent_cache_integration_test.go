@@ -59,6 +59,7 @@ func (f *agentPrepFixture) cacheRouterWithHandler(store *snapshotStore) (*gin.En
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
 		authed.GET("/cache/:kind/:sha256", middleware.RequireRunnerToken(), h.GetCacheEntry)
 		authed.PUT("/cache/:kind/:sha256", middleware.RequireRunnerToken(), h.PutCacheEntry)
+		authed.POST("/cache/promotions/:id/drop", middleware.RequireRunnerToken(), h.DropCachePromotion)
 	}), svc, h
 }
 
@@ -224,7 +225,7 @@ func TestCache_PutRehashesTheBody(t *testing.T) {
 	sum := sha256Hex(body)
 	null := runnercontract.CacheEntry{Kind: runnercontract.CacheKindProvider, Name: "registry.opentofu.org/hashicorp/null", Version: "3.2.4", Platform: "linux_amd64"}
 	meta := uploadQuery(f.seedPromotion(t, f.orgA, &f.poolA, f.runnerA1, null), null)
-	meta.Set("source", "https://registry.opentofu.org/v1/providers/hashicorp/null/3.2.4/download/linux/amd64")
+	meta.Set("source", "https://reader:mirror-pass@registry.opentofu.org/v1/providers/hashicorp/null/3.2.4/download/linux/amd64?token=mirror-query")
 
 	if got := cacheDo(t, r, "a1", http.MethodPut, cachePath("provider", sha256Hex([]byte("something else")), meta), body); got.Code != http.StatusUnprocessableEntity {
 		t.Errorf("a body that does not hash to its key: %d, want 422 (%s)", got.Code, got.Body.String())
@@ -253,6 +254,9 @@ func TestCache_PutRehashesTheBody(t *testing.T) {
 	}
 	if row.Name != "registry.opentofu.org/hashicorp/null" || row.Version != "3.2.4" || row.Platform != "linux_amd64" || row.SizeBytes != int64(len(body)) || row.Verification != models.CacheVerified {
 		t.Errorf("the cache row = %+v", row)
+	}
+	if want := "https://registry.opentofu.org/v1/providers/hashicorp/null/3.2.4/download/linux/amd64"; row.SourceURL != want {
+		t.Errorf("the stored source = %q, want %q", row.SourceURL, want)
 	}
 
 	// A customer launcher writes only its pool's organization's prefix.
@@ -526,7 +530,8 @@ func TestCache_UploadWhoseObjectWasRemovedIsRepeated(t *testing.T) {
 func TestCache_RepeatedUploadIsHarmless(t *testing.T) {
 	hf := setupHostedRunnerFixture(t)
 	f := hf.agentPrepFixture
-	r, _ := f.cacheRouter(newSnapshotStore())
+	store := newSnapshotStore()
+	r, _ := f.cacheRouter(store)
 	hostedOrg, _ := hf.hostedOrgRun(t, "promo")
 	f.cleanupCacheRows(t, f.orgA, hostedOrg)
 	hostedPool := f.cachePool(t, hostedOrg)
@@ -576,5 +581,25 @@ func TestCache_RepeatedUploadIsHarmless(t *testing.T) {
 	pending := f.seedPromotion(t, hostedOrg, &hostedPool, hf.runner, tofu)
 	if got := cacheDo(t, r, "hosted", http.MethodGet, cachePath("tofu", sha256Hex(body), uploadQuery(pending, tofu)), nil); got.Code != http.StatusForbidden {
 		t.Errorf("a read naming a promotion: %d, want 403 (a promotion authorizes its upload only)", got.Code)
+	}
+	if got := cacheDo(t, r, "hosted", http.MethodPost, "/api/v2/runner/cache/promotions/"+pending.ID.String()+"/drop",
+		[]byte(`{"reason":"source unavailable","poisoned":false}`)); got.Code != http.StatusOK || got.Body.String() != `{"status":"dropped"}` {
+		t.Fatalf("hosted launcher dropping its promotion: %d %s", got.Code, got.Body.String())
+	}
+	before, err := store.List(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cacheDo(t, r, "hosted", http.MethodPut, cachePath("tofu", sha256Hex(other), uploadQuery(pending, tofu)), other); got.Code != http.StatusForbidden {
+		t.Errorf("hosted launcher uploading after its drop: %d %s, want 403", got.Code, got.Body.String())
+	}
+	if err := f.db.Take(&pending, "id = ?", pending.ID).Error; err != nil || pending.Status != models.CachePromotionDropped {
+		t.Fatalf("promotion after refused upload: %s (%v)", pending.Status, err)
+	}
+	if n := f.cacheRows(t, hostedOrg); n != 1 {
+		t.Errorf("cache rows after the refused upload = %d, want 1", n)
+	}
+	if after, err := store.List(t.Context(), ""); err != nil || len(after) != len(before) {
+		t.Errorf("cache objects after the refused upload = %d, want %d (%v)", len(after), len(before), err)
 	}
 }

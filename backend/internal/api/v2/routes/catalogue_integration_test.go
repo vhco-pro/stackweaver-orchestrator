@@ -98,7 +98,16 @@ func TestCatalogueEligibilityMatchesTheRouter(t *testing.T) {
 		}
 		// The harness's own request for the route, its golden query and parameter overrides
 		// included, sent live: the same call the recorder makes, without reading any fixture.
-		status := h.capture(t, h.router, rt.Method, rt.Path).Status
+		var status int
+		switch rt.Path {
+		case "/api/v2/organizations/:name/ansible-config",
+			"/api/v2/organizations/:name/ansible-config/effective",
+			"/api/v2/projects/:id/ansible-config":
+			// A saved configuration is what these reads answer with, as the recorder seeds it.
+			t.Run(rt.Path, func(t *testing.T) { status = captureAnsibleConfigRead(t, h, rt.Path).Status })
+		default:
+			status = h.capture(t, h.router, rt.Method, rt.Path).Status
+		}
 		callable := status >= 200 && status < 300
 		key := "GET " + openAPIPath(rt.Path)
 		if callable != inCatalogue[key] {

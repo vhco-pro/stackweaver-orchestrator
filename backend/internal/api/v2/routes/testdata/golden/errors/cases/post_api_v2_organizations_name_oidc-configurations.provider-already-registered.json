@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/oidc-configurations",
+  "case": "provider-already-registered",
+  "summary": "The organization already has a configuration for this provider.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "The organization already has a GCP OIDC configuration. Update that one, or delete it first.",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

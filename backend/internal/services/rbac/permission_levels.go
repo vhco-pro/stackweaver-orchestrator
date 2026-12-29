@@ -57,6 +57,7 @@ var permissionLevels = map[Permission]string{
 	PermissionOrgManageTeams:              "admin",
 	PermissionOrgManageOrganizationAccess: "admin",
 	PermissionOrgManageVCSSettings:        "admin",
+	PermissionOrgManageWorkloadIdentity:   "admin",
 	PermissionOrgManageAgentPools:         "admin",
 }
 

@@ -9,6 +9,7 @@
           "allow-member-token-management": false,
           "description": "Updated by the golden write harness",
           "name": "golden-write-renamed",
+          "sso-provider-id": "golden-write-idp",
           "sso-team-id": "golden-write-idp-group",
           "visibility": "secret"
         },
@@ -37,6 +38,10 @@
                 "organization-access": {
                   "type": "object",
                   "additionalProperties": true
+                },
+                "sso-provider-id": {
+                  "type": "string",
+                  "nullable": true
                 },
                 "sso-team-id": {
                   "type": "string",
@@ -111,6 +116,7 @@
           "can-update-organization-access": true,
           "can-update-visibility": true
         },
+        "sso-provider-id": "golden-write-idp",
         "sso-team-id": "golden-write-idp-group",
         "users-count": 3,
         "visibility": "secret"

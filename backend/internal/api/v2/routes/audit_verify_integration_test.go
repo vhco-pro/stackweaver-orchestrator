@@ -8,15 +8,20 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/core/audit/audittest"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -48,7 +53,39 @@ func newVerifyFixture(t *testing.T) *verifyFixture {
 	return seedVerifyFixture(t, &verifyFixture{af: af, name: name, db: db})
 }
 
-func seedVerifyFixture(t *testing.T, f *verifyFixture) *verifyFixture {
+func newTwoRoleVerifyFixture(t *testing.T) *verifyFixture {
+	t.Helper()
+	t.Setenv("DEV_INSECURE_KEY", "1")
+	f := audittest.New(t)
+	name := f.TwoRoleDatabase(true)
+	dsn, err := f.DSN(name, audittest.Migration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", schema.MigrationPreflightSearchPath)
+	u.RawQuery = q.Encode()
+	migration, err := dbtest.Open(t, u.String(), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := f.Open(name, audittest.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Migrate(t.Context(), migration, schema.Options{
+		TwoRole: &schema.TwoRole{MigrationLogin: name + "_mig", Runtime: runtime},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return seedVerifyFixture(t, &verifyFixture{af: f, name: name, db: runtime}, routes.WithAuditProtection(handlers.AuditProtectionTwoRole))
+}
+
+func seedVerifyFixture(t *testing.T, f *verifyFixture, options ...routes.Option) *verifyFixture {
 	t.Helper()
 	db := f.db
 	f.tokens = map[string]string{}
@@ -125,7 +162,7 @@ func seedVerifyFixture(t *testing.T, f *verifyFixture) *verifyFixture {
 		f.sessions[role] = &http.Cookie{Name: auth.SessionCookieName, Value: raw}
 	}
 	gin.SetMode(gin.TestMode)
-	f.router = buildHarnessRouter(t, db, f.authService, identityFromEnv())
+	f.router = buildHarnessRouterWithExchange(t, db, f.authService, identityFromEnv(), nil, fixtureExchangeClient(t), options...)
 	return f
 }
 
@@ -192,12 +229,17 @@ func TestAuditVerifyRoutes(t *testing.T) {
 		if r := f.post(t, f.router, unknownPath, "", f.sessions["owner"]); r.code != http.StatusNotFound {
 			t.Fatalf("session, unknown organization: %d", r.code)
 		}
-		for _, kind := range []string{"owner-user", "member-user", "organization", "team", "audit-trail", "job"} {
+		for _, kind := range []string{"owner-user", "member-user", "organization", "team", "job"} {
 			if r := f.post(t, f.router, orgPath, f.tokens[kind], nil); r.code != http.StatusForbidden {
 				t.Fatalf("%s token, known organization: %d, want 403 (%s)", kind, r.code, r.body)
 			}
 			if r := f.post(t, f.router, unknownPath, f.tokens[kind], nil); r.code != http.StatusNotFound {
 				t.Fatalf("%s token, unknown organization: %d, want 404 (%s)", kind, r.code, r.body)
+			}
+		}
+		for _, path := range []string{orgPath, unknownPath} {
+			if r := f.post(t, f.router, path, f.tokens["audit-trail"], nil); r.code != http.StatusForbidden {
+				t.Fatalf("audit trail token on the verification route: %d, want 403", r.code)
 			}
 		}
 		if r := f.post(t, f.router, orgPath, "", nil); r.code != http.StatusUnauthorized {
@@ -265,4 +307,22 @@ func TestAuditVerifyRoutes(t *testing.T) {
 			t.Fatalf("deleted organization's chain: %+v", r)
 		}
 	})
+}
+
+func TestAuditVerifyRouteRefusesCatalogueDrift(t *testing.T) {
+	f := newTwoRoleVerifyFixture(t)
+	const path = "/api/v2/admin/audit-events/actions/verify"
+	verify := func() verifyResult { return f.post(t, f.router, path, f.tokens["admin-platform"], nil) }
+	if err := audittest.InsertEvent(f.af, f.name, "public", audittest.App, audittest.EventRow{Action: "update", ResourceType: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if result := verify(); result.code != http.StatusOK || result.verdict != "intact" || result.through != float64(1) {
+		t.Fatalf("before drift: %+v", result)
+	}
+	if err := f.af.Exec(f.name, audittest.Migration, `ALTER TABLE public.audit_logs DISABLE TRIGGER audit_logs_no_update`); err != nil {
+		t.Fatal(err)
+	}
+	if result := verify(); result.code != http.StatusInternalServerError || result.verdict != "" {
+		t.Fatalf("after disabling the trigger: %+v, want 500 without a verdict", result)
+	}
 }

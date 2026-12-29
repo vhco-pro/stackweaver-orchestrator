@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 )
@@ -179,5 +180,77 @@ func TestRunCreateConfigurationVersion_ImplicitWithoutUsableIsRefused(t *testing
 	}
 	if n := f.runCount(t); n != 0 {
 		t.Fatalf("%d refused run(s) were stored", n)
+	}
+}
+
+func TestRunCreate_UnavailableBindingLeavesPreviousRunPlanned(t *testing.T) {
+	f := setupRunCreateConfigurationVersions(t)
+	cv := f.seedConfigurationVersion(t, models.ConfigurationVersionStatusUploaded, false, 0)
+	previous := &models.Run{
+		WorkspaceID: f.workspace, ConfigurationVersionID: &cv.ID,
+		Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPlanned,
+	}
+	if err := f.runRepo.Create(previous, f.projectA); err != nil {
+		t.Fatal(err)
+	}
+	// A stored hosted binding reference can become unavailable if the operator renames it.
+	binding := models.HostedIdentityBindingID("retired-" + uuid.NewString())
+	if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).
+		Update("identity_binding_id", binding).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rec := f.postRunDocument(t, map[string]any{"message": "replacement"}, cv.ID)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "identity binding") {
+		t.Fatalf("run create = %d %s, want 422 naming the unavailable identity binding", rec.Code, rec.Body.String())
+	}
+	if count := f.runCount(t); count != 1 {
+		t.Fatalf("workspace has %d runs, want only the previous run", count)
+	}
+	run, err := f.runRepo.GetByID(previous.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != models.RunStatusPlanned || run.CompletedAt != nil {
+		t.Fatalf("previous run after rejected create = %s, completed at %v, want planned and awaiting confirmation", run.Status, run.CompletedAt)
+	}
+}
+
+func TestRunCreate_RejectedInsertLeavesPreviousRunPlanned(t *testing.T) {
+	f := setupRunCreateScope(t)
+	previous := &models.Run{
+		WorkspaceID: f.workspace, ConfigurationVersionID: &f.baseline,
+		Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPlanned,
+	}
+	if err := f.runRepo.Create(previous, f.projectA); err != nil {
+		t.Fatal(err)
+	}
+
+	// JSON accepts the escaped NUL in a string. PostgreSQL rejects it in a text column.
+	rec := f.postRunDocument(t, map[string]any{"message": "replacement\x00"}, f.baseline)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "Could not create the run") {
+		t.Fatalf("run create = %d %s, want 500 from run creation", rec.Code, rec.Body.String())
+	}
+	if count := f.runCount(t); count != 1 {
+		t.Fatalf("workspace has %d runs, want only the previous run", count)
+	}
+	run, err := f.runRepo.GetByID(previous.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != models.RunStatusPlanned || run.CompletedAt != nil {
+		t.Fatalf("previous run after rejected insert = %s, completed at %v, want planned and awaiting confirmation", run.Status, run.CompletedAt)
+	}
+
+	rec = f.postRunDocument(t, map[string]any{"message": "replacement"}, f.baseline)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("valid replacement = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	run, err = f.runRepo.GetByID(previous.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != models.RunStatusCancelled || run.CompletedAt == nil {
+		t.Fatalf("previous run after accepted replacement = %s, completed at %v, want canceled and completed", run.Status, run.CompletedAt)
 	}
 }

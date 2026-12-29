@@ -7,10 +7,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -26,7 +26,12 @@ type AzureOIDCConfigurationHandlerV2 struct {
 	orgRepo     *repository.OrganizationRepository
 	authService *auth.Service
 	rbacService *rbac.Service
+	// recorder writes the configuration's create, update and delete events; nil records nothing.
+	recorder coreaudit.Recorder
 }
+
+// SetRecorder sets the audit recorder the configuration's writers use.
+func (h *AzureOIDCConfigurationHandlerV2) SetRecorder(r coreaudit.Recorder) { h.recorder = r }
 
 // NewAzureOIDCConfigurationHandlerV2 creates an AzureOIDCConfigurationHandlerV2.
 func NewAzureOIDCConfigurationHandlerV2(
@@ -116,15 +121,7 @@ func (h *AzureOIDCConfigurationHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// RBAC: user must be in the organization
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage OIDC configurations")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, org.ID) {
 		return
 	}
 
@@ -140,16 +137,13 @@ func (h *AzureOIDCConfigurationHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Validate required fields
-	if req.Data.Attributes.ClientID == "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "client-id is required")
+	if !validateOIDCRegistrationField(c, "client-id", req.Data.Attributes.ClientID) {
 		return
 	}
-	if req.Data.Attributes.SubscriptionID == "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "subscription-id is required")
+	if !validateOIDCRegistrationField(c, "subscription-id", req.Data.Attributes.SubscriptionID) {
 		return
 	}
-	if req.Data.Attributes.TenantID == "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "tenant-id is required")
+	if !validateOIDCRegistrationField(c, "tenant-id", req.Data.Attributes.TenantID) {
 		return
 	}
 
@@ -160,18 +154,14 @@ func (h *AzureOIDCConfigurationHandlerV2) Create(c *gin.Context) {
 		OrganizationID: org.ID,
 	}
 
-	if err := h.configRepo.Create(config); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create Azure OIDC configuration")
+	if err := h.configRepo.Create(config, func(tx *gorm.DB) error {
+		return recordOIDCConfigChange(c, h.recorder, tx, "create", azureOIDCConfigType, config.ID, org.ID, map[string]any{"client_id": config.ClientID, "subscription_id": config.SubscriptionID, "tenant_id": config.TenantID})
+	}); err != nil {
+		writeOIDCConfigCreateError(c, "an Azure", err)
 		return
 	}
 
-	// Reload with organization preloaded
-	config, err = h.configRepo.GetByID(config.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to reload Azure OIDC configuration")
-		return
-	}
-
+	config.Organization = org
 	jsonapi.WriteDocument(c, http.StatusCreated, formatAzureOIDCConfigResponse(config))
 }
 
@@ -190,15 +180,7 @@ func (h *AzureOIDCConfigurationHandlerV2) Read(c *gin.Context) {
 		return
 	}
 
-	// RBAC: user must be in the organization
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
-	if err != nil || !ok {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to read OIDC configurations", "OIDC configuration not found")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, config.OrganizationID) {
 		return
 	}
 
@@ -220,15 +202,7 @@ func (h *AzureOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// RBAC: user must be in the organization
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
-	if err != nil || !ok {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to manage OIDC configurations", "OIDC configuration not found")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, config.OrganizationID) {
 		return
 	}
 
@@ -249,21 +223,33 @@ func (h *AzureOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 	// Build update map with only non-nil fields (partial update)
 	updates := make(map[string]interface{})
 	if req.Data.Attributes.ClientID != nil {
+		if !validateOIDCRegistrationField(c, "client-id", *req.Data.Attributes.ClientID) {
+			return
+		}
 		updates["client_id"] = *req.Data.Attributes.ClientID
 	}
 	if req.Data.Attributes.SubscriptionID != nil {
+		if !validateOIDCRegistrationField(c, "subscription-id", *req.Data.Attributes.SubscriptionID) {
+			return
+		}
 		updates["subscription_id"] = *req.Data.Attributes.SubscriptionID
 	}
 	if req.Data.Attributes.TenantID != nil {
+		if !validateOIDCRegistrationField(c, "tenant-id", *req.Data.Attributes.TenantID) {
+			return
+		}
 		updates["tenant_id"] = *req.Data.Attributes.TenantID
 	}
 
 	if len(updates) > 0 {
-		config, err = h.configRepo.Update(configID, updates)
+		updated, err := h.configRepo.Update(configID, updates, func(tx *gorm.DB) error {
+			return recordOIDCConfigChange(c, h.recorder, tx, "update", azureOIDCConfigType, config.ID, config.OrganizationID, updates)
+		})
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update OIDC configuration")
+			writeOIDCConfigChangeError(c, "update", err)
 			return
 		}
+		config = updated
 	}
 
 	jsonapi.WriteDocument(c, http.StatusOK, formatAzureOIDCConfigResponse(config))
@@ -284,22 +270,15 @@ func (h *AzureOIDCConfigurationHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 
-	// RBAC: user must be in the organization
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
-	if err != nil || !ok {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to manage OIDC configurations", "OIDC configuration not found")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, config.OrganizationID) {
 		return
 	}
 
-	if err := h.configRepo.Delete(configID); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete OIDC configuration")
+	if err := h.configRepo.Delete(configID, func(tx *gorm.DB) error {
+		return recordOIDCConfigChange(c, h.recorder, tx, "delete", azureOIDCConfigType, config.ID, config.OrganizationID, nil)
+	}); err != nil {
+		writeOIDCConfigChangeError(c, "delete", err)
 		return
 	}
-
 	c.Status(http.StatusNoContent)
 }

@@ -1,0 +1,15 @@
+{
+  "method": "GET",
+  "path": "/api/v2/organizations/:name/ansible-config/effective",
+  "case": "conflicting-selectors",
+  "summary": "The workspace belongs to a different project than the requested project.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "status": "400",
+        "title": "The workspace does not belong to the requested project"
+      }
+    ]
+  }
+}

@@ -137,12 +137,6 @@
         "email": "avery.diaz@example.com",
         "isVerified": true
       },
-      "metadata": [
-        {
-          "key": "sso_groups",
-          "value": "WyJwbGF0Zm9ybS1lbmdpbmVlcmluZyIsInNlY3VyaXR5Il0="
-        }
-      ],
       "profile": {
         "familyName": "Diaz",
         "givenName": "Avery"

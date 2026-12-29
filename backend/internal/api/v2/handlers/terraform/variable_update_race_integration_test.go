@@ -167,6 +167,17 @@ func TestWorkspaceVariableUpdateRace(t *testing.T) {
 		want(t, v.ID, "new-secret", "")
 	})
 
+	t.Run("an edit encrypts a sensitive value an old row holds in plain text", func(t *testing.T) {
+		v := seed(t)
+		if err := db.Model(&models.Variable{}).Where("id = ?", v.ID).Updates(map[string]any{"sensitive": true, "encrypted": false}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if code, body := patch(v.ID, `{"description":"edited"}`); code != http.StatusOK || strings.Contains(body, "old-value") {
+			t.Fatalf("PATCH = %d (%s), want 200 without the value", code, body)
+		}
+		want(t, v.ID, "old-value", "edited")
+	})
+
 	t.Run("a rename to a taken key answers 409 and changes nothing", func(t *testing.T) {
 		taken, v := seed(t), seed(t)
 		if code, body := patch(v.ID, `{"key":"`+taken.Key+`","description":"edited"}`); code != http.StatusConflict {

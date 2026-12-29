@@ -423,3 +423,46 @@ func TestAuthenticateMiddleware_UserBoundTokenSetsNoOrg(t *testing.T) {
 		t.Errorf("user-bound token must NOT set token_org_id, got %v", got["token_org_id"])
 	}
 }
+
+func TestAuditTrailTokenIsLimitedToActivityReads(t *testing.T) {
+	user := &models.User{ID: uuid.New()}
+	orgID := uuid.New()
+	key := &models.APIKey{ID: uuid.New(), UserID: &user.ID, OrganizationID: &orgID, Kind: models.APIKeyKindOrg, IsAuditToken: true}
+	svc := NewServiceWithLookups(&mockUserRepo{getByIDFn: func(uuid.UUID) (*models.User, error) { return user, nil }})
+	svc.SetAPIKeyService(&mockAPIKeyService{verifyFn: func(string) (*models.APIKey, error) { return key, nil }})
+	for _, tc := range []struct {
+		method, pattern, path string
+		want                  int
+	}{
+		{http.MethodGet, "/api/v2/activities", "/api/v2/activities", http.StatusOK},
+		{http.MethodHead, "/api/v2/activities/recent", "/api/v2/activities/recent", http.StatusOK},
+		{http.MethodPost, "/api/v2/activities", "/api/v2/activities", http.StatusForbidden},
+		{http.MethodGet, "/api/v2/organizations/:name/analytics", "/api/v2/organizations/test/analytics", http.StatusForbidden},
+		{http.MethodGet, "/api/registry/:registry/v2/gpg-keys", "/api/registry/private/v2/gpg-keys", http.StatusForbidden},
+		{http.MethodGet, "/v1/modules/:org/:name/:provider", "/v1/modules/test/module/aws", http.StatusForbidden},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			router := gin.New()
+			router.Handle(tc.method, tc.pattern, func(c *gin.Context) {
+				err := svc.Authenticate(c, "tfe-audit-test")
+				if err == nil {
+					c.Status(http.StatusOK)
+					return
+				}
+				if _, ok := c.Get("user_id"); ok {
+					t.Error("denied authentication established a user")
+				}
+				authErr, ok := err.(*AuthError)
+				if !ok {
+					t.Fatalf("auth error = %v", err)
+				}
+				c.Status(authErr.Status)
+			})
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil))
+			if recorder.Code != tc.want {
+				t.Errorf("status = %d, want %d", recorder.Code, tc.want)
+			}
+		})
+	}
+}

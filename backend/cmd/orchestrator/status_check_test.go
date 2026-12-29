@@ -93,3 +93,11 @@ func TestBuildPlannedDescription(t *testing.T) {
 		})
 	}
 }
+
+func TestErroredCommitStatusOmitsEngineOutput(t *testing.T) {
+	run := &models.Run{Status: models.RunStatusErrored, ErrorMessage: "fixture engine output"}
+	state, description, ok := mapRunStatusToCheckState(run)
+	if !ok || state != vcs.StatusStateFailure || description != "Terraform plan failed" {
+		t.Errorf("commit status = %s, %q, %t, want a generic failure", state, description, ok)
+	}
+}

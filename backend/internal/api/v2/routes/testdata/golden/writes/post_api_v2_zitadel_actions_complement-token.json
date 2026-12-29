@@ -67,15 +67,5 @@
     "schema_source": "example"
   },
   "status": 200,
-  "response": {
-    "append_claims": [
-      {
-        "key": "sso_groups",
-        "value": [
-          "platform-engineering",
-          "security"
-        ]
-      }
-    ]
-  }
+  "response": {}
 }

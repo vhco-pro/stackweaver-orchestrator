@@ -78,6 +78,19 @@
       }
     }
   },
+  "/api/v2/admin/audit-protection": {
+    "read": 404,
+    "write": 404,
+    "admin": 404,
+    "body": {
+      "errors": [
+        {
+          "status": "404",
+          "title": "Not Found"
+        }
+      ]
+    }
+  },
   "/api/v2/admin/organizations": {
     "read": 404,
     "write": 404,
@@ -2885,6 +2898,33 @@
         },
         "type": "notification-configurations"
       }
+    },
+    "read_body": {
+      "data": {
+        "attributes": {
+          "created-at": "\u003ctimestamp\u003e",
+          "destination-type": "generic",
+          "email-addresses": [],
+          "enabled": true,
+          "name": "run-events",
+          "triggers": [
+            "run:completed",
+            "run:errored"
+          ],
+          "updated-at": "\u003ctimestamp\u003e",
+          "url": "https://hooks.example.invalid/***"
+        },
+        "id": "\u003cid\u003e",
+        "relationships": {
+          "subscribable": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "workspaces"
+            }
+          }
+        },
+        "type": "notification-configurations"
+      }
     }
   },
   "/api/v2/oidc-configurations/:id": {
@@ -4230,10 +4270,26 @@
     "body": {
       "errors": [
         {
+          "detail": "No configuration is saved for this scope.",
           "status": "404",
           "title": "Ansible config not found"
         }
-      ]
+      ],
+      "meta": {
+        "can-write": true
+      }
+    },
+    "read_body": {
+      "errors": [
+        {
+          "detail": "No configuration is saved for this scope.",
+          "status": "404",
+          "title": "Ansible config not found"
+        }
+      ],
+      "meta": {
+        "can-write": false
+      }
     }
   },
   "/api/v2/organizations/:name/ansible-config/effective": {
@@ -8770,6 +8826,7 @@
           "attributes": {
             "description": "Organization owners with full control",
             "name": "owners",
+            "sso-provider-id": null,
             "visibility": "secret"
           },
           "id": "\u003cuuid\u003e",
@@ -8779,6 +8836,7 @@
           "attributes": {
             "description": "Owns the shared platform: networking, clusters, and the paved road.",
             "name": "platform-engineering",
+            "sso-provider-id": null,
             "visibility": "secret"
           },
           "id": "\u003cuuid\u003e",
@@ -8788,6 +8846,7 @@
           "attributes": {
             "description": "Reviews changes to production and owns the compliance baseline.",
             "name": "security",
+            "sso-provider-id": null,
             "visibility": "secret"
           },
           "id": "\u003cuuid\u003e",
@@ -8797,6 +8856,7 @@
           "attributes": {
             "description": "Ships services onto the platform. Read access to shared infrastructure.",
             "name": "application-developers",
+            "sso-provider-id": null,
             "visibility": "secret"
           },
           "id": "\u003cuuid\u003e",
@@ -12603,6 +12663,7 @@
               "can-update-organization-access": true,
               "can-update-visibility": true
             },
+            "sso-provider-id": null,
             "sso-team-id": null,
             "users-count": "\u003cinteger\u003e",
             "visibility": "secret"
@@ -12679,6 +12740,7 @@
               "can-update-organization-access": false,
               "can-update-visibility": true
             },
+            "sso-provider-id": null,
             "sso-team-id": null,
             "users-count": "\u003cinteger\u003e",
             "visibility": "secret"
@@ -12759,6 +12821,7 @@
               "can-update-organization-access": true,
               "can-update-visibility": true
             },
+            "sso-provider-id": null,
             "sso-team-id": null,
             "users-count": "\u003cinteger\u003e",
             "visibility": "secret"
@@ -12831,6 +12894,7 @@
               "can-update-organization-access": true,
               "can-update-visibility": true
             },
+            "sso-provider-id": null,
             "sso-team-id": null,
             "users-count": "\u003cinteger\u003e",
             "visibility": "secret"
@@ -12917,6 +12981,7 @@
             "can-update-organization-access": true,
             "can-update-visibility": true
           },
+          "sso-provider-id": null,
           "sso-team-id": null,
           "users-count": "\u003cinteger\u003e",
           "visibility": "secret"
@@ -15375,10 +15440,26 @@
     "body": {
       "errors": [
         {
+          "detail": "No configuration is saved for this scope.",
           "status": "404",
           "title": "Ansible config not found"
         }
-      ]
+      ],
+      "meta": {
+        "can-write": true
+      }
+    },
+    "read_body": {
+      "errors": [
+        {
+          "detail": "No configuration is saved for this scope.",
+          "status": "404",
+          "title": "Ansible config not found"
+        }
+      ],
+      "meta": {
+        "can-write": false
+      }
     }
   },
   "/api/v2/projects/:id/ansible/job-templates": {
@@ -17035,6 +17116,7 @@
             "can-update-organization-access": true,
             "can-update-visibility": true
           },
+          "sso-provider-id": null,
           "sso-team-id": null,
           "users-count": "\u003cinteger\u003e",
           "visibility": "secret"

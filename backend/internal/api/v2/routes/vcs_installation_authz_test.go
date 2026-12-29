@@ -22,6 +22,7 @@
 package routes_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -278,13 +279,29 @@ func TestVCSInstallation_OrgBoundKeyIsHeldToItsOrganizationAndScope(t *testing.T
 // comes away without one.
 func TestAzureDevOpsInstallation_IssuesStateOnlyWithThePermission(t *testing.T) {
 	f := setupVCSInstallAuthz(t)
-	path := vcsInstallPath(f.org.Name, "/vcs-connections/azure-devops/install?ado_org=acme")
+	settings := "/app/" + f.org.Name + "/settings/vcs-connections"
+	path := vcsInstallPath(f.org.Name, "/vcs-connections/azure-devops/install?ado_org=acme&return="+url.QueryEscape(settings))
 
 	if got := providerURL(f.do(t, http.MethodGet, path, f.member)); got != "" {
 		t.Errorf("a member without the permission was issued an authorization URL carrying a signed state: %s", got)
 	}
-	if got := providerURL(f.do(t, http.MethodGet, path, f.manager)); got == "" {
-		t.Errorf("a caller with the permission was issued no authorization URL")
+	state, authURL := stateOf(t, f.do(t, http.MethodGet, path, f.manager))
+	if got, want := authURL.Query().Get("redirect_uri"), "http://localhost:5173/vcs/azure-devops/callback"; got != want {
+		t.Errorf("authorization URL redirect_uri = %q, want %q", got, want)
+	}
+	// The frontend callback reads the third field of the state payload to return to Settings.
+	encoded, _, _ := strings.Cut(state, ".")
+	payload, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatalf("decoding the authorization state payload: %v", err)
+	}
+	parts := strings.Split(string(payload), "|")
+	if len(parts) != 4 {
+		t.Fatalf("authorization state payload has %d fields, want 4", len(parts))
+	}
+	got, err := url.QueryUnescape(parts[2])
+	if err != nil || got != settings {
+		t.Errorf("authorization state return path = %q (%v), want %q", got, err, settings)
 	}
 }
 

@@ -10,6 +10,7 @@
 package ansible
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,7 +19,51 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
+
+func TestConstructedInventoryInputs_GetReturnsErrorWhenInputLookupFails(t *testing.T) {
+	f := setupInventoryIdentity(t)
+	inventory := &models.AnsibleInventory{
+		ID: uuid.New(), OrganizationID: f.orgID, ProjectID: &f.projectID,
+		Name: "invid-constructed-" + uuid.NewString()[:6], Type: models.InventoryTypeConstructed,
+	}
+	t.Cleanup(func() {
+		f.db.Delete(&models.AnsibleConstructedInput{}, "constructed_id = ?", inventory.ID)
+		f.db.Delete(&models.AnsibleInventory{}, "id = ?", inventory.ID)
+	})
+	if err := f.db.Create(inventory).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewAnsibleInventoryRepository(f.db)
+	if err := repo.SetConstructedInputs(inventory.ID, []uuid.UUID{f.static}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "/api/v2/ansible/inventories/" + inventory.ID.String()
+	if code, body := f.call(t, http.MethodGet, endpoint, ""); code != http.StatusOK ||
+		!strings.Contains(string(body), f.static.String()) {
+		t.Fatalf("GET with working input lookup = %d %s, want 200 with input %s", code, body, f.static)
+	}
+
+	const hook = "interrupt-constructed-input-lookup"
+	var interrupted bool
+	if err := f.db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "JOIN ansible_constructed_inputs ") {
+			interrupted = true
+			_ = tx.AddError(errors.New("constructed input lookup interrupted"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.db.Callback().Query().Remove(hook) })
+	code, body := f.call(t, http.MethodGet, endpoint, "")
+	if !interrupted {
+		t.Fatal("GET did not query the constructed inputs")
+	}
+	if code != http.StatusInternalServerError || !strings.Contains(string(body), `"errors":`) {
+		t.Fatalf("GET with interrupted input lookup = %d %s, want a JSON:API 500 error", code, body)
+	}
+}
 
 func TestConstructedInventoryInputs_AreInventoriesTheEditorMayRead(t *testing.T) {
 	f := setupInventoryIdentity(t)

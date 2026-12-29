@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/security/urlredact"
 	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/tofu"
 	"gorm.io/gorm"
@@ -425,7 +426,7 @@ func (h *AdminTofuVersionsHandler) Delete(c *gin.Context) {
 // enabled when disabled; under latest the default is whatever is newest after seeding, so nothing
 // is inserted. Called during platform startup.
 func SeedOfficialVersions(db *gorm.DB, getenv func(string) string) {
-	indexURL := tofu.VersionIndexURL()
+	indexURL := urlredact.WithoutCredentials(tofu.VersionIndexURL())
 	versions, err := tofu.FetchStableVersions(context.Background())
 	if err != nil || len(versions) == 0 {
 		logger.Warnf("Could not fetch the OpenTofu version index at %s (%v), seeding the catalogue from the fallback list (%d versions)", indexURL, err, len(models.OfficialTofuVersions))
@@ -543,7 +544,13 @@ func (h *AdminTofuVersionsHandler) ListEnabled(c *gin.Context) {
 
 	data := make([]jsonapi.Resource[TofuVersionAttributes], 0, len(versions))
 	for _, v := range versions {
-		data = append(data, formatTerraformVersion(&v))
+		resource := formatTerraformVersion(&v)
+		resource.Attributes.URL = urlredact.WithoutCredentials(resource.Attributes.URL)
+		for i := range resource.Attributes.Archs {
+			arch := &resource.Attributes.Archs[i]
+			arch.URL = urlredact.WithoutCredentials(arch.URL)
+		}
+		data = append(data, resource)
 	}
 
 	meta := h.listMeta(jsonapi.NewFullPageMeta(len(data)))

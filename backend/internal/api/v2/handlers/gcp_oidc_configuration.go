@@ -7,10 +7,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -28,7 +28,12 @@ type GCPOIDCConfigurationHandlerV2 struct {
 	orgRepo     *repository.OrganizationRepository
 	authService *auth.Service
 	rbacService *rbac.Service
+	// recorder writes the configuration's create, update and delete events; nil records nothing.
+	recorder coreaudit.Recorder
 }
+
+// SetRecorder sets the audit recorder the configuration's writers use.
+func (h *GCPOIDCConfigurationHandlerV2) SetRecorder(r coreaudit.Recorder) { h.recorder = r }
 
 // NewGCPOIDCConfigurationHandlerV2 creates a GCPOIDCConfigurationHandlerV2.
 func NewGCPOIDCConfigurationHandlerV2(
@@ -104,15 +109,7 @@ func (h *GCPOIDCConfigurationHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// RBAC: user must be able to manage the organization's VCS/OIDC settings
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, org.ID)
-	if err != nil || !ok {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to manage OIDC configurations")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, org.ID) {
 		return
 	}
 
@@ -127,16 +124,13 @@ func (h *GCPOIDCConfigurationHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	if req.Data.Attributes.ServiceAccountEmail == "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "service-account-email is required")
+	if !validateOIDCRegistrationField(c, "service-account-email", req.Data.Attributes.ServiceAccountEmail) {
 		return
 	}
-	if req.Data.Attributes.ProjectNumber == "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "project-number is required")
+	if !validateOIDCRegistrationField(c, "project-number", req.Data.Attributes.ProjectNumber) {
 		return
 	}
-	if req.Data.Attributes.WorkloadProviderName == "" {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "workload-provider-name is required")
+	if !validateOIDCRegistrationField(c, "workload-provider-name", req.Data.Attributes.WorkloadProviderName) {
 		return
 	}
 
@@ -147,18 +141,14 @@ func (h *GCPOIDCConfigurationHandlerV2) Create(c *gin.Context) {
 		OrganizationID:       org.ID,
 	}
 
-	if err := h.configRepo.Create(config); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create GCP OIDC configuration")
+	if err := h.configRepo.Create(config, func(tx *gorm.DB) error {
+		return recordOIDCConfigChange(c, h.recorder, tx, "create", gcpOIDCConfigType, config.ID, org.ID, map[string]any{"service_account_email": config.ServiceAccountEmail, "project_number": config.ProjectNumber, "workload_provider_name": config.WorkloadProviderName})
+	}); err != nil {
+		writeOIDCConfigCreateError(c, "a GCP", err)
 		return
 	}
 
-	// Reload with organization preloaded
-	config, err = h.configRepo.GetByID(config.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to reload GCP OIDC configuration")
-		return
-	}
-
+	config.Organization = org
 	jsonapi.WriteDocument(c, http.StatusCreated, formatGCPOIDCConfigResponse(config))
 }
 
@@ -196,19 +186,30 @@ func (h *GCPOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 
 	updates := make(map[string]any)
 	if req.Data.Attributes.ServiceAccountEmail != nil {
+		if !validateOIDCRegistrationField(c, "service-account-email", *req.Data.Attributes.ServiceAccountEmail) {
+			return
+		}
 		updates["service_account_email"] = *req.Data.Attributes.ServiceAccountEmail
 	}
 	if req.Data.Attributes.ProjectNumber != nil {
+		if !validateOIDCRegistrationField(c, "project-number", *req.Data.Attributes.ProjectNumber) {
+			return
+		}
 		updates["project_number"] = *req.Data.Attributes.ProjectNumber
 	}
 	if req.Data.Attributes.WorkloadProviderName != nil {
+		if !validateOIDCRegistrationField(c, "workload-provider-name", *req.Data.Attributes.WorkloadProviderName) {
+			return
+		}
 		updates["workload_provider_name"] = *req.Data.Attributes.WorkloadProviderName
 	}
 
 	if len(updates) > 0 {
-		updated, err := h.configRepo.Update(config.ID, updates)
+		updated, err := h.configRepo.Update(config.ID, updates, func(tx *gorm.DB) error {
+			return recordOIDCConfigChange(c, h.recorder, tx, "update", gcpOIDCConfigType, config.ID, config.OrganizationID, updates)
+		})
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update OIDC configuration")
+			writeOIDCConfigChangeError(c, "update", err)
 			return
 		}
 		config = updated
@@ -224,14 +225,16 @@ func (h *GCPOIDCConfigurationHandlerV2) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := h.configRepo.Delete(config.ID); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to delete OIDC configuration")
+	if err := h.configRepo.Delete(config.ID, func(tx *gorm.DB) error {
+		return recordOIDCConfigChange(c, h.recorder, tx, "delete", gcpOIDCConfigType, config.ID, config.OrganizationID, nil)
+	}); err != nil {
+		writeOIDCConfigChangeError(c, "delete", err)
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-// loadAuthorized fetches the config by :id and enforces org VCS-settings permission. It writes the
+// loadAuthorized fetches the config by :id and checks permissions on its organization. It writes the
 // error response and returns ok=false on any failure.
 func (h *GCPOIDCConfigurationHandlerV2) loadAuthorized(c *gin.Context) (*models.GCPOIDCConfiguration, bool) {
 	config, err := h.configRepo.GetByID(c.Param("id"))
@@ -243,15 +246,7 @@ func (h *GCPOIDCConfigurationHandlerV2) loadAuthorized(c *gin.Context) (*models.
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get OIDC configuration")
 		return nil, false
 	}
-
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return nil, false
-	}
-	ok, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, config.OrganizationID)
-	if err != nil || !ok {
-		apierror.RefuseInOrganization(c, h.rbacService, user.ID, config.OrganizationID, "You do not have permission to manage OIDC configurations", "OIDC configuration not found")
+	if !authorizeOIDCConfig(c, h.authService, h.rbacService, config.OrganizationID) {
 		return nil, false
 	}
 	return config, true

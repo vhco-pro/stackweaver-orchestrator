@@ -37,7 +37,7 @@ func (f *agentPrepFixture) promotionRouter(store *snapshotStore) (*gin.Engine, *
 		ansibleJobRepo: repository.NewAnsibleJobRepository(f.db),
 		playbookRepo:   repository.NewAnsiblePlaybookRepository(f.db),
 		storageClient:  store,
-		mirror:         &runnercontract.Mirror{TofuReleasesURL: "https://releases.mirror.test"},
+		mirror:         &runnercontract.Mirror{TofuReleasesURL: "https://operator:fixture@releases.mirror.test"},
 	}
 	return f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/heartbeat", middleware.RequireRunnerToken(), h.Heartbeat)
@@ -107,7 +107,7 @@ func TestCachePromotion_ReportedEntriesReachTheRunnerThatRanTheJob(t *testing.T)
 		t.Errorf("promotion = %+v", p)
 	}
 	if resp.Mirror == nil || resp.Mirror.TofuReleasesURL != "https://releases.mirror.test" {
-		t.Errorf("a heartbeat carrying promotions carries the mirror block too: %+v", resp.Mirror)
+		t.Error("a pool launcher heartbeat carrying promotions must provide the release mirror address without credentials")
 	}
 	if other := f.heartbeatPromotions(t, r, "a2", f.runnerA2); len(other.CachePromotions) != 0 {
 		t.Errorf("another runner of the pool was handed %+v", other.CachePromotions)

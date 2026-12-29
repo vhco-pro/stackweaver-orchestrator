@@ -1,13 +1,48 @@
 {
   "method": "GET",
   "path": "/api/v2/projects/:id/ansible-config",
-  "status": 404,
+  "status": 200,
   "body": {
-    "errors": [
-      {
-        "status": "404",
-        "title": "Ansible config not found"
+    "data": {
+      "attributes": {
+        "config-content": "[defaults]\nforks = 10\nremote_user = fixture\n",
+        "created-at": "\u003ctimestamp\u003e",
+        "scope": "project",
+        "updated-at": "\u003ctimestamp\u003e"
+      },
+      "id": "\u003cuuid\u003e",
+      "relationships": {
+        "project": {
+          "data": {
+            "id": "\u003cuuid\u003e",
+            "type": "projects"
+          }
+        }
+      },
+      "type": "ansible-configs"
+    }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "config-content": "[defaults]\nforks = 10\nremote_user = ********\n",
+          "created-at": "\u003ctimestamp\u003e",
+          "masked": true,
+          "scope": "project",
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          }
+        },
+        "type": "ansible-configs"
       }
-    ]
-  }
+    }
+  ]
 }

@@ -93,15 +93,18 @@ func TestEffectivePermissions_FollowTheKeyLevel(t *testing.T) {
 		"ansible:playbook:write", "ansible:inventory:write", "ansible:credential:write", "ansible:job-template:write",
 		"ansible:job:execute", "ansible:adhoc:execute", "ansible:schedule:write",
 	)
+	// Read and write keys omit this admin-level permission.
+	const manageWorkloadIdentity = "org:manage-workload-identity"
 	admin := plus(
 		write,
 		"org:admin", "org:manage-teams", "org:manage-membership", "org:manage-organization-access",
-		"org:manage-vcs-settings", "org:manage-agent-pools",
+		"org:manage-vcs-settings", "org:manage-agent-pools", manageWorkloadIdentity,
 	)
 	teamRead := set("org:read-projects", "project:read", "variable_sets_read", "org:read-workspaces", "workspace:read",
 		"run:read", "state_versions", "full_state_read", "variables", "sentinel_mocks")
 	teamWrite := plus(teamRead, "org:manage-projects", "variable_sets")
 	teamAdmin := plus(teamWrite, "org:manage-teams", "org:manage-membership")
+	teamAdmin[manageWorkloadIdentity] = false
 
 	orgScope, teamScope := "org:"+f.orgA.String()+":", "team:"+operators.ID.String()+":"
 	for _, tc := range []struct {

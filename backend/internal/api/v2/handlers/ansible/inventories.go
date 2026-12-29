@@ -763,13 +763,17 @@ func (h *InventoryHandler) Get(c *gin.Context) {
 	}
 	// Constructed inventories also list their ordered inputs
 	if inventory.Type == models.InventoryTypeConstructed {
-		if inputs, err := h.inventoryRepo.ListConstructedInputs(inventory.ID); err == nil {
-			inputList := make([]ConstructedInputEntry, 0, len(inputs))
-			for i := range inputs {
-				inputList = append(inputList, ConstructedInputEntry{ID: inputs[i].ID.String(), Name: inputs[i].Name})
-			}
-			resp.Attributes.InputInventories = &inputList
+		inputs, err := h.inventoryRepo.ListConstructedInputs(inventory.ID)
+		if err != nil {
+			logger.Errorf("listing constructed inputs for inventory %s: %v", inventory.ID, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not read the constructed inventory inputs")
+			return
 		}
+		inputList := make([]ConstructedInputEntry, 0, len(inputs))
+		for i := range inputs {
+			inputList = append(inputList, ConstructedInputEntry{ID: inputs[i].ID.String(), Name: inputs[i].Name})
+		}
+		resp.Attributes.InputInventories = &inputList
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, resp)
 }

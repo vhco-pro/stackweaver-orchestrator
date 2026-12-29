@@ -3,6 +3,7 @@
 package routes
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -66,6 +67,7 @@ type setupConfig struct {
 	verifyMaxOpenConns     int
 	verifyWriteTimeout     time.Duration
 	verifyLimitsSet        bool
+	auditProtection        handlers.AuditProtectionMode
 	redisConfig            *queue.Prepared
 	startupCtx             context.Context
 	stateDisposalContext   context.Context
@@ -113,6 +115,12 @@ func WithAuditVerifyLimits(maxOpenConns int, writeTimeout time.Duration) Option 
 	return func(c *setupConfig) {
 		c.verifyMaxOpenConns, c.verifyWriteTimeout, c.verifyLimitsSet = maxOpenConns, writeTimeout, true
 	}
+}
+
+// WithAuditProtection tells the protection route the mode the API verified when it started. Without it the
+// route answers trigger-only, which claims nothing.
+func WithAuditProtection(mode handlers.AuditProtectionMode) Option {
+	return func(c *setupConfig) { c.auditProtection = mode }
 }
 
 // WithRedisConfig gives the routes' Redis consumers the configuration the API prepared at
@@ -502,6 +510,7 @@ func SetupV2Routes(
 	vaultOIDCRepo := repository.NewVaultOIDCConfigurationRepository(db)
 	vaultOIDCHandler := handlers.NewVaultOIDCConfigurationHandlerV2(vaultOIDCRepo, orgRepo, authService, rbacService)
 	oidcDispatch := handlers.NewOIDCConfigDispatchHandler(azureOIDCHandler, awsOIDCHandler, gcpOIDCHandler, vaultOIDCHandler, orgRepo, authService, rbacService)
+	oidcDispatch.SetRecorder(svcaudit.New(db))
 	// Create + List: org-scoped
 	v2.POST("/organizations/:name/oidc-configurations", oidcDispatch.Create)
 	v2.GET("/organizations/:name/oidc-configurations", oidcDispatch.List)
@@ -556,9 +565,10 @@ func SetupV2Routes(
 	if !cfg.verifyLimitsSet {
 		verifyConns, verifyWrite = 25, 30*time.Second
 	}
-	auditVerifyHandler := handlers.NewAuditVerifyHandler(db, orgRepo, rbacService, platformAdmin, verifyConns, verifyWrite)
+	auditVerifyHandler := handlers.NewAuditVerifyHandler(db, orgRepo, rbacService, platformAdmin, verifyConns, verifyWrite, cfg.auditProtection)
 	v2.POST("/admin/audit-events/actions/verify", auditVerifyHandler.VerifyPlatform)
 	v2.POST("/organizations/:name/audit-events/actions/verify", auditVerifyHandler.VerifyOrganization)
+	v2.GET("/admin/audit-protection", handlers.NewAuditProtectionHandler(platformAdmin, cmp.Or(cfg.auditProtection, handlers.AuditProtectionTriggerOnly)).Show)
 	platformSettingsHandler := handlers.NewPlatformSettingsHandlerV2(platformAdmin, authService)
 	v2.GET("/platform/settings", platformSettingsHandler.Show)
 
@@ -1885,8 +1895,9 @@ func SetupV2Routes(
 	}
 
 	// Zitadel Actions V2 Webhooks (unauthenticated - Zitadel calls these directly)
-	// These webhooks handle SSO group claim passthrough for automatic team assignment.
-	// They use HMAC signature verification instead of JWT auth.
+	// The two actions behind them are retired: groups reach team sync from the identity provider's
+	// answer at the identity provider check. The routes stay for a Zitadel that still calls them,
+	// verify the HMAC signature as before, and change nothing.
 	// See: https://zitadel.com/docs/guides/integrate/actions/usage
 	//
 	// Round 26 Wave 9 (CRIT-1): MaxBodyBytes(64KiB) is REQUIRED here.
@@ -1899,12 +1910,10 @@ func SetupV2Routes(
 	zitadelActions := r.Group("/api/v2/zitadel/actions")
 	zitadelActions.Use(middleware.MaxBodyBytes(64 * 1024))
 	{
-		// Response webhook for RetrieveIdentityProviderIntent:
-		// Extracts group claims from external IdP and stores as user metadata
+		// Response webhook for RetrieveIdentityProviderIntent: returns the response unchanged.
 		zitadelActions.POST("/idp-sync", zitadelWebhookHandler.HandleIDPSync)
 
-		// Function webhook for preaccesstoken:
-		// Reads sso_groups metadata and appends as custom claim in access token
+		// Function webhook for preaccesstoken: adds no claim.
 		zitadelActions.POST("/complement-token", zitadelWebhookHandler.HandleComplementToken)
 	}
 	return ansibleServices

@@ -163,6 +163,16 @@ func TestRunnerIdentity_WorkspaceVariablesWin(t *testing.T) {
 			t.Error("the run lost the platform's token or tenant beside its own role and client")
 		}
 	})
+	t.Run("a client ID file with the run's own token", func(t *testing.T) {
+		const path = "workspace-client-id.txt"
+		env := identityEnv(t, f, h, map[string]string{"ARM_CLIENT_ID_FILE_PATH": path})
+		if id, present := env["ARM_CLIENT_ID"]; present {
+			t.Errorf("the run also carries organization client ID %q beside the workspace's file", id)
+		}
+		if env["ARM_CLIENT_ID_FILE_PATH"] != path || env["ARM_OIDC_TOKEN"] == "" || env["ARM_TENANT_ID"] != "tenant" {
+			t.Error("the run lost the client ID file, platform token or tenant")
+		}
+	})
 	for _, tt := range []struct {
 		name string
 		own  map[string]string

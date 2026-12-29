@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/organizations/:name/varsets/:id/relationships/vars/:variable_id",
+  "case": "sensitive-needs-value",
+  "summary": "The edit makes a sensitive variable non-sensitive without supplying a new value.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "A sensitive variable's stored value cannot be revealed. Enter a new value to make the variable non-sensitive.",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

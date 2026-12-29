@@ -28,7 +28,7 @@ func (f *agentPrepFixture) storeCfg(t *testing.T, orgID, projectID *uuid.UUID, c
 	if err := f.db.Create(&user).Error; err != nil {
 		t.Fatalf("seeding a user: %v", err)
 	}
-	row := models.AnsibleConfig{OrganizationID: orgID, ProjectID: projectID, ConfigContent: content, CreatedByID: user.ID, UpdatedByID: user.ID}
+	row := models.AnsibleConfig{OrganizationID: orgID, ProjectID: projectID, ConfigContent: models.AnsibleConfigContent(content), CreatedByID: user.ID, UpdatedByID: user.ID}
 	if err := f.db.Create(&row).Error; err != nil {
 		t.Fatalf("storing an ansible.cfg: %v", err)
 	}

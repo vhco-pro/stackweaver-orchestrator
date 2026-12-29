@@ -307,6 +307,7 @@ func init() {
 						"visibility":                    "secret",
 						"allow-member-token-management": false,
 						"sso-team-id":                   "golden-write-idp-group",
+						"sso-provider-id":               "golden-write-idp",
 					}))
 			},
 		},
