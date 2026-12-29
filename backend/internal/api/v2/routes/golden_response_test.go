@@ -995,9 +995,9 @@ func buildHarnessRouter(t *testing.T, db *gorm.DB, authService *auth.Service, id
 
 // buildHarnessRouterWithGitHub is buildHarnessRouter with a GitHub App, which the harness
 // otherwise runs without. Tests that need one point it at a fake GitHub.
-func buildHarnessRouterWithGitHub(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, githubApp *vcs.GitHubAppManager) *gin.Engine {
+func buildHarnessRouterWithGitHub(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, githubApp *vcs.GitHubAppManager, opts ...v2routes.Option) *gin.Engine {
 	t.Helper()
-	return buildHarnessRouterWithExchange(t, db, authService, id, githubApp, fixtureExchangeClient(t))
+	return buildHarnessRouterWithExchange(t, db, authService, id, githubApp, fixtureExchangeClient(t), opts...)
 }
 
 // fixtureExchangeClient is the terraform login exchange client of a router whose recorder owns no
@@ -1122,14 +1122,14 @@ func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth
 	return router
 }
 
-func setupGoldenHarness(t *testing.T) *goldenHarness {
+func setupGoldenHarness(t *testing.T, opts ...v2routes.Option) *goldenHarness {
 	t.Helper()
-	return setupGoldenHarnessWithGitHub(t, nil)
+	return setupGoldenHarnessWithGitHub(t, nil, opts...)
 }
 
 // setupGoldenHarnessWithGitHub is setupGoldenHarness with a GitHub App (see
 // buildHarnessRouterWithGitHub).
-func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager) *goldenHarness {
+func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager, opts ...v2routes.Option) *goldenHarness {
 	t.Helper()
 	if os.Getenv("DEV_INSECURE_KEY") == "" {
 		// SetupV2Routes initialises the OIDC signing key and refuses an absent one.
@@ -1206,7 +1206,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	grantHarnessAccess(t, db, seedUser.ID)
 
 	gin.SetMode(gin.TestMode)
-	router := buildHarnessRouterWithGitHub(t, db, authService, identityFromEnv(), githubApp)
+	router := buildHarnessRouterWithGitHub(t, db, authService, identityFromEnv(), githubApp, opts...)
 
 	return &goldenHarness{
 		userID:   seedUser.ID,

@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
 
@@ -45,6 +46,7 @@ type keyQueueFixture struct {
 	org    *models.Organization
 	held   []func() // releases the locks the test holds
 	github *vcs.GitHubAppManager
+	store  storage.Client
 	open   func(size int) (*gorm.DB, *sql.DB) // a pool of its own to the fixture's database
 }
 
@@ -55,12 +57,11 @@ func newKeyQueueFixture(t *testing.T, queues v2routes.KeyQueues, github *vcs.Git
 		t.Setenv(name+"_BURST", "100000")
 	}
 	t.Setenv("DEV_INSECURE_KEY", "1")
-	useAcceptingStorage(t)
 	gin.SetMode(gin.TestMode)
 
 	af := audittest.New(t)
 	name := af.CloneTemplate()
-	f := &keyQueueFixture{github: github, open: func(size int) (*gorm.DB, *sql.DB) {
+	f := &keyQueueFixture{github: github, store: acceptingStorage(t), open: func(size int) (*gorm.DB, *sql.DB) {
 		db, err := af.Open(name, audittest.App)
 		if err != nil {
 			t.Fatal(err)
@@ -86,7 +87,7 @@ func (f *keyQueueFixture) startAPI(queues v2routes.KeyQueues) {
 	f.keys = apikey.NewService(repository.NewAPIKeyRepository(api), repository.NewOrganizationRepository(api), repository.NewProjectRepository(api), repository.NewTeamRepository(api))
 	authService := auth.NewService(repository.NewUserRepository(api))
 	authService.SetAPIKeyService(f.keys)
-	f.router, _ = apiroutes.SetupRoutes(api, f.pool, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, f.github, nil, v2routes.WithKeyQueues(queues))
+	f.router, _ = apiroutes.SetupRoutes(api, f.pool, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, f.github, nil, v2routes.WithKeyQueues(queues), v2routes.WithStorage(f.store))
 }
 
 // anotherReplica returns the fixture on a second API replica over the same database.
@@ -97,21 +98,29 @@ func (f *keyQueueFixture) anotherReplica(queues v2routes.KeyQueues) *keyQueueFix
 	return &other
 }
 
-// useAcceptingStorage configures an object store that accepts every write and holds nothing, which is
+// acceptingStorage opens an object store that accepts every write and holds nothing, which is
 // all that the routes of these tests ask of it.
-func useAcceptingStorage(t *testing.T) {
+func acceptingStorage(t *testing.T) storage.Client {
 	t.Helper()
 	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("ETag", `"accepted"`)
 	}))
 	t.Cleanup(store.Close)
-	for name, value := range map[string]string{
-		"BACKEND": "s3", "ENDPOINT": strings.TrimPrefix(store.URL, "http://"), "ACCESS_KEY": "test", "SECRET_KEY": "test",
-		"BUCKET": "keyqueue", "REGION": "test", "USE_SSL": "false", "FORCE_PATH_STYLE": "true",
-	} {
-		t.Setenv("STORAGE_"+name, value)
+	return openTestStorage(t, store.URL, "keyqueue")
+}
+
+// openTestStorage opens a bucket of the S3 server a test runs at url.
+func openTestStorage(t *testing.T, url, bucket string) storage.Client {
+	t.Helper()
+	client, err := storage.NewS3Client(t.Context(), storage.S3Config{
+		Endpoint: strings.TrimPrefix(url, "http://"), AccessKeyID: "test", SecretAccessKey: "test",
+		Bucket: bucket, Region: "test", ForcePathStyle: true,
+	})
+	if err != nil {
+		t.Fatalf("opening the test storage: %v", err)
 	}
+	return client
 }
 
 func (f *keyQueueFixture) create(t *testing.T, rows ...any) {

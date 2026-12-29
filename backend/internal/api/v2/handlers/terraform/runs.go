@@ -1837,7 +1837,7 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 	}
 	if errors.Is(err, storage.ErrNotFound) {
 		// TFE returns 200 OK with an empty body when logs do not exist yet.
-		logger.Infof("[LOGS] %s logs not found for run %s: %v", phase, runID, err)
+		logger.Debugf("[LOGS] Run %s has no %s log yet: %v", runID, phase, err)
 		c.Data(http.StatusOK, "text/plain", []byte(""))
 		return nil, 0, false
 	}

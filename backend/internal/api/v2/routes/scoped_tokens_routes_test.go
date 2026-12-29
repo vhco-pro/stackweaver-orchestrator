@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -37,9 +38,9 @@ type scopedTokensFixture struct {
 	projectsAt string
 }
 
-func setupScopedTokens(t *testing.T) *scopedTokensFixture {
+func setupScopedTokens(t *testing.T, opts ...v2routes.Option) *scopedTokensFixture {
 	t.Helper()
-	h := setupGoldenHarness(t)
+	h := setupGoldenHarness(t, opts...)
 	f := &scopedTokensFixture{h: h}
 	if err := h.db.Raw(`
 		SELECT u.* FROM users u JOIN api_keys k ON k.user_id = u.id

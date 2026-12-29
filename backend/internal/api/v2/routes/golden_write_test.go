@@ -51,6 +51,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -60,16 +62,10 @@ import (
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-
-	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 )
 
-// The write phase reads its settings under names nothing else reads. The queue and storage
-// clients are configured from REDIS_DB, STORAGE_BUCKET and friends, and so is every other
-// recorder's router; if `make` exported those for the whole test run, the read and error
-// recorders would be pointed at the slot too and their fixtures would stop describing what they
-// describe today. The recorder copies these into the real names with t.Setenv, for its own test
-// only.
+// The write phase reads its own settings and scopes them to the recorder's test. The recorder
+// passes its open storage client to each router.
 const (
 	envWritePhase     = "GOLDEN_WRITE_PHASE"
 	envWriteRedisDB   = "GOLDEN_WRITE_REDIS_DB"
@@ -144,11 +140,7 @@ func (s writeSettings) check() error {
 	return nil
 }
 
-// applyToEnv points the queue and storage clients of every router this test builds at the slot.
-//
-// SetupRoutes reads these from the process environment itself, so they cannot be handed to it
-// as an argument the way the identity settings are. t.Setenv scopes them to this test: the read
-// and error recorders, in the same package, never see them.
+// applyToEnv points the recorder's Redis and storage clients at the slot.
 func (s writeSettings) applyToEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("REDIS_DB", s.RedisDB)
@@ -724,7 +716,7 @@ func (r *writeRecorder) openCopy(t *testing.T, label string) (w *writeRun, done 
 		_ = exchange.Close()
 		closeCase()
 	}
-	w.router = buildHarnessRouterWithExchange(t, db, authService, settings, nil, exchange)
+	w.router = buildHarnessRouterWithExchange(t, db, authService, settings, nil, exchange, v2routes.WithStorage(r.store))
 	return w, done, nil
 }
 

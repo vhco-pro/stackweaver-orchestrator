@@ -81,22 +81,9 @@ type setupConfig struct {
 	storageClient          storage.Client
 }
 
-// WithStorage supplies the object storage client the API's routes use. It may still be connecting.
+// WithStorage supplies the client checked during API startup.
 func WithStorage(client storage.Client) Option {
 	return func(c *setupConfig) { c.storageClient = client }
-}
-
-// StorageConnected is the readiness of the client opts pass with WithStorage, or nil when that
-// client does not connect on its own.
-func StorageConnected(opts ...Option) func() bool {
-	cfg := &setupConfig{}
-	for _, opt := range opts {
-		opt(cfg)
-	}
-	if c, ok := cfg.storageClient.(interface{ Connected() bool }); ok {
-		return c.Connected
-	}
-	return nil
 }
 
 // WithVCSPollingEnabled tells the VCS health routes the operator's polling setting.
@@ -796,15 +783,11 @@ func SetupV2Routes(
 	// Configuration Versions Repository and Handler
 	configVersionRepo := repository.NewConfigurationVersionRepository(db)
 
-	// One client for all storage operations. The API passes WithStorage a client that keeps
-	// connecting until the store answers; without the option, as in tests, one attempt is made.
 	storageClient := cfg.storageClient
-	if storageClient == nil {
-		opened, err := storage.NewClient(context.Background(), storage.ConfigFromEnv())
-		if err != nil {
-			logger.Warnf("Failed to initialize storage: %v", err)
-		}
-		storageClient = opened
+	if storageClient != nil && cfg.startupCtx != nil {
+		lifecycleCtx, cancel := context.WithTimeout(cfg.startupCtx, 5*time.Second)
+		storage.CheckRecoveryLifecycle(lifecycleCtx, storageClient)
+		cancel()
 	}
 	// Configuration tarballs and playbook snapshots are sealed at rest by the one encrypting
 	// helper, whichever handler writes or reads them (#933, D2, AC73).

@@ -369,28 +369,3 @@ func TestReadyzOneCallerLeavingKeepsTheSharedCheck(t *testing.T) {
 		t.Errorf("%d checks, want 1", got)
 	}
 }
-
-// TestReadyzNamesARequiredDependency: a dependency added with Requiring fails readiness under its own
-// name, and a database that does not answer is still reported as postgres.
-func TestReadyzNamesARequiredDependency(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		db    error
-		ready bool
-		code  int
-		body  string
-	}{
-		{"both", nil, true, http.StatusOK, `{"status":"ok"}`},
-		{"dependency missing", nil, false, http.StatusServiceUnavailable, `{"status":"unavailable","failing":["storage"]}`},
-		{"database down", errors.New("down"), false, http.StatusServiceUnavailable, `{"status":"unavailable","failing":["postgres"]}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := NewReadiness(Requiring(&fakePinger{err: tc.db}, "storage", func() bool { return tc.ready }))
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", nil))
-			if w.Code != tc.code || w.Body.String() != tc.body {
-				t.Errorf("got %d %s, want %d %s", w.Code, w.Body, tc.code, tc.body)
-			}
-		})
-	}
-}

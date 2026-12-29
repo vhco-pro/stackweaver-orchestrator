@@ -293,7 +293,7 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 	}
 
 	if err := h.storageClient.Put(c.Request.Context(), storageKey, uploadData); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to store configuration files: %v", err))
+		apierror.Internal(c, "Failed to store configuration files", err)
 		return
 	}
 

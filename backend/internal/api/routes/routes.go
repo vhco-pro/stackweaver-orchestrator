@@ -34,8 +34,7 @@ import (
 )
 
 // SetupRoutes builds the API's router. probe is the database connection /readyz pings, which nothing
-// else gets; nil makes readiness fail. /readyz also waits for the storage client of
-// v2routes.WithStorage to connect. redisQueue is the client the API's Redis startup wait
+// else gets; nil makes readiness fail. redisQueue is the client the API's Redis startup wait
 // verified, which serves the terraform login exchange; nil registers no exchange route. redisConfig
 // is the configuration the API prepared at startup, from which the other Redis consumers build their
 // clients.
@@ -55,9 +54,6 @@ func SetupRoutes(
 ) (*gin.Engine, *v2routes.AnsibleRouteServices) {
 	if probe == nil {
 		probe = failingPinger{err: errNoProbe}
-	}
-	if connected := v2routes.StorageConnected(v2opts...); connected != nil {
-		probe = health.Requiring(probe, "storage", connected)
 	}
 	origins := middleware.OriginPolicyFromEnv()
 	if authService != nil {

@@ -130,7 +130,7 @@ func assertNoWriteFlags(t *testing.T, f *scopedTokensFixture, token string) {
 }
 
 func TestScopedTokens_PermissionFlagsFollowTheToken(t *testing.T) {
-	fixture := newRunPermissionsFixture(t, "disabled")
+	fixture := newRunPermissionsFixture(t, nil)
 	org := fixture.organization(t)
 	f := &scopedTokensFixture{
 		h:     &goldenHarness{db: fixture.db, router: fixture.router},
