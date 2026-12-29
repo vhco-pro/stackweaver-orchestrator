@@ -2,7 +2,8 @@
 
 // Package health serves the API's probe endpoints and the healthcheck command that probes them.
 //
-// /livez reports that the process answers. /readyz reports whether the API can ping Postgres within
+// /livez reports that the process answers. /readyz also reports a dependency the server names with
+// Requiring, and otherwise whether the API can ping Postgres within
 // ReadinessTimeout on a connection kept for the probe, so a full request pool does not fail it. Concurrent /readyz requests share one ping, and a finished
 // ping answers for ReadinessResultLifetime, so one connection is enough however many callers
 // probe it. Neither handler logs, and no error text reaches a response.
@@ -10,6 +11,7 @@ package health
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"sync"
@@ -49,6 +51,32 @@ type Readiness struct {
 type check struct {
 	done chan struct{} // closed when err is set
 	err  error
+}
+
+// notReady is a probe's failure that is not the database's: a dependency named by Requiring.
+type notReady struct{ dependency string }
+
+func (e notReady) Error() string { return e.dependency + " is not ready" }
+
+type requiring struct {
+	Pinger
+	dependency string
+	ready      func() bool
+}
+
+func (r requiring) PingContext(ctx context.Context) error {
+	if err := r.Pinger.PingContext(ctx); err != nil {
+		return err
+	}
+	if !r.ready() {
+		return notReady{r.dependency}
+	}
+	return nil
+}
+
+// Requiring is probe that also fails, naming dependency in the answer, while ready reports false.
+func Requiring(probe Pinger, dependency string, ready func() bool) Pinger {
+	return requiring{probe, dependency, ready}
 }
 
 // NewReadiness returns the /readyz handler. probe is a handle that serves nothing else
@@ -97,6 +125,10 @@ func (r *Readiness) ping(parent context.Context, c *check) {
 }
 
 func respond(w http.ResponseWriter, req *http.Request, err error) {
+	if missing := (notReady{}); errors.As(err, &missing) {
+		write(w, req, http.StatusServiceUnavailable, []byte(`{"status":"unavailable","failing":["`+missing.dependency+`"]}`))
+		return
+	}
 	if err != nil {
 		write(w, req, http.StatusServiceUnavailable, unavailableBody)
 		return
