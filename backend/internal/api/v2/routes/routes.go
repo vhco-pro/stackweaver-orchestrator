@@ -76,6 +76,25 @@ type setupConfig struct {
 	metrics                *metrics.Metrics
 	registryPublishLimiter *handlers.RegistryPublishLimiter
 	vcsPollingEnabled      bool
+	storageClient          storage.Client
+}
+
+// WithStorage supplies the object storage client the API's routes use. It may still be connecting.
+func WithStorage(client storage.Client) Option {
+	return func(c *setupConfig) { c.storageClient = client }
+}
+
+// StorageConnected is the readiness of the client opts pass with WithStorage, or nil when that
+// client does not connect on its own.
+func StorageConnected(opts ...Option) func() bool {
+	cfg := &setupConfig{}
+	for _, opt := range opts {
+		opt(cfg)
+	}
+	if c, ok := cfg.storageClient.(interface{ Connected() bool }); ok {
+		return c.Connected
+	}
+	return nil
 }
 
 // WithVCSPollingEnabled tells the VCS health routes the operator's polling setting.
@@ -767,16 +786,15 @@ func SetupV2Routes(
 	// Configuration Versions Repository and Handler
 	configVersionRepo := repository.NewConfigurationVersionRepository(db)
 
-	// Initialize unified storage client (single client for all storage operations)
-	storageCfg := storage.ConfigFromEnv()
-	storageClient, err := storage.NewClient(context.Background(), storageCfg)
-	if err != nil {
-		logger.Warnf("Failed to initialize storage: %v (storage features will be limited)", err)
-	}
-	if storageClient != nil && cfg.startupCtx != nil {
-		lifecycleCtx, cancel := context.WithTimeout(cfg.startupCtx, 5*time.Second)
-		storage.CheckRecoveryLifecycle(lifecycleCtx, storageClient)
-		cancel()
+	// One client for all storage operations. The API passes WithStorage a client that keeps
+	// connecting until the store answers; without the option, as in tests, one attempt is made.
+	storageClient := cfg.storageClient
+	if storageClient == nil {
+		opened, err := storage.NewClient(context.Background(), storage.ConfigFromEnv())
+		if err != nil {
+			logger.Warnf("Failed to initialize storage: %v", err)
+		}
+		storageClient = opened
 	}
 	// Configuration tarballs and playbook snapshots are sealed at rest by the one encrypting
 	// helper, whichever handler writes or reads them (#933, D2, AC73).
@@ -1779,16 +1797,18 @@ func SetupV2Routes(
 	// images.allowed_registries, checked at job start as it is when a run image is saved (#933, D6).
 	runnerAgentHandler.SetAllowedRegistries(settings.AllowedRegistries(os.Getenv))
 	// The per-organization caches stay under their cache_size_limit (#933, D7, AC36). Every API
-	// replica sweeps; a sweep that races another deletes nothing twice.
-	if storageClient != nil {
+	// replica sweeps; a sweep that races another deletes nothing twice. A router built without a
+	// database, as some tests build one, starts no sweep.
+	sweeps := storageClient != nil && db != nil
+	if sweeps {
 		ansible.StartPlaybookSnapshotCleanup(context.Background(), db, storageClient)
 	}
 	// A run log that its completion did not archive is archived here. Every API replica sweeps: two
 	// that copy one log write the same bytes.
-	if storageClient != nil && logBufferService != nil {
+	if sweeps && logBufferService != nil {
 		(&logarchive.Sweeper{DB: db, Logs: logBufferService, Store: storageClient}).Start(context.Background())
 	}
-	if storageClient != nil && os.Getenv("CACHE_JANITOR") != "off" {
+	if sweeps && os.Getenv("CACHE_JANITOR") != "off" {
 		(&cachejanitor.Janitor{DB: db, Store: storageClient, DefaultLimit: settings.DeploymentCacheSizeLimit(os.Getenv), PromotionRetention: 7 * 24 * time.Hour}).Start(context.Background(), time.Hour)
 	}
 	// The long-poll heartbeat, woken across replicas through Redis (#933, D3, D10).
