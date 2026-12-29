@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "d642f8890c48b0f5f4564cc5efe2463fc9e01d0cef2e52cb72f7eb240c8dbf22",
+  "fingerprint": "8da278f37af5eae1d9afe38d31fbf77326c75fa6f148978135caf9accabedcbe",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -6277,6 +6277,64 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-workspaces-id-diagram",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/diagram",
+      "summary": "GET /api/v2/workspaces/:id/diagram",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "version",
+          "in": "query",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/get-api-v2-workspaces-id-diagram-meta"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-workspaces-id-diagram-availability",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/diagram-availability",
+      "summary": "GET /api/v2/workspaces/:id/diagram-availability",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/get-api-v2-workspaces-id-diagram-availability-meta"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-workspaces-id-effective-settings",
       "method": "GET",
       "path": "/api/v2/workspaces/{id}/effective-settings",
@@ -6632,6 +6690,18 @@
           "required": true
         },
         {
+          "name": "anchor",
+          "in": "query",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "before",
+          "in": "query",
+          "type": "string",
+          "required": false
+        },
+        {
           "name": "page",
           "in": "query",
           "type": "integer",
@@ -6658,6 +6728,12 @@
           "type": "integer",
           "required": false,
           "description": "An older spelling of page[size], read when page[size] is absent."
+        },
+        {
+          "name": "view",
+          "in": "query",
+          "type": "string",
+          "required": false
         }
       ],
       "response": {
@@ -17238,6 +17314,32 @@
                   "nullable": true
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "get-api-v2-workspaces-id-diagram-availability-meta": {
+      "type": "object",
+      "properties": {
+        "meta": {
+          "type": "object",
+          "properties": {
+            "available": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "get-api-v2-workspaces-id-diagram-meta": {
+      "type": "object",
+      "properties": {
+        "meta": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string"
             }
           }
         }

@@ -13469,6 +13469,32 @@
           }
         }
       },
+      "get-api-v2-workspaces-id-diagram-availability-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-workspaces-id-diagram-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-workspaces-id-effective-tag-bindings-9c10a3": {
         "type": "object",
         "properties": {
@@ -80984,6 +81010,94 @@
         ]
       }
     },
+    "/api/v2/workspaces/{id}/diagram": {
+      "get": {
+        "operationId": "get-api-v2-workspaces-id-diagram",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-diagram-meta"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/workspaces/:id/diagram",
+        "tags": [
+          "workspaces"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-workspaces-id-diagram",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/workspaces/{id}/diagram-availability": {
+      "get": {
+        "operationId": "get-api-v2-workspaces-id-diagram-availability",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-diagram-availability-meta"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/workspaces/:id/diagram-availability",
+        "tags": [
+          "workspaces"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-workspaces-id-diagram-availability",
+          "pagination": []
+        }
+      }
+    },
     "/api/v2/workspaces/{id}/effective-settings": {
       "get": {
         "operationId": "get-api-v2-workspaces-id-effective-settings",
@@ -82220,6 +82334,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "An older spelling of page[number], read when page[number] is absent.",
             "in": "query",
             "name": "page",
@@ -82253,6 +82383,14 @@
             "required": false,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],

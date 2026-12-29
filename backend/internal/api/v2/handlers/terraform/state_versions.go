@@ -198,6 +198,10 @@ func (h *StateVersionHandlerV2) hostedStateDownloadURL(c *gin.Context, v *models
 // ListByWorkspace lists state versions for a workspace (TFE-compatible)
 // GET /api/v2/workspaces/:id/state-versions
 func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
+	if c.Query("view") == "diagram" {
+		h.diagramHistory(c)
+		return
+	}
 	workspaceID := c.Param("id")
 	if workspaceID == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workspace ID")

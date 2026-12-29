@@ -163,6 +163,15 @@ func NewProviderPageMeta(page, perPage, got int) PaginationMeta {
 	return PaginationMeta{Pagination: p}
 }
 
+// NewLookaheadPageMeta uses an observed successor without counting an entire collection.
+func NewLookaheadPageMeta(page, perPage int, hasNext bool) PaginationMeta {
+	got := 0
+	if hasNext {
+		got = perPage
+	}
+	return NewProviderPageMeta(page, perPage, got)
+}
+
 // NewProviderListMeta is the block for a listing a provider returns in one response with no
 // paging of its own, such as a repository's file tree: one page of the got rows that came back,
 // no next page, and no totals, because a provider may truncate such a listing without saying by

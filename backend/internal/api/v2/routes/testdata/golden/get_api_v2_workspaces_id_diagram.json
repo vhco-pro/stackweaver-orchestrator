@@ -1,0 +1,10 @@
+{
+  "method": "GET",
+  "path": "/api/v2/workspaces/:id/diagram",
+  "status": 200,
+  "body": {
+    "meta": {
+      "status": "no-state"
+    }
+  }
+}

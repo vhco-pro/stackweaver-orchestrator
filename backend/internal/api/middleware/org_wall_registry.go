@@ -293,6 +293,8 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/workspaces/:id/run-triggers":                     resource("id", rWorkspace),
 	"/api/v2/run-triggers/:id":                                resource("id", rRunTrigger),
 	"/api/v2/workspaces/:id/configuration-versions":           resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/diagram-availability":             resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/diagram":                          resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/state-versions":                   resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/state-versions/remove-resource":   resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/kept-states":                      resource("id", rWorkspace),
