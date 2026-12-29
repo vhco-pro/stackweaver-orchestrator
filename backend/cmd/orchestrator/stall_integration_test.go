@@ -40,6 +40,16 @@ var watchedStatements = map[string]string{
 
 const testStallLimit = time.Minute
 
+// realTimeOnly skips a test that waits out the orchestrator's real limits, one to five minutes a case.
+// Together they took 28 of the 44 minutes of a complete integration run (2026-12-29), so
+// `make test-orchestrator-limits` runs them, for a change to the watchdog, a loop or a request timeout.
+func realTimeOnly(t *testing.T) {
+	t.Helper()
+	if os.Getenv("ORCHESTRATOR_REAL_LIMITS") == "" {
+		t.Skip("waits out a real limit: run `make test-orchestrator-limits`")
+	}
+}
+
 // Each child opens its own application and readiness pools on the test PostgreSQL server.
 var watchdogFixtureSlots = make(chan struct{}, 3)
 
@@ -233,6 +243,9 @@ func TestOrchestratorWatchdogStalledStatement(t *testing.T) {
 	t.Parallel()
 	for name, sql := range watchedStatements {
 		t.Run(name, func(t *testing.T) {
+			if name != "run-triggers" { // one loop stands for the others in a normal run
+				realTimeOnly(t)
+			}
 			t.Parallel()
 			db := watchdogFixture(t, true)
 			base, control, out, done := startWatchdogChild(t, db, "stall-statement "+sql)
@@ -244,6 +257,7 @@ func TestOrchestratorWatchdogStalledStatement(t *testing.T) {
 }
 
 func TestOrchestratorWatchdogRepositoryIdentity(t *testing.T) {
+	realTimeOnly(t)
 	database := watchdogFixture(t, true)
 	base, control, out, done := startWatchdogChild(t, database, "stall-statement identity_check_after NULLS FIRST")
 	matched := waitForFaultMatch(t, control, done)
@@ -252,6 +266,7 @@ func TestOrchestratorWatchdogRepositoryIdentity(t *testing.T) {
 }
 
 func TestOrchestratorWatchdogIdle(t *testing.T) {
+	realTimeOnly(t)
 	t.Parallel()
 	db := watchdogFixture(t, false)
 	base, control, out, done := startWatchdogChild(t, db, "pass")

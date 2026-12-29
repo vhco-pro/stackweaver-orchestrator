@@ -96,6 +96,7 @@ func answerGitHubStatusRequest(w http.ResponseWriter, path string) {
 }
 
 func TestOrchestratorGitHubProviderTimeout(t *testing.T) {
+	realTimeOnly(t)
 	for name, stallPath := range map[string]string{
 		"token":      "/app/installations/1/access_tokens",
 		"status":     "/repos/infra/repo/statuses/first",
@@ -238,6 +239,7 @@ func TestOrchestratorGitHubIdentityReportsBetweenRequests(t *testing.T) {
 }
 
 func TestOrchestratorGitHubPersonalIdentityTimeout(t *testing.T) {
+	realTimeOnly(t)
 	receiver, arrived, ended := silentProviderReceiver(t, "/repos/infra/repo", answerGitHubStatusRequest)
 	registry := repositoryIdentityTestProviders(t, receiver)
 	conn := &models.VCSConnection{
@@ -351,6 +353,7 @@ func TestRunMainWithAzureReceiver(t *testing.T) {
 }
 
 func TestOrchestratorAzureDevOpsProviderTimeout(t *testing.T) {
+	realTimeOnly(t)
 	for _, stall := range []string{"refresh", "status"} {
 		t.Run(stall, func(t *testing.T) {
 			t.Parallel()
@@ -488,6 +491,7 @@ func TestOrchestratorAzureDevOpsStatusReportsBetweenRequests(t *testing.T) {
 }
 
 func TestOrchestratorWebhookTimeouts(t *testing.T) {
+	realTimeOnly(t)
 	// Initialize the logger before both delivery loops can log concurrently.
 	logger.Get()
 	t.Setenv("STACKWEAVER_NOTIFICATIONS_ALLOW_PRIVATE", "true")

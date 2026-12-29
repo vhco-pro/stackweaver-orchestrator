@@ -89,6 +89,7 @@ func runDelayedPass(t *testing.T, fixture *deliveryFixture, name string, delay t
 }
 
 func TestOrchestratorLongPass(t *testing.T) {
+	realTimeOnly(t)
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Fatal("TEST_DATABASE_URL must name the test PostgreSQL database")
 	}
