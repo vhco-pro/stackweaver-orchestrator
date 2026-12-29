@@ -17,5 +17,10 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("CACHE_JANITOR", "off"); err != nil {
 		panic(err)
 	}
+	// No test reads cloud storage through instance credentials. Without this every router built without a
+	// storage key asks the cloud metadata address for one and waits eight seconds for an answer nobody gives.
+	if err := os.Setenv("AWS_EC2_METADATA_DISABLED", "true"); err != nil {
+		panic(err)
+	}
 	os.Exit(audittest.Run(m))
 }

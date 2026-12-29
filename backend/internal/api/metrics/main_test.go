@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"github.com/michielvha/logger"
-	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 )
 
 // metricsDatabase is this package's own database. The gauges count the whole database, so on the
 // shared one a package that runs beside this one would change them between two scrapes.
-var metricsDatabase = dbtest.NewSharedThrowaway("metrics_")
+var metricsDatabase = testschema.NewShared("metrics_")
 
 func TestMain(m *testing.M) {
 	// As main does: the logger sets itself up at its first use otherwise, which two tests race for.

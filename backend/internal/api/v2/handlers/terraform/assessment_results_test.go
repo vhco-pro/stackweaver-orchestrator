@@ -21,7 +21,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -67,10 +66,7 @@ type includedView struct {
 }
 
 func TestAssessmentResults(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_assessment_results_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_assessment_results_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "assessment-fixture"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	assessed := models.Workspace{ProjectID: project.ID, Name: "assessed", ExecutionMode: "remote"}

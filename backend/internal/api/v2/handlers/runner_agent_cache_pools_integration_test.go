@@ -26,7 +26,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/cachejanitor"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -306,10 +305,7 @@ func TestCachePromotion_SkipsOnlyWhatItsPoolHolds(t *testing.T) {
 // pool's copy the other's is still served (AC-06). The sweep acts on every organization, so the test
 // has a database of its own.
 func TestCache_TwoPoolsStoreTheSameArtifact(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_cache_pools_", nil)
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_cache_pools_", nil)
 	f := setupAgentPrepFixtureWith(t, db)
 	store := newSnapshotStore()
 	r, _ := f.cacheRouter(store)
@@ -402,10 +398,7 @@ func (s *sweepOnRecord) sweep(ctx context.Context) error {
 // keeps the object the new entry names (#1462, AC-12). The sweep acts on every organization, so the
 // test has a database of its own.
 func TestCache_SweepWaitsForTheUploadBeingRecorded(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_cache_record_", nil)
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_cache_record_", nil)
 	f := setupAgentPrepFixtureWith(t, db)
 	store := &sweepOnRecord{snapshotStore: newSnapshotStore(), db: db, swept: make(chan error, 1)}
 	r, _, h := f.cacheRouterWithHandler(store.snapshotStore)

@@ -53,7 +53,7 @@ func TestSSOGroupAuthorityUpgradePreservesMembershipsAndMappings(t *testing.T) {
 	if err := Migrate(t.Context(), db, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	wantVersion(67)
+	wantVersion(baseVersion)
 	checkMembership()
 
 	sso := repository.NewSSOGroupRepository(db)
@@ -71,7 +71,7 @@ func TestSSOGroupAuthorityUpgradePreservesMembershipsAndMappings(t *testing.T) {
 	if err := Migrate(t.Context(), db, Options{}); err != nil {
 		t.Fatal(err)
 	}
-	wantVersion(67)
+	wantVersion(baseVersion)
 	checkMembership()
 	providers, err := sso.TeamProviders([]uuid.UUID{team})
 	if err != nil || providers[team] != fence.ProviderID {

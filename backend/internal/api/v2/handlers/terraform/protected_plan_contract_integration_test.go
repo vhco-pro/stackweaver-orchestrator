@@ -21,7 +21,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/crypto"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -30,10 +29,7 @@ import (
 )
 
 func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_private_plan_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_private_plan_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "protected-fixture"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	workspace := models.Workspace{ProjectID: project.ID, Name: "protected"}

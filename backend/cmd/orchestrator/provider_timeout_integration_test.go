@@ -24,13 +24,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
-	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -104,8 +104,7 @@ func TestOrchestratorGitHubProviderTimeout(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			db := dbtest.Throwaway(t, "orchestrator_github_", nil)
-			require.NoError(t, schema.Migrate(t.Context(), db, schema.Options{}))
+			db := schematest.Throwaway(t, "orchestrator_github_", nil)
 			fixture := &deliveryFixture{db: db}
 			who := fixture.tenant(t, "github-timeout")
 			identityCheckAfter := time.Now().Add(time.Hour)
@@ -357,8 +356,7 @@ func TestOrchestratorAzureDevOpsProviderTimeout(t *testing.T) {
 	for _, stall := range []string{"refresh", "status"} {
 		t.Run(stall, func(t *testing.T) {
 			t.Parallel()
-			db := dbtest.Throwaway(t, "orchestrator_azure_", nil)
-			require.NoError(t, schema.Migrate(t.Context(), db, schema.Options{}))
+			db := schematest.Throwaway(t, "orchestrator_azure_", nil)
 			fixture := &deliveryFixture{db: db}
 			who := fixture.tenant(t, "azure-timeout")
 			now := time.Now()

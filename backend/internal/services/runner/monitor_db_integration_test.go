@@ -17,7 +17,7 @@ import (
 // monitorDatabase is this package's own database. A monitor cycle settles every lost runner of the
 // database it runs on, so on the shared test database it would end or re-queue the work of any
 // runner without a recent heartbeat that a package running beside this one had seeded.
-var monitorDatabase = dbtest.NewSharedThrowaway("runnermonitor_")
+var monitorDatabase = testschema.NewShared("runnermonitor_")
 
 func TestMain(m *testing.M) {
 	code := m.Run()

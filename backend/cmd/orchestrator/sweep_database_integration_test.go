@@ -16,7 +16,7 @@ import (
 
 // sweepDB is the database of the tests that run a sweep. A sweep acts on the work of every organization, so
 // it never runs on the database $TEST_DATABASE_URL names.
-var sweepDB = dbtest.NewSharedThrowaway("sweeps_")
+var sweepDB = testschema.NewShared("sweeps_")
 
 func TestMain(m *testing.M) {
 	code := m.Run()

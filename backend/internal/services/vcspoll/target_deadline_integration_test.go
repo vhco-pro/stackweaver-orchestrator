@@ -280,8 +280,7 @@ func TestStalledDispatchReleasesConnection(t *testing.T) {
 
 func deadlineTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db := dbtest.Throwaway(t, "sw_poll_deadline_", &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	require.NoError(t, testschema.Ensure(db))
+	db := testschema.Throwaway(t, "sw_poll_deadline_", &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	return db
 }
 

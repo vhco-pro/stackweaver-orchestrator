@@ -253,10 +253,7 @@ func assertDeletingPlanHeld(t *testing.T, db *gorm.DB, runner *models.Runner, id
 
 // A run trigger queues its run on a locked target too. It waits for the unlock (#1450).
 func TestRunTriggerRunWaitsForALockedTarget(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_run_trigger_locked_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_run_trigger_locked_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "run-trigger-locked"}
 	pool := models.AgentPool{ID: uuid.New(), OrganizationID: org.ID, Name: "locked"}
 	runner := models.Runner{ID: uuid.New(), OrganizationID: &org.ID, AgentPoolID: &pool.ID, Name: "locked", Status: models.RunnerStatusOnline}

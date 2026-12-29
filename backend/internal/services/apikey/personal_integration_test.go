@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
+
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/services/schema"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -27,10 +27,7 @@ func TestPersonalKeyClasses(t *testing.T) {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Fatal("TEST_DATABASE_URL is not set: this test creates a throwaway database on that server")
 	}
-	db := dbtest.Throwaway(t, "sw_personal_", &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
-	if err := schema.Migrate(t.Context(), db, schema.Options{}); err != nil {
-		t.Fatalf("migrating: %v", err)
-	}
+	db := schematest.Throwaway(t, "sw_personal_", &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	orgRepo := repository.NewOrganizationRepository(db)
 	svc := NewService(repository.NewAPIKeyRepository(db), orgRepo, repository.NewProjectRepository(db), repository.NewTeamRepository(db))
 

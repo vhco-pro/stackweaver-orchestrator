@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -22,10 +21,7 @@ import (
 // between the two writes, the run waits at the stage's running status behind a stage that has
 // already passed. The sweep continues it.
 func TestTaskStageSweepContinuesARunBehindAPassedStage(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_task_stage_continue_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_task_stage_continue_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "stage-continuation"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	workspace := models.Workspace{ProjectID: project.ID, Name: "continued"}
@@ -192,10 +188,7 @@ func TestTaskStageSweepContinuesARunBehindAPassedStage(t *testing.T) {
 // tick takes the next page of finished stages, so later runs, behind a passed stage or an errored
 // one, are resumed even while an older one stays stuck and fills the page.
 func TestTaskStageSweepIsNotStarvedByARunItCannotMove(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_task_stage_starve_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_task_stage_starve_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "stage-starvation"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	workspace := models.Workspace{ProjectID: project.ID, Name: "starved"}

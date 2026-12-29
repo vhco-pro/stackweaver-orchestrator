@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -42,10 +41,7 @@ type tenant struct {
 
 func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	t.Helper()
-	db := dbtest.Throwaway(t, "sw_deliveries_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_deliveries_", &gorm.Config{})
 	return &deliveryFixture{db: db}
 }
 

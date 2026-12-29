@@ -29,7 +29,7 @@ type runControlFixture struct{ *referentScopeFixture }
 
 // runControlDB is the database of the tests that run the workflow engine's pass. The pass advances every
 // running workflow it finds, so it never runs on the database $TEST_DATABASE_URL names.
-var runControlDB = dbtest.NewSharedThrowaway("runcontrol_")
+var runControlDB = testschema.NewShared("runcontrol_")
 
 func TestMain(m *testing.M) {
 	code := m.Run()

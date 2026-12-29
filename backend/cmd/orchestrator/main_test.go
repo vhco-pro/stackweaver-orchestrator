@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -19,10 +18,7 @@ import (
 )
 
 func TestRunCleanupLoopSweepsEachMinute(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_run_cleanup_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_run_cleanup_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "run-cleanup"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	ws := models.Workspace{ProjectID: project.ID, Name: "expired"}
