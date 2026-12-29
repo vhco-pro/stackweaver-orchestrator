@@ -2303,7 +2303,20 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			refuseWithoutIdentity(c, jobIDStr, err)
 			return
 		}
-		if response.CustomCredentials, err = customCredentials(credentials, environment, builtIn, boundCloud(job.Placement, job.Attempt), h.openSecret); err != nil {
+		reserved := boundCloud(job.Placement, job.Attempt)
+		if name := ownAzureCredentialOf(job.Placement, job.Attempt); name != "" {
+			// The attempt was placed without its Azure binding because of this credential. Without its
+			// secret the job would run as another identity than the one it was launched with.
+			if builtIn["AZURE_CLIENT_ID"] == "" || builtIn["AZURE_SECRET"] == "" {
+				jobFailure = fmt.Sprintf("the Azure credential %q was changed while the job started and has no client ID or no client secret any more; launch the job again", name)
+				jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+				return
+			}
+			// A custom credential sets none of the binding's variables either: a token file would again
+			// be used in place of the secret.
+			reserved = cloudAzure
+		}
+		if response.CustomCredentials, err = customCredentials(credentials, environment, builtIn, reserved, h.openSecret); err != nil {
 			logger.Warnf("Job %s is not handed to its runner: %v", job.ID, err)
 			jobFailure = err.Error()
 			jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
@@ -2316,6 +2329,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		}
 		response.EnvironmentVars = withSubscription(environment, "AZURE_SUBSCRIPTION_ID", subscription,
 			"AZURE_SUBSCRIPTION_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID")
+		response.AzureIdentity = azureJobIdentity(job, credentials, response.EnvironmentVars)
 		if response.ImageCollections = attemptImageCollections(job.Placement, job.Attempt); len(response.ImageCollections) > 0 {
 			response.JobImage = h.attemptImageName(job.Placement)
 		}

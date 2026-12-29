@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -30,7 +31,8 @@ import (
 //   - an attempt with no decision that already holds a job token started before decisions were
 //     recorded: it gets no identity, no check and no recorded decision;
 //   - otherwise this is the first token: it resolves the binding, which refuses one the pool does
-//     not offer, and records the decision with the attempt, the run image the attempt was given
+//     not offer, leaves out an Azure binding when the job signs in to Azure with a credential of its
+//     own, and records the decision with the attempt, the run image the attempt was given
 //     (nil for the platform image, #1276 D1) and the image collections of an Ansible job's project
 //     (#1600, D2), so all commit with the token or not at all.
 func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.JobType, jobID string, pool *uuid.UUID, attempt int, placement models.JobPlacement, target any, image *runnercontract.JobImage) (*runnercontract.Identity, error) {
@@ -48,6 +50,15 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 	if err != nil {
 		return nil, err
 	}
+	azureCredential := ""
+	if b != nil && b.Mechanism == models.IdentityMechanismAzureWorkloadIdentity {
+		if azureCredential, err = h.ownAzureCredential(kind, jobID); err != nil {
+			return nil, err
+		}
+		if azureCredential != "" {
+			b = nil
+		}
+	}
 	if b != nil {
 		if err := identityApplicable(runner, b); err != nil {
 			return nil, err
@@ -58,7 +69,7 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 	if b != nil {
 		decision, bindingID = bindingSnapshot(b), &b.ID
 	}
-	decision.Scope = scope
+	decision.Scope, decision.AzureCredential = scope, azureCredential
 	if image != nil {
 		id, err := uuid.Parse(image.ID)
 		if err != nil {
@@ -81,6 +92,58 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 		return nil, fmt.Errorf("recording the identity decision of %s: %w", jobID, err)
 	}
 	return tokenIdentity(decision), nil
+}
+
+// ownAzureCredential is the name of the Azure credential with a client secret that an Ansible job or a
+// cloud source sync signs in with, or "" when it has none. Its pod then gets no Azure binding: the binding's
+// token would be used in place of the credential's secret. The other kinds of work take no such credential
+// here: a file sync with one resolves no binding at all.
+func (h *RunnerAgentHandler) ownAzureCredential(kind models.JobType, jobID string) (string, error) {
+	switch kind { //nolint:exhaustive // an OpenTofu run has no credential of this kind
+	case models.JobTypeAnsibleJob:
+		id, err := uuid.Parse(jobID)
+		if err != nil {
+			return "", fmt.Errorf("parsing the job ID %q: %w", jobID, err)
+		}
+		credentials, err := repository.NewAnsibleJobRepository(h.db).ListUsableCredentials(id)
+		if err != nil {
+			return "", fmt.Errorf("reading the credentials of job %s: %w", jobID, err)
+		}
+		// The last Azure credential is the one the job is handed.
+		for i := range slices.Backward(credentials) {
+			if credentials[i].Type != models.CredentialTypeAzure {
+				continue
+			}
+			if credentials[i].SignsInToAzure() {
+				return credentials[i].Name, nil
+			}
+			return "", nil
+		}
+	case models.JobTypeWorkItem:
+		var item models.WorkItem
+		if err := h.db.Select("id", "kind", "inventory_source_id").First(&item, "id = ?", jobID).Error; err != nil {
+			return "", fmt.Errorf("reading work item %s: %w", jobID, err)
+		}
+		if item.Kind != models.WorkItemDynamicSourceSync || item.InventorySourceID == nil {
+			return "", nil
+		}
+		var source models.AnsibleInventorySource
+		if err := h.db.First(&source, "id = ?", *item.InventorySourceID).Error; err != nil {
+			return "", fmt.Errorf("reading the inventory source of work item %s: %w", jobID, err)
+		}
+		if !source.UsesAzureCredential() {
+			return "", nil
+		}
+		var credential models.AnsibleCredential
+		err := h.db.First(&credential, "id = ?", *source.CredentialID).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", fmt.Errorf("reading the credential of inventory source %s: %w", source.ID, err)
+		}
+		if err == nil && credential.SignsInToAzure() {
+			return credential.Name, nil
+		}
+	}
+	return "", nil
 }
 
 // projectImageCollections are the collections the project of an Ansible job takes from the job image

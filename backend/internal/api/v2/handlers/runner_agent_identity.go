@@ -93,6 +93,15 @@ func boundCloud(p models.JobPlacement, attempt int) string {
 	return ""
 }
 
+// ownAzureCredentialOf names the job's own Azure credential the attempt was admitted with in place of an
+// Azure binding, or is empty.
+func ownAzureCredentialOf(p models.JobPlacement, attempt int) string {
+	if p.Identity == nil || p.IdentityAttempt != max(attempt, 1) {
+		return ""
+	}
+	return p.Identity.AzureCredential
+}
+
 // withSubscription is env with name set to subscription, unless subscription is empty or env already
 // holds one of own, the variables an Azure identity of the job's own sets: an identity and its
 // subscription always come from the same place.
@@ -376,6 +385,37 @@ func (h *RunnerAgentHandler) ansibleWorkloadIdentityEnv(job *models.AnsibleJob, 
 	}
 	env, err := h.workloadIdentityEnv(project.OrganizationID, w, env)
 	return env, minted, err
+}
+
+// azureJobIdentity says, for the job's log, which identity an Ansible job with the variables env signs in
+// to Azure as, or "" when it has none. It names the identity and never holds a secret.
+func azureJobIdentity(job *models.AnsibleJob, credentials []models.AnsibleCredential, env map[string]string) string {
+	binding := ""
+	if boundCloud(job.Placement, job.Attempt) == cloudAzure {
+		binding = fmt.Sprintf("identity binding %q", job.Placement.Identity.Name)
+	}
+credentialLoop:
+	for i := range slices.Backward(credentials) {
+		credential := &credentials[i]
+		switch {
+		case setsVariable(credentials[i:i+1], "AZURE_CLIENT_ID"), credential.SignsInToAzure():
+			return fmt.Sprintf("credential %q", credential.Name)
+		case credential.Type != models.CredentialTypeAzure:
+			continue
+		case credential.AzureClientID != "" && binding != "":
+			return fmt.Sprintf("the client of credential %q with the token of %s", credential.Name, binding)
+		case credential.AzureClientID != "":
+			return fmt.Sprintf("credential %q, which has no client secret", credential.Name)
+		}
+		break credentialLoop // the job is handed its last Azure credential and no other
+	}
+	switch {
+	case binding != "":
+		return binding
+	case env["AZURE_FEDERATED_TOKEN"] != "":
+		return "the organization's Azure configuration"
+	}
+	return ""
 }
 
 // refuseChangedTemplate refuses a prepared identity whose subject no longer follows from what the job
