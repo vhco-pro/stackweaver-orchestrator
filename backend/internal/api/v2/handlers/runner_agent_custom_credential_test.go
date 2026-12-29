@@ -249,6 +249,10 @@ func TestCustomCredentialHandout_Clashes(t *testing.T) {
 		{"another variable of an identity binding", setting("AZURE_CLIENT_ID"), func(t *testing.T, f *customHandout) {
 			f.selectOnProject(t, f.subscriptionBinding(t, bindingSubscription).ID)
 		}, []string{platform, "AZURE_CLIENT_ID"}},
+		{"a token file beside an Azure credential used in place of a binding", setting("AZURE_FEDERATED_TOKEN_FILE"), func(t *testing.T, f *customHandout) {
+			f.selectOnProject(t, f.subscriptionBinding(t, bindingSubscription).ID)
+			f.attach(t, &models.AnsibleCredential{Name: "azure-secret", Type: models.CredentialTypeAzure, AzureTenantID: "tenant", AzureClientID: workloadClient, AzureClientSecret: f.sealed(t, "secret")})
+		}, []string{platform, "AZURE_FEDERATED_TOKEN_FILE"}},
 		{"a variable of every job", setting("KRB5CCNAME"), nil, []string{platform, "KRB5CCNAME"}},
 		{"a reserved extra variable", `{"extra_vars":{"stackweaver_job_id":1}}`, nil, []string{platform, "stackweaver_job_id"}},
 	} {
