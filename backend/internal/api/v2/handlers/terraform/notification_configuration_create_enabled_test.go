@@ -22,13 +22,16 @@ package terraform
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -88,6 +91,10 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 	orgRepo := repository.NewOrganizationRepository(db)
 	teamRepo := repository.NewTeamRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
+	key, err := crypto.NewCryptoService(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := NewNotificationConfigurationHandlerV2(
 		repository.NewNotificationConfigurationRepository(db),
 		repository.NewWorkspaceRepository(db),
@@ -96,7 +103,7 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 		teamRepo,
 		auth.NewService(repository.NewUserRepository(db)),
 		rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo),
-		nil, // cryptoService - only reached when a token is sent
+		key,
 		nil, // notifier - only reached by the verify action
 	)
 
@@ -104,12 +111,23 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set("user_id", owner.ID)
+		if c.GetHeader("X-Test-Key-Level") == "read" {
+			c.Set("token_kind", models.APIKeyKindOrg)
+			c.Set("token_org_id", org.ID)
+			c.Set("api_key", &models.APIKey{Kind: models.APIKeyKindOrg, OrganizationID: &org.ID, Scopes: models.StringArray{"org:" + org.ID.String() + ":read"}})
+			c.Request = c.Request.WithContext(rbac.WithRequestKey(c.Request.Context(), rbac.RequestKey{Level: "read"}))
+		}
 		c.Next()
 	})
 	router.POST("/api/v2/workspaces/:id/notification-configurations", h.Create)
 	router.POST("/api/v2/projects/:id/notification-configurations", h.CreateForProject)
 	router.POST("/api/v2/teams/:id/notification-configurations", h.CreateForTeam)
 	router.GET("/api/v2/notification-configurations/:id", h.Read)
+	router.PATCH("/api/v2/notification-configurations/:id", h.Update)
+	router.GET("/api/v2/workspaces/:id/notification-configurations", h.List)
+	router.GET("/api/v2/projects/:id/notification-configurations", h.ListForProject)
+	router.GET("/api/v2/teams/:id/notification-configurations", h.ListForTeam)
+	const destination = "https://fixture:password@example.com/private-hook?token=fixture#fragment"
 
 	routes := []struct {
 		scope string
@@ -135,7 +153,8 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 				attrs := map[string]any{
 					"name":             "ncenabled-" + uuid.NewString()[:8],
 					"destination-type": "generic",
-					"url":              "https://example.com/hook",
+					"url":              destination,
+					"token":            "fixture-signing-token",
 					"triggers":         []string{"run:completed"},
 				}
 				if tc.enabled != nil {
@@ -157,6 +176,51 @@ func TestNotificationConfigurationCreate_EnabledIsStoredAsSent(t *testing.T) {
 				}
 				if got, ok := read["enabled"].(bool); !ok || got != tc.want {
 					t.Errorf("read back: enabled = %v, want %t", read["enabled"], tc.want)
+				}
+				if created["url"] != destination || read["url"] != destination {
+					t.Error("a writer did not receive the destination")
+				}
+				var stored models.NotificationConfiguration
+				if err := db.Take(&stored, "id = ?", id).Error; err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(stored.URL, "private-hook") {
+					t.Error("the database holds the destination in plaintext")
+				}
+				resource := "/api/v2/notification-configurations/" + id
+				for _, path := range []string{resource, route.path} {
+					req := httptest.NewRequest(http.MethodGet, path, nil)
+					req.Header.Set("X-Test-Key-Level", "read")
+					response := httptest.NewRecorder()
+					router.ServeHTTP(response, req)
+					if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "private-hook") ||
+						!strings.Contains(response.Body.String(), "https://example.com/***") {
+						t.Errorf("read-only response to %s has status %d and did not mask the destination", path, response.Code)
+					}
+				}
+				for _, patch := range []struct {
+					name   string
+					attrs  map[string]any
+					url    string
+					stored string
+				}{
+					{"omitted URL", map[string]any{"name": "renamed"}, destination, stored.URL},
+					{"empty URL", map[string]any{"url": "", "token": ""}, "", ""},
+				} {
+					code, _, patched := createEnabledRequest(t, router, http.MethodPatch, resource, "notification-configurations", patch.attrs)
+					if code != http.StatusOK || patched["url"] != patch.url {
+						t.Errorf("updating with %s did not return the expected destination (status %d)", patch.name, code)
+					}
+					var updated models.NotificationConfiguration
+					if err := db.Take(&updated, "id = ?", id).Error; err != nil {
+						t.Fatal(err)
+					}
+					if updated.URL != patch.stored {
+						t.Errorf("updating with %s did not store the expected destination", patch.name)
+					}
+					if updated.Token != stored.Token {
+						t.Errorf("updating with %s changed the signing token", patch.name)
+					}
 				}
 			})
 		}

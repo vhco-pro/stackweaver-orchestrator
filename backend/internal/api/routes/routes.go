@@ -301,7 +301,8 @@ func newBaseRouter(cfg baseRouterConfig) *gin.Engine {
 	_ = r.SetTrustedProxies(nil)
 	r.Use(clientAddress.Middleware())
 	// The request log skips the probe paths, which the kubelet and Compose call every few seconds.
-	r.Use(keepRoute, requestLog(cfg.LogOutput), recovery(cfg.LogOutput))
+	// The origin mark comes first: it is the start that work bounded by the write deadline counts from.
+	r.Use(middleware.MarkRequestOrigin(), keepRoute, requestLog(cfg.LogOutput), recovery(cfg.LogOutput))
 
 	// Middleware
 	r.Use(middleware.CORSMiddleware(cfg.Origins))

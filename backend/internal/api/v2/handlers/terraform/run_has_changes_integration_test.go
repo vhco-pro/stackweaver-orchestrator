@@ -14,8 +14,12 @@
 package terraform
 
 import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -25,6 +29,62 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
 )
+
+func TestRunList_ChangeIndicatorReadFailureReturnsAnError(t *testing.T) {
+	f := setupRunCreateScope(t)
+	run := &models.Run{
+		WorkspaceID: f.workspace, Status: models.RunStatusPlanned,
+		Operation: models.RunOperationPlanAndApply, PlanOutput: changingPlan(),
+	}
+	if err := f.db.Create(run).Error; err != nil {
+		t.Fatal(err)
+	}
+	list := func() *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v2/workspaces/"+f.workspace+"/runs", nil)
+		f.router.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := list(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"has-changes":true`) {
+		t.Fatalf("run list with a changing plan = %d %s, want 200 with changes", rec.Code, rec.Body.String())
+	}
+
+	injected := false
+	if err := f.db.Callback().Row().Before("gorm:row").Register("test:unavailable_run_changes", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "AS plan_indicates_changes FROM runs") {
+			injected = true
+			_ = tx.AddError(errors.New("reading plan change indicators: database unavailable"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Callback().Row().Remove("test:unavailable_run_changes"); err != nil {
+			t.Error(err)
+		}
+	})
+	rec := list()
+	if !injected {
+		t.Fatal("the plan change query did not run")
+	}
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("run list after a plan change read error = %d, reported no changes = %t, want HTTP 500",
+			rec.Code, strings.Contains(rec.Body.String(), `"has-changes":false`))
+	}
+
+	for _, status := range []models.RunStatus{models.RunStatusPending, models.RunStatusPrePlanCompleted} {
+		if err := f.db.Model(run).Update("status", status).Error; err != nil {
+			t.Fatal(err)
+		}
+		injected = false
+		rec := list()
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"has-changes":false`) || injected {
+			t.Errorf("pre-plan list at %s = %d %s, queried changes = %t, want HTTP 200 without querying changes",
+				status, rec.Code, rec.Body.String(), injected)
+		}
+	}
+}
 
 func TestRunHasChanges_WorkspaceListMatchesTheRunInPostgres(t *testing.T) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")

@@ -7,8 +7,10 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -587,5 +589,38 @@ func TestRunNotifications_DeletionStopsTheRemainingDestinations(t *testing.T) {
 	}
 	if got := receiver.got.Load(); got != 1 {
 		t.Errorf("received %d notifications, want only the one started before deletion", got)
+	}
+}
+
+func TestRunNotificationCarriesTheRunMessage(t *testing.T) {
+	t.Setenv("STACKWEAVER_NOTIFICATIONS_ALLOW_PRIVATE", "true")
+	f := newDeliveryFixture(t)
+	who := f.tenant(t, "run-message")
+	received := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- string(body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	repo := repository.NewNotificationConfigurationRepository(f.db)
+	f.create(t, &models.NotificationConfiguration{
+		WorkspaceID: &who.workspace.ID, Name: "run message", Destination: models.NotificationDestinationGeneric, URL: server.URL,
+		Triggers: models.StringArray{models.NotificationTriggerErrored}, Enabled: true,
+	})
+	run := &models.Run{
+		WorkspaceID: who.workspace.ID, Operation: models.RunOperationPlanAndApply, Status: models.RunStatusErrored,
+		Message: "fixture run message", ErrorMessage: "fixture engine output",
+	}
+	f.create(t, run)
+	n := &runNotifier{runs: repository.NewRunRepository(f.db), notifier: notification.NewService(repo, nil, "")}
+	n.notify(t.Context(), run.ID)
+	select {
+	case body := <-received:
+		if !strings.Contains(body, "fixture run message") || strings.Contains(body, "fixture engine output") {
+			t.Error("the notification should carry the run message without engine output")
+		}
+	default:
+		t.Fatal("no notification received")
 	}
 }

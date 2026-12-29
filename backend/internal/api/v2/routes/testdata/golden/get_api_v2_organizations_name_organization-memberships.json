@@ -170,6 +170,7 @@
         "attributes": {
           "description": "Organization owners with full control",
           "name": "owners",
+          "sso-provider-id": null,
           "visibility": "secret"
         },
         "id": "\u003cuuid\u003e",
@@ -179,6 +180,7 @@
         "attributes": {
           "description": "Owns the shared platform: networking, clusters, and the paved road.",
           "name": "platform-engineering",
+          "sso-provider-id": "golden-read-idp",
           "visibility": "secret"
         },
         "id": "\u003cuuid\u003e",
@@ -188,6 +190,7 @@
         "attributes": {
           "description": "Reviews changes to production and owns the compliance baseline.",
           "name": "security",
+          "sso-provider-id": null,
           "visibility": "secret"
         },
         "id": "\u003cuuid\u003e",
@@ -197,6 +200,7 @@
         "attributes": {
           "description": "Ships services onto the platform. Read access to shared infrastructure.",
           "name": "application-developers",
+          "sso-provider-id": null,
           "visibility": "secret"
         },
         "id": "\u003cuuid\u003e",

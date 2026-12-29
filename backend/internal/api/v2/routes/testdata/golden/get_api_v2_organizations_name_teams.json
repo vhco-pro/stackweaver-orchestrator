@@ -46,6 +46,7 @@
             "can-update-organization-access": true,
             "can-update-visibility": true
           },
+          "sso-provider-id": null,
           "sso-team-id": null,
           "users-count": 3,
           "visibility": "secret"
@@ -122,6 +123,7 @@
             "can-update-organization-access": false,
             "can-update-visibility": true
           },
+          "sso-provider-id": null,
           "sso-team-id": null,
           "users-count": 4,
           "visibility": "secret"
@@ -202,6 +204,7 @@
             "can-update-organization-access": true,
             "can-update-visibility": true
           },
+          "sso-provider-id": null,
           "sso-team-id": null,
           "users-count": 2,
           "visibility": "secret"
@@ -274,6 +277,7 @@
             "can-update-organization-access": true,
             "can-update-visibility": true
           },
+          "sso-provider-id": null,
           "sso-team-id": null,
           "users-count": 1,
           "visibility": "secret"

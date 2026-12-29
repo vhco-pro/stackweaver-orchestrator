@@ -145,6 +145,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/admin/usage-organizations":                 handlerScopedRoute(),
 	// The platform audit verify route calls platformadmin.Service.Require like the routes above.
 	"/api/v2/admin/audit-events/actions/verify": handlerScopedRoute(),
+	"/api/v2/admin/audit-protection":            handlerScopedRoute(),
 	"/api/v2/platform/settings":                 handlerScopedRoute(),
 	"/api/v2/activities":                        agnostic(),
 	"/api/v2/activities/recent":                 agnostic(),

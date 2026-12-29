@@ -125,3 +125,34 @@ func TestDeploymentSettings_RegistryLimits(t *testing.T) {
 		}
 	}
 }
+
+// Every URL of the mirror block reads back without its user information, whichever setting it is.
+func TestDeploymentSettingsMirrorURLsCarryNoCredentials(t *testing.T) {
+	const userinfo = "mirroruser:mirror-s3cret@"
+	env := map[string]string{ //nolint:gosec // G101: test fixtures, made-up values
+		"TOFU_RELEASES_URL":               "https://" + userinfo + "releases.internal/tofu",
+		"TOFU_VERSION_INDEX_URL":          "https://" + userinfo + "index.internal/api.json?token=fixture-query#fixture-fragment",
+		"STACKWEAVER_PROVIDER_MIRROR_URL": "https://" + userinfo + "providers.internal/v1/",
+		"STACKWEAVER_GALAXY_SERVERS":      "hub=https://" + userinfo + "hub.internal/api/",
+		"STACKWEAVER_PIP_INDEX_URL":       "https://" + userinfo + "pip.internal/simple",
+		"STACKWEAVER_JOB_HTTP_PROXY":      "http://" + userinfo + "proxy.internal:3128",
+		"STACKWEAVER_JOB_HTTPS_PROXY":     userinfo + "sproxy.internal:3128",
+	}
+	raw, err := json.Marshal(deploymentSettings(func(k string) string { return env[k] }, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"mirroruser", "mirror-s3cret", "fixture-query", "fixture-fragment"} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("%q is in the platform settings: %s", secret, raw)
+		}
+	}
+	for _, want := range []string{
+		`"https://releases.internal/tofu"`, `"https://index.internal/api.json"`, `"https://providers.internal/v1/"`,
+		`"https://hub.internal/api/"`, `"https://pip.internal/simple"`, `"http://proxy.internal:3128"`, `"sproxy.internal:3128"`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Errorf("no %s in %s", want, raw)
+		}
+	}
+}

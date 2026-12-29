@@ -1,0 +1,19 @@
+{
+  "method": "GET",
+  "path": "/api/v2/projects/:id/ansible-config",
+  "case": "no-project-config",
+  "summary": "When the project has no saved file, the response includes the caller's write permission for this scope.",
+  "status": 404,
+  "body": {
+    "errors": [
+      {
+        "detail": "No configuration is saved for this scope.",
+        "status": "404",
+        "title": "Ansible config not found"
+      }
+    ],
+    "meta": {
+      "can-write": true
+    }
+  }
+}

@@ -889,6 +889,12 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 	if !referentsAccepted(c, h.engine.CheckNodeReferents(c.Request.Context(), workflow.OrganizationID, node), "Failed to create node") {
 		return
 	}
+	if node.InventorySourceID != nil {
+		allowed, err := h.checkNodeSourcePermission(c, user.ID, workflow.OrganizationID, *node.InventorySourceID)
+		if !nodeSourcePermissionAccepted(c, allowed, err) {
+			return
+		}
+	}
 	if node.JobTemplateID != nil && node.NodeType == models.WorkflowNodeTypeJobTemplate {
 		template, err := h.workflowRepo.GetNodeTemplate(c.Request.Context(), *node.JobTemplateID)
 		if err != nil {
@@ -1101,6 +1107,18 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 		}
 	}
 
+	// Read permissions before taking the lock. Only a source that differs from the locked node's
+	// source needs the result.
+	var sourceID uuid.UUID
+	var sourceIDErr, sourcePermissionErr error
+	var maySyncSource bool
+	if rel != nil && rel.Data != nil {
+		sourceID, sourceIDErr = uuid.Parse(rel.Data.ID)
+		if sourceIDErr == nil {
+			maySyncSource, sourcePermissionErr = h.checkNodeSourcePermission(c, user.ID, workflow.OrganizationID, sourceID)
+		}
+	}
+
 	// The node is written under its row lock with only the named columns, and the inventory source
 	// is judged against the locked node, so a link a delete cleared while this request was in flight
 	// stays cleared (#1330).
@@ -1115,15 +1133,17 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 			case rel.Data == nil:
 				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, errNodeSourceRequired)
 				return nil, errNodeUpdateAnswered
-			}
-			sourceID, err := uuid.Parse(rel.Data.ID)
-			if err != nil {
+			case sourceIDErr != nil:
 				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "Invalid inventory source ID")
 				return nil, errNodeUpdateAnswered
 			}
 			candidate := *locked
 			candidate.InventorySourceID = &sourceID
 			if !referentsAccepted(c, ansible.CheckNodeReferentsOn(c.Request.Context(), tx, workflow.OrganizationID, &candidate), "Failed to update node") {
+				return nil, errNodeUpdateAnswered
+			}
+			if (locked.InventorySourceID == nil || *locked.InventorySourceID != sourceID) &&
+				!nodeSourcePermissionAccepted(c, maySyncSource, sourcePermissionErr) {
 				return nil, errNodeUpdateAnswered
 			}
 			columns["inventory_source_id"] = sourceID

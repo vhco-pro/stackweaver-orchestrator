@@ -423,16 +423,21 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 // the same runReportsChanges gate hasChanges applies, as the workspace list does (#808).
 func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsonapi.Resource[RunAttributes], error) {
 	ids := make([]string, len(runs))
+	var changeIDs []string
 	for i := range runs {
-		ids[i] = runs[i].ID
+		run := &runs[i]
+		ids[i] = run.ID
+		if runReportsChanges(run.Operation, run.Status) {
+			changeIDs = append(changeIDs, run.ID)
+		}
 	}
 	stageIDs, err := h.taskStageRepo.WithContext(c.Request.Context()).IDsByRuns(ids)
 	if err != nil {
 		return nil, err
 	}
-	changes, err := h.runRepo.PlanIndicatesChangesByID(ids)
+	changes, err := h.runRepo.WithContext(c.Request.Context()).PlanIndicatesChangesByID(changeIDs)
 	if err != nil {
-		logger.Warnf("Run list: %v", err)
+		return nil, err
 	}
 	// The same connection can appear in the history of several projects with different scopes.
 	type projectConnection struct{ connection, project uuid.UUID }
@@ -476,7 +481,7 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsona
 			}
 		}
 		out[i].Attributes.Permissions = h.runPermissions(c, &runs[i])
-		out[i].Attributes.HasChanges = changes[runs[i].ID] && runReportsChanges(runs[i].Operation, runs[i].Status)
+		out[i].Attributes.HasChanges = changes[run.ID]
 	}
 	return out, nil
 }
@@ -1000,6 +1005,22 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		logger.Infof("Run creation: no configuration-version supplied, defaulting to workspace's current %s", *configVersionID)
 	}
 
+	// TFE execution-settings inheritance, resolved at run time down the chain
+	// workspace -> project (tfe_project_settings) -> organization (tfe_organization_default_settings)
+	// by the shared level rule, which the orchestrator also routes on.
+	effectiveAgentPoolID := settings.EffectiveExecution(workspace).Value.PoolID
+
+	// The run's identity binding, by the same level rule, must be one its pool offers (#933, D8,
+	// AC44). Check it before superseding any existing run.
+	if _, err := h.runRepo.IdentityBindings().Offered(workspace.Project.OrganizationID, settings.EffectiveWorkspaceIdentity(workspace).Value, effectiveAgentPoolID); err != nil {
+		if errors.Is(err, repository.ErrBindingNotOffered) {
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+			return
+		}
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+
 	// TFE-compatible: Auto-cancel previous pending/running/planned runs based on operation type
 	// This uses the centralized auto-cancel logic. A run on a speculative configuration version
 	// supersedes as the plan-only run it is (RunRepository.LifecycleOperation): a speculative
@@ -1018,66 +1039,9 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		}
 	}
 	reuse := canApply && !attrs.carriesRunOptions()
-	if canApply && fetching == nil {
-		var duplicate *models.Run
-		err = runRepo.WithWorkspaceProject(workspaceID, workspace.ProjectID, func(locked *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
-			tfservice.AutoCancelConflictingRuns(locked, workspaceID, supersedes)
-
-			// A CLI retry gets the pending run it already created, with the same operation and
-			// configuration version, only while the project used for authorization still holds.
-			// A request with non-default run options always gets a run of its own.
-			if !reuse {
-				return
-			}
-			recentRuns, _, err := locked.ListByWorkspace(workspaceID, 10, 0)
-			if err != nil {
-				return
-			}
-			now := time.Now()
-			for _, existingRun := range recentRuns {
-				if now.Sub(existingRun.CreatedAt) < 10*time.Second &&
-					existingRun.Operation == operation &&
-					existingRun.Status == models.RunStatusPending &&
-					sameRunConfiguration(versions, &existingRun, configVersionID) &&
-					runHasDefaultOptions(locked, &existingRun) {
-					duplicate = &existingRun
-					return
-				}
-			}
-		})
-		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
-			retryProjectChange()
-			return
-		}
-		if err != nil {
-			apierror.Internal(c, "Could not prepare the workspace run", err)
-			return
-		}
-		if duplicate != nil {
-			jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, duplicate, nil))
-			return
-		}
-	}
-
 	// A caller with only Plan can queue a confirmable run. Save no automatic apply intent.
 	autoApply := canApply && runAutoApply(attrs, workspace.AutoApply)
 	logger.Infof("Run creation: operation=%s applyable=%v auto_apply=%v", operation, applyable, autoApply)
-
-	// TFE execution-settings inheritance, resolved at run time down the chain
-	// workspace -> project (tfe_project_settings) -> organization (tfe_organization_default_settings)
-	// by the shared level rule, which the orchestrator also routes on.
-	effectiveAgentPoolID := settings.EffectiveExecution(workspace).Value.PoolID
-
-	// The run's identity binding, by the same level rule, must be one its pool offers (#933, D8,
-	// AC44): refused here, at creation, rather than at placement.
-	if _, err := h.runRepo.IdentityBindings().Offered(workspace.Project.OrganizationID, settings.EffectiveWorkspaceIdentity(workspace).Value, effectiveAgentPoolID); err != nil {
-		if errors.Is(err, repository.ErrBindingNotOffered) {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
-			return
-		}
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-		return
-	}
 
 	// TFE-compatible: every run plans first. A plan-and-apply or destroy run then waits at `planned`
 	// for a confirmation, unless its AutoApply is set: the caller's `auto-apply`, or the workspace's
@@ -1102,24 +1066,51 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		AgentPoolID:            effectiveAgentPoolID, // workspace pool, or the inherited project default
 	}
 
-	create := func() error { return runRepo.Create(run, workspace.ProjectID) }
-	if fetching != nil {
-		// The fetching version and the run are created in one transaction: neither exists alone.
-		create = func() error {
-			return runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
-				if canApply {
-					tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
-				}
-			})
-		}
-	}
 	if len(run.TargetAddrs) == 0 {
 		run.TargetAddrs = nil
 	}
 	if len(run.ReplaceAddrs) == 0 {
 		run.ReplaceAddrs = nil
 	}
-	if err := create(); err != nil {
+	var duplicate *models.Run
+	switch {
+	case fetching != nil:
+		// The fetching version and the run are created in one transaction.
+		err = runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
+			if canApply {
+				tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
+			}
+		})
+	case canApply:
+		duplicate, err = runRepo.CreateOrReuse(run, workspace.ProjectID, func(locked *repository.RunRepository, versions *repository.ConfigurationVersionRepository) *models.Run {
+			tfservice.AutoCancelConflictingRuns(locked, workspaceID, supersedes)
+
+			// A CLI retry gets the pending run it already created, with the same operation and
+			// configuration version, only while the project used for authorization still holds.
+			// A request with non-default run options always gets a run of its own.
+			if !reuse {
+				return nil
+			}
+			recentRuns, _, err := locked.ListByWorkspace(workspaceID, 10, 0)
+			if err != nil {
+				return nil
+			}
+			now := time.Now()
+			for _, existingRun := range recentRuns {
+				if now.Sub(existingRun.CreatedAt) < 10*time.Second &&
+					existingRun.Operation == operation &&
+					existingRun.Status == models.RunStatusPending &&
+					sameRunConfiguration(versions, &existingRun, configVersionID) &&
+					runHasDefaultOptions(locked, &existingRun) {
+					return &existingRun
+				}
+			}
+			return nil
+		})
+	default:
+		err = runRepo.Create(run, workspace.ProjectID)
+	}
+	if err != nil {
 		if errors.Is(err, repository.ErrWorkspaceProjectChanged) {
 			retryProjectChange()
 			return
@@ -1155,6 +1146,11 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 			}
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not create the run")
+		return
+	}
+
+	if duplicate != nil {
+		jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, duplicate, nil))
 		return
 	}
 
@@ -1815,11 +1811,14 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 
 	if h.logBufferService != nil {
 		ctx := c.Request.Context() // AUD-048: a disconnected log-poller cancels the Redis/MinIO fetch
-		live, size, rErr := h.logBufferService.Open(ctx, runID, phase, offset, limit)
+		live, size, status, rErr := h.logBufferService.OpenWithStatus(ctx, runID, phase, offset, limit)
+		active := (phase == "plan" && run.Status == models.RunStatusPlanning) ||
+			(phase == "apply" && run.Status == models.RunStatusApplying)
 		switch {
 		case rErr != nil:
 			logger.Infof("[LOGS] Error getting logs from Redis for run %s phase %s: %v", runID, phase, rErr)
-		case size > 0:
+		case size > 0 || status.Finalized || (status.Present && active):
+			// A client that read the final text and ETX together still requests the empty tail.
 			return live, size, true
 		}
 	}
@@ -1836,10 +1835,15 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 		// before it is left out: it ends with ETX, at which a reader stops.
 		stored, err = h.storageClient.Get(c.Request.Context(), models.RunPartialLogKey(runID, phase))
 	}
-	if err != nil {
+	if errors.Is(err, storage.ErrNotFound) {
 		// TFE returns 200 OK with an empty body when logs do not exist yet.
 		logger.Infof("[LOGS] %s logs not found for run %s: %v", phase, runID, err)
 		c.Data(http.StatusOK, "text/plain", []byte(""))
+		return nil, 0, false
+	}
+	if err != nil {
+		logger.Warnf("Reading archived %s logs for run %s: %v", phase, runID, err)
+		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Run logs are temporarily unavailable")
 		return nil, 0, false
 	}
 	logs := sliceLogBytes(stored, offset, limit)
@@ -2323,7 +2327,7 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	// Format each run in TFE-compatible JSON:API format
 	formattedRuns, err := h.runCollection(c, runs)
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		apierror.Internal(c, "Could not read the run list", err)
 		return
 	}
 
@@ -2594,7 +2598,7 @@ func (h *RunHandlerV2) ListByOrganization(c *gin.Context) {
 	// Format each run in TFE-compatible JSON:API format
 	formattedRuns, err := h.runCollection(c, runs)
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		apierror.Internal(c, "Could not read the run list", err)
 		return
 	}
 
@@ -2632,7 +2636,7 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	// Format each run in TFE-compatible JSON:API format
 	formattedRuns, err := h.runCollection(c, runs)
 	if err != nil {
-		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		apierror.Internal(c, "Could not read the run queue", err)
 		return
 	}
 

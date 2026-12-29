@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "66064d7ac571680eadbcdadcab5eccb6cfac9af808a22895f54127ea8221d225",
+  "fingerprint": "d642f8890c48b0f5f4564cc5efe2463fc9e01d0cef2e52cb72f7eb240c8dbf22",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -124,6 +124,25 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/get-api-v2-activities-recent-2118da"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-admin-audit-protection",
+      "method": "GET",
+      "path": "/api/v2/admin/audit-protection",
+      "summary": "GET /api/v2/admin/audit-protection",
+      "inputs": [],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/audit-protections-response"
         }
       },
       "pagination": [],
@@ -2238,6 +2257,70 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/adhoc-modules-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-ansible-config",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/ansible-config",
+      "summary": "GET /api/v2/organizations/:name/ansible-config",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-configs-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-organizations-name-ansible-config-effective",
+      "method": "GET",
+      "path": "/api/v2/organizations/{name}/ansible-config/effective",
+      "summary": "GET /api/v2/organizations/:name/ansible-config/effective",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "project_id",
+          "in": "query",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "workspace_id",
+          "in": "query",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-configs-response"
         }
       },
       "pagination": [],
@@ -4560,6 +4643,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/projects-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-projects-id-ansible-config",
+      "method": "GET",
+      "path": "/api/v2/projects/{id}/ansible-config",
+      "summary": "GET /api/v2/projects/:id/ansible-config",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/ansible-configs-response"
         }
       },
       "pagination": [],
@@ -7368,19 +7477,9 @@
       "reason": "not a read"
     },
     {
-      "method": "GET",
-      "path": "/api/v2/organizations/{name}/ansible-config",
-      "reason": "no recorded success"
-    },
-    {
       "method": "PUT",
       "path": "/api/v2/organizations/{name}/ansible-config",
       "reason": "not a read"
-    },
-    {
-      "method": "GET",
-      "path": "/api/v2/organizations/{name}/ansible-config/effective",
-      "reason": "no recorded success"
     },
     {
       "method": "POST",
@@ -7716,11 +7815,6 @@
       "method": "DELETE",
       "path": "/api/v2/projects/{id}/ansible-config",
       "reason": "not a read"
-    },
-    {
-      "method": "GET",
-      "path": "/api/v2/projects/{id}/ansible-config",
-      "reason": "no recorded success"
     },
     {
       "method": "PUT",
@@ -9917,6 +10011,84 @@
                   "nullable": true
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "ansible-configs-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "config-content": {
+                  "type": "string"
+                },
+                "created-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "masked": {
+                  "type": "boolean"
+                },
+                "scope": {
+                  "type": "string"
+                },
+                "updated-at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "relationships": {
+              "type": "object",
+              "properties": {
+                "organization": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "project": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "type": {
+              "type": "string"
             }
           }
         }
@@ -14442,6 +14614,30 @@
         }
       }
     },
+    "audit-protections-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string"
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
     "dashboard-operations-response": {
       "type": "object",
       "properties": {
@@ -14724,6 +14920,9 @@
                   "type": "boolean"
                 },
                 "org:manage-vcs-settings": {
+                  "type": "boolean"
+                },
+                "org:manage-workload-identity": {
                   "type": "boolean"
                 },
                 "org:manage-workspaces": {
@@ -18940,6 +19139,10 @@
                   },
                   "name": {
                     "type": "string"
+                  },
+                  "sso-provider-id": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "username": {
                     "type": "string"
@@ -24297,6 +24500,10 @@
                       }
                     }
                   },
+                  "sso-provider-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "sso-team-id": {
                     "type": "string",
                     "nullable": true
@@ -24533,6 +24740,10 @@
                       "type": "boolean"
                     }
                   }
+                },
+                "sso-provider-id": {
+                  "type": "string",
+                  "nullable": true
                 },
                 "sso-team-id": {
                   "type": "string",

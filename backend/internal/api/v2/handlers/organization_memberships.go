@@ -150,11 +150,11 @@ func (h *OrganizationMembershipHandlerV2) List(c *gin.Context) {
 		}
 
 		// Fetch teams for this user in this organization
-		teams, err := h.teamRepo.GetTeamsByUserID(member.User.ID, org.ID)
+		teams, err := h.teamRepo.WithContext(c.Request.Context()).GetTeamsByUserIDWithSSOProvider(member.User.ID, org.ID)
 		if err != nil {
 			logger.Warnf("OrganizationMembershipHandlerV2.List - Failed to fetch teams for user %s: %v", member.User.ID, err)
 			// Continue with empty teams array
-			teams = []models.Team{}
+			teams = nil
 		}
 
 		// Build teams relationship data
@@ -168,15 +168,7 @@ func (h *OrganizationMembershipHandlerV2) List(c *gin.Context) {
 			// Include team data in included array if not already included
 			if !seenTeamIDs[team.ID] {
 				seenTeamIDs[team.ID] = true
-				included = append(included, jsonapi.Resource[IncludedTeamAttributes]{
-					ID:   team.ID.String(),
-					Type: "teams",
-					Attributes: IncludedTeamAttributes{
-						Name:        team.Name,
-						Description: team.Description,
-						Visibility:  team.Visibility,
-					},
-				})
+				included = append(included, formatIncludedTeam(team))
 			}
 		}
 
@@ -374,11 +366,11 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 	}
 
 	// Fetch teams for this user in this organization
-	teams, err := h.teamRepo.GetTeamsByUserID(member.User.ID, org.ID)
+	teams, err := h.teamRepo.WithContext(c.Request.Context()).GetTeamsByUserIDWithSSOProvider(member.User.ID, org.ID)
 	if err != nil {
 		logger.Warnf("OrganizationMembershipHandlerV2.GetByID - Failed to fetch teams for user %s: %v", member.User.ID, err)
 		// Continue with empty teams array
-		teams = []models.Team{}
+		teams = nil
 	}
 
 	// Only the teams the caller may see (team visibility rule).
@@ -399,15 +391,7 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 		// Include team data in included array if not already included
 		if !seenTeamIDs[team.ID] {
 			seenTeamIDs[team.ID] = true
-			included = append(included, jsonapi.Resource[IncludedTeamAttributes]{
-				ID:   team.ID.String(),
-				Type: "teams",
-				Attributes: IncludedTeamAttributes{
-					Name:        team.Name,
-					Description: team.Description,
-					Visibility:  team.Visibility,
-				},
-			})
+			included = append(included, formatIncludedTeam(team))
 		}
 	}
 
@@ -657,6 +641,19 @@ func formatOrganizationMembershipUserResponse(user *models.User) jsonapi.Resourc
 			Username: user.Username,
 			Email:    user.Email,
 			Name:     user.Name,
+		},
+	}
+}
+
+func formatIncludedTeam(team repository.TeamWithSSOProvider) jsonapi.Resource[IncludedTeamAttributes] {
+	return jsonapi.Resource[IncludedTeamAttributes]{
+		ID:   team.ID.String(),
+		Type: "teams",
+		Attributes: IncludedTeamAttributes{
+			Name:          team.Name,
+			Description:   team.Description,
+			Visibility:    team.Visibility,
+			SSOProviderID: team.SSOProviderID,
 		},
 	}
 }

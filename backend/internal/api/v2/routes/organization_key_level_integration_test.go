@@ -242,11 +242,12 @@ type administrationCase struct {
 }
 
 const (
-	checkOwner      = "IsOrgOwner"
-	checkMembership = "CheckOrgManageMembership"
-	checkTeams      = "CheckOrgManageTeams"
-	checkVCS        = "CheckOrgManageVCSSettings"
-	checkAgentPools = "CheckOrgManageAgentPools"
+	checkOwner            = "IsOrgOwner"
+	checkMembership       = "CheckOrgManageMembership"
+	checkTeams            = "CheckOrgManageTeams"
+	checkVCS              = "CheckOrgManageVCSSettings"
+	checkWorkloadIdentity = "CheckOrgManageWorkloadIdentity"
+	checkAgentPools       = "CheckOrgManageAgentPools"
 )
 
 // ownersTeamMember is a request that adds a member of the organization to the owners team, or with
@@ -397,9 +398,6 @@ func administrationCases() []administrationCase {
 		checkVCS,
 		"POST /api/v2/organizations/:name/vcs-connections",
 		"DELETE /api/v2/vcs-connections/:id",
-		"POST /api/v2/organizations/:name/oidc-configurations",
-		"PATCH /api/v2/oidc-configurations/:id",
-		"DELETE /api/v2/oidc-configurations/:id",
 		"POST /api/v2/organizations/:name/git-credentials",
 		"PATCH /api/v2/git-credentials/:id",
 		"DELETE /api/v2/git-credentials/:id",
@@ -411,6 +409,12 @@ func administrationCases() []administrationCase {
 		"PATCH /api/v2/ssh-keys/:id",
 		"DELETE /api/v2/ssh-keys/:id",
 		"PATCH /api/v2/workspaces/:id/relationships/ssh-key",
+	)...)
+	cases = append(cases, recorded(
+		checkWorkloadIdentity,
+		"POST /api/v2/organizations/:name/oidc-configurations",
+		"PATCH /api/v2/oidc-configurations/:id",
+		"DELETE /api/v2/oidc-configurations/:id",
 	)...)
 	cases = append(cases, administrationCase{name: "take the SSH key off a workspace", check: checkVCS, prepare: unassignSSHKey})
 	return append(cases, recorded(
@@ -599,10 +603,7 @@ func identityChanges() []identityChange {
 			},
 			access: &models.TeamOrganizationAccess{ManageTeams: true},
 		},
-		{
-			check: checkVCS, route: "POST /api/v2/organizations/:name/oidc-configurations",
-			access: &models.TeamOrganizationAccess{ManageVCSSettings: true},
-		},
+		{check: checkWorkloadIdentity, route: "POST /api/v2/organizations/:name/oidc-configurations"},
 		{
 			check: checkVCS, route: "POST /api/v2/organizations/:name/git-credentials",
 			access: &models.TeamOrganizationAccess{ManageVCSSettings: true},
@@ -772,8 +773,11 @@ func TestOrganizationKeyLevel_OtherIdentities(t *testing.T) {
 	}
 }
 
-// holding is a fresh copy of the access a team needs for c; a team cannot hold the owners' own.
+// holding gives the team the relevant grant. VCS settings access allows OIDC reads only.
 func holding(c identityChange) *models.TeamOrganizationAccess {
+	if c.check == checkWorkloadIdentity {
+		return &models.TeamOrganizationAccess{ManageVCSSettings: true}
+	}
 	if c.access == nil {
 		return nil
 	}

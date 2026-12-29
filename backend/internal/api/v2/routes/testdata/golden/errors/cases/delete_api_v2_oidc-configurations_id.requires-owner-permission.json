@@ -1,0 +1,16 @@
+{
+  "method": "DELETE",
+  "path": "/api/v2/oidc-configurations/:id",
+  "case": "requires-owner-permission",
+  "summary": "Only organization owners may change an OIDC configuration.",
+  "status": 403,
+  "body": {
+    "errors": [
+      {
+        "detail": "You do not have permission to manage OIDC configurations. This requires membership of the organization's owners team.",
+        "status": "403",
+        "title": "Forbidden"
+      }
+    ]
+  }
+}

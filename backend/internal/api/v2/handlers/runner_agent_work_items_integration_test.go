@@ -188,6 +188,11 @@ func TestWorkItemRunner_PlaybookSnapshotLifecycle(t *testing.T) {
 		t.Errorf("the playbook is %q while its snapshot is captured, want syncing", got)
 	}
 
+	f.h.SetMirror(&runnercontract.Mirror{
+		PipIndexURL:   "https://operator:fixture@pip.example.test/simple",
+		GalaxyServers: []runnercontract.GalaxyServer{{URL: "https://galaxy.example.test", Token: "fixture-token"}},
+	})
+
 	// The artifacts: the clone and its credential apart, the credential nowhere in the URL.
 	rec := runnerDo(t, f.r, "wi", http.MethodGet, "/api/v2/runner/jobs/"+item.ID+"/artifacts", nil)
 	if rec.Code != http.StatusOK {
@@ -197,6 +202,11 @@ func TestWorkItemRunner_PlaybookSnapshotLifecycle(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &art); err != nil {
 		t.Fatal(err)
 	}
+	if art.Mirror == nil || art.Mirror.PipIndexURL != "https://pip.example.test/simple" ||
+		len(art.Mirror.GalaxyServers) != 1 || art.Mirror.GalaxyServers[0].Token != "" {
+		t.Error("the snapshot job did not receive only the mirror addresses")
+	}
+
 	if art.Kind != models.WorkItemPlaybookSnapshot || art.Clone == nil || art.PlaybookPath != "site.yml" {
 		t.Fatalf("artifacts = %+v, want a playbook snapshot clone of site.yml", art)
 	}

@@ -4,13 +4,16 @@ package terraform
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -89,8 +92,19 @@ type updateNotificationConfigurationRequest struct {
 	} `json:"data"`
 }
 
-// formatNotificationConfig renders a config as JSON:API (never includes the token).
-func formatNotificationConfig(nc *models.NotificationConfiguration) jsonapi.Resource[NotificationConfigAttributes] {
+// formatNotificationConfig renders a config with the destination visible to its caller.
+func (h *NotificationConfigurationHandlerV2) formatNotificationConfig(nc *models.NotificationConfiguration, showDestination bool) jsonapi.Resource[NotificationConfigAttributes] {
+	destination, err := models.OpenNotificationURL(h.cryptoService, nc.URL)
+	if err != nil {
+		logger.Warnf("Opening the URL of notification configuration %s: %v", nc.ID, err)
+		destination = "***"
+	} else if !showDestination && destination != "" {
+		parsed, err := url.Parse(destination)
+		destination = "***"
+		if err == nil && parsed.Host != "" && (parsed.Scheme == "https" || parsed.Scheme == "http") {
+			destination = parsed.Scheme + "://" + parsed.Host + "/***"
+		}
+	}
 	triggers := []string(nc.Triggers)
 	if triggers == nil {
 		triggers = []string{}
@@ -120,7 +134,7 @@ func formatNotificationConfig(nc *models.NotificationConfiguration) jsonapi.Reso
 		Attributes: NotificationConfigAttributes{
 			Name:            nc.Name,
 			DestinationType: string(nc.Destination),
-			URL:             nc.URL,
+			URL:             destination,
 			Enabled:         nc.Enabled,
 			Triggers:        triggers,
 			EmailAddresses:  emails,
@@ -171,7 +185,11 @@ func (h *NotificationConfigurationHandlerV2) applyAttributes(nc *models.Notifica
 		nc.Destination = models.NotificationDestinationType(*a.DestinationType)
 	}
 	if a.URL != nil {
-		nc.URL = *a.URL
+		sealed, err := models.SealNotificationURL(h.cryptoService, *a.URL)
+		if err != nil {
+			return fmt.Errorf("sealing the notification destination: %w", err)
+		}
+		nc.URL = sealed
 	}
 	if a.Triggers != nil && !sameNotificationTriggers(nc.Triggers, a.Triggers) {
 		nc.Triggers = models.StringArray(a.Triggers)
@@ -278,7 +296,8 @@ func (h *NotificationConfigurationHandlerV2) createAndRespond(c *gin.Context, nc
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create notification configuration")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, formatNotificationConfig(nc))
+	c.Header("Cache-Control", "private, no-store")
+	jsonapi.WriteDocument(c, http.StatusCreated, h.formatNotificationConfig(nc, true))
 }
 
 // List handles GET /workspaces/:id/notification-configurations
@@ -316,9 +335,11 @@ func (h *NotificationConfigurationHandlerV2) respondList(c *gin.Context, configs
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list notification configurations")
 		return
 	}
+	c.Header("Cache-Control", "private, no-store")
+	showDestination := len(configs) > 0 && h.mayReadDestination(c, &configs[0])
 	data := make([]jsonapi.Resource[NotificationConfigAttributes], 0, len(configs))
 	for i := range configs {
-		data = append(data, formatNotificationConfig(&configs[i]))
+		data = append(data, h.formatNotificationConfig(&configs[i], showDestination))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewFullPageMeta(len(data)))
 }
@@ -453,13 +474,49 @@ func (h *NotificationConfigurationHandlerV2) loadForCaller(c *gin.Context, write
 	return nc, true
 }
 
+// mayReadDestination checks the permission needed to change this subscription, after the caller
+// has been authorized to read it. The org wall would also have to allow a write with this key.
+func (h *NotificationConfigurationHandlerV2) mayReadDestination(c *gin.Context, nc *models.NotificationConfiguration) bool {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return false
+	}
+	ctx := rbac.DescribingChange(c.Request.Context())
+	switch {
+	case nc.WorkspaceID != nil:
+		ws, err := h.workspaceRepo.GetByID(*nc.WorkspaceID)
+		if err != nil || !middleware.TokenMayWriteOrg(c, ws.Project.OrganizationID) {
+			return false
+		}
+		ok, err := h.rbacService.CheckWorkspaceAdminPermission(ctx, user.ID, ws.ID, ws.ProjectID)
+		return ok && err == nil
+	case nc.ProjectID != nil:
+		project, err := h.projectRepo.GetByID(*nc.ProjectID)
+		if err != nil || !middleware.TokenMayWriteOrg(c, project.OrganizationID) {
+			return false
+		}
+		ok, err := h.rbacService.CheckOrgManageProjects(ctx, user.ID, project.OrganizationID)
+		return ok && err == nil
+	case nc.TeamID != nil:
+		team, err := h.teamRepo.GetByID(*nc.TeamID)
+		if err != nil || !middleware.TokenMayWriteOrg(c, team.OrganizationID) {
+			return false
+		}
+		ok, err := h.rbacService.CheckOrgManageTeams(ctx, user.ID, team.OrganizationID)
+		return ok && err == nil
+	default:
+		return false
+	}
+}
+
 // Read handles GET /notification-configurations/:id
 func (h *NotificationConfigurationHandlerV2) Read(c *gin.Context) {
 	nc, ok := h.loadForCaller(c, false)
 	if !ok {
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatNotificationConfig(nc))
+	c.Header("Cache-Control", "private, no-store")
+	jsonapi.WriteDocument(c, http.StatusOK, h.formatNotificationConfig(nc, h.mayReadDestination(c, nc)))
 }
 
 // Update handles PATCH /notification-configurations/:id
@@ -481,18 +538,15 @@ func (h *NotificationConfigurationHandlerV2) Update(c *gin.Context) {
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to prepare notification configuration")
 		return
 	}
-	var decrypt func(string) (string, error)
-	if h.cryptoService != nil {
-		decrypt = h.cryptoService.Decrypt
-	}
-	if err := h.repo.Update(&loaded, nc, decrypt); err != nil {
+	if err := h.repo.Update(&loaded, nc, h.cryptoService); err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update notification configuration")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatNotificationConfig(nc))
+	c.Header("Cache-Control", "private, no-store")
+	jsonapi.WriteDocument(c, http.StatusOK, h.formatNotificationConfig(nc, true))
 }
 
 // Delete handles DELETE /notification-configurations/:id
@@ -550,5 +604,6 @@ func (h *NotificationConfigurationHandlerV2) Verify(c *gin.Context) {
 		ncError(c, http.StatusBadGateway, "Delivery Failed", err.Error())
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatNotificationConfig(nc))
+	c.Header("Cache-Control", "private, no-store")
+	jsonapi.WriteDocument(c, http.StatusOK, h.formatNotificationConfig(nc, true))
 }

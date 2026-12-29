@@ -68,7 +68,7 @@ func TestBuildAnsibleConfigResponse_JSONAPIEnvelope(t *testing.T) {
 		if resp.ID != cfg.ID.String() {
 			t.Errorf("id = %q, want %q", resp.ID, cfg.ID)
 		}
-		if resp.Attributes.ConfigContent != cfg.ConfigContent {
+		if resp.Attributes.ConfigContent != string(cfg.ConfigContent) {
 			t.Errorf("attributes.config-content = %q, want the config body", resp.Attributes.ConfigContent)
 		}
 		if resp.Attributes.Scope != "organization" {

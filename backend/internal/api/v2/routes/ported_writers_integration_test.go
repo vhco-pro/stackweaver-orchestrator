@@ -231,6 +231,11 @@ func TestPortedWriters(t *testing.T) {
 	})
 
 	t.Run("workspace create, a no-op update and delete", func(t *testing.T) {
+		// The audit template runs model migrations. API startup also installs the trigger that
+		// copies the project's organization to the workspace row.
+		if _, err := models.EnsureWorkspaceNamesInOrganization(f.db); err != nil {
+			t.Fatal(err)
+		}
 		wsName := "w-" + sfx
 		w := f.send(t, http.MethodPost, "/api/v2/organizations/"+orgName+"/workspaces",
 			`{"data":{"type":"workspaces","attributes":{"name":"`+wsName+`"},"relationships":{"project":{"data":{"type":"projects","id":"`+project.ID.String()+`"}}}}}`)
@@ -288,6 +293,46 @@ func TestPortedWriters(t *testing.T) {
 				}
 			})
 		}
+		t.Run("resubmitting the same tag names", func(t *testing.T) {
+			const body = `{"data":{"type":"workspaces","attributes":{"tag-names":["build","staging"]}}}`
+			const updates = "resource_ref = ? AND action = 'update' AND resource_type = 'workspace'"
+			before := len(f.events(t, updates, ws.ID))
+			for i := 1; i <= 2; i++ {
+				w := f.send(t, http.MethodPatch, byName, body)
+				if w.Code != http.StatusOK {
+					t.Fatalf("tag-names request %d: %d %s", i, w.Code, w.Body.String())
+				}
+				evs := f.events(t, updates, ws.ID)
+				if len(evs) != before+i {
+					t.Fatalf("tag-names request %d: %d update events since setup, want %d", i, len(evs)-before, i)
+				}
+				if !strings.Contains(str(evs[before+i-1].Details), `"tag_names": ["build", "staging"]`) {
+					t.Fatalf("tag-names update details: %s", str(evs[before+i-1].Details))
+				}
+			}
+		})
+		t.Run("a vcs-repo-only update", func(t *testing.T) {
+			if err := f.db.Model(&ws).Updates(map[string]any{"vcs_repository": "acme/network", "vcs_branch": "main"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			const updates = "resource_ref = ? AND action = 'update' AND resource_type = 'workspace'"
+			before := len(f.events(t, updates, ws.ID))
+			w := f.send(t, http.MethodPatch, byName, `{"data":{"type":"workspaces","attributes":{"vcs-repo":{"identifier":"acme/network","ingress-submodules":true}}}}`)
+			if w.Code != http.StatusOK {
+				t.Fatalf("vcs-repo update: %d %s", w.Code, w.Body.String())
+			}
+			if err := f.db.First(&ws, "id = ?", ws.ID).Error; err != nil || !ws.VCSIngressSubmodules || ws.VCSBranch != "main" {
+				t.Fatalf("stored ingress-submodules = %t, branch = %q, error %v", ws.VCSIngressSubmodules, ws.VCSBranch, err)
+			}
+			evs := f.events(t, updates, ws.ID)
+			if len(evs) != before+1 {
+				t.Fatalf("vcs-repo update recorded %d events, want 1", len(evs)-before)
+			}
+			if !strings.Contains(str(evs[before].Details), `"vcs_ingress_submodules": true`) {
+				t.Fatalf("vcs-repo update details: %s", str(evs[before].Details))
+			}
+			f.assertHandlerMapping(t, evs[before], "/api/v2/organizations/:name/workspaces/:workspace_name", "workspace", project.OrganizationID, "<null>")
+		})
 		if w := f.send(t, http.MethodDelete, "/api/v2/organizations/"+orgName+"/workspaces/"+wsName, ""); w.Code != http.StatusNoContent {
 			t.Fatalf("workspace delete: %d %s", w.Code, w.Body.String())
 		}
@@ -443,6 +488,39 @@ func TestPortedWriters(t *testing.T) {
 		}
 		if !strings.Contains(logged, "audit write failed") {
 			t.Fatalf("no audit write failed line: %s", logged)
+		}
+	})
+
+	t.Run("sign-in and startup reconciliation keep their source and SQL NULL request fields", func(t *testing.T) {
+		target := &models.User{ID: uuid.New(), ZitadelSubject: "reconciled-" + sfx, Email: "reconciled-" + sfx + "@test.local"}
+		if err := f.db.Create(target).Error; err != nil {
+			t.Fatal(err)
+		}
+		recorder := svcaudit.New(f.db)
+		users := repository.NewUserRepository(f.db)
+		listed := platformadmin.NewService(users, nil, recorder, platformadmin.Config{Declared: platformadmin.NewDeclared([]string{target.Email})})
+		if err := listed.ApplyDeclared(t.Context(), target, auth.BrowserIdentity{Email: target.Email, EmailVerified: true}); err != nil {
+			t.Fatal(err)
+		}
+		unlisted := platformadmin.NewService(users, nil, recorder, platformadmin.Config{Declared: platformadmin.NewDeclared([]string{"other-" + sfx + "@test.local"})})
+		if err := unlisted.Reconcile(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		events := f.events(t, "resource_id = ? AND resource_type = 'user'", target.ID.String())
+		if len(events) != 2 {
+			t.Fatalf("reconciliation events: %+v", events)
+		}
+		for i, want := range []struct{ action, source, display, initiator string }{
+			{platformadmin.ActionDeclared, "sign-in", "sign_in", `"kind": "sign_in"`},
+			{platformadmin.ActionUndeclared, "startup", "startup", `"kind": "startup"`},
+		} {
+			ev := events[i]
+			if ev.Action != want.action || str(ev.ActorType) != "system" || str(ev.ActorDisplay) != want.display ||
+				str(ev.UserID) != target.ID.String() || ev.IP != nil || ev.UA != nil || ev.Route != nil ||
+				!strings.Contains(str(ev.Details), `"source": "`+want.source+`"`) ||
+				!strings.Contains(str(ev.Initiator), want.initiator) {
+				t.Errorf("reconciliation event for %s: %+v", want.source, ev)
+			}
 		}
 	})
 

@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/security/urlredact"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
@@ -454,7 +455,7 @@ func (h *RunnerAgentHandler) PutCacheEntry(c *gin.Context) {
 	entry := &models.CacheEntry{
 		OrganizationID: p.OrganizationID, AgentPoolID: p.AgentPoolID, Kind: kind, SHA256: sum, SizeBytes: size,
 		Verification: verification, Name: upload.name, Version: truncate(upload.version, 200), Platform: upload.platform,
-		SourceURL: c.Query("source"),
+		SourceURL: urlredact.WithoutCredentials(c.Query("source")),
 	}
 	if err := h.storageClient.PutStream(c.Request.Context(), entry.ObjectKey(), spool, size); err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")

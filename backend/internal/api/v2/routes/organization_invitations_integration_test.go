@@ -11,7 +11,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,9 +21,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/team_sync"
 	"github.com/michielvha/stackweaver/core/audit/audittest"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 func TestOrganizationInvitationCreation(t *testing.T) {
@@ -518,6 +523,180 @@ func TestGoldenAccountInvitationWrites(t *testing.T) {
 	for _, wc := range accountInvitationWrites {
 		t.Run(wc.route, func(t *testing.T) {
 			recordDatabaseWriteFixture(t, h, wc)
+		})
+	}
+}
+
+func TestOrganizationInvitationRacesWithSSO(t *testing.T) {
+	for _, postFirst := range []bool{false, true} {
+		name := "sync takes the organization lock first"
+		if postFirst {
+			name = "POST takes the organization lock first"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("STORAGE_BACKEND", "disabled")
+			f := setupScopedTokens(t)
+			db := f.h.db
+			user := models.User{ZitadelSubject: "sso-race", Email: "sso-race@example.test"}
+			group := "sso-race"
+			team := models.Team{OrganizationID: f.org.ID, Name: "sso-race", SSOTeamID: &group}
+			for _, row := range []any{&user, &team} {
+				if err := db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := repository.NewSSOGroupRepository(db).SetTeamProvider(team.ID, "provider"); err != nil {
+				t.Fatal(err)
+			}
+
+			// Hold the first transaction just before insertion, after its duplicate check
+			// (POST) or after it locked the organization (sync).
+			holder := make(chan int, 1)
+			release := make(chan struct{})
+			releaseHolder := sync.OnceFunc(func() { close(release) })
+			var writers sync.WaitGroup
+			defer func() {
+				releaseHolder()
+				writers.Wait()
+			}()
+			if err := db.Callback().Create().Before("gorm:create").Register("test:pause_membership_race", func(tx *gorm.DB) {
+				switch row := tx.Statement.Dest.(type) {
+				case *models.User:
+					if !postFirst || !strings.EqualFold(row.Email, user.Email) || !strings.HasPrefix(row.ZitadelSubject, "invited-") {
+						return
+					}
+				case *models.OrganizationMember:
+					if postFirst || row.UserID != user.ID {
+						return
+					}
+				default:
+					return
+				}
+				holder <- dbtest.BackendPID(t, tx.Session(&gorm.Session{NewDB: true}))
+				<-release
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			sync := team_sync.NewService(team_sync.Config{Enabled: true}, db, nil, nil)
+			applied := make(chan error, 1)
+			applyDone := make(chan struct{})
+			apply := func() {
+				defer close(applyDone)
+				_, err := sync.Apply(t.Context(), team_sync.SignIn{
+					UserID: user.ID, ChangeDate: time.Now(), IntentID: "membership-race",
+					Answer: team_sync.Answer{ProviderID: "provider", Authoritative: true, Groups: []string{group}},
+				})
+				applied <- err
+			}
+			posted := make(chan *httptest.ResponseRecorder, 1)
+			postDone := make(chan struct{})
+			post := func() {
+				defer close(postDone)
+				posted <- f.do(t, f.h.token, http.MethodPost, "/api/v2/organizations/"+f.org.Name+"/organization-memberships",
+					document("organization-memberships", map[string]any{"email": strings.ToUpper(user.Email)}))
+			}
+
+			first, second, secondDone, want := apply, post, postDone, http.StatusConflict
+			if postFirst {
+				first, second, secondDone, want = post, apply, applyDone, http.StatusCreated
+			}
+			writers.Go(first)
+			var pid int
+			select {
+			case pid = <-holder:
+			case <-time.After(5 * time.Second):
+				t.Fatal("first writer did not reach the insertion barrier")
+			}
+			writers.Go(second)
+			dbtest.WaitUntilBlocked(t, db, pid, secondDone)
+			// Unblock the callback and wait for both writers before checking persistent state.
+			releaseHolder()
+			select {
+			case rec := <-posted:
+				if rec.Code != want {
+					t.Fatalf("membership POST = %d, want %d: %s", rec.Code, want, rec.Body)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("membership POST did not return")
+			}
+			select {
+			case err := <-applied:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("SSO apply did not return")
+			}
+			var subjects []string
+			if err := db.Table("organization_members AS m").Joins("JOIN users u ON u.id = m.user_id").
+				Where("m.organization_id = ? AND LOWER(u.email) = LOWER(?)", f.org.ID, user.Email).
+				Order("u.zitadel_subject").Pluck("u.zitadel_subject", &subjects).Error; err != nil {
+				t.Fatal(err)
+			}
+			if postFirst {
+				if len(subjects) != 2 || !strings.HasPrefix(subjects[0], "invited-") || subjects[1] != user.ZitadelSubject {
+					t.Fatalf("want the pending invitation and SSO membership, got %v", subjects)
+				}
+			} else if !slices.Equal(subjects, []string{user.ZitadelSubject}) {
+				t.Fatalf("want only the SSO membership, got %v", subjects)
+			}
+		})
+	}
+}
+
+func TestOrganizationMembershipIncludesTeamSSOProvider(t *testing.T) {
+	t.Setenv("STORAGE_BACKEND", "disabled")
+	f := setupScopedTokens(t)
+	db := f.h.db
+	mapped := models.Team{OrganizationID: f.org.ID, Name: "mapped-team"}
+	unmapped := models.Team{OrganizationID: f.org.ID, Name: "unmapped-team"}
+	for _, team := range []*models.Team{&mapped, &unmapped} {
+		if err := db.Create(team).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&models.TeamMember{TeamID: team.ID, UserID: f.owner.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repository.NewSSOGroupRepository(db).SetTeamProvider(mapped.ID, "provider"); err != nil {
+		t.Fatal(err)
+	}
+	member, err := repository.NewOrganizationRepository(db).GetMember(f.org.ID, f.owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{
+		"/api/v2/organizations/" + f.org.Name + "/organization-memberships",
+		"/api/v2/organization-memberships/" + member.ID.String(),
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := f.do(t, f.h.token, http.MethodGet, path, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body)
+			}
+			var doc struct {
+				Included []struct {
+					ID         string
+					Type       string
+					Attributes map[string]any
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]any{mapped.ID.String(): "provider", unmapped.ID.String(): nil}
+			for _, included := range doc.Included {
+				if expected, ok := want[included.ID]; ok && included.Type == "teams" {
+					if got, present := included.Attributes["sso-provider-id"]; !present || got != expected {
+						t.Errorf("team %s sso-provider-id = %v (present = %t), want %v", included.ID, got, present, expected)
+					}
+					delete(want, included.ID)
+				}
+			}
+			if len(want) != 0 {
+				t.Errorf("missing included teams: %v", want)
+			}
 		})
 	}
 }

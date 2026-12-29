@@ -38,6 +38,7 @@ import (
 type adoStatusPost struct {
 	path, auth, state, description string
 	githubContext, targetURL       string
+	hasTargetURL                   bool
 }
 
 // recordingTransport answers every request with 200 and records the Azure DevOps status posts.
@@ -55,18 +56,25 @@ func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error
 		State       string          `json:"state"`
 		Description string          `json:"description"`
 		Context     json.RawMessage `json:"context"`
-		TargetURL   string          `json:"target_url"`
+		GitHubURL   *string         `json:"target_url"`
+		AzureURL    *string         `json:"targetUrl"`
 	}
 	if req.Body != nil {
 		data, _ := io.ReadAll(req.Body)
 		_ = json.Unmarshal(data, &body)
 	}
 	var githubContext string
+	target := body.AzureURL
 	if req.URL.Host == "api.github.com" {
 		_ = json.Unmarshal(body.Context, &githubContext)
+		target = body.GitHubURL
+	}
+	var targetURL string
+	if target != nil {
+		targetURL = *target
 	}
 	r.mu.Lock()
-	r.posts = append(r.posts, adoStatusPost{path: req.URL.Host + req.URL.Path, auth: req.Header.Get("Authorization"), state: body.State, description: body.Description, githubContext: githubContext, targetURL: body.TargetURL})
+	r.posts = append(r.posts, adoStatusPost{path: req.URL.Host + req.URL.Path, auth: req.Header.Get("Authorization"), state: body.State, description: body.Description, githubContext: githubContext, targetURL: targetURL, hasTargetURL: target != nil})
 	r.mu.Unlock()
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader([]byte(`{"id":1}`))), Header: http.Header{}, Request: req}, nil
 }
@@ -261,7 +269,7 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 		t.Helper()
 		path := fmt.Sprintf("dev.azure.com/test-account/infra/_apis/git/repositories/network/pullRequests/%d/statuses", pr)
 		for _, post := range rec.posts {
-			if post == (adoStatusPost{path: path, auth: "Bearer test-token", state: state, description: description}) {
+			if post.path == path && post.auth == "Bearer test-token" && post.state == state && post.description == description {
 				return
 			}
 		}
@@ -375,6 +383,8 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 	}
 
 	t.Run("GitHub pull requests share a workspace check", func(t *testing.T) {
+		t.Setenv("STACKWEAVER_APP_URL", "https://app.example.com")
+		t.Setenv("STACKWEAVER_BASE_URL", "")
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
 		if err != nil {
 			t.Fatal(err)

@@ -43,12 +43,13 @@ type AuditVerifyHandler struct {
 	admins  *platformadmin.Service
 	slots   chan struct{}
 	budget  time.Duration
+	mode    AuditProtectionMode
 }
 
 // NewAuditVerifyHandler returns the handler. A replica runs at most two verifications at once and
 // never more than maxOpenConns minus one when that is positive, so one connection stays for other
 // traffic; a request runs under half writeTimeout, or 20 seconds when the write timeout is disabled.
-func NewAuditVerifyHandler(db *gorm.DB, orgRepo *repository.OrganizationRepository, rbacService *rbac.Service, admins *platformadmin.Service, maxOpenConns int, writeTimeout time.Duration) *AuditVerifyHandler {
+func NewAuditVerifyHandler(db *gorm.DB, orgRepo *repository.OrganizationRepository, rbacService *rbac.Service, admins *platformadmin.Service, maxOpenConns int, writeTimeout time.Duration, mode AuditProtectionMode) *AuditVerifyHandler {
 	slots := 2
 	if maxOpenConns > 0 && maxOpenConns-1 < slots {
 		slots = maxOpenConns - 1
@@ -57,7 +58,7 @@ func NewAuditVerifyHandler(db *gorm.DB, orgRepo *repository.OrganizationReposito
 	if writeTimeout > 0 {
 		budget = writeTimeout / 2
 	}
-	h := &AuditVerifyHandler{db: db, orgRepo: orgRepo, rbac: rbacService, admins: admins, budget: budget}
+	h := &AuditVerifyHandler{db: db, orgRepo: orgRepo, rbac: rbacService, admins: admins, budget: budget, mode: mode}
 	if slots > 0 {
 		h.slots = make(chan struct{}, slots)
 	}
@@ -140,7 +141,7 @@ func (h *AuditVerifyHandler) verify(c *gin.Context, start time.Time, chain strin
 	}
 	ctx, cancel := context.WithDeadline(c.Request.Context(), start.Add(h.budget))
 	defer cancel()
-	v, err := models.VerifyAuditChain(ctx, h.db, chain)
+	v, err := models.VerifyAuditChainWithCatalogue(ctx, h.db, chain, h.mode == AuditProtectionTwoRole)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &pgErr) && pgErr.Code == "57014") {

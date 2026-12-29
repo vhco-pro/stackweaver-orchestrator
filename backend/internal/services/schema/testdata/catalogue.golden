@@ -1,5 +1,5 @@
-version: 66
-inputs: ae5b3e8f7eafb87ce0820610fbaf0e8b28920682e59198b7e423f3995a646c94
+version: 67
+inputs: c93697309007b529550ac4ceb0a6b8a26cc654875f14ec44db8d72121d4b6540
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -847,6 +847,10 @@ column object_disposals.next_attempt_at timestamp with time zone nullable=NO def
 column object_disposals.organization_id uuid nullable=YES
 column object_disposals.size_bytes bigint nullable=NO default 0
 column object_disposals.target text nullable=NO
+column organization_member_sources.created_at timestamp with time zone nullable=YES
+column organization_member_sources.organization_member_id uuid nullable=NO
+column organization_member_sources.provider_id character varying(255) nullable=NO
+column organization_member_sources.source character varying(50) nullable=NO
 column organization_members.created_at timestamp with time zone nullable=YES
 column organization_members.id uuid nullable=NO default uuid_generate_v4()
 column organization_members.organization_id uuid nullable=NO
@@ -1212,6 +1216,10 @@ column schema_version.id smallint nullable=NO
 column schema_version.in_progress_version integer nullable=NO default 0
 column schema_version.migrated_at timestamp with time zone nullable=YES
 column schema_version.version integer nullable=NO default 0
+column sso_group_fences.applied_change_date timestamp with time zone nullable=NO
+column sso_group_fences.applied_intent_id character varying(255) nullable=NO
+column sso_group_fences.provider_id character varying(255) nullable=NO
+column sso_group_fences.user_id uuid nullable=NO
 column state_locks.created_at timestamp with time zone nullable=YES
 column state_locks.expires_at timestamp with time zone nullable=NO
 column state_locks.id uuid nullable=NO default uuid_generate_v4()
@@ -1412,6 +1420,10 @@ column team_project_accesses.workspace_runs character varying(50) nullable=YES
 column team_project_accesses.workspace_sentinel_mocks character varying(50) nullable=YES
 column team_project_accesses.workspace_state_versions character varying(50) nullable=YES
 column team_project_accesses.workspace_variables character varying(50) nullable=YES
+column team_sso_providers.created_at timestamp with time zone nullable=YES
+column team_sso_providers.provider_id character varying(255) nullable=NO
+column team_sso_providers.team_id uuid nullable=NO
+column team_sso_providers.updated_at timestamp with time zone nullable=YES
 column team_workspace_accesses.access character varying(50) nullable=YES
 column team_workspace_accesses.created_at timestamp with time zone nullable=YES
 column team_workspace_accesses.id uuid nullable=NO default uuid_generate_v4()
@@ -2001,6 +2013,7 @@ index CREATE INDEX idx_notification_configurations_workspace_id ON public.notifi
 index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notification_configurations USING btree (id)
 index CREATE INDEX idx_object_disposals_due ON public.object_disposals USING btree (next_attempt_at, id)
 index CREATE UNIQUE INDEX object_disposals_pkey ON public.object_disposals USING btree (id)
+index CREATE UNIQUE INDEX organization_member_sources_pkey ON public.organization_member_sources USING btree (organization_member_id)
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
@@ -2085,6 +2098,7 @@ index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_steps_pkey ON public.schema_migration_steps USING btree (name)
 index CREATE UNIQUE INDEX schema_version_pkey ON public.schema_version USING btree (id)
+index CREATE UNIQUE INDEX sso_group_fences_pkey ON public.sso_group_fences USING btree (user_id, provider_id)
 index CREATE INDEX idx_state_locks_workspace_id ON public.state_locks USING btree (workspace_id)
 index CREATE UNIQUE INDEX idx_workspace_lock ON public.state_locks USING btree (workspace_id, lock_id)
 index CREATE UNIQUE INDEX state_locks_pkey ON public.state_locks USING btree (id)
@@ -2133,6 +2147,7 @@ index CREATE UNIQUE INDEX team_organization_accesses_pkey ON public.team_organiz
 index CREATE UNIQUE INDEX idx_team_project ON public.team_project_accesses USING btree (team_id, project_id)
 index CREATE INDEX idx_team_project_accesses_project_id ON public.team_project_accesses USING btree (project_id)
 index CREATE UNIQUE INDEX team_project_accesses_pkey ON public.team_project_accesses USING btree (id)
+index CREATE UNIQUE INDEX team_sso_providers_pkey ON public.team_sso_providers USING btree (team_id)
 index CREATE UNIQUE INDEX idx_team_workspace ON public.team_workspace_accesses USING btree (team_id, workspace_id)
 index CREATE INDEX idx_team_workspace_accesses_workspace_id ON public.team_workspace_accesses USING btree (workspace_id)
 index CREATE UNIQUE INDEX team_workspace_accesses_pkey ON public.team_workspace_accesses USING btree (id)
@@ -2397,6 +2412,8 @@ constraint object_disposals object_disposals_pkey PRIMARY KEY (id)
 constraint organization_members fk_organization_members_user FOREIGN KEY (user_id) REFERENCES users(id)
 constraint organization_members fk_organizations_members FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint organization_members organization_members_pkey PRIMARY KEY (id)
+constraint organization_member_sources fk_organization_member_sources_organization_member FOREIGN KEY (organization_member_id) REFERENCES organization_members(id) ON DELETE CASCADE
+constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
@@ -2470,6 +2487,8 @@ constraint schema_migration_seed schema_migration_seed_pkey PRIMARY KEY (id)
 constraint schema_migration_steps schema_migration_steps_pkey PRIMARY KEY (name)
 constraint schema_version schema_version_id_check CHECK ((id = 1))
 constraint schema_version schema_version_pkey PRIMARY KEY (id)
+constraint sso_group_fences fk_sso_group_fences_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+constraint sso_group_fences sso_group_fences_pkey PRIMARY KEY (user_id, provider_id)
 constraint state_locks fk_state_locks_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint state_locks state_locks_pkey PRIMARY KEY (id)
 constraint state_object_disposals state_object_disposals_pkey PRIMARY KEY (state_version_id)
@@ -2516,6 +2535,8 @@ constraint team_project_accesses team_project_accesses_pkey PRIMARY KEY (id)
 constraint teams fk_teams_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint teams teams_pkey PRIMARY KEY (id)
 constraint teams uni_teams_sso_team_id UNIQUE (sso_team_id)
+constraint team_sso_providers fk_team_sso_providers_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+constraint team_sso_providers team_sso_providers_pkey PRIMARY KEY (team_id)
 constraint team_workspace_accesses fk_team_workspace_accesses_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint team_workspace_accesses fk_teams_workspace_access FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint team_workspace_accesses team_workspace_accesses_pkey PRIMARY KEY (id)
@@ -3461,6 +3482,10 @@ column object_disposals.next_attempt_at timestamp with time zone nullable=NO def
 column object_disposals.organization_id uuid nullable=YES
 column object_disposals.size_bytes bigint nullable=NO default 0
 column object_disposals.target text nullable=NO
+column organization_member_sources.created_at timestamp with time zone nullable=YES
+column organization_member_sources.organization_member_id uuid nullable=NO
+column organization_member_sources.provider_id character varying(255) nullable=NO
+column organization_member_sources.source character varying(50) nullable=NO
 column organization_members.created_at timestamp with time zone nullable=YES
 column organization_members.id uuid nullable=NO default uuid_generate_v4()
 column organization_members.organization_id uuid nullable=NO
@@ -3826,6 +3851,10 @@ column schema_version.id smallint nullable=NO
 column schema_version.in_progress_version integer nullable=NO default 0
 column schema_version.migrated_at timestamp with time zone nullable=YES
 column schema_version.version integer nullable=NO default 0
+column sso_group_fences.applied_change_date timestamp with time zone nullable=NO
+column sso_group_fences.applied_intent_id character varying(255) nullable=NO
+column sso_group_fences.provider_id character varying(255) nullable=NO
+column sso_group_fences.user_id uuid nullable=NO
 column state_locks.created_at timestamp with time zone nullable=YES
 column state_locks.expires_at timestamp with time zone nullable=NO
 column state_locks.id uuid nullable=NO default uuid_generate_v4()
@@ -4026,6 +4055,10 @@ column team_project_accesses.workspace_runs character varying(50) nullable=YES
 column team_project_accesses.workspace_sentinel_mocks character varying(50) nullable=YES
 column team_project_accesses.workspace_state_versions character varying(50) nullable=YES
 column team_project_accesses.workspace_variables character varying(50) nullable=YES
+column team_sso_providers.created_at timestamp with time zone nullable=YES
+column team_sso_providers.provider_id character varying(255) nullable=NO
+column team_sso_providers.team_id uuid nullable=NO
+column team_sso_providers.updated_at timestamp with time zone nullable=YES
 column team_workspace_accesses.access character varying(50) nullable=YES
 column team_workspace_accesses.created_at timestamp with time zone nullable=YES
 column team_workspace_accesses.id uuid nullable=NO default uuid_generate_v4()
@@ -4620,6 +4653,7 @@ index CREATE INDEX idx_notification_configurations_workspace_id ON public.notifi
 index CREATE UNIQUE INDEX notification_configurations_pkey ON public.notification_configurations USING btree (id)
 index CREATE INDEX idx_object_disposals_due ON public.object_disposals USING btree (next_attempt_at, id)
 index CREATE UNIQUE INDEX object_disposals_pkey ON public.object_disposals USING btree (id)
+index CREATE UNIQUE INDEX organization_member_sources_pkey ON public.organization_member_sources USING btree (organization_member_id)
 index CREATE UNIQUE INDEX idx_org_user ON public.organization_members USING btree (organization_id, user_id)
 index CREATE INDEX idx_organization_members_user_id ON public.organization_members USING btree (user_id)
 index CREATE UNIQUE INDEX organization_members_pkey ON public.organization_members USING btree (id)
@@ -4704,6 +4738,7 @@ index CREATE UNIQUE INDEX runs_pkey ON public.runs USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_seed_pkey ON public.schema_migration_seed USING btree (id)
 index CREATE UNIQUE INDEX schema_migration_steps_pkey ON public.schema_migration_steps USING btree (name)
 index CREATE UNIQUE INDEX schema_version_pkey ON public.schema_version USING btree (id)
+index CREATE UNIQUE INDEX sso_group_fences_pkey ON public.sso_group_fences USING btree (user_id, provider_id)
 index CREATE INDEX idx_state_locks_workspace_id ON public.state_locks USING btree (workspace_id)
 index CREATE UNIQUE INDEX idx_workspace_lock ON public.state_locks USING btree (workspace_id, lock_id)
 index CREATE UNIQUE INDEX state_locks_pkey ON public.state_locks USING btree (id)
@@ -4752,6 +4787,7 @@ index CREATE UNIQUE INDEX team_organization_accesses_pkey ON public.team_organiz
 index CREATE UNIQUE INDEX idx_team_project ON public.team_project_accesses USING btree (team_id, project_id)
 index CREATE INDEX idx_team_project_accesses_project_id ON public.team_project_accesses USING btree (project_id)
 index CREATE UNIQUE INDEX team_project_accesses_pkey ON public.team_project_accesses USING btree (id)
+index CREATE UNIQUE INDEX team_sso_providers_pkey ON public.team_sso_providers USING btree (team_id)
 index CREATE UNIQUE INDEX idx_team_workspace ON public.team_workspace_accesses USING btree (team_id, workspace_id)
 index CREATE INDEX idx_team_workspace_accesses_workspace_id ON public.team_workspace_accesses USING btree (workspace_id)
 index CREATE UNIQUE INDEX team_workspace_accesses_pkey ON public.team_workspace_accesses USING btree (id)
@@ -5017,6 +5053,8 @@ constraint object_disposals object_disposals_pkey PRIMARY KEY (id)
 constraint organization_members fk_organization_members_user FOREIGN KEY (user_id) REFERENCES users(id)
 constraint organization_members fk_organizations_members FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint organization_members organization_members_pkey PRIMARY KEY (id)
+constraint organization_member_sources fk_organization_member_sources_organization_member FOREIGN KEY (organization_member_id) REFERENCES organization_members(id) ON DELETE CASCADE
+constraint organization_member_sources organization_member_sources_pkey PRIMARY KEY (organization_member_id)
 constraint organizations fk_organizations_default_agent_pool FOREIGN KEY (default_agent_pool_id) REFERENCES agent_pools(id) ON DELETE SET NULL
 constraint organizations organizations_pkey PRIMARY KEY (id)
 constraint playbook_snapshot_uploads playbook_snapshot_uploads_pkey PRIMARY KEY (id)
@@ -5090,6 +5128,8 @@ constraint schema_migration_seed schema_migration_seed_pkey PRIMARY KEY (id)
 constraint schema_migration_steps schema_migration_steps_pkey PRIMARY KEY (name)
 constraint schema_version schema_version_id_check CHECK ((id = 1))
 constraint schema_version schema_version_pkey PRIMARY KEY (id)
+constraint sso_group_fences fk_sso_group_fences_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+constraint sso_group_fences sso_group_fences_pkey PRIMARY KEY (user_id, provider_id)
 constraint state_locks fk_state_locks_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint state_locks state_locks_pkey PRIMARY KEY (id)
 constraint state_object_disposals state_object_disposals_pkey PRIMARY KEY (state_version_id)
@@ -5136,6 +5176,8 @@ constraint team_project_accesses team_project_accesses_pkey PRIMARY KEY (id)
 constraint teams fk_teams_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint teams teams_pkey PRIMARY KEY (id)
 constraint teams uni_teams_sso_team_id UNIQUE (sso_team_id)
+constraint team_sso_providers fk_team_sso_providers_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+constraint team_sso_providers team_sso_providers_pkey PRIMARY KEY (team_id)
 constraint team_workspace_accesses fk_team_workspace_accesses_workspace FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint team_workspace_accesses fk_teams_workspace_access FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint team_workspace_accesses team_workspace_accesses_pkey PRIMARY KEY (id)

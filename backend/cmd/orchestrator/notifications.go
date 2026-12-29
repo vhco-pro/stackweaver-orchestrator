@@ -58,7 +58,7 @@ func (n *runNotifier) notify(ctx context.Context, runID string) {
 		Organization:  run.Workspace.Project.Organization.Name,
 		Status:        run.Status,
 		Operation:     run.Operation,
-		Message:       run.ErrorMessage,
+		Message:       run.Message,
 		UpdatedAt:     run.UpdatedAt,
 	})
 }

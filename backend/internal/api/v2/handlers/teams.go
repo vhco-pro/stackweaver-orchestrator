@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 type TeamHandlerV2 struct {
@@ -45,6 +47,7 @@ type CreateTeamRequestV2 struct {
 			Visibility                 string                   `json:"visibility"`
 			AllowMemberTokenManagement *bool                    `json:"allow-member-token-management"`
 			SSOTeamID                  jsonapi.Nullable[string] `json:"sso-team-id"`
+			SSOProviderID              jsonapi.Nullable[string] `json:"sso-provider-id"`
 			OrganizationAccess         map[string]interface{}   `json:"organization-access"`
 		} `json:"attributes" binding:"required"`
 		Relationships struct {
@@ -70,6 +73,7 @@ type teamUpdateData struct {
 		Visibility                 string                   `json:"visibility"`
 		AllowMemberTokenManagement *bool                    `json:"allow-member-token-management"`
 		SSOTeamID                  jsonapi.Nullable[string] `json:"sso-team-id"`
+		SSOProviderID              jsonapi.Nullable[string] `json:"sso-provider-id"`
 		OrganizationAccess         map[string]interface{}   `json:"organization-access"`
 	} `json:"attributes"`
 }
@@ -79,6 +83,49 @@ type updateTeamByIDRequest struct {
 		teamUpdateData
 		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
+}
+
+// maxSSOProviderID is the longest identity provider ID a team can name (team_sso_providers.provider_id).
+const maxSSOProviderID = 255
+
+// errAnswered ends a locked edit whose closure has already written the response.
+var errAnswered = errors.New("the response is written")
+
+// refuseOwnersMapping answers 422 and returns true when a request would give the team named owners
+// an SSO group ID or provider. name is the name the request leaves the team with. Owners are managed
+// by hand, so the owners team takes no mapping; clearing one is always allowed.
+func refuseOwnersMapping(c *gin.Context, name string, group, provider jsonapi.Nullable[string]) bool {
+	if name != models.TeamNameOwners || (group.Value == "" && provider.Value == "") {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "The owners team cannot have an SSO team ID or an SSO provider ID. Its members are managed by hand.")
+	return true
+}
+
+// refuseLongProvider answers 422 and returns true for a provider ID the mapping cannot store.
+func refuseLongProvider(c *gin.Context, provider jsonapi.Nullable[string]) bool {
+	if len(provider.Value) <= maxSSOProviderID {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("sso-provider-id must be at most %d characters", maxSSOProviderID))
+	return true
+}
+
+// ssoTeamID is the group ID as stored: an empty string clears it, and is stored as no value so
+// that two cleared teams do not collide on the column's uniqueness.
+func ssoTeamID(group string) *string {
+	if group == "" {
+		return nil
+	}
+	return &group
+}
+
+// sameGroupID reports whether two group ID columns hold the same value.
+func sameGroupID(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // updateOrganizationAccessFromRequest updates organization access from request map,
@@ -294,8 +341,7 @@ func formatTeamOrganizationAccess(a *models.TeamOrganizationAccess) TeamOrganiza
 	return orgAccess
 }
 
-func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) *TeamResource {
-	_ = orgName // kept for call-site compatibility; the org rides in the URL, not the payload
+func formatTeamResponse(team *repository.TeamWithSSOProvider) *TeamResource {
 	visibility := team.Visibility
 	if visibility == "" {
 		visibility = "secret" // TFE default is "secret", not "organization"
@@ -319,6 +365,7 @@ func formatTeamResponse(team *models.Team, orgName string, userID ...uuid.UUID) 
 			AllowMemberTokenManagement: team.AllowMemberTokenManagement,
 			OrganizationAccess:         orgAccess,
 			SSOTeamID:                  team.SSOTeamID,
+			SSOProviderID:              team.SSOProviderID,
 			// Permissions default to none; the handler overwrites them for the caller.
 		},
 		Relationships: &TeamRelationships{
@@ -375,32 +422,6 @@ func (h *TeamHandlerV2) requireOrgMembership(c *gin.Context, orgID uuid.UUID, mi
 	return user.ID, true
 }
 
-// maySetSecret reports whether the caller may turn team secret: it would otherwise read back as
-// missing to them. A caller who sees every secret team or is a member of this team keeps sight of
-// it; anyone else is refused with a message that names the permission.
-func (h *TeamHandlerV2) maySetSecret(c *gin.Context, userID uuid.UUID, team *models.Team) bool {
-	seesAll, err := h.rbacService.SeesSecretTeams(c.Request.Context(), userID, team.OrganizationID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
-		return false
-	}
-	if seesAll {
-		return true
-	}
-	mine, err := h.rbacService.TeamsInOrg(c.Request.Context(), userID, team.OrganizationID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team memberships")
-		return false
-	}
-	for i := range mine {
-		if mine[i].ID == team.ID {
-			return true
-		}
-	}
-	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Making this team secret needs the Access Secret Teams permission or membership of the team.")
-	return false
-}
-
 // teamVisible reports whether the caller may read team, and answers a team the caller does not
 // see as one that does not exist (team_access_visibility.go).
 func (h *TeamHandlerV2) teamVisible(c *gin.Context, userID uuid.UUID, team *models.Team) bool {
@@ -431,7 +452,7 @@ func (h *TeamHandlerV2) List(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list teams")
 		return
 	}
-	teams, total, err := h.teamRepo.WithContext(c.Request.Context()).ListMatching(
+	teams, total, err := h.teamRepo.WithContext(c.Request.Context()).ListMatchingWithSSOProvider(
 		org.ID, c.Query("q"), viewer.all, viewer.memberTeamIDs(), perPage, offset)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not list teams")
@@ -443,7 +464,7 @@ func (h *TeamHandlerV2) List(c *gin.Context) {
 	for i := range teams {
 		// Calculate permissions for this team
 		permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID, teams[i].Name)
-		teamResp := formatTeamResponse(&teams[i], orgName)
+		teamResp := formatTeamResponse(&teams[i])
 		// Override permissions in response
 		teamResp.Attributes.Permissions = permissions
 		data[i] = teamResp
@@ -469,18 +490,18 @@ func (h *TeamHandlerV2) Get(c *gin.Context) {
 		return
 	}
 
-	team, err := h.teamRepo.GetByName(org.ID, teamName)
+	team, err := h.teamRepo.GetByNameWithSSOProvider(org.ID, teamName)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return
 	}
-	if !h.teamVisible(c, userID, team) {
+	if !h.teamVisible(c, userID, &team.Team) {
 		return
 	}
 
 	// Calculate permissions
 	permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID, team.Name)
-	teamResp := formatTeamResponse(team, orgName)
+	teamResp := formatTeamResponse(team)
 	teamResp.Attributes.Permissions = permissions
 
 	jsonapi.WriteDocument(c, http.StatusOK, teamResp)
@@ -523,6 +544,12 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	}
 
 	attrs := req.Data.Attributes
+
+	// Before every other check on the request, so the answer does not depend on which of them
+	// would also refuse it.
+	if refuseOwnersMapping(c, attrs.Name, attrs.SSOTeamID, attrs.SSOProviderID) || refuseLongProvider(c, attrs.SSOProviderID) {
+		return
+	}
 
 	// Validate name
 	if len(attrs.Name) == 0 || len(attrs.Name) > 255 {
@@ -586,7 +613,7 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 		SSOTeamID:                  ssoTeamID(attrs.SSOTeamID.Value),
 	}
 
-	if err := h.teamRepo.Create(team); err != nil {
+	if err := h.teamRepo.WithContext(c.Request.Context()).CreateWithSSOProvider(team, attrs.SSOProviderID.Value); err != nil {
 		if repository.IsUniqueViolationOn(err, "idx_org_team") {
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
 			return
@@ -621,51 +648,41 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 	}
 
 	// Load team with relationships
-	team, err = h.teamRepo.GetByID(team.ID)
+	loadedTeam, err := h.teamRepo.GetByIDWithSSOProvider(team.ID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve created team")
 		return
 	}
 
 	// Calculate permissions (user is admin since they created the team)
-	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, team.Name)
-	teamResp := formatTeamResponse(team, orgName)
+	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, loadedTeam.Name)
+	teamResp := formatTeamResponse(loadedTeam)
 	teamResp.Attributes.Permissions = permissions
 
 	jsonapi.WriteDocument(c, http.StatusCreated, teamResp)
 }
 
-// ssoTeamID is the stored form of an identity provider group: nil when there is none, because the
-// column is unique and two teams without a group must not collide on an empty string.
-func ssoTeamID(group string) *string {
-	if group == "" {
-		return nil
-	}
-	return &group
-}
-
-// allowTeamUpdate applies the rules that protect the system teams: they keep their names, no other
-// team takes one, and only an owner updates the owners team, as with its membership
-// (TeamMemberHandlerV2.requireTeamMembershipManagement). newName is empty when the request does not
-// change the name. It writes the JSON:API error and returns false when the update is refused.
-func (h *TeamHandlerV2) allowTeamUpdate(c *gin.Context, userID uuid.UUID, team *models.Team, newName string) bool {
+// allowSystemTeamRename keeps the system teams' names: they are never renamed and no other team takes
+// one. newName is empty when the request does not change the name. It writes the JSON:API error and
+// returns false when the update is refused.
+func allowSystemTeamRename(c *gin.Context, team *models.Team, newName string) bool {
 	if newName != "" && newName != team.Name && (models.IsSystemTeamName(team.Name) || models.IsSystemTeamName(newName)) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' and 'viewers' teams are required system teams. They cannot be renamed, and no other team can take their names.")
 		return false
 	}
-	if team.Name != models.TeamNameOwners {
+	return true
+}
+
+// allowOwnersTeamUpdate lets only an owner update the owners team, as with its membership
+// (TeamMemberHandlerV2.requireTeamMembershipManagement). owner says whether the caller is one; the
+// caller asks that before it takes the team's lock. It writes the JSON:API error and returns false
+// when the update is refused.
+func allowOwnersTeamUpdate(c *gin.Context, team *models.Team, owner bool) bool {
+	if team.Name != models.TeamNameOwners || owner {
 		return true
 	}
-	owner, err := h.rbacService.IsOrgOwner(c.Request.Context(), userID, team.OrganizationID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return false
-	}
-	if !owner {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization owners can update the owners team")
-		return false
-	}
-	return true
+	jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Only organization owners can update the owners team")
+	return false
 }
 
 // organizationAccessChange judges a request's organization access against what the team has now, nil
@@ -677,7 +694,13 @@ func (h *TeamHandlerV2) allowTeamUpdate(c *gin.Context, userID uuid.UUID, team *
 // still send access that grants what the team already has, as the tfe provider and the web app do on
 // every update. Nothing is written then, so the request cannot bring back access an owner took away
 // meanwhile.
-func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID uuid.UUID, teamName string, current *models.TeamOrganizationAccess, requested map[string]any) (edited *models.TeamOrganizationAccess, ok bool) {
+func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID uuid.UUID, teamName string, current *models.TeamOrganizationAccess, requested map[string]any) (*models.TeamOrganizationAccess, bool) {
+	return h.judgeOrganizationAccess(c, teamName, current, requested, func() (bool, error) {
+		return h.rbacService.CheckOrgManageOrganizationAccess(c.Request.Context(), userID, orgID)
+	})
+}
+
+func (h *TeamHandlerV2) judgeOrganizationAccess(c *gin.Context, teamName string, current *models.TeamOrganizationAccess, requested map[string]any, mayChange func() (bool, error)) (*models.TeamOrganizationAccess, bool) {
 	var before models.TeamOrganizationAccess
 	if current != nil {
 		before = *current
@@ -695,7 +718,7 @@ func (h *TeamHandlerV2) organizationAccessChange(c *gin.Context, userID, orgID u
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The 'owners' team permissions cannot be modified. The owners team must always have full permissions.")
 		return nil, false
 	}
-	allowed, err := h.rbacService.CheckOrgManageOrganizationAccess(c.Request.Context(), userID, orgID)
+	allowed, err := mayChange()
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
 		return nil, false
@@ -745,71 +768,173 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	var req UpdateTeamRequestV2
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return
-	}
+	h.update(c, user, org, team, false)
+}
 
-	// Validate JSON:API format
-	if req.Data.Type != "teams" {
+// update serves both PATCH routes once the team is resolved and the caller is known to manage teams.
+// It reads the team again under a row lock and judges the mapping against that read, so an
+// attribute the request leaves out keeps its committed value, and the team, its SSO provider and
+// its organization access are saved together. A request addressed by a name that another update
+// changed meanwhile lands on the team that had the name when the request arrived.
+//
+// The locked transaction holds one pooled connection, so nothing inside it asks the pool for
+// another (#1212): who the caller is to the organization is asked before it begins, and the
+// duplicate-name read runs on the transaction.
+func (h *TeamHandlerV2) update(c *gin.Context, user *models.User, org *models.Organization, resolved *models.Team, byID bool) {
+	teamID := resolved.ID
+	var data teamUpdateData
+	if byID {
+		var req updateTeamByIDRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+			return
+		}
+		if !jsonapi.ValidatePatchUUID(c, req.Data.ID, teamID) {
+			return
+		}
+		data = req.Data.teamUpdateData
+	} else {
+		var req UpdateTeamRequestV2
+		if err := c.ShouldBindJSON(&req); err != nil {
+			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+			return
+		}
+		data = req.Data
+	}
+	if data.Type != "teams" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'teams'")
 		return
 	}
+	attrs := data.Attributes
 
-	attrs := req.Data.Attributes
+	// Asked now, answered inside the lock. System team names never change hands, so the team is
+	// the owners team under the lock exactly when it was at resolution.
+	isOwner := false
+	if resolved.Name == models.TeamNameOwners {
+		owner, err := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, org.ID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return
+		}
+		isOwner = owner
+	}
+	var mayChangeAccess bool
+	var accessErr error
+	if attrs.OrganizationAccess != nil {
+		mayChangeAccess, accessErr = h.rbacService.CheckOrgManageOrganizationAccess(c.Request.Context(), user.ID, org.ID)
+	}
 
-	if !h.allowTeamUpdate(c, user.ID, team, attrs.Name) {
+	// Check whether the caller would still see the team when its visibility changes.
+	viewer, viewerErr := newTeamViewer(c.Request.Context(), h.rbacService, user.ID, org.ID)
+	if viewerErr != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to resolve team visibility")
 		return
 	}
-	editedAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
-	if !ok {
+
+	providers, err := h.teamRepo.SSOProviders([]uuid.UUID{teamID})
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve the team")
 		return
 	}
+	readProvider := providers[teamID]
 
-	// The edit is made on a copy: only what it changes is written (TeamRepository.Update).
-	loaded := *team
-	// Update fields if provided
-	if attrs.Name != "" {
-		// Check for duplicate name if name is changing
-		if attrs.Name != team.Name {
-			existing, _ := h.teamRepo.GetByName(org.ID, attrs.Name)
-			if existing != nil {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Team with this name already exists in this organization")
-				return
+	// A value the request sends back as it was read is not a change, so a save of the whole form
+	// keeps what another update committed while this one waited for the team.
+	err = h.teamRepo.WithContext(c.Request.Context()).EditLocked(teamID, func(tx *gorm.DB, team *models.Team, provider *string) error {
+		locked := repository.NewTeamRepository(tx)
+		if !viewer.sees(team) {
+			return gorm.ErrRecordNotFound
+		}
+		if !allowOwnersTeamUpdate(c, team, isOwner) {
+			return errAnswered
+		}
+		name := attrs.Name
+		if name == "" {
+			name = team.Name
+		}
+		if refuseOwnersMapping(c, name, attrs.SSOTeamID, attrs.SSOProviderID) || refuseLongProvider(c, attrs.SSOProviderID) {
+			return errAnswered
+		}
+		if !allowSystemTeamRename(c, team, attrs.Name) {
+			return errAnswered
+		}
+
+		// The access edit compares the grants the caller read with the committed grants.
+		editedAccess, ok := h.judgeOrganizationAccess(c, team.Name, resolved.OrganizationAccess, attrs.OrganizationAccess,
+			func() (bool, error) { return mayChangeAccess, accessErr })
+		if !ok {
+			return errAnswered
+		}
+
+		// Update fields if provided
+		if attrs.Name != "" && attrs.Name != resolved.Name {
+			// Check for duplicate name if name is changing
+			if attrs.Name != team.Name {
+				existing, _ := locked.GetByName(org.ID, attrs.Name)
+				if existing != nil {
+					jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Team with this name already exists in this organization")
+					return errAnswered
+				}
+			}
+			team.Name = attrs.Name
+		}
+		if attrs.Description != "" && attrs.Description != resolved.Description {
+			team.Description = attrs.Description
+		}
+		visibilityChanged := attrs.Visibility != "" && attrs.Visibility != resolved.Visibility
+		if visibilityChanged && attrs.Visibility == "secret" && team.Visibility != "secret" && !viewer.all && !viewer.memberOf[team.ID] {
+			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Making this team secret needs the Access Secret Teams permission or membership of the team.")
+			return errAnswered
+		}
+		if attrs.Visibility != "" {
+			if attrs.Visibility != "organization" && attrs.Visibility != "secret" {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Visibility must be 'organization' or 'secret'")
+				return errAnswered
 			}
 		}
-		team.Name = attrs.Name
-	}
-	if attrs.Description != "" {
-		team.Description = attrs.Description
-	}
-	if attrs.Visibility == "secret" && team.Visibility != "secret" && !h.maySetSecret(c, user.ID, team) {
+		if visibilityChanged {
+			team.Visibility = attrs.Visibility
+		}
+
+		// Update allow_member_token_management if provided
+		if attrs.AllowMemberTokenManagement != nil && *attrs.AllowMemberTokenManagement != resolved.AllowMemberTokenManagement {
+			team.AllowMemberTokenManagement = *attrs.AllowMemberTokenManagement
+		}
+
+		// An explicit null or empty string clears the group ID.
+		if group := ssoTeamID(attrs.SSOTeamID.Value); attrs.SSOTeamID.Present && !sameGroupID(group, resolved.SSOTeamID) {
+			team.SSOTeamID = group
+		}
+		// null and "" both clear the provider.
+		if attrs.SSOProviderID.Present && attrs.SSOProviderID.Value != readProvider {
+			*provider = attrs.SSOProviderID.Value
+		}
+
+		if editedAccess == nil {
+			return nil
+		}
+		if resolved.OrganizationAccess != nil {
+			return locked.UpdateOrganizationAccess(resolved.OrganizationAccess, editedAccess)
+		}
+		editedAccess.TeamID = team.ID
+		if team.OrganizationAccess == nil {
+			return locked.CreateOrganizationAccess(editedAccess)
+		}
+		editedAccess.ID = team.OrganizationAccess.ID
+		return locked.UpdateOrganizationAccess(&models.TeamOrganizationAccess{ID: editedAccess.ID, TeamID: team.ID}, editedAccess)
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, errAnswered):
 		return
-	}
-	if attrs.Visibility != "" {
-		if attrs.Visibility != "organization" && attrs.Visibility != "secret" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Visibility must be 'organization' or 'secret'")
-			return
-		}
-		team.Visibility = attrs.Visibility
-	}
-
-	// Update allow_member_token_management if provided
-	if attrs.AllowMemberTokenManagement != nil {
-		team.AllowMemberTokenManagement = *attrs.AllowMemberTokenManagement
-	}
-
-	// Update sso_team_id if provided; null or empty clears it.
-	if attrs.SSOTeamID.Present {
-		team.SSOTeamID = ssoTeamID(attrs.SSOTeamID.Value)
-	}
-
-	if err := h.teamRepo.WithContext(c.Request.Context()).Update(&loaded, team, editedAccess); err != nil {
-		if repository.IsUniqueViolationOn(err, "idx_org_team") {
-			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
-			return
-		}
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
+		return
+	case repository.IsUniqueViolationOn(err, "idx_org_team"):
+		// Another request took the name between the check above and the save.
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Team with this name already exists in this organization")
+		return
+	default:
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -818,7 +943,7 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 	}
 
 	// Load team with relationships
-	team, err = h.teamRepo.GetByID(team.ID)
+	team, err := h.teamRepo.GetByIDWithSSOProvider(teamID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve updated team")
 		return
@@ -826,7 +951,7 @@ func (h *TeamHandlerV2) Update(c *gin.Context) {
 
 	// Calculate permissions
 	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, team.Name)
-	teamResp := formatTeamResponse(team, orgName)
+	teamResp := formatTeamResponse(team)
 	teamResp.Attributes.Permissions = permissions
 
 	jsonapi.WriteDocument(c, http.StatusOK, teamResp)
@@ -891,7 +1016,7 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 
-	team, err := h.teamRepo.GetByID(teamID)
+	team, err := h.teamRepo.GetByIDWithSSOProvider(teamID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Team not found")
 		return
@@ -912,7 +1037,7 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 		return
 	}
 	userID := user.ID
-	if !h.teamVisible(c, userID, team) {
+	if !h.teamVisible(c, userID, &team.Team) {
 		return
 	}
 
@@ -935,7 +1060,7 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 
 	// Calculate permissions
 	permissions := h.calculateTeamPermissions(c.Request.Context(), userID, org.ID, team.Name)
-	teamResp := formatTeamResponse(team, org.Name)
+	teamResp := formatTeamResponse(team)
 	teamResp.Attributes.Permissions = permissions
 
 	// Build included resources and relationships
@@ -1076,94 +1201,7 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	var req updateTeamByIDRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
-		return
-	}
-
-	// Validate JSON:API format
-	if req.Data.Type != "teams" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'teams'")
-		return
-	}
-	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, team.ID) {
-		return
-	}
-
-	attrs := req.Data.Attributes
-
-	if !h.allowTeamUpdate(c, user.ID, team, attrs.Name) {
-		return
-	}
-	editedAccess, ok := h.organizationAccessChange(c, user.ID, org.ID, team.Name, team.OrganizationAccess, attrs.OrganizationAccess)
-	if !ok {
-		return
-	}
-
-	// The edit is made on a copy: only what it changes is written (TeamRepository.Update).
-	loaded := *team
-	// Update fields if provided
-	if attrs.Name != "" {
-		// Check for duplicate name if name is changing
-		if attrs.Name != team.Name {
-			existing, _ := h.teamRepo.GetByName(org.ID, attrs.Name)
-			if existing != nil {
-				jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Team with this name already exists in this organization")
-				return
-			}
-		}
-		team.Name = attrs.Name
-	}
-	if attrs.Description != "" {
-		team.Description = attrs.Description
-	}
-	if attrs.Visibility == "secret" && team.Visibility != "secret" && !h.maySetSecret(c, user.ID, team) {
-		return
-	}
-	if attrs.Visibility != "" {
-		if attrs.Visibility != "organization" && attrs.Visibility != "secret" {
-			jsonapi.WriteError(c, http.StatusBadRequest, "Validation Error", "Visibility must be 'organization' or 'secret'")
-			return
-		}
-		team.Visibility = attrs.Visibility
-	}
-
-	// Update allow_member_token_management if provided
-	if attrs.AllowMemberTokenManagement != nil {
-		team.AllowMemberTokenManagement = *attrs.AllowMemberTokenManagement
-	}
-
-	// Update sso_team_id if provided; null or empty clears it.
-	if attrs.SSOTeamID.Present {
-		team.SSOTeamID = ssoTeamID(attrs.SSOTeamID.Value)
-	}
-
-	if err := h.teamRepo.WithContext(c.Request.Context()).Update(&loaded, team, editedAccess); err != nil {
-		if repository.IsUniqueViolationOn(err, "idx_org_team") {
-			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
-			return
-		}
-		if apierror.StateMutationConflict(c, err) {
-			return
-		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update team")
-		return
-	}
-
-	// Load team with relationships
-	team, err = h.teamRepo.GetByID(team.ID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve updated team")
-		return
-	}
-
-	// Calculate permissions
-	permissions := h.calculateTeamPermissions(c.Request.Context(), user.ID, org.ID, team.Name)
-	teamResp := formatTeamResponse(team, org.Name)
-	teamResp.Attributes.Permissions = permissions
-
-	jsonapi.WriteDocument(c, http.StatusOK, teamResp)
+	h.update(c, user, org, team, true)
 }
 
 // DeleteByID deletes a team by ID (TFE-compatible)

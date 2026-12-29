@@ -12,8 +12,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 // signZitadel builds a valid "t=<ts>,v1=<hmac>" header for the given body/key/timestamp.
@@ -64,4 +69,55 @@ func TestVerifySignature_TimestampFreshness(t *testing.T) {
 			t.Fatal("an unparseable timestamp must be rejected")
 		}
 	})
+}
+
+// webhookCall sends body to handler with a signature made with key, and returns the answer.
+func webhookCall(t *testing.T, handler gin.HandlerFunc, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = newTestRequestWithBody(http.MethodPost, "/zitadel/webhooks/x", body)
+	c.Request.Header.Set("zitadel-signature", signZitadel(body, key, time.Now().Unix()))
+	handler(c)
+	return w
+}
+
+// The IdP sync action is retired: a Zitadel that still calls it gets the response it sent back,
+// with no group read from it and nothing stored, and a call that is not signed is still refused.
+func TestHandleIDPSync_ReturnsTheResponseUnchanged(t *testing.T) {
+	h := &ZitadelWebhookHandler{idpSyncSigningKey: "idp-key", complementTokenSigningKey: "token-key", isProduction: true}
+	const response = `{"details":{"sequence":"7","changeDate":"2026-12-01T10:00:00Z"},"idpInformation":{"idpId":"idp-1","rawInformation":{"groups":["admins"],"sub":"x"}},"userId":"u1","addHumanUser":{"username":"ada","metadata":[{"key":"k","value":"dg=="}]}}`
+	body := `{"fullMethod":"/zitadel.user.v2.UserService/RetrieveIdentityProviderIntent","userID":"u1","response":` + response + `}`
+
+	w := webhookCall(t, h.HandleIDPSync, body, "idp-key")
+	if w.Code != http.StatusOK {
+		t.Fatalf("a signed call answered %d, want 200", w.Code)
+	}
+	if got := w.Body.String(); got != response {
+		t.Errorf("the handler answered\n%s\nwant the response as sent\n%s", got, response)
+	}
+
+	if w := webhookCall(t, h.HandleIDPSync, body, "another-key"); w.Code != http.StatusUnauthorized {
+		t.Errorf("a call signed with another key answered %d, want 401", w.Code)
+	}
+}
+
+// The complement-token action is retired: it adds no claim, whatever metadata the user carries,
+// and still refuses a call that is not signed.
+func TestHandleComplementToken_AddsNoClaim(t *testing.T) {
+	h := &ZitadelWebhookHandler{idpSyncSigningKey: "idp-key", complementTokenSigningKey: "token-key", isProduction: true}
+	// "WyJhZG1pbnMiXQ==" is ["admins"].
+	body := `{"user":{"id":"u1"},"user_metadata":[{"key":"sso_groups","value":"WyJhZG1pbnMiXQ=="}]}`
+
+	w := webhookCall(t, h.HandleComplementToken, body, "token-key")
+	if w.Code != http.StatusOK {
+		t.Fatalf("a signed call answered %d, want 200", w.Code)
+	}
+	if got := strings.TrimSpace(w.Body.String()); got != "{}" {
+		t.Errorf("the handler answered %s, want {} with no claim", got)
+	}
+
+	if w := webhookCall(t, h.HandleComplementToken, body, "idp-key"); w.Code != http.StatusUnauthorized {
+		t.Errorf("a call signed with another key answered %d, want 401", w.Code)
+	}
 }

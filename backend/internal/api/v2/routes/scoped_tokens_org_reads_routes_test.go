@@ -79,8 +79,9 @@ func TestScopedTokens_ActivityAnalyticsAndRegistry(t *testing.T) {
 	t.Run("a team-scoped key of a team member reads the organization's activity", func(t *testing.T) {
 		readStatus(t, f, teamKey, activities, http.StatusOK)
 	})
-	t.Run("a team-scoped key of a team member reads the organization's analytics", func(t *testing.T) {
-		readStatus(t, f, teamKey, analytics, http.StatusOK)
+	t.Run("a team-scoped key with access to one workspace cannot read the organization's usage", func(t *testing.T) {
+		readStatus(t, f, teamKey, analytics, http.StatusForbidden)
+		readStatus(t, f, teamKey, analytics+"/executions", http.StatusForbidden)
 	})
 	t.Run("a team-scoped key of a team member reads a private module", func(t *testing.T) {
 		readStatus(t, f, teamKey, registry, http.StatusOK)

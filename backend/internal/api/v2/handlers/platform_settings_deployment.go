@@ -3,9 +3,8 @@
 package handlers
 
 import (
-	"net/url"
-
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/core/security/urlredact"
 	"github.com/michielvha/stackweaver/core/settings"
 )
 
@@ -44,9 +43,8 @@ type RateBudget struct {
 	Burst int `json:"burst"`
 }
 
-// DeploymentMirror is the mirror block without its secrets: Galaxy servers without their tokens,
-// proxies without their user information, and whether a CA bundle is configured rather than the
-// bundle.
+// DeploymentMirror lists addresses without URL user information or Galaxy tokens and reports
+// whether a CA bundle is configured.
 type DeploymentMirror struct {
 	TofuReleasesURL       string                   `json:"tofu-releases-url"`
 	TofuVersionIndexURL   string                   `json:"tofu-version-index-url"`
@@ -65,16 +63,6 @@ type DeploymentGalaxyServer struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
 	HasToken bool   `json:"has-token"`
-}
-
-// withoutUserinfo drops the user information of a URL; a value that is not one is returned as is.
-func withoutUserinfo(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.User == nil {
-		return raw
-	}
-	u.User = nil
-	return u.String()
 }
 
 // The API checks the default at startup. If the environment changes while
@@ -116,14 +104,14 @@ func deploymentSettings(getenv func(string) string, readFile func(string) ([]byt
 	}
 	if m := settings.MirrorFromEnv(getenv, readFile); m != nil {
 		dm := &DeploymentMirror{
-			TofuReleasesURL: m.TofuReleasesURL, TofuVersionIndexURL: m.TofuVersionIndexURL,
-			ProviderNetworkMirror: m.ProviderNetworkMirror, GalaxyServers: []DeploymentGalaxyServer{},
-			PipIndexURL: withoutUserinfo(m.PipIndexURL), PipTrustedHost: m.PipTrustedHost,
-			HTTPProxy: withoutUserinfo(m.HTTPProxy), HTTPSProxy: withoutUserinfo(m.HTTPSProxy), NoProxy: m.NoProxy,
+			TofuReleasesURL: urlredact.WithoutCredentials(m.TofuReleasesURL), TofuVersionIndexURL: urlredact.WithoutCredentials(m.TofuVersionIndexURL),
+			ProviderNetworkMirror: urlredact.WithoutCredentials(m.ProviderNetworkMirror), GalaxyServers: []DeploymentGalaxyServer{},
+			PipIndexURL: urlredact.WithoutCredentials(m.PipIndexURL), PipTrustedHost: m.PipTrustedHost,
+			HTTPProxy: urlredact.WithoutCredentials(m.HTTPProxy), HTTPSProxy: urlredact.WithoutCredentials(m.HTTPSProxy), NoProxy: m.NoProxy,
 			HasCACertificates: m.CACertificates != "",
 		}
 		for _, g := range m.GalaxyServers {
-			dm.GalaxyServers = append(dm.GalaxyServers, DeploymentGalaxyServer{Name: g.Name, URL: withoutUserinfo(g.URL), HasToken: g.Token != ""})
+			dm.GalaxyServers = append(dm.GalaxyServers, DeploymentGalaxyServer{Name: g.Name, URL: urlredact.WithoutCredentials(g.URL), HasToken: g.Token != ""})
 		}
 		out.Mirror = dm
 	}

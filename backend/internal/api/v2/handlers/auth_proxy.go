@@ -133,6 +133,9 @@ type AuthProxyConfig struct {
 	// CustomRequestHeaders is a comma-separated list of key:value headers to add to Zitadel requests.
 	// Parsed from the CUSTOM_REQUEST_HEADERS env var (same format as the old login-ui).
 	CustomRequestHeaders string
+	// ServerWriteTimeout is the API server's effective write timeout, zero or negative for none. Team
+	// sync at the IdP check keeps its added work inside it (syncBudget).
+	ServerWriteTimeout time.Duration
 	// IsProduction controls the Secure flag on cookies.
 	IsProduction bool
 	// PublicFrontendURL is the browser-visible base URL of the SPA (e.g.
@@ -238,6 +241,9 @@ type AuthProxy struct {
 
 	// warnf logs a warning; tests replace it to observe what the proxy reports.
 	warnf func(format string, args ...any)
+
+	// teamSync is set by EnableTeamSync; nil leaves the session routes as they are without it.
+	teamSync *teamSyncState
 
 	// decoySecret is the HMAC key used to derive deterministic
 	// fake user/org ids for F-sec-7 anti-enumeration responses (Round 21
@@ -664,6 +670,16 @@ func plainUpstreamPath(path string) bool {
 // It returns the response body and status code, or an error that holds nothing of the address or the
 // answer, because callers log it.
 func (p *AuthProxy) proxyRequest(ctx context.Context, method, path string, body io.Reader, contentType string) ([]byte, int, http.Header, error) {
+	return p.proxyRequestWithin(ctx, method, path, body, contentType, 0)
+}
+
+// errUpstreamResponseTooLarge means an upstream response was longer than its caller allows.
+var errUpstreamResponseTooLarge = failure.New("the response is larger than allowed")
+
+// proxyRequestWithin is proxyRequest with a bound on the response: when limit is positive, reading
+// stops one byte past it and the call fails with errUpstreamResponseTooLarge, so a caller that will
+// decode the response never holds or decodes more than it allows.
+func (p *AuthProxy) proxyRequestWithin(ctx context.Context, method, path string, body io.Reader, contentType string, limit int64) ([]byte, int, http.Header, error) {
 	if !plainUpstreamPath(path) {
 		return nil, 0, nil, failure.New("the request path holds something that is not an identifier")
 	}
@@ -692,9 +708,16 @@ func (p *AuthProxy) proxyRequest(ctx context.Context, method, path string, body 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	respBody, err := io.ReadAll(resp.Body)
+	reader := io.Reader(resp.Body)
+	if limit > 0 {
+		reader = io.LimitReader(resp.Body, limit+1)
+	}
+	respBody, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, resp.StatusCode, resp.Header, failure.Wrap("reading the response", err)
+	}
+	if limit > 0 && int64(len(respBody)) > limit {
+		return nil, resp.StatusCode, resp.Header, errUpstreamResponseTooLarge
 	}
 
 	return respBody, resp.StatusCode, resp.Header, nil
@@ -1652,6 +1675,10 @@ func (p *AuthProxy) CreateSession(c *gin.Context) {
 
 	p.setSessionLifetime(reqBody)
 
+	// Team sync reads the sign-in's answer before the request is forwarded, and applies it below
+	// once Zitadel has accepted the check.
+	teamSync := p.beginIntentSync(c, reqBody)
+
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPost, "/v2/sessions", reqBody)
 	if err != nil {
 		logger.Errorf("Failed to create session: %s", failure.Class(err))
@@ -1777,6 +1804,12 @@ func (p *AuthProxy) CreateSession(c *gin.Context) {
 	// If session was created successfully, store it in the cookie
 	if statusCode == http.StatusOK || statusCode == http.StatusCreated {
 		p.storeSessionFromResponse(c, "", respBody)
+		// Before the answer is written: the browser cannot finish signing in until it has it.
+		var created struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(respBody, &created)
+		teamSync.finish(c, created.SessionID)
 	}
 
 	c.Data(statusCode, "application/json", respBody)
@@ -2332,6 +2365,9 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 
 	p.setSessionLifetime(reqBody)
 
+	// As in CreateSession: read the sign-in's answer first, apply it once Zitadel accepted the check.
+	teamSync := p.beginIntentSync(c, reqBody)
+
 	respBody, statusCode, err := p.proxyJSON(c.Request.Context(), http.MethodPatch, "/v2/sessions/"+url.PathEscape(sessionID), reqBody)
 	if err != nil {
 		// Transport-level error - no auth verdict. Give the attempts back so an outage
@@ -2348,6 +2384,8 @@ func (p *AuthProxy) UpdateSession(c *gin.Context) {
 	// longer accepts the one before; its answer does not repeat the session id.
 	if statusCode == http.StatusOK {
 		p.storeSessionFromResponse(c, sessionID, respBody)
+		// The session is the one the path names; Zitadel's answer to an update does not repeat it.
+		teamSync.finish(c, sessionID)
 	}
 
 	// An accepted check clears its count, a rejected one keeps its attempt, and a 5xx gives it

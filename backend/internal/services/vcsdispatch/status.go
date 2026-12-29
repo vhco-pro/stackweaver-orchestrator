@@ -3,9 +3,12 @@
 package vcsdispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
@@ -57,6 +60,14 @@ func supersedeSpeculative(ws *models.Workspace, branch string, pr int) Supersede
 
 // statusContext names a workspace's plan check.
 func statusContext(ws *models.Workspace) string { return "terraform-plan/" + ws.Name }
+
+// StatusAppURL returns the configured browser address for pull request status links.
+func StatusAppURL() string {
+	return cmp.Or(
+		strings.TrimRight(strings.TrimSpace(os.Getenv("STACKWEAVER_APP_URL")), "/"),
+		strings.TrimRight(strings.TrimSpace(os.Getenv("STACKWEAVER_BASE_URL")), "/"),
+	)
+}
 
 // postPendingStatus posts the pending check of the run a pull request queued.
 func (d *Dispatcher) postPendingStatus(ctx context.Context, ws models.Workspace, runID string, c *PullRequestChange) {

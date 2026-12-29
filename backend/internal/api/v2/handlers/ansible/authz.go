@@ -77,6 +77,29 @@ func inventoryPermission(c *gin.Context, rbacService *rbac.Service, userID uuid.
 	}
 }
 
+// checkNodeSourcePermission applies the same inventory write check as direct sync.
+func (h *WorkflowHandler) checkNodeSourcePermission(c *gin.Context, userID, organizationID, sourceID uuid.UUID) (bool, error) {
+	inventory, err := h.workflowRepo.GetNodeSourceInventory(c.Request.Context(), organizationID, sourceID)
+	if err != nil {
+		return false, err
+	}
+	return inventoryPermission(c, h.rbacService, userID, inventory, true)
+}
+
+func nodeSourcePermissionAccepted(c *gin.Context, allowed bool, err error) bool {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "inventory source not found")
+	case err != nil:
+		apierror.Internal(c, "Checking inventory source permissions", err)
+	case !allowed:
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You do not have permission to sync this inventory source")
+	default:
+		return true
+	}
+	return false
+}
+
 // authorizeCredentialUse gates a caller who names a credential for something that will run with it.
 // It takes credential read in the project the credential is used in; which credentials a project
 // may use is the service's rule (ansible.CheckTemplateReferents). A nil project is an

@@ -64,6 +64,7 @@ import (
 	ansibleHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/ansible"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
+	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
@@ -1033,7 +1034,7 @@ func harnessRedisConfig(t *testing.T) queue.Prepared {
 // buildHarnessRouterWithExchange is buildHarnessRouterWithGitHub with the terraform login exchange
 // client the caller owns: the write recorder passes one on the slot's Redis, which its successful
 // exchange seeds.
-func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, githubApp *vcs.GitHubAppManager, exchange *queue.RedisQueue) *gin.Engine {
+func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth.Service, id harnessIdentity, githubApp *vcs.GitHubAppManager, exchange *queue.RedisQueue, options ...v2routes.Option) *gin.Engine {
 	t.Helper()
 
 	// The recording pass drives every route back to back from one address, which is exactly the
@@ -1116,7 +1117,7 @@ func buildHarnessRouterWithExchange(t *testing.T, db *gorm.DB, authService *auth
 		t.Fatal(err)
 	}
 	router, _ := routes.SetupRoutes(
-		db, probe, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy,
+		db, probe, exchange, harnessRedisConfig(t), authService, totpService, profileService, sessionsService, apiKeyService, githubApp, authProxy, options...,
 	)
 	return router
 }
@@ -2023,6 +2024,25 @@ func TestGoldenResponses(t *testing.T) {
 				router, requested = buildGoldenOIDCRouter(t, h.db, endpoint)
 			}
 			switch route {
+			case "GET /api/v2/organizations/:name/organization-memberships":
+				var team models.Team
+				if err := h.db.Take(&team, "organization_id = ? AND name = ?", h.named["organization_id"], "platform-engineering").Error; err != nil {
+					t.Fatalf("finding the included team to map: %v", err)
+				}
+				mappings := repository.NewSSOGroupRepository(h.db)
+				if err := mappings.SetTeamProvider(team.ID, "golden-read-idp"); err != nil {
+					t.Fatalf("mapping the included team: %v", err)
+				}
+				t.Cleanup(func() {
+					if err := mappings.SetTeamProvider(team.ID, ""); err != nil {
+						t.Errorf("clearing the fixture's provider mapping: %v", err)
+					}
+				})
+			case "GET /api/v2/organizations/:name/ansible-config",
+				"GET /api/v2/organizations/:name/ansible-config/effective",
+				"GET /api/v2/projects/:id/ansible-config":
+				recordGoldenRead(t, captureAnsibleConfigRead(t, h, rt.Path), nullTypes)
+				return
 			case "GET /api/v2/organizations/:name/ansible/notification-templates":
 				// The demo seed has no channels. Record one so the reference has a resource schema.
 				channel := models.AnsibleNotificationTemplate{
@@ -2157,6 +2177,46 @@ func TestGoldenResponses(t *testing.T) {
 		t.Fatal("captured no routes - the router did not build, or every route was excluded")
 	}
 	t.Logf("captured %d safe-method routes", captured)
+}
+
+// captureAnsibleConfigRead records both views of the file for the generated response schema.
+func captureAnsibleConfigRead(t *testing.T, h *goldenHarness, path string) goldenFixture {
+	t.Helper()
+	orgID := uuid.MustParse(h.named["organization_id"])
+	config := models.AnsibleConfig{
+		OrganizationID: &orgID,
+		ConfigContent:  "[defaults]\nforks = 10\nremote_user = fixture\n",
+		CreatedByID:    h.userID,
+		UpdatedByID:    h.userID,
+	}
+	if strings.HasPrefix(path, "/api/v2/projects/") {
+		projectID := uuid.MustParse(h.families["projects"])
+		config.OrganizationID, config.ProjectID = nil, &projectID
+	}
+	if err := h.db.Create(&config).Error; err != nil {
+		t.Fatalf("seeding the Ansible configuration: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := h.db.Delete(&config).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	keys := apikey.NewService(repository.NewAPIKeyRepository(h.db), repository.NewOrganizationRepository(h.db),
+		repository.NewProjectRepository(h.db), repository.NewTeamRepository(h.db))
+	_, readToken, err := keys.CreateAPIKey(h.userID, "config-reader-"+uuid.NewString(), []string{"org:" + orgID.String() + ":read"}, nil)
+	if err != nil {
+		t.Fatalf("creating the read-only token: %v", err)
+	}
+	reader := *h
+	reader.token = readToken
+	got := h.capture(t, h.router, http.MethodGet, path)
+	masked := reader.capture(t, h.router, http.MethodGet, path)
+	if got.Status != http.StatusOK || masked.Status != http.StatusOK {
+		t.Fatalf("reading config: original HTTP %d (%v), masked HTTP %d (%v)", got.Status, got.Body, masked.Status, masked.Body)
+	}
+	got.Variants = append(got.Variants, masked.Body)
+	got.NullTypes = append(got.NullTypes, masked.NullTypes...)
+	return got
 }
 
 // recordGoldenRead records or compares one fixture. nullTypes holds the manifest's types of the members

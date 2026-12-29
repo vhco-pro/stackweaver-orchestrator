@@ -45,6 +45,7 @@
           "can-update-organization-access": true,
           "can-update-visibility": true
         },
+        "sso-provider-id": null,
         "sso-team-id": null,
         "users-count": 0,
         "visibility": "secret"

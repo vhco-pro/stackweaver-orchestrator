@@ -44,12 +44,13 @@ func (h *OIDCWellKnownHandler) OpenIDConfiguration(c *gin.Context) {
 		ResponseTypesSupported:           []string{"id_token"},
 		SubjectTypesSupported:            []string{"public"},
 		ClaimsSupported: []string{
-			"sub", "aud", "iss", "iat", "exp", "nbf",
-			"terraform_organization_name",
-			"terraform_workspace_name",
-			"terraform_project_name",
-			"terraform_run_id",
-			"terraform_run_phase",
+			"iss", "sub", "aud", "iat", "exp", "nbf", "jti",
+			"terraform_organization_id", "terraform_organization_name",
+			"terraform_project_id", "terraform_project_name",
+			"terraform_workspace_id", "terraform_workspace_name", "terraform_full_workspace",
+			"terraform_run_id", "terraform_run_phase",
+			"stackweaver_organization_id", "stackweaver_project_id", "stackweaver_workspace_id",
+			"stackweaver_resource_type", "stackweaver_resource_name", "stackweaver_action_kind",
 		},
 	})
 }

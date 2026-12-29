@@ -34,6 +34,9 @@ type Options struct {
 	// may run while the previous release's API still serves leaves it nil and seals nothing.
 	NotificationCrypto *crypto.CryptoService
 
+	// TwoRole turns on two-role protection; nil migrates and serves with one login.
+	TwoRole *TwoRole
+
 	// hook, set only by tests in this package, runs at each named point of the sequence; an error it
 	// returns fails the migration there. connHook, also test-only, runs before each recorded step's
 	// transaction with the migrating session.
@@ -54,7 +57,20 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return withLockedSession(ctx, db, func(conn *gorm.DB) error {
+	return withLockedSession(ctx, db, opts.TwoRole != nil, func(conn *gorm.DB) error {
+		if opts.TwoRole != nil {
+			if err := checkMigrationLogin(conn, opts.TwoRole.MigrationLogin); err != nil {
+				return err
+			}
+			// Before the recorded version is read, while the path still lists pg_catalog only.
+			if err := models.CheckMigrationRecords(ctx, conn, opts.TwoRole.Runtime); err != nil {
+				return fmt.Errorf("two-role protection: %w", err)
+			}
+			// Only the checked, pinned session needs public for unqualified migration statements.
+			if err := conn.Exec("SET search_path = public, pg_temp").Error; err != nil {
+				return fmt.Errorf("enabling the migration search path: %w", err)
+			}
+		}
 		published, inProgress, err := RecordedVersion(ctx, conn)
 		if err != nil {
 			return err
@@ -73,6 +89,9 @@ func Migrate(ctx context.Context, db *gorm.DB, opts Options) error {
 			if err := models.AuditPreflight(ctx, conn); err != nil {
 				return fmt.Errorf("audit integrity step: %w", err)
 			}
+		}
+		if err := checkAnsibleConfigKey(conn); err != nil {
+			return err
 		}
 		if err := m.at("locked"); err != nil {
 			return err
@@ -312,6 +331,7 @@ func (m *migration) sequence(ctx context.Context) []step {
 		{name: stepHostDefaultPort, kind: recorded, run: clearHostDefaultPort},
 		{name: stepOrphanedWorkItems, kind: recorded, run: deleteOrphanedWorkItems},
 		{name: stepWorkspaceVCSBranch, kind: recorded, run: workspaceVCSDefaultBranch},
+		{name: "ansible_configs_sealed", kind: mandatory, run: m.sealAnsibleConfigs},
 		{name: "ansible_notification_config_sealed", kind: mandatory, run: m.sealNotificationConfigs},
 		{name: "template_schedules", kind: bestEffort, run: consolidateTemplateSchedules},
 		{name: "state_history", kind: bestEffort, run: m.materializeStateHistory},
@@ -339,7 +359,11 @@ func (m *migration) sequence(ctx context.Context) []step {
 		// under its own lock and deadline, and its failure stops the migration before the version is
 		// published.
 		{name: stepNameAuditIntegrity, kind: mandatory, run: func(*gorm.DB) error {
-			return models.MigrateAuditIntegrityWith(ctx, m.pool, models.AuditIntegrityOptions{RefuseLegacyRename: m.opts.RefuseAuditLegacyRename})
+			audit := models.AuditIntegrityOptions{RefuseLegacyRename: m.opts.RefuseAuditLegacyRename}
+			if m.opts.TwoRole != nil {
+				audit.Runtime = m.opts.TwoRole.Runtime
+			}
+			return models.MigrateAuditIntegrityWith(ctx, m.pool, audit)
 		}},
 	}
 }

@@ -68,12 +68,6 @@ type APIKeyVerifier interface {
 	ActiveAPIKey(id uuid.UUID) (*models.APIKey, error)
 }
 
-// TeamSyncer interface for automatic team assignment based on SSO group claims
-type TeamSyncer interface {
-	IsEnabled() bool
-	SyncUserTeams(ctx context.Context, userID uuid.UUID, ssoGroups []string) error
-}
-
 // PlatformAdminSeeder applies the deployment's declared platform administrators to a user at
 // sign-in (#132, D2). It is handed the user row and the identity the sign-in verified, so it
 // matches on the email the identity provider verified now and never on the stored column.
@@ -102,9 +96,7 @@ type RunLogLookup func(ctx context.Context, runID string) (*models.Run, error)
 type Service struct {
 	userRepo      UserLookup
 	apiKeyService APIKeyVerifier
-	teamSyncer    TeamSyncer
 	adminSeeder   PlatformAdminSeeder
-	zitadel       ZitadelCaller
 	verifier      *ZitadelVerifier
 	issuer        string
 	clientID      string
@@ -233,17 +225,6 @@ func NewService(userRepo *repository.UserRepository) *Service {
 // SetAPIKeyService sets the API key service for authentication
 func (s *Service) SetAPIKeyService(apiKeyService APIKeyVerifier) {
 	s.apiKeyService = apiKeyService
-}
-
-// SetTeamSyncer sets the team sync service for automatic SSO team assignment
-func (s *Service) SetTeamSyncer(syncer TeamSyncer) {
-	s.teamSyncer = syncer
-}
-
-// SetZitadelCaller sets the connection a sign-in reads the user's login providers through. Without
-// one, no SSO groups are matched to teams.
-func (s *Service) SetZitadelCaller(z ZitadelCaller) {
-	s.zitadel = z
 }
 
 // SetPlatformAdminSeeder sets the service that applies the declared platform administrators at
@@ -424,6 +405,15 @@ func (s *Service) establishAPIKey(c *gin.Context, apiKey *models.APIKey) error {
 		if reason := s.identityRefusal(c.Request.Context(), apiKey, u.ID); reason != "" {
 			logger.Infof("auth: refusing api token %s: %s", apiKey.KeyPrefix, reason)
 			return rejected
+		}
+	}
+	// Audit credentials cannot establish an identity outside the activity reads, including
+	// routes that authenticate the bearer directly rather than running the org wall.
+	if apiKey.IsAuditToken {
+		read := c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead
+		path := c.FullPath()
+		if !read || (path != "/api/v2/activities" && path != "/api/v2/activities/recent") {
+			return &AuthError{Status: http.StatusForbidden, Title: "Forbidden", Detail: "An audit trail token may only read the organization's audit trail"}
 		}
 	}
 	// The subject is resolved before anything is set, so a failure leaves the request untouched.

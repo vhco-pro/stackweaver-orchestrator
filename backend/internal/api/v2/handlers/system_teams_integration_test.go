@@ -224,8 +224,7 @@ func TestSystemTeams_CreateRefusesTheirNamesAndStoresNothing(t *testing.T) {
 
 func TestSystemTeams_OnlyAnOwnerChangesTheOwnersTeam(t *testing.T) {
 	f := setupSystemTeams(t)
-	group := "systeams-group-" + uuid.NewString()[:8]
-	body := storedAsSentDocument(t, "teams", map[string]any{"sso-team-id": group})
+	body := storedAsSentDocument(t, "teams", map[string]any{"description": "changed by a manager"})
 	byID := "/api/v2/teams/" + f.teams["owners"].ID.String()
 	byName := "/api/v2/organizations/" + f.org.Name + "/teams/owners"
 	f.call(t, "manager", http.MethodPatch, byID, body, http.StatusForbidden)
@@ -234,8 +233,8 @@ func TestSystemTeams_OnlyAnOwnerChangesTheOwnersTeam(t *testing.T) {
 	if err := f.db.First(&row, "id = ?", f.teams["owners"].ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if row.SSOTeamID != nil {
-		t.Errorf("a refused update stored sso_team_id %q", *row.SSOTeamID)
+	if row.Description != "" {
+		t.Errorf("a refused update stored the description %q", row.Description)
 	}
 	f.call(t, "owner", http.MethodPatch, byID, body, http.StatusOK)
 }

@@ -1869,8 +1869,7 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 				sensitive = *attrs.Sensitive
 				columns["sensitive"] = sensitive
 			}
-			// AUD-104: a sensitive value is encrypted at rest, also when the edit only turns sensitive
-			// on.
+			// Seal retained sensitive plaintext even if the request edits only metadata.
 			value, encrypted, changed, err := h.variableService.EditedValue(locked.Value, locked.Encrypted, newValue, sensitive, sensitive && !locked.Sensitive)
 			if err != nil {
 				return nil, fmt.Errorf("storing the variable value: %w", err)

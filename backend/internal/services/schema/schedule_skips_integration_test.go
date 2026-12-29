@@ -21,24 +21,27 @@ import (
 // releaseWithoutSkips is the last release before the schedule skips: version 34 of the schema.
 const releaseWithoutSkips = "core/v0.687.0"
 
-// migrateRelease migrates db as the API of the release tag does at its start, with that release's own
-// tree and testdata/releasemigrate, so the database holds the release's recorded version and steps.
-func migrateRelease(t *testing.T, db *gorm.DB, tag string) {
+// migrateRelease migrates db as the API of the source revision does at its start, with its own
+// tree and testdata/releasemigrate, so the database holds that revision's recorded version and steps.
+func migrateRelease(t *testing.T, db *gorm.DB, ref string) {
 	t.Helper()
 	top, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		t.Fatalf("locating the repository: %v", err)
 	}
 	root := strings.TrimSpace(string(top))
-	if exec.CommandContext(t.Context(), "git", "-C", root, "rev-parse", "--verify", "--quiet", tag+"^{commit}").Run() != nil { //nolint:gosec // G204: the test's own repository and tag
-		if out, err := exec.CommandContext(t.Context(), "git", "-C", root, "fetch", "origin", "tag", tag, "--no-tags", "--depth=1").CombinedOutput(); err != nil { //nolint:gosec // G204: the test's own repository and tag
-			t.Fatalf("the release tag %s is missing and fetching it failed: %v: %s", tag, err, out)
+	if exec.CommandContext(t.Context(), "git", "-C", root, "rev-parse", "--verify", "--quiet", ref+"^{commit}").Run() != nil { //nolint:gosec // G204: the test's own repository and revision
+		if !strings.HasPrefix(ref, "core/") {
+			t.Fatalf("schema source revision %s is missing from the checkout", ref)
+		}
+		if out, err := exec.CommandContext(t.Context(), "git", "-C", root, "fetch", "origin", "tag", ref, "--no-tags", "--depth=1").CombinedOutput(); err != nil { //nolint:gosec // G204: the test's own repository and revision
+			t.Fatalf("the release tag %s is missing and fetching it failed: %v: %s", ref, err, out)
 		}
 	}
 	dir := t.TempDir()
-	archive := exec.CommandContext(t.Context(), "sh", "-c", `git -C "$1" archive "$2" core backend go.work | tar -x -C "$3"`, "sh", root, tag, dir) //nolint:gosec // G204: the test's own repository and tag
+	archive := exec.CommandContext(t.Context(), "sh", "-c", `git -C "$1" archive "$2" core backend go.work | tar -x -C "$3"`, "sh", root, ref, dir) //nolint:gosec // G204: the test's own repository and revision
 	if out, err := archive.CombinedOutput(); err != nil {
-		t.Fatalf("extracting %s: %v: %s", tag, err, out)
+		t.Fatalf("extracting %s: %v: %s", ref, err, out)
 	}
 	src, err := os.ReadFile(filepath.Join("testdata", "releasemigrate", "main.go"))
 	if err != nil {
@@ -51,11 +54,11 @@ func migrateRelease(t *testing.T, db *gorm.DB, tag string) {
 	if err := os.WriteFile(filepath.Join(prog, "main.go"), src, 0o600); err != nil { //nolint:gosec // G703: the test's own temporary directory
 		t.Fatal(err)
 	}
-	run := exec.CommandContext(t.Context(), "go", "run", "./internal/releasemigrate", databaseURL(t, db).String()) //nolint:gosec // G204: the test's own program
+	run := exec.CommandContext(t.Context(), "go", "run", "-buildvcs=false", "./internal/releasemigrate", databaseURL(t, db).String()) //nolint:gosec // G204: the test's own program
 	run.Dir = filepath.Join(dir, "backend")
 	run.Env = append(os.Environ(), "GOWORK="+filepath.Join(dir, "go.work"))
 	if out, err := run.CombinedOutput(); err != nil {
-		t.Fatalf("migrating with the release %s: %v: %s", tag, err, out)
+		t.Fatalf("migrating with schema source revision %s: %v: %s", ref, err, out)
 	}
 }
 
