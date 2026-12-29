@@ -30,6 +30,25 @@ func (o *ownDecoding) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, &o.values)
 }
 
+// ownObject takes any object and decides only how its values are held.
+type ownObject map[string]any
+
+func (o *ownObject) UnmarshalJSON(b []byte) error {
+	var values map[string]any
+	if err := json.Unmarshal(b, &values); err != nil {
+		return err
+	}
+	*o = values
+	return nil
+}
+
+func TestSchemaForType_AnObjectWithItsOwnDecoderStaysOpen(t *testing.T) {
+	want := SchemaForType(reflect.TypeFor[map[string]any]())
+	if got := SchemaForType(reflect.TypeFor[ownObject]()); !reflect.DeepEqual(got, want) {
+		t.Errorf("schema = %+v, want that of map[string]any, %+v", got, want)
+	}
+}
+
 type createThingRequest struct {
 	Data struct {
 		Type       string `json:"type"`

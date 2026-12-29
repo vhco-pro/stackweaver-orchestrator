@@ -3,11 +3,9 @@
 package vcsdispatch
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
@@ -88,62 +86,73 @@ func (d *Dispatcher) postPendingStatus(ctx context.Context, ws models.Workspace,
 // postUntriggeredStatuses posts a passing check for the workspaces the path rules skipped, when
 // their organization opted in with send_passing_statuses_for_untriggered_speculative_plans, so
 // required checks do not block a pull request that never touches a workspace's paths.
-func (d *Dispatcher) postUntriggeredStatuses(ctx context.Context, skipped []models.Workspace, c *PullRequestChange) {
+func (d *Dispatcher) postUntriggeredStatuses(ctx context.Context, skipped []models.Workspace, c *PullRequestChange) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			logger.Errorf("PANIC posting the passing statuses of pull request #%d: %v", c.Number, r)
+			err = errors.Join(err, fmt.Errorf("posting the passing statuses of pull request #%d panicked: %v", c.Number, r))
 		}
 	}()
+	workspaces := d.Workspaces.WithContext(ctx)
 	for i := range skipped {
+		if ctx.Err() != nil {
+			return errors.Join(err, ctx.Err())
+		}
 		ws := &skipped[i]
-		org, found, err := organization(ws, d.Workspaces)
-		if err != nil || !found || !org.SendPassingStatusesForUntriggeredSpeculativePlans {
+		org, found, readErr := organization(ws, workspaces)
+		if readErr != nil {
+			err = errors.Join(err, readErr)
 			continue
 		}
-		if err := d.postStatus(ctx, ws, c, statusContext(ws), vcs.StatusStateSuccess, "Plan not required - no matching changes", ""); err != nil {
-			logger.Warnf("Posting the passing status of untriggered workspace %s: %v", ws.ID, err)
+		if !found || !org.SendPassingStatusesForUntriggeredSpeculativePlans {
+			continue
+		}
+		if postErr := d.postStatus(ctx, ws, c, statusContext(ws), vcs.StatusStateSuccess, "Plan not required - no matching changes", ""); postErr != nil {
+			err = errors.Join(err, fmt.Errorf("posting the passing status of untriggered workspace %s: %w", ws.ID, postErr))
 		}
 	}
+	return err
 }
 
 // postStatus posts a check with the workspace's own connection: on the head commit at GitHub and on
 // the pull request at Azure DevOps. It posts nothing when the provider's statuses are not configured.
 func (d *Dispatcher) postStatus(ctx context.Context, ws *models.Workspace, c *PullRequestChange, name string, state vcs.StatusState, description, link string) error {
-	repo := cmp.Or(ws.VCSRepository, c.Repository)
-	owner, repoName, ok := strings.Cut(repo, "/")
-	if !ok {
-		return fmt.Errorf("repository %q is not of the form owner/name", repo)
-	}
 	switch c.Provider { //nolint:exhaustive // the other providers have no statuses
 	case models.VCSProviderGitHub:
 		if d.GitHubStatus == nil {
 			return nil
 		}
-		conn, err := d.WorkspaceConnection(ws)
-		if err != nil {
-			return fmt.Errorf("reading the VCS connection: %w", err)
-		}
-		if conn.InstallationID == "" {
-			return errors.New("the VCS connection has no installation")
-		}
-		return d.GitHubStatus.CreateStatusCheck(ctx, conn.InstallationID, owner, repoName, c.HeadCommit, name, state, description, link)
 	case models.VCSProviderAzureDevOps:
 		if d.AzureDevOpsStatus == nil || c.Number <= 0 {
 			return nil
 		}
-		conn, err := d.WorkspaceConnection(ws)
-		if err != nil {
-			return fmt.Errorf("reading the VCS connection: %w", err)
+	default:
+		return nil
+	}
+	conn, err := d.boundConnection(ctx, ws)
+	if err != nil {
+		return err
+	}
+	repo, err := d.checkedWorkspacePath(ctx, conn, ws, c.Repository)
+	if err != nil {
+		return fmt.Errorf("checking the repository for a workspace status: %w", err)
+	}
+	owner, repoName, ok := vcs.RepositoryParts(conn.Provider, repo)
+	if !ok {
+		return fmt.Errorf("repository %q is not of the form owner/name", repo)
+	}
+	if c.Provider == models.VCSProviderGitHub {
+		if conn.InstallationID == "" {
+			return errors.New("the VCS connection has no installation")
 		}
-		token := conn.AccessToken
-		if d.Providers != nil {
-			if provider, err := d.Providers.GetProvider(conn); err == nil {
-				if token, err = provider.GetFreshToken(ctx, conn); err != nil {
-					return fmt.Errorf("refreshing the token: %w", err)
-				}
+		return d.GitHubStatus.CreateStatusCheck(ctx, conn.InstallationID, owner, repoName, c.HeadCommit, name, state, description, link)
+	}
+	token := conn.AccessToken
+	if d.Providers != nil {
+		if provider, err := d.Providers.GetProvider(conn); err == nil {
+			if token, err = provider.GetFreshToken(ctx, conn); err != nil {
+				return fmt.Errorf("refreshing the token: %w", err)
 			}
 		}
-		return d.AzureDevOpsStatus.ForConnection(conn).CreateOrUpdatePRStatus(ctx, token, conn.AccountName, owner, repoName, c.Number, state, name, description, link)
 	}
-	return nil
+	return d.AzureDevOpsStatus.ForConnection(conn).CreateOrUpdatePRStatus(ctx, token, conn.AccountName, owner, repoName, c.Number, state, name, description, link)
 }

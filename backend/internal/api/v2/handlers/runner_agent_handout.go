@@ -202,7 +202,7 @@ func authorizeCaptureSource(tx *gorm.DB, item *models.WorkItem, prepared *models
 	if err != nil {
 		return err
 	}
-	if !captureLinkMatches(cv, &ws) || (prepared != nil && prepared.ID != cv.ID) {
+	if !captureLinkMatches(cv, &ws) || !workItemRepositoryMatches(item, ws.VCSRepositoryID) || (prepared != nil && prepared.ID != cv.ID) {
 		return repository.ErrCaptureLinkChanged
 	}
 	conn, err := repository.NewOrganizationScope(tx).VCSConnectionForProject(*cv.VCSConnectionID, ws.ProjectID)

@@ -26,10 +26,12 @@
         "source-vars": "",
         "sync-schedulable": false,
         "synced-variables": {},
+        "synced-variables-display": {},
         "update-cache-timeout": 0,
         "update-on-launch": false,
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {},
+        "variables-display": {},
         "vcs-branch": "main"
       },
       "id": "\u003cuuid\u003e",

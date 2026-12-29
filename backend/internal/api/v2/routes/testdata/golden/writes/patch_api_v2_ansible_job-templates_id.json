@@ -274,6 +274,7 @@
           "compliance_profile": "cis-level-1"
         },
         "forks": 20,
+        "has-host-config-key": true,
         "host-config-key": "\u003csecret\u003e",
         "identity-binding-id": "\u003cuuid\u003e",
         "job-slice-count": 1,

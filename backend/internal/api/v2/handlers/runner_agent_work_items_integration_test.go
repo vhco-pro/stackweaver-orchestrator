@@ -31,7 +31,9 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/services/variable"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
@@ -82,6 +84,7 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 		authed.POST("/jobs/:id/start", middleware.RequireRunnerToken(), h.JobStart)
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
+		authed.GET("/jobs/:id/blob/*name", middleware.JobData(), h.GetJobBlob)
 		authed.GET("/jobs/:id/playbook-snapshot", middleware.JobData(), h.GetPlaybookSnapshot)
 		authed.GET("/jobs/:id/status", h.GetJobStatus)
 		authed.POST("/jobs/:id/output", h.JobOutput)
@@ -594,6 +597,54 @@ func TestWorkItemRunner_ConfigurationSnapshotGatesTheRun(t *testing.T) {
 	}
 }
 
+func TestWorkItemRunner_ManualRunUsesCapturedBranch(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	f.h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db),
+		nil, repository.NewWorkspaceRepository(f.db), secretVarsTestKey)
+	ws, _ := f.storedWorkspaceNaming(t, f.vcsConn)
+	require.NoError(t, f.db.Model(ws).Update("vcs_branch", "").Error)
+	run := &models.Run{
+		WorkspaceID: ws.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly, AgentPoolID: &f.poolA,
+	}
+	cv := &models.ConfigurationVersion{
+		WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs", Speculative: true,
+	}
+	require.NoError(t, repository.NewRunRepository(f.db).CreateRunCapture(t.Context(), cv, run, ws, nil))
+	t.Cleanup(func() {
+		f.db.Where("run_id = ?", run.ID).Delete(&models.WorkItem{})
+		f.db.Where("id = ?", run.ID).Delete(&models.Run{})
+		f.db.Where("id = ?", cv.ID).Delete(&models.ConfigurationVersion{})
+	})
+	item := f.captureClaimed(t, run)
+	rec := runnerDo(t, f.r, "wi", http.MethodGet, "/api/v2/runner/jobs/"+item.ID+"/artifacts", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var capture runnercontract.WorkItemArtifacts
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &capture))
+	require.NotNil(t, capture.Clone)
+	require.Empty(t, capture.Clone.Branch)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/snapshot", strings.NewReader("config tarball"))
+	req.Header.Set("X-Test-Key", "wi")
+	req.Header.Set(runnercontract.HeaderSnapshotCommit, captureCommit)
+	req.Header.Set(runnercontract.HeaderSnapshotBranch, "trunk")
+	up := httptest.NewRecorder()
+	f.r.ServeHTTP(up, req)
+	require.Equal(t, http.StatusOK, up.Code, up.Body.String())
+	f.complete(t, item.ID, "completed", captureCommit)
+
+	require.NoError(t, f.db.Model(ws).Update("vcs_branch", "develop").Error)
+	require.NoError(t, f.db.Model(run).Updates(map[string]any{
+		"status": models.RunStatusPlanning, "runner_id": f.runnerA1.ID, "attempt": 1,
+	}).Error)
+	artifacts := f.router(func(authed *gin.RouterGroup) {
+		authed.GET("/jobs/:id/artifacts", f.h.GetJobArtifacts)
+	})
+	arts, _ := artifactsAs(t, artifacts, "a1", run.ID, "")
+	require.Equal(t, captureCommit, arts.GeneratedTFCEnvironment["TFC_CONFIGURATION_VERSION_GIT_COMMIT_SHA"])
+	require.Equal(t, "trunk", arts.GeneratedTFCEnvironment["TFC_CONFIGURATION_VERSION_GIT_BRANCH"])
+	require.Equal(t, "trunk", arts.GeneratedTFCEnvironment["TF_VAR_TFC_CONFIGURATION_VERSION_GIT_BRANCH"])
+}
+
 func TestLegacySnapshotUploadTakesWorkspaceGuardBeforeWorkItem(t *testing.T) {
 	f := setupWorkItemRunner(t)
 	ws, run := f.storedWorkspaceNaming(t, f.vcsConn)
@@ -616,7 +667,7 @@ func TestLegacySnapshotUploadTakesWorkspaceGuardBeforeWorkItem(t *testing.T) {
 	reply := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(reply)
 	ctx.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
-	handler.storeRunConfiguration(ctx, &item, "feedface", nil, []byte("config tarball"))
+	handler.storeRunConfiguration(ctx, &item, "feedface", "", nil, []byte("config tarball"))
 	if reply.Code != http.StatusOK {
 		t.Fatalf("snapshot upload: %d %s", reply.Code, reply.Body.String())
 	}

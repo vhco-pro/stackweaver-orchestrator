@@ -242,6 +242,10 @@ func (h *InventorySourceHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != "inventory-sources" {
+		jsonapi.WriteWrongType(c, "inventory-sources", req.Data.Type)
+		return
+	}
 
 	attrs := req.Data.Attributes
 
@@ -400,6 +404,10 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 	var req UpdateInventorySourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != "inventory-sources" {
+		jsonapi.WriteWrongType(c, "inventory-sources", req.Data.Type)
 		return
 	}
 

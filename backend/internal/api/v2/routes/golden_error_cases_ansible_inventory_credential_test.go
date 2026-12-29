@@ -24,7 +24,7 @@ func init() {
 			route: op.method + " " + op.path, name: "credential-not-a-vcs-inventory", status: http.StatusUnprocessableEntity,
 			summary: "A credential was sent for an inventory that is not a VCS inventory.",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				doc := document("inventories", op.attributes)
+				doc := document("ansible-inventories", op.attributes)
 				if op.method == http.MethodPost {
 					related(doc, "project", "projects", ansibleProject(t, w))
 				}

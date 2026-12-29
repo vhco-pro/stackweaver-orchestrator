@@ -27,6 +27,7 @@ import (
 	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"github.com/stretchr/testify/require"
 )
 
 // fakeComparer is a VCS provider that compares branches from fixed values and records every call.
@@ -44,9 +45,36 @@ func (f *fakeComparer) BranchHead(_ context.Context, _ *models.VCSConnection, ow
 	return f.head, f.err
 }
 
-func (f *fakeComparer) Compare(_ context.Context, _ *models.VCSConnection, _, _, base, head string) (int, int, error) {
-	f.calls = append(f.calls, "compare "+base+"..."+head)
+func (f *fakeComparer) Compare(_ context.Context, _ *models.VCSConnection, owner, repo, base, head string) (int, int, error) {
+	f.calls = append(f.calls, "compare "+owner+"/"+repo+" "+base+"..."+head)
 	return f.ahead, f.behind, f.err
+}
+
+type trackedComparer struct{ *fakeComparer }
+
+func (trackedComparer) LookupRepository(ctx context.Context, conn *models.VCSConnection, owner, repo string) (vcs.Repository, error) {
+	return (ansibleRepositoryLookup{}).LookupRepository(ctx, conn, owner, repo)
+}
+
+func (trackedComparer) ListAllRepositories(ctx context.Context, conn *models.VCSConnection) ([]vcs.Repository, error) {
+	return (ansibleRepositoryLookup{}).ListAllRepositories(ctx, conn)
+}
+
+func TestPlaybookSourceStatusFollowsRepositoryIdentity(t *testing.T) {
+	f := setupPlaybookDetail(t)
+	require.NoError(t, f.db.Model(f.conn).Update("account_name", "acme").Error)
+	f.playbook.VCSRepository = "acme/old"
+	require.NoError(t, f.db.Model(f.playbook).UpdateColumns(map[string]any{
+		"vcs_repository": f.playbook.VCSRepository, "vcs_repository_id": "42",
+	}).Error)
+	f.publish(t, "snap", "", "")
+	fake := &fakeComparer{head: "tracked-head", ahead: 1}
+	f.sourceRoutes(trackedComparer{fake})
+
+	code, body := f.get(t, "/ansible/playbooks/"+f.playbook.ID.String()+"/source-status")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, sourceAhead, sourceStatusOf(t, body)["state"])
+	require.Equal(t, []string{"head acme/new main", "compare acme/new snap...tracked-head"}, fake.calls)
 }
 
 // unreachableProviders stands in for a provider outage: no connection resolves to a provider.

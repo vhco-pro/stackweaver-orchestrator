@@ -230,7 +230,7 @@ func TestCallback_MatchesOneHost(t *testing.T) {
 		m.JobSliceCount, m.AllowSimultaneous, m.AskLimitOnLaunch = 3, true, true
 		m.Verbosity, m.Forks, m.Tags, m.SkipTags = 2, 7, "configure", "slow"
 		m.BecomeEnabled, m.DiffMode, m.JobType = true, true, models.AnsibleJobTypeCheck
-		m.AgentPoolID, m.ExtraVars = &pool.ID, models.InventoryVariables{"tier": "web"}
+		m.AgentPoolID, m.ExtraVars = &pool.ID, models.ExtraVariables{"tier": "web"}
 	})
 	if err := repository.NewAnsibleJobTemplateRepository(f.db).ReplaceCredentials(template.ID, credentials); err != nil {
 		t.Fatalf("attaching the credentials: %v", err)
@@ -418,7 +418,7 @@ func TestCallback_RefusesConnectionVariables(t *testing.T) {
 	for _, variable := range []string{"ansible_host", "ansible_ssh_host", "ansible_port", "ansible_connection"} {
 		t.Run(variable+" in the template's extra variables", func(t *testing.T) {
 			template := f.template(t, inventory, func(m *models.AnsibleJobTemplate) {
-				m.ExtraVars = models.InventoryVariables{variable: "local"}
+				m.ExtraVars = models.ExtraVariables{variable: "local"}
 			})
 			rec := f.call(t, template.ID, callerAddress, jsonBody, callbackKey)
 			f.wantRefused(t, rec, template.ID, http.StatusConflict, sentence)

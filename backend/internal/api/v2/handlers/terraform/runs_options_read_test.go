@@ -74,7 +74,9 @@ func TestRunRead_OptionsUseFullPlanPermissionAndNeverReturnValues(t *testing.T) 
 	previousSecret := taskTokenSecret
 	SetTaskTokenSecret([]byte("run-options-fixture-key"))
 	t.Cleanup(func() { SetTaskTokenSecret(previousSecret) })
-	task := MintTaskResultToken("taskrs-fixture", f.runID)
+	task := MintTaskPlanToken(TaskPlanTokenClaims{
+		ResultID: "taskrs-fixture", RunID: f.runID, StageID: "ts-fixture", WorkspaceID: f.workspaceID, Purpose: "callback",
+	})
 	if _, _, ok := verifyTaskResultToken(task); !ok {
 		t.Fatal("minting a usable task token")
 	}

@@ -108,59 +108,40 @@ func connections(targets []Target, keep func(*Target) bool) map[uuid.UUID]bool {
 func current(t *Target) bool     { return t.NewerCommit == "" }
 func ownsAnsible(t *Target) bool { return current(t) && !t.WorkspacesOnly }
 
-// The lookups below match GitHub's repository names without regard to capitals, as GitHub does, and
-// every other provider's as they are.
-
-// PushedWorkspaces are the workspaces that run the pushes to a branch, whichever connection they name.
-func (d *Dispatcher) PushedWorkspaces(provider models.VCSProvider, repo, branch string, isDefault bool) ([]models.Workspace, error) {
-	if provider == models.VCSProviderGitHub {
-		return d.Workspaces.FindByGitHubRepositoryAndBranch(repo, branch, isDefault)
-	}
-	return d.Workspaces.FindByVCSRepositoryAndBranch(repo, branch, isDefault)
+// PushedWorkspaces finds candidates for the push and its admission check.
+func (d *Dispatcher) PushedWorkspaces(ctx context.Context, change PushChange) ([]models.Workspace, error) {
+	return d.Workspaces.MatchRepositoryDelivery(ctx, change.Provider, change.Repository, change.RepositoryID, change.Branch, targetConnectionIDs(change.Targets), change.Branch == change.DefaultBranch, false)
 }
 
-// PullRequestWorkspaces are the workspaces that plan the pull requests into a branch, whichever
-// connection they name. isDefault adds those that follow the default branch.
-func (d *Dispatcher) PullRequestWorkspaces(provider models.VCSProvider, repo, branch string, isDefault bool) ([]models.Workspace, error) {
-	if provider == models.VCSProviderGitHub {
-		return d.Workspaces.ListSpeculativeByGitHubRepositoryAndBranch(repo, branch, isDefault)
-	}
-	return d.Workspaces.ListSpeculativeByVCSRepositoryAndBranch(repo, branch, isDefault)
+// PullRequestWorkspaces finds candidates for the pull request admission check.
+func (d *Dispatcher) PullRequestWorkspaces(ctx context.Context, change PullRequestChange) ([]models.Workspace, error) {
+	return d.Workspaces.MatchRepositoryDelivery(ctx, change.Provider, change.Repository, change.RepositoryID, change.BaseBranch, targetConnectionIDs(change.Targets), change.BaseBranch == change.DefaultBranch, true)
 }
 
-func (d *Dispatcher) pushedInventories(provider models.VCSProvider, repo, branch string) ([]models.AnsibleInventory, error) {
-	if provider == models.VCSProviderGitHub {
-		return d.Inventories.FindByGitHubRepositoryAndBranch(repo, branch)
+func targetConnectionIDs(targets []Target) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(targets))
+	for _, target := range targets {
+		ids = append(ids, target.Connection.ID)
 	}
-	return d.Inventories.FindByVCSRepositoryAndBranch(repo, branch)
-}
-
-func (d *Dispatcher) pushedPlaybooks(provider models.VCSProvider, repo, branch string) ([]models.AnsiblePlaybook, error) {
-	if provider == models.VCSProviderGitHub {
-		return d.Playbooks.ListByGitHubRepositoryAndBranch(repo, branch)
-	}
-	return d.Playbooks.ListByVCSRepositoryAndBranch(repo, branch)
-}
-
-func (d *Dispatcher) taggedModules(ctx context.Context, provider models.VCSProvider, repo string) ([]models.Module, error) {
-	modules := d.Modules.WithContext(ctx)
-	if provider == models.VCSProviderGitHub {
-		return modules.FindByGitHubRepository(repo)
-	}
-	return modules.FindByVCSRepository(repo)
+	return ids
 }
 
 // KeepWorkspaces keeps the workspaces that name one of the connections and belong to its
 // organization. A change has no caller to authorize, so a row naming another organization's
 // connection stops here: the scoped lookup finds none (AUD-102).
 func (d *Dispatcher) KeepWorkspaces(workspaces []models.Workspace, conns map[uuid.UUID]bool) []models.Workspace {
+	return d.KeepWorkspacesWithContext(context.Background(), workspaces, conns)
+}
+
+// KeepWorkspacesWithContext applies KeepWorkspaces with the caller's context.
+func (d *Dispatcher) KeepWorkspacesWithContext(ctx context.Context, workspaces []models.Workspace, conns map[uuid.UUID]bool) []models.Workspace {
 	kept := make([]models.Workspace, 0, len(workspaces))
 	for i := range workspaces {
 		ws := &workspaces[i]
 		if ws.VCSConnectionID == nil || !conns[*ws.VCSConnectionID] {
 			continue
 		}
-		if _, err := d.WorkspaceConnection(ws); err != nil {
+		if _, err := d.boundConnection(ctx, ws); err != nil {
 			logger.Warnf("VCS change: workspace %s does not resolve its VCS connection; skipping: %v", ws.ID, err)
 			continue
 		}

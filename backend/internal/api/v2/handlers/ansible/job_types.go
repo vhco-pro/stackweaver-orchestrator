@@ -10,6 +10,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
@@ -285,6 +286,7 @@ type WorkflowEdgeRelationships struct {
 // PlaybookAttributes: LastSyncAt and CachedAt are pointers - the map emitted them as null
 // until set, present either way.
 type PlaybookAttributes struct {
+	vcsbinding.Attributes
 	Name           string  `json:"name"`
 	Description    string  `json:"description"`
 	VCSRepository  string  `json:"vcs-repository"`
@@ -320,16 +322,16 @@ type PlaybookRelationships struct {
 // JobTemplateAttributes is the ansible-job-templates attribute block. `enabled` inverts the
 // stored Disabled flag on the wire.
 type JobTemplateAttributes struct {
-	Name          string                    `json:"name"`
-	Description   string                    `json:"description"`
-	ExtraVars     models.InventoryVariables `json:"extra-vars"`
-	Limit         string                    `json:"limit"`
-	Tags          string                    `json:"tags"`
-	SkipTags      string                    `json:"skip-tags"`
-	Verbosity     int                       `json:"verbosity"`
-	Forks         int                       `json:"forks"`
-	BecomeEnabled bool                      `json:"become-enabled"`
-	DiffMode      bool                      `json:"diff-mode"`
+	Name          string                `json:"name"`
+	Description   string                `json:"description"`
+	ExtraVars     models.ExtraVariables `json:"extra-vars"`
+	Limit         string                `json:"limit"`
+	Tags          string                `json:"tags"`
+	SkipTags      string                `json:"skip-tags"`
+	Verbosity     int                   `json:"verbosity"`
+	Forks         int                   `json:"forks"`
+	BecomeEnabled bool                  `json:"become-enabled"`
+	DiffMode      bool                  `json:"diff-mode"`
 	// JobType is how the template's jobs run, run or check, and the two ask-on-launch flags let a
 	// launch choose another job type or diff mode (#1376).
 	JobType             models.AnsibleJobType `json:"job-type"`
@@ -358,6 +360,7 @@ type JobTemplateAttributes struct {
 	AllowCallbacks     bool    `json:"allow-callbacks"`
 	LaunchOnWebhook    bool    `json:"launch-on-webhook"`
 	HostConfigKey      string  `json:"host-config-key"`
+	HasHostConfigKey   bool    `json:"has-host-config-key" doc:"Whether a host config key is stored, including when the caller cannot see its value."`
 	CreatedAt          string  `json:"created-at"`
 	UpdatedAt          string  `json:"updated-at"`
 	// RecentRuns is the template's eight newest runs, newest first, a sliced launch counted once.
@@ -567,8 +570,11 @@ type GroupAttributes struct {
 	// SyncedVariables are what the inventory's syncs set on the group (#1478): read-only, and always
 	// present, so an empty object is never mistaken for an older API.
 	SyncedVariables models.InventoryVariables `json:"synced-variables"`
-	CreatedAt       string                    `json:"created-at"`
-	UpdatedAt       string                    `json:"updated-at"`
+	// The two display attributes hold the text of each variable, as on HostAttributes.
+	VariablesDisplay       map[string]string `json:"variables-display"`
+	SyncedVariablesDisplay map[string]string `json:"synced-variables-display"`
+	CreatedAt              string            `json:"created-at"`
+	UpdatedAt              string            `json:"updated-at"`
 }
 
 // GroupRelationships: hosts and children are always emitted, [] when empty. Parent and children
@@ -587,6 +593,7 @@ type NotificationTemplateAttributes struct {
 	Description      string                  `json:"description"`
 	NotificationType models.NotificationType `json:"notification-type"`
 	Config           map[string]interface{}  `json:"config"`
+	ConfigWithheld   bool                    `json:"config-withheld" doc:"True when access restrictions withhold any part of the stored config from this response."`
 	HasSecret        bool                    `json:"has-secret"`
 	CreatedAt        string                  `json:"created-at"`
 }
@@ -616,6 +623,9 @@ type ConstructedInputEntry struct {
 
 // InventoryAttributes is the inventories attribute block. The VCS members appear only when set.
 type InventoryAttributes struct {
+	vcsbinding.Attributes
+	VCSProvider    string `json:"vcs-provider,omitempty"`
+	VCSAccountName string `json:"vcs-account-name,omitempty"`
 	// SyncSchedulable is whether an inventory_sync schedule may target the inventory
 	// (ansible.InventorySyncReady); always present, so false is never mistaken for an older API.
 	SyncSchedulable bool                      `json:"sync-schedulable"`
@@ -626,6 +636,8 @@ type InventoryAttributes struct {
 	Variables       models.InventoryVariables `json:"variables"`
 	// SyncedVariables are what the inventory's syncs set on all, as on GroupAttributes.
 	SyncedVariables         models.InventoryVariables `json:"synced-variables"`
+	VariablesDisplay        map[string]string         `json:"variables-display"`
+	SyncedVariablesDisplay  map[string]string         `json:"synced-variables-display"`
 	LastSyncAt              *string                   `json:"last-sync-at"`
 	LastSyncStatus          string                    `json:"last-sync-status"`
 	LastSyncError           string                    `json:"last-sync-error"`
@@ -673,14 +685,15 @@ type InventoryRelationships struct {
 
 // HostAttributes is the ansible-hosts attribute block.
 type HostAttributes struct {
-	Name        string                    `json:"name"`
-	Description string                    `json:"description"`
-	Hostname    string                    `json:"hostname"`
-	Port        *int                      `json:"port"`
-	Variables   models.InventoryVariables `json:"variables"`
-	Enabled     bool                      `json:"enabled"`
-	CreatedAt   string                    `json:"created-at"`
-	UpdatedAt   string                    `json:"updated-at"`
+	Name             string                    `json:"name"`
+	Description      string                    `json:"description"`
+	Hostname         string                    `json:"hostname"`
+	Port             *int                      `json:"port"`
+	Variables        models.InventoryVariables `json:"variables"`
+	VariablesDisplay map[string]string         `json:"variables-display"`
+	Enabled          bool                      `json:"enabled"`
+	CreatedAt        string                    `json:"created-at"`
+	UpdatedAt        string                    `json:"updated-at"`
 }
 
 // HostRelationships: groups is always emitted, [] when the host is ungrouped. EnabledBySource is the

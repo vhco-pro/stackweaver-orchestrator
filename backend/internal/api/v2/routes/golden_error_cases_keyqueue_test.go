@@ -36,7 +36,7 @@ func holdInDatabase(t *testing.T, w *writeRun, statement string, arg any) {
 func startedAnsibleJob(t *testing.T, w *writeRun, r infraRunner) string {
 	t.Helper()
 	w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/job-templates/:id"),
-		related(document("job-templates", nil), "agent-pool", "agent-pools", r.poolID)))
+		related(document("ansible-job-templates", nil), "agent-pool", "agent-pools", r.poolID)))
 	jobID := dataID(t, w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/job-templates/:id/launch"), nil)))
 	// No orchestrator runs here to release the job from its snapshot gate.
 	if err := w.db.Model(&models.AnsibleJob{}).Where("id = ?", jobID).Update("queued_at", time.Now()).Error; err != nil {
@@ -109,7 +109,7 @@ func init() {
 			summary: deleteBusySummary, status: http.StatusServiceUnavailable,
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"),
-					document("inventories", map[string]any{"name": "golden-write-doomed"}))
+					document("ansible-inventories", map[string]any{"name": "golden-write-doomed"}))
 				return deleteBehindAnother(t, w, "SELECT 1 FROM ansible_inventories WHERE id = ? FOR UPDATE", "/api/v2/ansible/inventories/", id)
 			},
 		},

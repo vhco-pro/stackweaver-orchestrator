@@ -15,10 +15,12 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -244,7 +246,7 @@ func TestBlob_LargeStateUploadedAsARawBody(t *testing.T) {
 	f := setupAgentPrepFixture(t)
 	store := newSnapshotStore()
 	r, svc := f.blobRouter(t, store)
-	// A state comes from an apply.
+	// Only an apply stores a state.
 	run := f.seedApplyingRun(t)
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)
@@ -261,7 +263,11 @@ func TestBlob_LargeStateUploadedAsARawBody(t *testing.T) {
 		t.Fatalf("state versions after the upload = %d, want 1", n)
 	}
 
-	// The latest state is now delivered through the blob route too.
+	// The latest state is now delivered to a plan through the blob route too.
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).
+		Updates(map[string]any{"status": models.RunStatusPlanning, "claimed_phase": "plan", "claimed_run_type": "plan", "holds_state": false}).Error; err != nil {
+		t.Fatal(err)
+	}
 	arts, _ := artifactsAs(t, r, "job", run.ID, runnercontract.CapabilityBlob)
 	if arts.StateJSON != "" || arts.StateBlob == nil {
 		t.Fatalf("state above the threshold: inline=%t blob=%+v", arts.StateJSON != "", arts.StateBlob)
@@ -270,4 +276,48 @@ func TestBlob_LargeStateUploadedAsARawBody(t *testing.T) {
 	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), stateFile) {
 		t.Fatalf("state blob: %d (%s)", got.Code, got.Body.String())
 	}
+}
+
+func TestReadRunnerStateReturnsCapacityWhenStoragePanics(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	run := f.seedClaimedPlan(t)
+	version := models.StateVersion{WorkspaceID: run.WorkspaceID, Version: 1, Size: 1024}
+	if err := f.db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&version).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	profile := runnercontract.PublicationProfile{Name: runnercontract.PublicationStandard, Qualification: "test-profile-one"}
+	capacity, err := state.NewPublicationCapacity(
+		state.PublicationBudget{MemoryBytes: 2 << 30, ScratchBytes: 128 << 20, Operations: 1},
+		[]runnercontract.PublicationProfile{profile}, func(runnercontract.PublicationProfile) bool { return true },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db),
+		repository.NewWorkspaceRepository(f.db), panicOnStateRead{newSnapshotStore()}, nil, nil)
+	h := &RunnerAgentHandler{stateService: service, publicationCapacity: capacity}
+	func() {
+		defer func() {
+			if recover() != "test state read" {
+				t.Fatal("expected the storage read to panic")
+			}
+		}()
+		_, _, _ = h.readRunnerState(t.Context(), profile.Name, &version)
+	}()
+	_, release, err := capacity.AcquireStateRead(profile, version.Size, false)
+	if err != nil {
+		t.Fatalf("acquiring capacity after the storage read: %v", err)
+	}
+	release()
+}
+
+type panicOnStateRead struct{ *snapshotStore }
+
+func (panicOnStateRead) GetStream(context.Context, string) (io.ReadCloser, error) {
+	panic("test state read")
 }

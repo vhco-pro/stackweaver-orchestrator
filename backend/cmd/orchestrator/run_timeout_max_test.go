@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michielvha/stackweaver/backend/internal/api/tlstest"
 )
@@ -19,7 +20,7 @@ func TestStartup_RefusesAnInvalidMaximum(t *testing.T) {
 			redis := tlstest.NewListener(t)
 			code, out := runMain(t, isolatedEnv(map[string]string{
 				"STACKWEAVER_RUN_TIMEOUT_MAX": value, "REDIS_HOST": "127.0.0.1", "REDIS_PORT": strconv.Itoa(redis.Port()),
-			}))
+			}), 60*time.Second)
 			if code == 0 || !strings.Contains(out, "STACKWEAVER_RUN_TIMEOUT_MAX") || !strings.Contains(out, "from 60 (1 minute) to 2592000 (30 days)") {
 				t.Errorf("main exited %d, want a refusal naming the variable and its range\n%s", code, out)
 			}

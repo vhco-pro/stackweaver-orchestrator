@@ -39,7 +39,7 @@ const (
 func jsonMemberNames(types ...reflect.Type) memberNames {
 	names := memberNames{}
 	for _, t := range types {
-		for field := range t.Fields() {
+		for _, field := range reflect.VisibleFields(t) {
 			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 			if name != "" && name != "-" {
 				names[name] = true

@@ -118,8 +118,20 @@ func TestConfigurationVersionCreate_RequiresRunPermissions(t *testing.T) {
 
 	t.Run("admin creates", func(t *testing.T) {
 		before := versions()
-		if w := create(f.ownerID); w.Code != http.StatusCreated {
+		w := create(f.ownerID)
+		if w.Code != http.StatusCreated {
 			t.Fatalf("admin creating a configuration version: got %d, want 201\nbody: %s", w.Code, w.Body.String())
+		}
+		var response struct {
+			Data struct {
+				Attributes map[string]json.RawMessage `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decoding configuration version: %v", err)
+		}
+		if value, present := response.Data.Attributes["updated-at"]; present {
+			t.Errorf("create updated-at = %s, want the attribute omitted", value)
 		}
 		if after := versions(); after != before+1 {
 			t.Fatalf("admin create: configuration versions %d -> %d, want one more", before, after)

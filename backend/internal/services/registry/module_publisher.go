@@ -21,6 +21,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/security/archive"
+	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
@@ -93,11 +94,12 @@ func (p *ModulePublisher) CreateModule(
 	organizationID uuid.UUID,
 	name, provider, description string,
 	vcsConnectionID *uuid.UUID,
-	vcsRepository string,
+	binding vcs.RepositoryBinding,
 	autoPublishTags bool,
 	publishedBy uuid.UUID,
 	initial *InitialGitTags,
 ) (*models.Module, error) {
+	vcsRepository := binding.ConfiguredName
 	// Validate module name and provider
 	if name == "" || provider == "" {
 		return nil, fmt.Errorf("module name and provider are required")
@@ -110,14 +112,16 @@ func (p *ModulePublisher) CreateModule(
 	}
 
 	module := &models.Module{
-		OrganizationID:  organizationID,
-		Name:            name,
-		Provider:        provider,
-		Description:     description,
-		VCSConnectionID: vcsConnectionID,
-		VCSRepository:   vcsRepository,
-		AutoPublishTags: autoPublishTags,
-		PublishedBy:     publishedBy,
+		OrganizationID:       organizationID,
+		Name:                 name,
+		Provider:             provider,
+		Description:          description,
+		VCSConnectionID:      vcsConnectionID,
+		VCSRepository:        vcsRepository,
+		VCSRepositoryID:      binding.ID,
+		VCSRepositoryCurrent: binding.CurrentName,
+		AutoPublishTags:      autoPublishTags,
+		PublishedBy:          publishedBy,
 	}
 
 	create := func(repo *repository.ModuleRepository) error {

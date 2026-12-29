@@ -69,11 +69,15 @@ func TestOutputsRead(t *testing.T) {
 				if err := svc.EnsureProcessed(t.Context(), v.ID); err != nil {
 					t.Fatal(err)
 				}
-				if err := db.Callback().Query().Before("gorm:query").Register("error", func(tx *gorm.DB) {
+				outputQueryError := func(tx *gorm.DB) {
 					if tx.Statement.Table == "state_version_outputs" {
 						tx.AddError(errors.New("query error"))
 					}
-				}); err != nil {
+				}
+				if err := db.Callback().Query().Before("gorm:query").Register("error", outputQueryError); err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Callback().Row().Before("gorm:row").Register("error", outputQueryError); err != nil {
 					t.Fatal(err)
 				}
 			case "capacity":

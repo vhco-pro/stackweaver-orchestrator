@@ -31,6 +31,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/variable"
 )
 
 func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T) {
@@ -46,6 +49,7 @@ func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T)
 		return &models.ConfigurationVersion{ID: "cv-" + sfx + suffix, WorkspaceID: workspaceID, Status: models.ConfigurationVersionStatusUploaded}
 	}
 	own, other := version("9160000", workspace.ID), version("9161111", otherWorkspace.ID)
+	own.CommitHash, other.CommitHash = strings.Repeat("a", 40), strings.Repeat("b", 40)
 	// Written directly: the shape of a run row stored before a run create checked its
 	// configuration version.
 	run := func(suffix string, configurationVersion *models.ConfigurationVersion) *models.Run {
@@ -74,7 +78,11 @@ func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T)
 			t.Fatalf("storing the archive of %s: %v", configurationVersion.ID, err)
 		}
 	}
-	h := &RunnerAgentHandler{db: f.db, storageClient: store}
+	h := &RunnerAgentHandler{
+		db: f.db, storageClient: store,
+		variableService: variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db),
+			nil, repository.NewWorkspaceRepository(f.db), secretVarsTestKey),
+	}
 	router := f.router(func(authed *gin.RouterGroup) {
 		authed.GET("/jobs/:id/artifacts", h.GetJobArtifacts)
 	})
@@ -84,12 +92,19 @@ func TestRunnerRunArtifacts_ConfigurationVersionOfAnotherWorkspace(t *testing.T)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET artifacts: status = %d (%s)", rec.Code, rec.Body.String())
 		}
-		var doc map[string]any
+		var doc runnercontract.TofuArtifacts
 		if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
 			t.Fatalf("decoding the artifacts: %v", err)
 		}
-		encoded, ok := doc["config_tarball"].(string)
-		return encoded, ok
+		want := ""
+		if run == ownRun {
+			want = own.CommitHash
+		}
+		const key = "TFC_CONFIGURATION_VERSION_GIT_COMMIT_SHA"
+		if got, ok := doc.GeneratedTFCEnvironment[key]; !ok || got != want {
+			t.Errorf("run %s: %s = %q (present %t), want %q", run.ID, key, got, ok, want)
+		}
+		return doc.ConfigTarball, doc.ConfigTarball != ""
 	}
 
 	if encoded, ok := tarball(t, storedEarlier); ok {

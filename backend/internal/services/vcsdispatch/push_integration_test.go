@@ -296,6 +296,37 @@ func TestPushMatchesGitHubNamesInAnyCapitals(t *testing.T) {
 	}
 }
 
+func TestPushAdmitsRepositoryIdentityFilledAfterMatching(t *testing.T) {
+	db := testDB(t)
+	for _, tc := range []struct {
+		name, filledID string
+		wantRuns       int64
+	}{
+		{"same repository", "42", 1},
+		{"different repository", "43", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := "acme/dispatch-" + uuid.NewString()[:8]
+			f := newTenant(t, db, repo)
+			dispatch := newDispatcher(db)
+			dispatch.PushDecided = func() {
+				require.NoError(t, db.Model(&f.workspace).UpdateColumn("vcs_repository_id", tc.filledID).Error)
+			}
+			change := push(repo, commitA, Target{Connection: f.conn, WorkspacesOnly: true})
+			change.RepositoryID = "42"
+			require.NoError(t, db.Model(&f.workspace).UpdateColumn("file_triggers_enabled", false).Error)
+			_, err := dispatch.Push(t.Context(), change)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantRuns, f.did(t, db).runs)
+			if tc.wantRuns == 1 {
+				var capture models.WorkItem
+				require.NoError(t, db.Take(&capture, "organization_id = ? AND kind = ?", f.org.ID, models.WorkItemConfigurationSnapshot).Error)
+				require.Equal(t, new(tc.filledID), capture.VCSRepositoryID)
+			}
+		})
+	}
+}
+
 func TestPolledPushRetriesAfterWorkspaceProjectMove(t *testing.T) {
 	db := testDB(t)
 	repo := "acme/dispatch-" + uuid.NewString()[:8]
@@ -312,10 +343,12 @@ func TestPolledPushRetriesAfterWorkspaceProjectMove(t *testing.T) {
 		require.NoError(t, db.Model(&f.workspace).Update("project_id", f.workspace.ProjectID).Error)
 	})
 	require.NoError(t, db.Model(&f.workspace).Updates(map[string]any{
-		"vcs_branch": "", "execution_mode": "",
+		"vcs_branch": "", "execution_mode": "", "vcs_repository_id": "42",
 	}).Error)
 	dispatch := newDispatcher(db)
 	change := push(repo, commitA, Target{Connection: f.conn, WorkspacesOnly: true})
+	change.RepositoryID = "42"
+	change.Repository = repo + "-renamed"
 	change.DefaultBranch = change.Branch
 	change.Files = Files{Paths: []string{"infra/main.tf"}, Complete: true}
 	move := db.Begin()
@@ -324,6 +357,7 @@ func TestPolledPushRetriesAfterWorkspaceProjectMove(t *testing.T) {
 	workspaces := repository.NewWorkspaceRepository(move)
 	require.NoError(t, workspaces.LockForProjectMove(f.workspace.ID))
 	require.NoError(t, workspaces.MoveProject(f.workspace.ID, f.workspace.ProjectID, destination.ID))
+	require.NoError(t, move.Model(&f.workspace).UpdateColumn("vcs_repository", change.Repository).Error)
 	done := make(chan struct{})
 	var pushErr error
 	go func() {
@@ -340,6 +374,7 @@ func TestPolledPushRetriesAfterWorkspaceProjectMove(t *testing.T) {
 	var capture models.WorkItem
 	require.NoError(t, db.Take(&capture, "run_id = ? AND kind = ?", run.ID, models.WorkItemConfigurationSnapshot).Error)
 	require.Equal(t, &destination.ID, capture.ProjectID)
+	require.Equal(t, new("42"), capture.VCSRepositoryID)
 }
 
 func TestPushSkipsDeliveryWhenOrganizationWasRetiredAfterAttribution(t *testing.T) {

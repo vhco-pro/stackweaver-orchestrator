@@ -20,13 +20,13 @@ func init() {
 		errorCase{
 			route: "POST /api/v2/organizations/:name/ansible/inventories", name: "unknown-member", summary: summary, status: http.StatusUnprocessableEntity,
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/inventories"), document("inventories", attributes()))
+				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/inventories"), document("ansible-inventories", attributes()))
 			},
 		},
 		errorCase{
 			route: "PATCH /api/v2/ansible/inventories/:id", name: "unknown-member", summary: summary, status: http.StatusUnprocessableEntity,
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
-				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/inventories/:id"), document("inventories", attributes()))
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/inventories/:id"), document("ansible-inventories", attributes()))
 			},
 		},
 	)

@@ -33,7 +33,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/profile"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
-	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/queue"
@@ -76,6 +75,12 @@ type setupConfig struct {
 	keyQueues              KeyQueues
 	metrics                *metrics.Metrics
 	registryPublishLimiter *handlers.RegistryPublishLimiter
+	vcsPollingEnabled      bool
+}
+
+// WithVCSPollingEnabled tells the VCS health routes the operator's polling setting.
+func WithVCSPollingEnabled(enabled bool) Option {
+	return func(c *setupConfig) { c.vcsPollingEnabled = enabled }
 }
 
 // WithRegistryPublishLimiter gives the registry publish routes their shared replica limit.
@@ -186,7 +191,7 @@ func SetupV2Routes(
 	githubAppManager *vcs.GitHubAppManager,
 	opts ...Option,
 ) *AnsibleRouteServices {
-	cfg := setupConfig{keyQueues: NewKeyQueues()}
+	cfg := setupConfig{keyQueues: NewKeyQueues(), vcsPollingEnabled: true}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -283,8 +288,8 @@ func SetupV2Routes(
 	if azureDevOpsManager != nil {
 		azureDevOpsManager.SetObserver(vcsObserver)
 	}
-	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, func(conn *models.VCSConnection) error {
-		return repository.NewVCSConnectionRepository(db).UpdateTokens(conn)
+	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, func(ctx context.Context, conn *models.VCSConnection) error {
+		return repository.NewVCSConnectionRepository(db).WithContext(ctx).UpdateTokens(conn)
 	}, atRestCrypto)
 	gitRemoteRepo := repository.NewGitRemoteRepository(db, atRestCrypto)
 	if err := vcsRegistry.ConfigureGit(gitRemoteRepo, vcsObserver); err != nil {
@@ -436,9 +441,8 @@ func SetupV2Routes(
 	// Reference: go-tfe/agent_pool.go, terraform-provider-tfe agent_pool resources
 	runnerRepo := repository.NewRunnerRepository(db)
 	agentPoolHandler := handlers.NewAgentPoolHandlerV2(agentPoolRepo, runnerRepo, orgRepo, authService, rbacService)
-	agentPoolHandler.SetPlatformAdmin(platformAdmin)
 	agentPoolHandler.SetOrgResolver(orgResolver)
-	hostedCapacityHandler := handlers.NewHostedCapacityHandler(orgRepo, agentPoolRepo, repository.NewRunRepository(db), authService, rbacService)
+	hostedCapacityHandler := handlers.NewHostedCapacityHandler(orgRepo, agentPoolRepo, repository.NewRunRepository(db), authService, rbacService, platformAdmin)
 	v2.GET("/organizations/:name/hosted-capacity", hostedCapacityHandler.Get)
 	// The syncs of the platform's control plane (#933, D2, D15).
 	workItemHandler := handlers.NewWorkItemHandler(orgRepo, repository.NewWorkItemRepository(db), authService, rbacService)
@@ -520,10 +524,11 @@ func SetupV2Routes(
 	v2.GET("/admin/users", adminUsersHandler.List)
 	v2.POST("/admin/users/:id/actions/grant_admin", adminUsersHandler.GrantAdmin)
 	v2.POST("/admin/users/:id/actions/revoke_admin", adminUsersHandler.RevokeAdmin)
-	adminOrgsHandler := handlers.NewAdminOrganizationsHandlerV2(orgRepo, platformAdmin)
+	adminOrgsHandler := handlers.NewAdminOrganizationsHandlerV2(db, platformAdmin)
 	v2.GET("/admin/organizations", adminOrgsHandler.List)
 	v2.GET("/admin/organizations/:name", adminOrgsHandler.Show)
 	v2.PATCH("/admin/organizations/:name", adminOrgsHandler.Update)
+	v2.GET("/admin/organizations/:name/hosted-capacity", hostedCapacityHandler.AdminGet)
 	v2.GET("/admin/organizations/:name/usage", usageHandler.AdminGet)
 	v2.GET("/admin/usage-organizations", usageHandler.AdminOrganizations)
 	// Audit chain verification (audit feature 1a, D4): an organization's owners in a browser
@@ -857,9 +862,7 @@ func SetupV2Routes(
 	// ConfigurationVersions.Download gap.
 	rootChainWall := middleware.OrgResolutionWall(middleware.NewDBOrgResolver(db))
 	r.GET("/api/v2/plans/:id/json-output",
-		terraformHandlers.TaskTokenGate(func(c *gin.Context, _, runID string) bool {
-			return runID == c.Param("id") // plan ID = run ID
-		}, runHandler.GetPlanJSONOutput),
+		terraformHandlers.TaskTokenGate(terraformHandlers.MatchTaskPlan, runHandler.GetPlanJSONOutput),
 		middleware.AuthMiddleware(authService),
 		rootChainWall,
 		runHandler.GetPlanJSONOutput)
@@ -952,6 +955,7 @@ func SetupV2Routes(
 	// Use same storage client as configuration versions (state stored in same bucket, different paths)
 	stateService := state.NewService(stateVersionRepo, stateLockRepo, workspaceRepo, storageClient, stateMaterializer, atRestCrypto)
 	stateService.SetPublicationCapacity(cfg.publicationCapacity)
+	stateService.SetKeptStates(repository.NewKeptStateRepository(db))
 	workspaceHandler.SetStateRecoveryService(stateService)
 	runHandler.SetStateService(stateService)
 	if cfg.stateDisposalContext != nil {
@@ -991,6 +995,14 @@ func SetupV2Routes(
 	}
 
 	v2.GET("/state-version-outputs/:id", stateVersionHandler.GetOutput)
+
+	// States an apply left that did not become current. The routes that name one judge the caller
+	// themselves, so that a refusal is the answer an unknown ID gets.
+	keptStateHandler := terraformHandlers.NewKeptStateHandler(db, workspaceRepo, authService, rbacService, storageClient, atRestCrypto, orgResolver)
+	v2.GET("/workspaces/:id/kept-states", keptStateHandler.List)
+	v2.GET("/kept-states/:id", keptStateHandler.Get)
+	v2.GET("/kept-states/:id/download", keptStateHandler.Download)
+	v2.DELETE("/kept-states/:id", keptStateHandler.Delete)
 
 	// Get encryption key for variables. Fails loud on a missing/insecure key
 	// (AUD-013); DEV_INSECURE_KEY=1 is the local-dev escape hatch.
@@ -1201,7 +1213,7 @@ func SetupV2Routes(
 	// VCS Connections
 	vcsConnectionHandler := handlers.NewVCSConnectionHandlerV2(vcsConnectionRepo, orgRepo, authService, vcsRegistry, rbacService)
 	vcsConnectionHandler.SetRemovalQueue(cfg.keyQueues.ConnectionRemovals)
-	vcsConnectionHandler.SetHealth(repository.NewVCSConnectionHealthRepository(db), repository.NewVCSPollRepository(db), vcspoll.SettingsFrom(os.Getenv).Enabled)
+	vcsConnectionHandler.SetHealth(repository.NewVCSConnectionHealthRepository(db), repository.NewVCSPollRepository(db), cfg.vcsPollingEnabled)
 	vcsConnectionHandler.SetGenericGit(gitRemoteRepo, svcaudit.New(db))
 
 	// Initialize Registry Components (needed for webhook handler and publishing routes)
@@ -1233,7 +1245,7 @@ func SetupV2Routes(
 		cfg.registryPublishLimiter = handlers.NewRegistryPublishLimiter()
 	}
 	registryPublishingHandler.SetRegistryPublishLimiter(cfg.registryPublishLimiter)
-	registryPublishingHandler.SetGenericGit(vcsConnectionHandler)
+	registryPublishingHandler.SetVCSConnections(vcsConnectionHandler)
 
 	// VCS Connections (organization-scoped)
 	orgVCSConnections := v2.Group("/organizations/:name/vcs-connections")
@@ -1280,6 +1292,7 @@ func SetupV2Routes(
 			modules.GET("", registryPublishingHandler.ListModules)
 			modules.DELETE("", registryPublishingHandler.DeleteAllModules)
 			modules.GET("/:module_name/:provider", registryPublishingHandler.GetModule)
+			modules.PATCH("/:module_name/:provider", registryPublishingHandler.UpdateModule)
 			modules.DELETE("/:module_name/:provider", registryPublishingHandler.DeleteModule)
 			modules.GET("/:module_name/:provider/versions", registryPublishingHandler.ListModuleVersions)
 			modules.POST("/:module_name/:provider/versions", middleware.MaxBodyBytes(handlers.MaxModuleUploadBytes), registryPublishingHandler.PublishVersion)
@@ -1817,6 +1830,7 @@ func SetupV2Routes(
 			// A plan's JSON, of up to 128 MiB, comes with its completion, and escaping makes it larger.
 			runnerAuthed.POST("/jobs/:id/complete", middleware.MaxBodyBytes(maxJobCompleteBytes), runnerAgentHandler.JobComplete)
 			runnerAuthed.POST("/jobs/:id/state", middleware.JobData(), runnerAgentHandler.UploadState)
+			runnerAuthed.POST("/jobs/:id/kept-state", middleware.JobData(), runnerAgentHandler.KeepState)
 			// Git credentials for private module sources during tofu init (#1384); DELETE closes the window.
 			runnerAuthed.POST("/jobs/:id/git-credential", middleware.JobData(), middleware.MaxBodyBytes(16<<10), runnerAgentHandler.GitCredential)
 			runnerAuthed.DELETE("/jobs/:id/git-credential", middleware.JobData(), runnerAgentHandler.CloseGitCredentialWindow)

@@ -21,7 +21,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
-	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -30,8 +29,6 @@ import (
 
 // AgentPoolHandlerV2 handles TFE-compatible agent pool API.
 type AgentPoolHandlerV2 struct {
-	// platformAdmin is the verdict that gates a hosted pool's cap and group (SetPlatformAdmin).
-	platformAdmin *platformadmin.Service
 	poolRepo      *repository.AgentPoolRepository
 	apiKeyService *apikey.Service
 	runnerRepo    *repository.RunnerRepository
@@ -40,10 +37,6 @@ type AgentPoolHandlerV2 struct {
 	rbacService   *rbac.Service
 	orgResolver   middleware.OrgResolver
 }
-
-// SetPlatformAdmin wires the platform administrator verdict the hosted pool's cap and group are
-// written under (#933, D9). Without it nobody writes them.
-func (h *AgentPoolHandlerV2) SetPlatformAdmin(s *platformadmin.Service) { h.platformAdmin = s }
 
 // SetOrgResolver wires the lookups behind an organization's token policy, which the routes that
 // resolve their organization here apply themselves. Without it they refuse every user token.
@@ -91,7 +84,7 @@ type UpdateAgentPoolRequestV2 struct {
 			MemoryLimit       *string `json:"memory-limit,omitempty"`
 			LimitsRequired    *bool   `json:"limits-required,omitempty"`
 			LocalReadthrough  *bool   `json:"local-readthrough,omitempty"`
-			// A hosted pool's cap and group, for a platform administrator only (D9).
+			// Recognize hosted-only fields so a customer pool edit can reject them.
 			MaxConcurrentJobs *int    `json:"max-concurrent-jobs,omitempty"`
 			PlacementGroup    *string `json:"placement-group,omitempty"`
 		} `json:"attributes,omitempty"`
@@ -480,17 +473,13 @@ func (h *AgentPoolHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	pool, err := h.poolRepo.GetByID(id, true)
+	pool, err := h.poolRepo.GetCustomerByID(id, true)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Agent pool not found")
 			return
 		}
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to get agent pool")
-		return
-	}
-	if pool.IsHosted() {
-		h.updateHosted(c, pool, &req)
 		return
 	}
 	org, _ := h.orgRepo.GetByID(pool.OrganizationID)
@@ -583,6 +572,10 @@ func (h *AgentPoolHandlerV2) Delete(c *gin.Context) {
 	if err := h.poolRepo.Transaction(c.Request.Context(), func(tx *repository.AgentPoolRepository) error { return tx.DeleteLocked(id) }); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Agent pool not found")
+			return
+		}
+		if repository.IsForeignKeyViolation(err, "fk_runners_agent_pool") {
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Agent pool still has launchers. Remove them before deleting the pool.")
 			return
 		}
 		logger.Errorf("deleting agent pool %s: %v", id, err)
@@ -870,7 +863,16 @@ func (h *AgentPoolHandlerV2) JITToken(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "the user behind this credential may not manage the organization's agent pools, so it cannot mint a just-in-time token")
 		return
 	}
-	key, token, err := h.apiKeyService.CreateJITToken(owner, pool.ID, pool.OrganizationID, ttl)
+	// The origin decides whether the token stops when its minter's creator is deactivated (#1128,
+	// D1): a token minted with an agent token is an organization credential, one minted with a
+	// personal key or a browser session is personal.
+	mintedWith := models.JITMintedWithPersonal
+	if raw, ok := c.Get("api_key"); ok {
+		if k, ok := raw.(*models.APIKey); ok && k != nil && k.IsAgentToken {
+			mintedWith = models.JITMintedWithAgentToken
+		}
+	}
+	key, token, err := h.apiKeyService.CreateJITToken(c.Request.Context(), owner, pool.ID, pool.OrganizationID, ttl, mintedWith)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
@@ -993,76 +995,6 @@ func applyPoolSettings(pool *models.AgentPool, keep *int, cpu, mem *string, requ
 		return "limits-required needs a cpu-limit or a memory-limit"
 	}
 	return ""
-}
-
-// updateHosted writes a hosted pool's cap and placement group, the only settings of a hosted pool
-// anyone writes, and only a platform administrator (#933, D9, AC55, AC79). Anyone else asking for
-// those fields gets 403 naming them; any other change of a hosted pool answers as for a missing
-// pool, because the pool is not the organization's to configure, rename or delete (AC49, AC50).
-func (h *AgentPoolHandlerV2) updateHosted(c *gin.Context, pool *models.AgentPool, req *UpdateAgentPoolRequestV2) {
-	a := req.Data.Attributes
-	asksCap := a != nil && (a.MaxConcurrentJobs != nil || a.PlacementGroup != nil)
-	other := req.Data.Relationships != nil || (a != nil && (a.Name != nil || a.OrganizationScoped != nil || a.KeepFailedJobsFor != nil ||
-		a.CPULimit != nil || a.MemoryLimit != nil || a.LimitsRequired != nil || a.LocalReadthrough != nil))
-	if !asksCap {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Agent pool not found")
-		return
-	}
-	var admin *models.User
-	reason := "no platform administrator verdict is configured"
-	if h.platformAdmin != nil {
-		admin, reason = h.platformAdmin.Check(c)
-	}
-	if admin == nil {
-		logger.Warnf("hosted capacity %s: refused a cap or group write: %s", pool.ID, reason)
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "max-concurrent-jobs and placement-group of hosted capacity are set by a platform administrator only")
-		return
-	}
-	if other {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "the only writable settings of hosted capacity are max-concurrent-jobs and placement-group")
-		return
-	}
-	if a.MaxConcurrentJobs != nil && *a.MaxConcurrentJobs < 0 {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "max-concurrent-jobs must be zero (unlimited) or more")
-		return
-	}
-	var group string
-	if a.PlacementGroup != nil {
-		group = strings.TrimSpace(*a.PlacementGroup)
-		if group == "" || len(group) > 100 {
-			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "placement-group must be a name of 1 to 100 characters")
-			return
-		}
-	}
-	// Lock, reload and apply only the sent field, so two edits of different fields both survive
-	// (#1261, D1).
-	err := h.poolRepo.Transaction(c.Request.Context(), func(tx *repository.AgentPoolRepository) error {
-		locked, err := tx.LockForUpdate(pool.ID)
-		if err != nil {
-			return err
-		}
-		if a.MaxConcurrentJobs != nil {
-			locked.MaxConcurrentJobs = a.MaxConcurrentJobs
-		}
-		if a.PlacementGroup != nil {
-			locked.PlacementGroup = group
-		}
-		if err := tx.SaveLocked(locked, repository.PoolSets{}); err != nil {
-			return err
-		}
-		pool = locked
-		return nil
-	})
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update agent pool")
-		return
-	}
-	logger.Infof("Platform administrator %s set hosted capacity %s to cap %v, group %s", admin.ID, pool.ID, pool.MaxConcurrentJobs, pool.PlacementGroup)
-	orgName := ""
-	if org, _ := h.orgRepo.GetByID(pool.OrganizationID); org != nil {
-		orgName = org.Name
-	}
-	jsonapi.WriteDocument(c, http.StatusOK, formatAgentPoolResponse(pool, orgName, 0))
 }
 
 // poolSettingsError carries a pool settings validation detail out of the edit's transaction.

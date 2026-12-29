@@ -32,16 +32,31 @@ type vcsBrowseTransport func(*http.Request) (*http.Response, error)
 func (f vcsBrowseTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestVCSConnectionVisibility(t *testing.T) {
+	const personalToken = "test-personal-token"
+	const refusedToken = "test-refused-token"
 	var ghCalls, adoCalls atomic.Int64
 	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ghCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + refusedToken:
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprintf(w, `{"message":"Bad credentials: %s"}`, refusedToken)
+			return
+		}
 		switch r.URL.Path {
 		case "/app/installations/939/access_tokens":
 			w.WriteHeader(http.StatusCreated)
 			fmt.Fprintf(w, `{"token":"test","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 		case "/installation/repositories":
 			io.WriteString(w, `{"repositories":[{"id":1,"name":"infra","full_name":"source/infra"}]}`)
+		case "/user/repos":
+			if r.Header.Get("Authorization") != "Bearer "+personalToken {
+				t.Error("authenticated user repository listing did not use the personal token")
+			}
+			io.WriteString(w, `[{"id":2,"name":"infra","full_name":"source/infra","private":true}]`)
+		case "/users/source/repos":
+			io.WriteString(w, `[{"id":3,"name":"public","full_name":"source/public"}]`)
 		case "/repos/source/infra/branches":
 			io.WriteString(w, `[{"name":"main"}]`)
 		case "/repos/source/infra/contents/site.yml":
@@ -71,6 +86,10 @@ func TestVCSConnectionVisibility(t *testing.T) {
 	app.SetEndpoints(gh.URL, gh.URL)
 	transport := http.DefaultTransport
 	http.DefaultTransport = vcsBrowseTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == "api.github.com" {
+			req = req.Clone(req.Context())
+			req.URL.Scheme, req.URL.Host = "http", strings.TrimPrefix(gh.URL, "http://")
+		}
 		if req.URL.Host != "dev.azure.com" {
 			if req.URL.Host != strings.TrimPrefix(gh.URL, "http://") {
 				return nil, fmt.Errorf("unexpected host %s", req.URL.Host)
@@ -128,9 +147,10 @@ func TestVCSConnectionVisibility(t *testing.T) {
 	wide := models.VCSConnection{OrganizationID: f.org.ID, AccountName: "wide", Provider: models.VCSProviderGitHub}
 	limited := false
 	github := models.VCSConnection{OrganizationID: f.org.ID, AccountName: "gh-limited", Provider: models.VCSProviderGitHub, InstallationID: "939", OrganizationScoped: &limited, AllowedProjects: []models.Project{p, q}}
+	personal := models.VCSConnection{OrganizationID: f.org.ID, AccountName: "source", AccountType: "user", Provider: models.VCSProviderGitHub, AccessToken: personalToken, OrganizationScoped: &limited, AllowedProjects: []models.Project{p, q}}
 	azure := models.VCSConnection{OrganizationID: f.org.ID, AccountName: "ado-limited", Provider: models.VCSProviderAzureDevOps, AccessToken: "fake-token", OrganizationScoped: &limited, AllowedProjects: []models.Project{p, q}}
 	empty := models.VCSConnection{OrganizationID: f.org.ID, AccountName: "empty", Provider: models.VCSProviderGitHub, OrganizationScoped: &limited}
-	seed(&wide, &github, &azure, &empty)
+	seed(&wide, &github, &personal, &azure, &empty)
 
 	keys := apikey.NewService(repository.NewAPIKeyRepository(db), repository.NewOrganizationRepository(db), repository.NewProjectRepository(db), repository.NewTeamRepository(db))
 	_, userToken, err := keys.CreateUserToken(member.ID, "vcs-reader", nil)
@@ -176,11 +196,11 @@ func TestVCSConnectionVisibility(t *testing.T) {
 			}
 		}
 	}
-	assertList(f.manager, "", wide.ID, github.ID, azure.ID, empty.ID)
-	assertList(f.manager, p.ID.String()+","+q.ID.String(), wide.ID, github.ID, azure.ID)
+	assertList(f.manager, "", wide.ID, github.ID, personal.ID, azure.ID, empty.ID)
+	assertList(f.manager, p.ID.String()+","+q.ID.String(), wide.ID, github.ID, personal.ID, azure.ID)
 	assertList(f.manager, r.ID.String(), wide.ID)
 	assertList(f.manager, "none", wide.ID)
-	assertList(userToken, p.ID.String(), wide.ID, github.ID, azure.ID)
+	assertList(userToken, p.ID.String(), wide.ID, github.ID, personal.ID, azure.ID)
 	assertList(userToken, q.ID.String())
 	assertList(userToken, p.ID.String()+","+q.ID.String())
 	assertList(f.manager, uuid.NewString())
@@ -205,13 +225,13 @@ func TestVCSConnectionVisibility(t *testing.T) {
 			case caller.token == foreign:
 				// The collection route is scoped to the organization in the URL.
 			case caller.manager:
-				assertList(caller.token, "", wide.ID, github.ID, azure.ID, empty.ID)
+				assertList(caller.token, "", wide.ID, github.ID, personal.ID, azure.ID, empty.ID)
 			case caller.visible:
-				assertList(caller.token, "", wide.ID, github.ID, azure.ID)
+				assertList(caller.token, "", wide.ID, github.ID, personal.ID, azure.ID)
 			default:
 				assertList(caller.token, "", wide.ID)
 			}
-			for _, conn := range []models.VCSConnection{github, azure} {
+			for _, conn := range []models.VCSConnection{github, personal, azure} {
 				calls := &ghCalls
 				if conn.Provider == models.VCSProviderAzureDevOps {
 					calls = &adoCalls
@@ -238,6 +258,9 @@ func TestVCSConnectionVisibility(t *testing.T) {
 					}
 					if rec.Code != want || (i >= 3 && want == http.StatusOK && calls.Load() == before) {
 						t.Errorf("%s %s = %d %s, want %d, provider called=%t", conn.Provider, path, rec.Code, rec.Body, want, calls.Load() != before)
+					}
+					if conn.ID == personal.ID && path == "/repositories" && !strings.Contains(rec.Body.String(), `"private":true`) {
+						t.Errorf("personal repository listing omitted the private repository: %s", rec.Body)
 					}
 					if i == 0 {
 						var doc struct {
@@ -321,4 +344,40 @@ func TestVCSConnectionVisibility(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("refused token", func(t *testing.T) {
+		if err := db.Model(&personal).Update("access_token", refusedToken).Error; err != nil {
+			t.Fatal(err)
+		}
+		base := "/api/v2/vcs-connections/" + personal.ID.String() + "/repositories"
+		for _, path := range []string{
+			base,
+			base + "/source/infra/branches",
+			base + "/source/infra/contents/site.yml",
+			base + "/source/infra/yaml-files",
+			base + "/source/infra/inventory-files",
+			"/api/v2/organizations/" + f.org.Name + "/ansible/vcs-playbook-files?repository=source/infra&branch=main&vcs_connection_id=" + personal.ID.String(),
+		} {
+			rec := f.do(t, http.MethodGet, path, f.manager)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "rejected the personal access token") || strings.Contains(rec.Body.String(), refusedToken) {
+				t.Errorf("%s = %d %s, want 403 with a safe token refusal message", path, rec.Code, rec.Body)
+			}
+		}
+	})
+	t.Run("unsupported file browsing", func(t *testing.T) {
+		conn := models.VCSConnection{OrganizationID: f.org.ID, AccountName: "gitlab", Provider: models.VCSProviderGitLab}
+		seed(&conn)
+		base := "/api/v2/vcs-connections/" + conn.ID.String() + "/repositories/source/infra"
+		for _, path := range []string{
+			base + "/contents/site.yml",
+			base + "/yaml-files",
+			base + "/inventory-files",
+			"/api/v2/organizations/" + f.org.Name + "/ansible/vcs-playbook-files?repository=source/infra&branch=main&vcs_connection_id=" + conn.ID.String(),
+		} {
+			rec := f.do(t, http.MethodGet, path, f.manager)
+			if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "does not support browsing repository files") {
+				t.Errorf("%s = %d %s, want 422 with a file browsing explanation", path, rec.Code, rec.Body)
+			}
+		}
+	})
 }

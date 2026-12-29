@@ -178,7 +178,7 @@ func (f *derivedOnlyRoutesFixture) handMadeWrites(t *testing.T) []derivedOnlyWri
 		}},
 		{"POST /ansible/inventories/:id/sources", http.StatusCreated, func(s derivedOnlyInventory) (int, []byte) {
 			return f.send(t, http.MethodPost, "/api/v2/ansible/inventories/"+s.id+"/sources",
-				neighbourDocument(t, "ansible-inventory-sources", map[string]any{"name": name(), "source-type": "custom"}, nil, nil))
+				neighbourDocument(t, "inventory-sources", map[string]any{"name": name(), "source-type": "custom"}, nil, nil))
 		}},
 	}
 }

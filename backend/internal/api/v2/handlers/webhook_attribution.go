@@ -60,11 +60,11 @@ func (h *VCSAppInstallationHandlerV2) recordDelivery(ctx context.Context, conns 
 
 // stagePullHead prevents a poll from dispatching an obsolete revision while a webhook queues plans.
 // Calling the returned function rolls the checkpoint back so polling can retry a dispatch failure.
-func (h *VCSAppInstallationHandlerV2) stagePullHead(ctx context.Context, conns []models.VCSConnection, repo string, number int, revision string) func() {
+func (h *VCSAppInstallationHandlerV2) stagePullHead(ctx context.Context, conns []models.VCSConnection, repo, repositoryID string, number int, revision string) func() {
 	if h.vcsPollRepo == nil {
 		return func() {}
 	}
-	restore, err := h.vcsPollRepo.StagePullHead(ctx, idsOf(conns), repo, number, revision)
+	restore, err := h.vcsPollRepo.StageRepositoryPullHead(ctx, idsOf(conns), repo, repositoryID, number, revision)
 	if err != nil {
 		logger.Warnf("webhook: %v", err)
 		return func() {}
@@ -115,7 +115,7 @@ const tooManyDeliveries = "too many earlier deliveries are still being processed
 func (h *VCSAppInstallationHandlerV2) admitPush(c *gin.Context, d *vcsdispatch.Dispatcher, changes []vcsdispatch.PushChange) (release func(), admitted bool) {
 	var workspaces []models.Workspace
 	for i := range changes {
-		matched, err := d.PushedWorkspaces(changes[i].Provider, changes[i].Repository, changes[i].Branch, changes[i].Branch == changes[i].DefaultBranch)
+		matched, err := d.PushedWorkspaces(c.Request.Context(), changes[i])
 		if err != nil {
 			logger.Errorf("Finding the workspaces of %s@%s: %v", changes[i].Repository, changes[i].Branch, err)
 		}
@@ -129,7 +129,7 @@ func (h *VCSAppInstallationHandlerV2) admitPush(c *gin.Context, d *vcsdispatch.D
 
 // admitPullRequest takes room for a pull request delivery, as admit does.
 func (h *VCSAppInstallationHandlerV2) admitPullRequest(c *gin.Context, d *vcsdispatch.Dispatcher, change *vcsdispatch.PullRequestChange) (release func(), admitted bool) {
-	workspaces, err := d.PullRequestWorkspaces(change.Provider, change.Repository, change.BaseBranch, change.BaseBranch == change.DefaultBranch)
+	workspaces, err := d.PullRequestWorkspaces(c.Request.Context(), *change)
 	if err != nil {
 		logger.Errorf("Finding the workspaces of %s@%s: %v", change.Repository, change.BaseBranch, err)
 	}

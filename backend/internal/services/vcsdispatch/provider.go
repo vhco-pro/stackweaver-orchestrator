@@ -3,6 +3,7 @@
 package vcsdispatch
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,8 +44,7 @@ func (d *Dispatcher) compare(ctx context.Context, conn models.VCSConnection, rep
 	return poller.ChangedFiles(ctx, &conn, owner, name, base, head)
 }
 
-// headOf returns the commit a branch is at, through conn. The repository is asked by name: a workspace
-// stores no identifier of it, and the change was matched by name.
+// headOf returns the commit a branch is at, through conn.
 func (d *Dispatcher) headOf(ctx context.Context, conn *models.VCSConnection, repo, branch string) (string, error) {
 	comparer, owner, name, err := providerOf[vcs.BranchComparer](d, conn, repo)
 	if err != nil {
@@ -65,6 +65,12 @@ func (d *Dispatcher) boundConnection(ctx context.Context, ws *models.Workspace) 
 	return conn, nil
 }
 
+func (d *Dispatcher) checkedWorkspacePath(ctx context.Context, conn *models.VCSConnection, ws *models.Workspace, fallback string) (string, error) {
+	return d.Providers.CheckRepositoryIdentity(ctx, d.Workspaces.DB(), conn, &models.Workspace{}, ws.ID, vcs.RepositoryBinding{
+		ID: ws.VCSRepositoryID, ConfiguredName: cmp.Or(ws.VCSRepository, fallback), CurrentName: ws.VCSRepositoryCurrent,
+	})
+}
+
 // workspaceHead returns the commit the workspace's branch is at.
 func (d *Dispatcher) workspaceHead(ctx context.Context, ws *models.Workspace) (string, error) {
 	if d.BranchHead != nil {
@@ -74,7 +80,11 @@ func (d *Dispatcher) workspaceHead(ctx context.Context, ws *models.Workspace) (s
 	if err != nil {
 		return "", err
 	}
-	return d.headOf(ctx, conn, ws.VCSRepository, ws.VCSBranch)
+	repo, err := d.checkedWorkspacePath(ctx, conn, ws, "")
+	if err != nil {
+		return "", err
+	}
+	return d.headOf(ctx, conn, repo, ws.VCSBranch)
 }
 
 // playbookAt reports whether the playbook's branch is known to be at the commit.
@@ -88,7 +98,16 @@ func (d *Dispatcher) playbookAt(ctx context.Context, pb *models.AnsiblePlaybook,
 			if err != nil {
 				return "", fmt.Errorf("reading the VCS connection: %w", err)
 			}
-			return d.headOf(ctx, conn, pb.VCSRepository, pb.VCSBranch)
+			repo := pb.VCSRepository
+			if pb.VCSRepositoryID != nil && *pb.VCSRepositoryID != "" {
+				repo, err = d.Providers.CheckRepositoryIdentity(ctx, d.Workspaces.DB(), conn, &models.AnsiblePlaybook{}, pb.ID, vcs.RepositoryBinding{
+					ID: pb.VCSRepositoryID, ConfiguredName: pb.VCSRepository, CurrentName: pb.VCSRepositoryCurrent,
+				})
+				if err != nil {
+					return "", err
+				}
+			}
+			return d.headOf(ctx, conn, repo, pb.VCSBranch)
 		}
 	}
 	head, err := read(ctx, pb)
@@ -112,7 +131,11 @@ func (d *Dispatcher) readFiles(ctx context.Context, ws *models.Workspace, c *Pus
 			if err != nil {
 				return nil, err
 			}
-			lister, owner, name, err := providerOf[vcs.ChangedPathLister](d, conn, ws.VCSRepository)
+			repo, err := d.checkedWorkspacePath(ctx, conn, ws, "")
+			if err != nil {
+				return nil, err
+			}
+			lister, owner, name, err := providerOf[vcs.ChangedPathLister](d, conn, repo)
 			if err != nil {
 				return nil, err
 			}

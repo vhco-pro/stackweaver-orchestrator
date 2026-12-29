@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,14 +19,15 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
 )
 
 const (
-	// tickInterval is how often due targets are looked for.
-	tickInterval = 15 * time.Second
+	// TickInterval is how often due targets are looked for.
+	TickInterval = 15 * time.Second
 	// lease is how long a claimed target belongs to its poller. A target whose poller died is due
 	// again after it.
 	lease = 5 * time.Minute
@@ -77,14 +79,17 @@ func New(d *vcsdispatch.Dispatcher, health *repository.VCSConnectionHealthReposi
 
 // Run looks for due targets until ctx ends, and returns when the polls under way have stopped. It does not
 // wait for them in between: the next look finds the connections that are free.
-func (p *Poller) Run(ctx context.Context) {
+func (p *Poller) Run(ctx context.Context, reporter *progress.Reporter) {
 	defer p.polling.Wait()
-	ticker := time.NewTicker(tickInterval)
+	ticker := time.NewTicker(TickInterval)
 	defer ticker.Stop()
+	ctx = progress.WithReporter(ctx, func() { reporter.Report(time.Now()) })
 	for {
+		reporter.Start(time.Now())
 		if err := p.start(ctx); err != nil && ctx.Err() == nil {
 			logger.Errorf("VCS poll: %v", err)
 		}
+		reporter.Finish(time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -123,6 +128,7 @@ func (p *Poller) start(ctx context.Context) error {
 			return fmt.Errorf("claiming the repositories to poll: %w", err)
 		}
 		p.pollAll(ctx, targets)
+		progress.Report(ctx)
 		if len(targets) < batchSize {
 			return nil
 		}
@@ -151,7 +157,9 @@ func (p *Poller) pollAll(ctx context.Context, targets []models.VCSPollTarget) {
 	byConnection := map[uuid.UUID][]models.VCSPollTarget{}
 	for _, t := range targets {
 		byConnection[t.VCSConnectionID] = append(byConnection[t.VCSConnectionID], t)
+		progress.Report(ctx)
 	}
+	workerCtx := progress.WithReporter(ctx, nil)
 	for id, claimed := range byConnection {
 		p.setBusy(id, true)
 		p.polling.Go(func() {
@@ -159,7 +167,7 @@ func (p *Poller) pollAll(ctx context.Context, targets []models.VCSPollTarget) {
 			p.slots <- struct{}{} // every holder ends within its lease
 			defer func() { <-p.slots }()
 			for _, t := range claimed {
-				p.pollTarget(ctx, t)
+				p.pollTarget(workerCtx, t)
 			}
 		})
 	}
@@ -167,13 +175,18 @@ func (p *Poller) pollAll(ctx context.Context, targets []models.VCSPollTarget) {
 
 // pollTarget polls one claimed target and schedules its next poll.
 func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
+	// Keep the lease deadline even for bookkeeping that outlives a cancelled poll.
+	writeCtx, cancelWrites := context.WithDeadline(context.WithoutCancel(ctx), t.NextPollAt)
+	defer cancelWrites()
 	if ctx.Err() != nil || t.NextPollAt.Sub(p.now()) < leaseMargin {
 		// Too late to finish within the lease: whoever ticks next takes the target.
-		if err := p.polls.DeferPoll(context.WithoutCancel(ctx), t, p.now()); err != nil {
+		if err := p.polls.DeferPoll(writeCtx, t, p.now()); err != nil {
 			logger.Errorf("VCS poll: %v", err)
 		}
 		return
 	}
+	ctx, cancel := context.WithDeadline(ctx, t.NextPollAt)
+	defer cancel()
 	conn, err := p.polls.ConnectionForTarget(ctx, t)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return // no consumer may poll this repository now
@@ -199,15 +212,12 @@ func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
 		t.PollTags = false
 	}
 	var pace vcs.Pace
-	pollCtx, cancel := context.WithDeadline(vcs.WithPace(ctx, &pace), t.NextPollAt)
-	defer cancel()
 	class := ""
-	if err := p.poll(pollCtx, conn, &t); err != nil {
+	if err := p.poll(vcs.WithPace(ctx, &pace), conn, &t); err != nil {
 		class = vcs.ErrorClass(err)
 		logger.Warnf("VCS poll of %s through VCS connection %s: %v", t.Repository, conn.ID, err)
 	}
-	ctx = context.WithoutCancel(ctx)
-	if err := p.health.RecordPoll(ctx, conn.ID, pace.RetryAt()); err != nil {
+	if err := p.health.RecordPoll(writeCtx, conn.ID, pace.RetryAt()); err != nil {
 		logger.Warnf("VCS poll: %v", err)
 	}
 	failures, lastWebhook := 0, (*time.Time)(nil)
@@ -221,7 +231,7 @@ func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
 	if until := pace.NotBefore(); until.After(due) {
 		due = until
 	}
-	if _, err := p.polls.FinishPoll(ctx, t, due, class); err != nil {
+	if _, err := p.polls.FinishPoll(writeCtx, t, due, class); err != nil {
 		logger.Errorf("VCS poll: %v", err)
 	}
 }
@@ -246,7 +256,29 @@ func (p *Poller) poll(ctx context.Context, conn *models.VCSConnection, t *models
 		return nil // the provider's repositories cannot be polled
 	}
 	r := &repo{conn: conn, target: t, provider: poller}
-	if r.owner, r.name, ok = vcs.RepositoryParts(conn.Provider, t.Repository); !ok {
+	name, err := vcs.ResolveRepositoryIdentity(ctx, provider, conn, repositoryID(t), t.Repository)
+	if errors.Is(err, vcs.ErrRepositoryIdentityNotFound) {
+		return fmt.Errorf("checking the poll target: %w: %w", err,
+			&vcs.CallError{Provider: conn.Provider, Class: models.VCSErrorNotFound})
+	}
+	if err != nil {
+		return err
+	}
+	path := name
+	if conn.Provider == models.VCSProviderGitHub {
+		path = strings.ToLower(path)
+	}
+	if path != t.Repository {
+		owned, err := p.polls.RenameTarget(ctx, t, path)
+		if err != nil {
+			return err
+		}
+		if !owned {
+			return vcs.ErrRepositoryIdentityUnconfirmed
+		}
+		t.Repository = path
+	}
+	if r.owner, r.name, ok = vcs.RepositoryParts(conn.Provider, name); !ok {
 		return &vcs.CallError{Provider: conn.Provider, Class: models.VCSErrorNotFound}
 	}
 	if defaults, ok := provider.(vcs.DefaultBranchPoller); ok && t.PollDefault {
@@ -271,6 +303,13 @@ func (p *Poller) poll(ctx context.Context, conn *models.VCSConnection, t *models
 		errs = append(errs, p.pollTags(ctx, r))
 	}
 	return errors.Join(errs...)
+}
+
+func repositoryID(t *models.VCSPollTarget) string {
+	if t.RepositoryID == nil {
+		return ""
+	}
+	return *t.RepositoryID
 }
 
 // worthAsking reports whether the provider can be expected to answer the next call: nothing failed
@@ -347,7 +386,9 @@ func (p *Poller) pollBranch(ctx context.Context, r *repo, cp *models.VCSRefCheck
 	if head.Commit == cp.Commit && !interrupted {
 		return p.polls.ObserveCheckpoint(ctx, cp.ID, cp.Commit, head.ETag)
 	}
-	claim := p.dispatcher.Claim(ctx)
+	claimCtx, cancelClaim := context.WithDeadline(context.WithoutCancel(ctx), r.target.NextPollAt)
+	defer cancelClaim()
+	claim := p.dispatcher.Claim(claimCtx)
 	defer claim.Release()
 	if taken {
 		claim.Hold(cp.ID, cp.Commit)
@@ -397,6 +438,7 @@ func (p *Poller) pollBranch(ctx context.Context, r *repo, cp *models.VCSRefCheck
 	}
 	_, err := p.dispatcher.Push(ctx, vcsdispatch.PushChange{
 		Targets: []vcsdispatch.Target{target}, Provider: r.conn.Provider, Repository: r.target.Repository, Branch: cp.Branch, DefaultBranch: r.target.DefaultBranch,
+		RepositoryID:   repositoryID(r.target),
 		PreviousCommit: base, Commit: head.Commit, Committer: change.Author, Files: *vcsdispatch.FilesOf(change),
 		// The head was read from the provider just now, so a commit it had before is one it was moved back to.
 		AtHead: true,

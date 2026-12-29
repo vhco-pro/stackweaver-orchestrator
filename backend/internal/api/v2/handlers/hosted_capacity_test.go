@@ -61,7 +61,7 @@ func TestHostedCapacity_ReadByMembers(t *testing.T) {
 	})
 
 	h := NewHostedCapacityHandler(repository.NewOrganizationRepository(f.db), repository.NewAgentPoolRepository(f.db), repository.NewRunRepository(f.db), f.authSvc,
-		rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))
+		rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)), f.admins)
 	r := platformAdminRouter()
 	r.GET("/api/v2/organizations/:name/hosted-capacity", h.Get)
 

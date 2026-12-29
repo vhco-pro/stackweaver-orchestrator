@@ -13,6 +13,7 @@ package ansible
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -169,6 +170,26 @@ func TestCredentialUse_TemplateEditKeepingItsCredentials(t *testing.T) {
 		f.exec(t, "DELETE FROM ansible_job_template_credentials WHERE ansible_job_template_id = ?", f.template)
 		code, body = patch(map[string]any{"extra-vars": map[string]any{"target": "elsewhere"}}, map[string]string{"inventory": f.inventory2}, nil)
 		assertStatus(t, "a template without credentials", code, body, http.StatusOK)
+	})
+
+	t.Run("equivalent numbers stay editable", func(t *testing.T) {
+		reset(t)
+		f.exec(t, "UPDATE ansible_job_templates SET extra_vars = ?::jsonb WHERE id = ?",
+			`{"values":[1e3,1.230e-5,9007199254740993]}`, f.template)
+		f.grant(t, templateEditor(), nil)
+		code, body := patch(map[string]any{
+			"description": "same values",
+			"extra-vars":  json.RawMessage(`{"values":[1e3,1.230e-5,9007199254740993]}`),
+		}, nil, nil)
+		assertStatus(t, "equivalent numbers in different notation", code, body, http.StatusOK)
+		if s := stored(t); s.Description != "same values" || held(t) != 1 {
+			t.Errorf("the edit stored description %q and kept %d credentials", s.Description, held(t))
+		}
+
+		code, body = patch(map[string]any{
+			"extra-vars": json.RawMessage(`{"values":[1e3,1.230e-5,9007199254740992]}`),
+		}, nil, nil)
+		assertCredentialUseRefused(t, "a different large integer", code, body)
 	})
 
 	// Decided on the template as the edit finds it under its lock: a credential attached meanwhile

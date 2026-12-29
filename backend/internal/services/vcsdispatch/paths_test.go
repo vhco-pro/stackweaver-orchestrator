@@ -81,10 +81,14 @@ func TestAnsiblePathRules(t *testing.T) {
 			t.Errorf("inventory %q matches %q = %t, want %t", test.path, test.changed, got, test.want)
 		}
 	}
-	playbook := &models.AnsiblePlaybook{PlaybookPath: "playbooks/site.yml"}
-	if !PlaybookAffected(playbook, Files{Complete: true, Paths: []string{"playbooks/vars.yml"}}) ||
-		PlaybookAffected(playbook, Files{Complete: true, Paths: []string{"playbooks-other/site.yml"}}) {
-		t.Error("the playbook rule did not match exactly its directory")
+	for _, path := range []string{"playbooks/site.yml", "/playbooks/site.yml", "//playbooks/site.yml", "playbooks/./site.yml", "dir/../playbooks/site.yml"} {
+		t.Run(path, func(t *testing.T) {
+			playbook := &models.AnsiblePlaybook{PlaybookPath: path}
+			if !PlaybookAffected(playbook, Files{Complete: true, Paths: []string{"playbooks/vars.yml"}}) ||
+				PlaybookAffected(playbook, Files{Complete: true, Paths: []string{"playbooks-other/site.yml"}}) {
+				t.Error("the playbook rule did not match exactly its directory")
+			}
+		})
 	}
 }
 

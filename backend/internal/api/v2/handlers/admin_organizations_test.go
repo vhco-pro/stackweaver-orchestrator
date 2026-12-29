@@ -20,11 +20,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/core/models"
-	"github.com/michielvha/stackweaver/core/repository"
 )
 
 func (f *platformAdminFixture) adminOrganizationRoutes(router *gin.Engine, admins *platformadmin.Service) {
-	h := NewAdminOrganizationsHandlerV2(repository.NewOrganizationRepository(f.db), admins)
+	h := NewAdminOrganizationsHandlerV2(f.db, admins)
 	router.GET("/api/v2/admin/organizations", h.List)
 	router.GET("/api/v2/admin/organizations/:name", h.Show)
 }

@@ -244,3 +244,42 @@ func retargetAfterMove(t *testing.T, limited bool) {
 	require.NoError(t, db.Take(&stored, "id = ?", newRun.ID).Error)
 	require.Equal(t, models.RunStatusPending, stored.Status)
 }
+
+// A closed pull request cancels the plans of the repository the delivery names by ID: also under a new
+// name, and never those of a workspace that follows another repository which had the name before.
+func TestClosedPullRequestFollowsTheRepositoryID(t *testing.T) {
+	for name, tc := range map[string]struct {
+		renamed    bool
+		deliveryID string
+		want       models.RunStatus
+	}{
+		"renamed repository":                {true, "42", models.RunStatusCancelled},
+		"another repository under the name": {false, "99", models.RunStatusPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			repo := "acme/closed-" + uuid.NewString()[:8]
+			f := newTenant(t, db, repo)
+			require.NoError(t, db.Model(&f.workspace).UpdateColumn("vcs_repository_id", "42").Error)
+			workspace, err := repository.NewWorkspaceRepository(db).GetByID(f.workspace.ID)
+			require.NoError(t, err)
+			run := models.Run{WorkspaceID: workspace.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanOnly}
+			require.NoError(t, repository.NewRunRepository(db).CreateRunCapture(t.Context(), &models.ConfigurationVersion{
+				WorkspaceID: workspace.ID, Status: models.ConfigurationVersionStatusFetching, CommitHash: commitA, Speculative: true, PRNumber: 7,
+			}, &run, workspace, nil))
+
+			delivered := repo
+			if tc.renamed {
+				delivered += "-renamed"
+				t.Cleanup(func() { db.Delete(&models.WebhookEvent{}, "repository = ?", delivered) })
+			}
+			require.NoError(t, newDispatcher(db).CancelPullRequestPlans(t.Context(), PullRequestChange{
+				Targets: TargetsOf([]models.VCSConnection{f.conn}), Provider: models.VCSProviderGitHub,
+				Repository: delivered, RepositoryID: tc.deliveryID, Number: 7, Source: models.VCSChangeSourceWebhook,
+			}))
+			var stored models.Run
+			require.NoError(t, db.Take(&stored, "id = ?", run.ID).Error)
+			require.Equal(t, tc.want, stored.Status)
+		})
+	}
+}

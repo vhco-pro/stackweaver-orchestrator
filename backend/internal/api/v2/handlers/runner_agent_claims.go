@@ -5,6 +5,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -27,7 +28,10 @@ import (
 )
 
 var (
-	errInvalidRunnerJobID     = errors.New("invalid runner job ID")
+	errInvalidRunnerJobID = errors.New("invalid runner job ID")
+	// errRunWaitsForLock refuses a run whose workspace a person or another run holds. It is a claim
+	// conflict to the launcher.
+	errRunWaitsForLock        = fmt.Errorf("the run waits for a lock: %w", repository.ErrClaimConflict)
 	errUpgradeAdmissionPaused = errors.New("launcher admission paused for upgrade")
 	errClaimOrganizationBusy  = errors.New("job organization is busy")
 )
@@ -172,7 +176,10 @@ func (h *RunnerAgentHandler) startExpectedClaim(ctx context.Context, id string, 
 				return err
 			}
 			if !locked {
-				return repository.ErrClaimConflict
+				return errRunWaitsForLock
+			}
+			if err := openApplyAttempt(ctx, tx, run, runnerID); err != nil {
+				return err
 			}
 			target, placement = run, run.Placement
 			usageKind, organizationID = run.ClaimedPhase, run.Workspace.Project.OrganizationID
@@ -228,4 +235,21 @@ func writeRunnerClaimError(c *gin.Context, err error) {
 	default:
 		writeRunnerJobReadError(c, err)
 	}
+}
+
+// openApplyAttempt records what the apply that run's new claim started may still write to its
+// workspace's state: on the state its plan was made from, until one hour past the run timeout. A
+// plan writes no state and has no such record. tx is the claim's transaction, so no claimed apply is
+// without its record.
+func openApplyAttempt(ctx context.Context, tx *gorm.DB, run *models.Run, launcherID uuid.UUID) error {
+	if run.ClaimedPhase != "apply" {
+		return nil
+	}
+	var workspace models.Workspace
+	if err := tx.WithContext(ctx).Preload("Project.Organization").Take(&workspace, "id = ?", run.WorkspaceID).Error; err != nil {
+		return fmt.Errorf("reading the workspace of the claimed apply: %w", err)
+	}
+	timeout := time.Duration(settings.EffectiveWorkspaceRunTimeout(&workspace, settings.RunTimeoutLimits(os.Getenv)).Value) * time.Second
+	_, err := repository.NewApplyAttemptRepository(tx).Open(ctx, run, workspace.Project.OrganizationID, launcherID, timeout, time.Now())
+	return err
 }

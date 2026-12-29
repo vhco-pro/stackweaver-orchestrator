@@ -11,6 +11,7 @@ import (
 	"crypto/md5" //nolint:gosec // TFE's integrity check of a pushed state is an MD5
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -87,12 +88,21 @@ func (f *stateUploadFixture) client(t *testing.T, token string) *tfe.Client {
 // upload creates the workspace's next state version as the CLI does; runID is TFE_RUN_ID.
 func (f *stateUploadFixture) upload(t *testing.T, token, runID string) error {
 	t.Helper()
+	return f.push(t, token, runID, false)
+}
+
+// push is upload, with force as `tofu state push -force` sends it.
+func (f *stateUploadFixture) push(t *testing.T, token, runID string, force bool) error {
+	t.Helper()
 	f.serial++
 	raw := fmt.Appendf(nil, `{"version":4,"terraform_version":"1.10.6","serial":%d,"lineage":"upload-lineage","outputs":{},"resources":[]}`, f.serial)
 	sum := md5.Sum(raw) //nolint:gosec // see the import
 	options := tfe.StateVersionCreateOptions{
 		Lineage: tfe.String("upload-lineage"), Serial: tfe.Int64(f.serial),
 		MD5: tfe.String(hex.EncodeToString(sum[:])), State: tfe.String(base64.StdEncoding.EncodeToString(raw)),
+	}
+	if force {
+		options.Force = tfe.Bool(true)
 	}
 	if runID != "" {
 		options.Run = &tfe.Run{ID: runID}
@@ -113,9 +123,11 @@ func (f *stateUploadFixture) versions(t *testing.T) (n int64) {
 func (f *stateUploadFixture) refusedUpload(t *testing.T, token, runID string) {
 	t.Helper()
 	before := f.versions(t)
-	err := f.upload(t, token, runID)
-	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "conflict") {
-		t.Errorf("the upload answered %v, want a conflict", err)
+	for _, force := range []bool{false, true} {
+		err := f.push(t, token, runID, force)
+		if err == nil || !strings.Contains(strings.ToLower(err.Error()), "conflict") {
+			t.Errorf("the upload with force %t answered %v, want a conflict", force, err)
+		}
 	}
 	if after := f.versions(t); after != before {
 		t.Errorf("a refused upload stored %d versions", after-before)
@@ -221,12 +233,13 @@ func TestStateUpload_NeedsTheCallersOwnLock(t *testing.T) {
 	}
 }
 
-// The state of a run that holds the state lock comes from its runner alone, on the runner's own route
-// (TestUploadState_TakesAStateFromAnApplyOnly).
+// The state of a run that holds the workspace comes from its runner alone, on the runner's own route
+// (TestUploadState_TakesAStateFromAnApplyOnly). Nobody can lock the workspace meanwhile, so nobody can
+// push, with or without force, also once the state lock of a running apply has expired (#1450).
 func TestStateUpload_WhileARunHoldsTheStateLock(t *testing.T) {
 	f := setupStateUpload(t)
 	writers := f.stateWriters(t)
-	run := models.Run{ID: "run-up" + uuid.NewString()[:8] + "0000", WorkspaceID: f.wsInP.ID, Status: models.RunStatusApplying, Operation: models.RunOperationPlanAndApply}
+	run := models.Run{ID: "run-up" + uuid.NewString()[:8] + "0000", WorkspaceID: f.wsInP.ID, Status: models.RunStatusApplying, Operation: models.RunOperationPlanAndApply, HoldsState: true}
 	if err := f.h.db.Create(&run).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -234,20 +247,19 @@ func TestStateUpload_WhileARunHoldsTheStateLock(t *testing.T) {
 	if err := f.h.db.Create(lock).Error; err != nil {
 		t.Fatal(err)
 	}
-	for name, token := range writers {
-		t.Run(name, func(t *testing.T) {
-			f.refusedUpload(t, token, run.ID)
-			f.refusedUpload(t, token, "")
-			client := f.client(t, token)
-			if _, err := client.Workspaces.Lock(t.Context(), f.wsInP.ID, tfe.WorkspaceLockOptions{}); err != nil {
-				t.Fatalf("lock: %v", err)
-			}
-			f.refusedUpload(t, token, run.ID)
-			f.refusedUpload(t, token, "")
-			if _, err := client.Workspaces.Unlock(t.Context(), f.wsInP.ID); err != nil {
-				t.Fatalf("unlock: %v", err)
-			}
-		})
+	for _, expires := range []time.Duration{time.Hour, -time.Hour} {
+		if err := f.h.db.Model(lock).Update("expires_at", time.Now().Add(expires)).Error; err != nil {
+			t.Fatal(err)
+		}
+		for name, token := range writers {
+			t.Run(fmt.Sprintf("%s, state lock expiring in %s", name, expires), func(t *testing.T) {
+				f.refusedUpload(t, token, run.ID)
+				if _, err := f.client(t, token).Workspaces.Lock(t.Context(), f.wsInP.ID, tfe.WorkspaceLockOptions{}); !errors.Is(err, tfe.ErrWorkspaceLocked) {
+					t.Fatalf("locking during the apply: %v, want it refused as already locked", err)
+				}
+				f.refusedUpload(t, token, "")
+			})
+		}
 	}
 	t.Run("the run's job token has no access to this route", func(t *testing.T) {
 		_, token, err := f.keys.CreateJobToken(f.org.ID, nil, apikey.JobPrincipal{Kind: models.JobTypeTofuRun, JobID: run.ID, RunnerID: uuid.New(), Attempt: 1}, time.Now().Add(time.Hour))

@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/api/v2/runner/jobs/:id/kept-state",
+  "request": {
+    "content_type": "application/octet-stream",
+    "binary": true
+  },
+  "status": 200,
+  "response": {
+    "meta": {
+      "id": "\u003cuuid\u003e"
+    }
+  }
+}

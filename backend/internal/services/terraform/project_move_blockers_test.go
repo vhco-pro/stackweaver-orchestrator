@@ -76,6 +76,33 @@ func TestProjectMoveBlockers(t *testing.T) {
 		w.Project.DefaultAgentPoolID = &poolID
 	}
 	withImage := func(w *models.Workspace) { w.Project.TofuRunImageID = &image.ID }
+	limitedConnection := func(t *testing.T, project *models.Project) *models.VCSConnection {
+		t.Helper()
+		conn := &models.VCSConnection{
+			OrganizationID: org.ID, Provider: models.VCSProviderGitHub, AccountName: "limited",
+			InstallationID: uuid.NewString(), OrganizationScoped: new(false),
+		}
+		create(t, conn)
+		allowed := db.Model(conn).Omit("AllowedProjects.*").Association("AllowedProjects")
+		if err := allowed.Append(project); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := allowed.Clear(); err != nil {
+				t.Errorf("clearing the allowed projects of the connection: %v", err)
+			}
+		})
+		return conn
+	}
+	grantCredential := func(t *testing.T, conn *models.VCSConnection) {
+		t.Helper()
+		credential := &models.GitCredential{
+			OrganizationID: org.ID, Kind: models.GitCredentialKindGitHubApp, Name: "limited",
+			Host: "github.com", PathPrefix: "acme", VCSConnectionID: &conn.ID,
+		}
+		create(t, credential)
+		create(t, &models.GitCredentialWorkspace{GitCredentialID: credential.ID, WorkspaceID: ws.ID})
+	}
 	for _, tc := range []struct {
 		name    string
 		prepare func(*testing.T, *models.Workspace)
@@ -104,6 +131,18 @@ func TestProjectMoveBlockers(t *testing.T) {
 		}},
 		{name: "disallowed image registry", prepare: func(_ *testing.T, w *models.Workspace) { withImage(w) }, want: []string{"run-image"}},
 		{name: "missing image", prepare: func(_ *testing.T, w *models.Workspace) { w.RunImageID = &unknown }, want: []string{"run-image"}},
+		{name: "repository connection limited to the source", prepare: func(t *testing.T, w *models.Workspace) {
+			w.VCSConnectionID = &limitedConnection(t, source).ID
+		}, want: []string{"vcs-connection"}},
+		{name: "repository connection limited to the destination", prepare: func(t *testing.T, w *models.Workspace) {
+			w.VCSConnectionID = &limitedConnection(t, dest).ID
+		}},
+		{name: "Git credential of a connection limited to the source", prepare: func(t *testing.T, _ *models.Workspace) {
+			grantCredential(t, limitedConnection(t, source))
+		}, want: []string{"git-credential-connection"}},
+		{name: "Git credential of a connection limited to the destination", prepare: func(t *testing.T, _ *models.Workspace) {
+			grantCredential(t, limitedConnection(t, dest))
+		}},
 		{name: "run waiting for confirmation", prepare: func(t *testing.T, w *models.Workspace) {
 			create(t, &models.Run{WorkspaceID: w.ID, Status: models.RunStatusPlanned})
 		}, want: []string{"unfinished-run"}},
@@ -134,6 +173,15 @@ func TestProjectMoveBlockers(t *testing.T) {
 				AuthorizedAt: now, ExecutionDeadline: now, ReportDeadline: now,
 			})
 		}, want: []string{"state-write-hold"}},
+		{name: "canceled apply that still holds the state", prepare: func(t *testing.T, w *models.Workspace) {
+			create(t, &models.Run{WorkspaceID: w.ID, Status: models.RunStatusCancelled, ClaimedPhase: "apply", HoldsState: true})
+		}, want: []string{"unfinished-run"}},
+		{name: "timed-out apply that has not confirmed its stop", prepare: func(t *testing.T, w *models.Workspace) {
+			create(t, &models.Run{WorkspaceID: w.ID, Status: models.RunStatusErrored, ClaimedPhase: "apply", HoldsState: true})
+		}, want: []string{"unfinished-run"}},
+		{name: "canceled apply that has reported", prepare: func(t *testing.T, w *models.Workspace) {
+			create(t, &models.Run{WorkspaceID: w.ID, Status: models.RunStatusCancelled, ClaimedPhase: "apply"})
+		}},
 		{name: "pending run and image", prepare: func(t *testing.T, w *models.Workspace) {
 			withImage(w)
 			create(t, &models.Run{WorkspaceID: w.ID, Status: models.RunStatusPending})
@@ -160,9 +208,6 @@ func TestProjectMoveBlockers(t *testing.T) {
 			}
 		})
 	}
-	t.Run("project-limited VCS connection", func(t *testing.T) {
-		t.Skip("Pending docs/internal/plans/features/vcs/project-limited-vcs-connections.md")
-	})
 	t.Run("binding's allowed projects", func(t *testing.T) {
 		t.Skip("Pending docs/internal/plans/infrastructure/runners/scoped-cloud-identities.md")
 	})

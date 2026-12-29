@@ -979,6 +979,7 @@ func (s *slotWorld) applySettings(t *testing.T) {
 	// and the recorder has no real Azure DevOps; it records the create as a client with a valid
 	// token sees it.
 	acceptAzureDevOpsTokens(t)
+	serveGoldenGitHubRepositories(t)
 
 	// A marker in the worktree means a slot was claimed, not that it was provisioned. The
 	// storage client fails to construct when its bucket is missing (the dev key may not create
@@ -1016,9 +1017,10 @@ func (s *slotWorld) runWrite(t *testing.T, wc writeCase) (writeFixture, []byte, 
 func (s *slotWorld) sendCase(t *testing.T, ec errorCase) (int, []byte, error) {
 	t.Helper()
 	held := s.r.bucketKeys(t)
-	defer s.r.removeAddedSince(t, held)
+	t.Cleanup(func() { s.r.removeAddedSince(t, held) })
 	w, done := s.r.open(t, "case/"+ec.label())
-	defer done()
+	// Preparation can register lock release and request joins. Run them before closing the copy.
+	t.Cleanup(done)
 	req, err := caseRequest(t, w, ec)
 	if err != nil {
 		return 0, nil, err

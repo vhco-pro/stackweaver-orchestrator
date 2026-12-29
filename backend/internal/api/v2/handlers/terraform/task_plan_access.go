@@ -14,6 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 	"gorm.io/gorm"
 )
 
@@ -63,7 +64,7 @@ func (h *RunTaskHandlerV2) PlanData(c *gin.Context) {
 		task.PlanData = req
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[taskPlanDataAttributes]{
-		ID: task.ID, Type: taskPlanDataType, Attributes: taskPlanDataAttributes{PlanData: task.PlanData},
+		ID: task.ID, Type: taskPlanDataType, Attributes: taskPlanDataAttributes{PlanData: runtask.EffectivePlanData(task.PlanData)},
 	})
 }
 

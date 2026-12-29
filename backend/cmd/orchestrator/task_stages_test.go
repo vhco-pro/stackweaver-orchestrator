@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 )
 
 // The run-task payload names the run's creation as the UTC instant ending in Z, whatever zone the
@@ -31,5 +33,38 @@ func TestRunTaskBase_RunCreatedAtIsUTC(t *testing.T) {
 	}
 	if base.WorkspaceWorkingDirectory != "infra" || base.OrganizationName != "acme" || base.Stage != "pre_plan" {
 		t.Errorf("shared fields not carried: %+v", base)
+	}
+}
+
+func TestTaskRequestOffersTheInputsForItsStageAndSetting(t *testing.T) {
+	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "false")
+	terraform.SetTaskTokenSecret([]byte("fixture-only-task-signature-key"))
+	t.Cleanup(func() { terraform.SetTaskTokenSecret(nil) })
+	archive := "https://stackweaver.example/archive"
+	run := &models.Run{
+		ID: "run-fixture", WorkspaceID: "ws-fixture",
+		PlanOutput: models.PlanOutput{"format_version": "1.2"},
+	}
+	for _, tc := range []struct {
+		name, phase, setting string
+		wantArchive          bool
+	}{
+		{"structure after plan", models.TaskStagePostPlan, models.TaskPlanStructure, false},
+		{"default after plan", models.TaskStagePostPlan, "", false},
+		{"before plan", models.TaskStagePrePlan, models.TaskPlanFull, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stage := &models.TaskStage{ID: "ts-fixture", RunID: run.ID, Stage: tc.phase}
+			result := &models.TaskResult{ID: "taskrs-fixture", TaskStageID: stage.ID, PlanData: tc.setting}
+			payload, _, refusal := (&taskStageDeps{}).requestFor(t.Context(), runtask.Request{
+				ConfigurationVersionDownloadURL: &archive,
+			}, stage, run, result)
+			if refusal != "" || payload.AccessToken == "" {
+				t.Fatalf("expected a task access token, got %q", refusal)
+			}
+			if got := payload.ConfigurationVersionDownloadURL != nil; got != tc.wantArchive {
+				t.Errorf("configuration archive offered = %t, want %t", got, tc.wantArchive)
+			}
+		})
 	}
 }

@@ -310,11 +310,10 @@ func (h *RunnerAgentHandler) GetJobPullCredential(c *gin.Context) {
 		}
 		return
 	}
-	password := ""
-	if cred.Password != "" && h.cryptoService != nil {
-		if p, err := h.cryptoService.Decrypt(cred.Password); err == nil {
-			password = p
-		}
+	password, err := ansible.OpenCredentialSecret(&cred, "password", cred.Password, h.openSecret)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
+		return
 	}
 	c.JSON(http.StatusOK, runnercontract.PullCredential{Registry: imageRegistryHost(img.Image), Username: cred.Username, Password: password})
 }

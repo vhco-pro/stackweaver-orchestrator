@@ -22,7 +22,7 @@ func init() {
 					method, path = http.MethodPost, "/api/v2/organizations/:name/ansible/inventories"
 					attributes["name"] = "golden-refused"
 				}
-				return w.jsonRequest(t, method, w.path(path), document("inventories", attributes))
+				return w.jsonRequest(t, method, w.path(path), document("ansible-inventories", attributes))
 			},
 		}
 	}

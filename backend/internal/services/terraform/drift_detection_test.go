@@ -114,3 +114,17 @@ func TestExecuteDriftCheck_MarksAssessment(t *testing.T) {
 		t.Fatal("the drift check's run is not marked as an assessment")
 	}
 }
+
+// A drift check of a locked workspace is skipped until the next one is due.
+func TestExecuteDriftCheck_SkipsALockedWorkspace(t *testing.T) {
+	runs := &fakeDriftRuns{}
+	s := &DriftDetectionService{runRepo: runs, configVersionRepo: &fakeDriftConfigVersions{
+		cv: &models.ConfigurationVersion{ID: "cv-1", Status: models.ConfigurationVersionStatusUploaded},
+	}}
+	if err := s.executeDriftCheck(t.Context(), &models.Workspace{ID: "ws-1", Name: "ws", Locked: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs.created) != 0 {
+		t.Errorf("a locked workspace got %d drift runs, want none", len(runs.created))
+	}
+}

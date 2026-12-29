@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -72,12 +73,20 @@ func (h *RunnerAgentHandler) getJobCacheBlob(c *gin.Context, rest string) {
 	if !cacheKey(c, kind, sum) {
 		return
 	}
-	org, pool, ok := h.jobOrgAndPool(c)
-	if !ok {
+	org, pool, lockJob := h.jobCacheScope(c)
+	if lockJob == nil {
 		return
 	}
 	var entry models.CacheEntry
 	err := poolCache(h.db, org, pool).Where("kind = ? AND sha256 = ?", kind, sum).First(&entry).Error
+	// Close the transaction before sending a refusal or opening the object. The commit admits
+	// the download, and a stream admitted before cancellation may finish.
+	held := holdResponse(c)
+	authorized := h.finalizeHandout(c, org, lockJob, nil)
+	held.release()
+	if !authorized {
+		return
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeRunnerForbidden(c, "the job's agent pool holds no such cache entry")
 		return
@@ -89,10 +98,9 @@ func (h *RunnerAgentHandler) getJobCacheBlob(c *gin.Context, rest string) {
 	h.serveCacheEntry(c, &entry)
 }
 
-// jobOrgAndPool authorizes the caller for the job its route names and returns the job's
-// organization and agent pool: a run, an Ansible job or a work item, by the job token's kind (or the id's shape for
-// an agent that predates the job token).
-func (h *RunnerAgentHandler) jobOrgAndPool(c *gin.Context) (uuid.UUID, *uuid.UUID, bool) {
+// jobCacheScope authorizes the caller for the job its route names and returns the job's
+// organization, pool and final authorization check. A nil check means the request was refused.
+func (h *RunnerAgentHandler) jobCacheScope(c *gin.Context) (uuid.UUID, *uuid.UUID, func(*gorm.DB) bool) {
 	id := c.Param("id")
 	kind := models.JobTypeTofuRun
 	if p, isJob := callingJob(c); isJob {
@@ -106,43 +114,62 @@ func (h *RunnerAgentHandler) jobOrgAndPool(c *gin.Context) (uuid.UUID, *uuid.UUI
 	case models.JobTypeWorkItem:
 		item, ok := h.loadWorkItem(c, id)
 		if !ok || !h.authorizeRunnerForWorkItem(c, item, true) {
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
-		return item.OrganizationID, item.AgentPoolID, true
+		return item.OrganizationID, item.AgentPoolID, func(tx *gorm.DB) bool {
+			if err := ansible.LockWorkItemInventory(tx, item.ID); err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return false
+			}
+			return lockHeldWorkItem(c, tx, item)
+		}
 	case models.JobTypeAnsibleJob:
 		jobID, err := uuid.Parse(id)
 		if err != nil || h.ansibleJobRepo == nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Job not found")
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
 		job, err := h.ansibleJobRepo.WithContext(c.Request.Context()).GetByID(jobID)
 		if err != nil {
 			writeRunnerJobReadError(c, err)
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
 		if !h.authorizeRunnerForAnsibleJob(c, job, true) {
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
 		org, pool, err := h.ansibleJobOrgAndPool(job)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
-		return org, pool, true
+		return org, pool, func(tx *gorm.DB) bool {
+			var current models.AnsibleJob
+			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&current, "id = ?", job.ID).Error; err != nil {
+				writeRunnerJobReadError(c, err)
+				return false
+			}
+			if current.Attempt != job.Attempt || current.RunnerID == nil || *current.RunnerID != *job.RunnerID {
+				writeHandoutTerminal(c, "the job is no longer held by this attempt")
+				return false
+			}
+			scoped := *h
+			scoped.db = tx
+			return scoped.authorizeRunnerForAnsibleJob(c, &current, true) && !refuseFinishedAnsibleJob(c, &current)
+		}
 	case models.JobTypeTofuRun:
 		run, ok := h.loadRunForJob(c)
 		if !ok {
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
 		org, pool, err := h.runOrgAndPool(run)
 		if err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return uuid.Nil, nil, false
+			return uuid.Nil, nil, nil
 		}
-		return org, pool, true
+		return org, pool, h.lockActiveRun(c, run)
 	}
 	jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Job not found")
-	return uuid.Nil, nil, false
+	return uuid.Nil, nil, nil
 }
 
 // serveCacheEntry streams an entry and records its use.

@@ -283,6 +283,7 @@
           "rolling_update": true
         },
         "forks": 10,
+        "has-host-config-key": false,
         "host-config-key": "",
         "identity-binding-id": null,
         "job-slice-count": 2,
@@ -304,6 +305,14 @@
       },
       "id": "\u003cuuid\u003e",
       "relationships": {
+        "credentials": {
+          "data": [
+            {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-credentials"
+            }
+          ]
+        },
         "inventory": {
           "data": {
             "id": "\u003cuuid\u003e",

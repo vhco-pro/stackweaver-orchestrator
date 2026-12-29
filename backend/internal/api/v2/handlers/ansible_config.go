@@ -54,13 +54,15 @@ type AnsibleConfigRequest struct {
 	} `json:"data" binding:"required"`
 }
 
+const ansibleConfigType = "ansible-configs"
+
 // buildAnsibleConfigResponse renders the standard JSON:API resource object
 // (#608): attributes nested and dasherized, scope parents expressed as
 // relationships rather than flat *_id attributes.
 func buildAnsibleConfigResponse(config *models.AnsibleConfig) jsonapi.Resource[AnsibleConfigAttributes] {
 	resp := jsonapi.Resource[AnsibleConfigAttributes]{
 		ID:   config.ID.String(),
-		Type: "ansible-configs",
+		Type: ansibleConfigType,
 		Attributes: AnsibleConfigAttributes{
 			Scope:         config.Scope(),
 			ConfigContent: config.ConfigContent,
@@ -202,6 +204,10 @@ func (h *AnsibleConfigHandler) UpsertByOrganization(c *gin.Context) {
 	var req AnsibleConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != ansibleConfigType {
+		jsonapi.WriteWrongType(c, ansibleConfigType, req.Data.Type)
 		return
 	}
 	if _, err := ansible.SplitStoredCfg(req.Data.Attributes.ConfigContent); err != nil {
@@ -367,6 +373,10 @@ func (h *AnsibleConfigHandler) UpsertByProject(c *gin.Context) {
 	var req AnsibleConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != ansibleConfigType {
+		jsonapi.WriteWrongType(c, ansibleConfigType, req.Data.Type)
 		return
 	}
 	if _, err := ansible.SplitStoredCfg(req.Data.Attributes.ConfigContent); err != nil {

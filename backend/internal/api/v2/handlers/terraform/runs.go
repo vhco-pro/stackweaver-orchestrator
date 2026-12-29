@@ -351,15 +351,25 @@ func runAutoApply(attrs *RunCreateAttributes, workspaceAutoApply bool) bool {
 	return workspaceAutoApply
 }
 
-// mayApplyRuns reports whether the user may confirm runs in the workspace: the granular runs
-// permission and workspace write, both required, as the apply action checks.
-func (h *RunHandlerV2) mayApplyRuns(c *gin.Context, userID uuid.UUID, workspace *models.Workspace) (bool, error) {
-	ctx := c.Request.Context()
-	hasRuns, err := h.rbacService.CheckResourcePermission(ctx, userID, rbac.ResourceTypeTerraformWorkspace, workspace.ID, rbac.PermissionRuns, &workspace.ProjectID)
-	if err != nil || !hasRuns {
-		return false, err
+// checkForceRunPermission checks the additional right needed for a force action after Apply.
+func (h *RunHandlerV2) checkForceRunPermission(ctx context.Context, userID uuid.UUID, workspace *models.Workspace, action string) (bool, error) {
+	switch action {
+	case "force-cancel":
+		return h.rbacService.CheckWorkspaceAdminPermission(ctx, userID, workspace.ID, workspace.ProjectID)
+	case "force-execute":
+		return h.rbacService.CheckWorkspacePermission(ctx, userID, workspace.ID, rbac.PermissionWorkspaceWrite, workspace.ProjectID)
+	default:
+		return false, fmt.Errorf("checking permission for unknown force action %q", action)
 	}
-	return h.rbacService.CheckResourcePermission(ctx, userID, rbac.ResourceTypeTerraformWorkspace, workspace.ID, rbac.PermissionWorkspaceWrite, &workspace.ProjectID)
+}
+
+const queuePlanRefusal = "You need permission to queue plans in this workspace."
+
+func runPermissionRefusal(ctx context.Context, detail string) string {
+	if rbac.IsOrganizationToken(ctx) {
+		return detail + " An organization token cannot queue or act on runs; use a team token."
+	}
+	return detail
 }
 
 // runPermissionsKey is the gin context key of the request's run permissions, by workspace.
@@ -367,9 +377,8 @@ const runPermissionsKey = "run_permissions_by_workspace"
 
 // runPermissions is what the caller may do to runs of the run's workspace: TFE's run
 // `permissions`, which describe the caller's rights whatever the run's status (the run's
-// `actions` say what its status accepts). can-apply is the apply action's own check; cancel,
-// discard, force-cancel and force-execute take the run apply permission authorizeRun checks. The
-// answer is kept for the request, so a list of a workspace's runs asks once.
+// `actions` say what its status accepts). All actions require Apply, with an additional
+// permission for either force action. A list of a workspace's runs checks once per request.
 func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermissions {
 	if c == nil || h.rbacService == nil || h.workspaceRepo == nil {
 		return RunPermissions{}
@@ -397,11 +406,13 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 		byWorkspace[run.WorkspaceID] = p
 		return p
 	}
-	if mayApply, err := h.mayApplyRuns(c, user.ID, workspace); err == nil {
-		p.CanApply = mayApply
-	}
-	if mayAct, err := h.rbacService.CheckRunPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "apply"); err == nil && mayAct {
-		p.CanCancel, p.CanDiscard, p.CanForceCancel, p.CanForceExecute = true, true, true, true
+	ctx := c.Request.Context()
+	if mayApply, err := h.rbacService.CheckRunPermission(ctx, user.ID, workspace.ID, workspace.ProjectID, "apply"); err == nil && mayApply {
+		p.CanApply, p.CanCancel, p.CanDiscard = true, true, true
+		mayForceCancel, err := h.checkForceRunPermission(ctx, user.ID, workspace, "force-cancel")
+		p.CanForceCancel = err == nil && mayForceCancel
+		mayForceExecute, err := h.checkForceRunPermission(ctx, user.ID, workspace, "force-execute")
+		p.CanForceExecute = err == nil && mayForceExecute
 	}
 	byWorkspace[run.WorkspaceID] = p
 	return p
@@ -410,10 +421,14 @@ func (h *RunHandlerV2) runPermissions(c *gin.Context, run *models.Run) RunPermis
 // runCollection is runResource for a list of runs. A list loads its runs without their plan
 // documents, so each run's has-changes comes from PostgreSQL (PlanIndicatesChangesByID) through
 // the same runReportsChanges gate hasChanges applies, as the workspace list does (#808).
-func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonapi.Resource[RunAttributes] {
+func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsonapi.Resource[RunAttributes], error) {
 	ids := make([]string, len(runs))
 	for i := range runs {
 		ids[i] = runs[i].ID
+	}
+	stageIDs, err := h.taskStageRepo.WithContext(c.Request.Context()).IDsByRuns(ids)
+	if err != nil {
+		return nil, err
 	}
 	changes, err := h.runRepo.PlanIndicatesChangesByID(ids)
 	if err != nil {
@@ -449,7 +464,7 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonap
 		if run.Workspace.ProjectID != uuid.Nil {
 			projects[run.WorkspaceID] = run.Workspace.ProjectID
 		}
-		out[i] = formatRunResponse(run, c, h.configVersionRepo, sourceConnection)
+		out[i] = formatRunResponse(run, c, h.configVersionRepo, sourceConnection, runTaskStageRelationship(stageIDs[run.ID]))
 		if out[i].Attributes.AddressesRedacted {
 			exact, checked := fullPlan[run.WorkspaceID]
 			if !checked {
@@ -463,18 +478,31 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) []jsonap
 		out[i].Attributes.Permissions = h.runPermissions(c, &runs[i])
 		out[i].Attributes.HasChanges = changes[runs[i].ID] && runReportsChanges(runs[i].Operation, runs[i].Status)
 	}
-	return out
+	return out, nil
 }
 
 // runResource is the run resource as the caller sees it: formatRunResponse with the caller's
 // permissions.
-func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run) jsonapi.Resource[RunAttributes] {
-	res := formatRunResponse(run, c, h.configVersionRepo, h.runSourceConnection)
+func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run, taskStages *jsonapi.ManyRelationship) jsonapi.Resource[RunAttributes] {
+	res := formatRunResponse(run, c, h.configVersionRepo, h.runSourceConnection, taskStages)
 	res.Attributes.Permissions = h.runPermissions(c, run)
 	if res.Attributes.AddressesRedacted && h.canReadPrivatePlan(c, run) {
 		exactRunAddresses(&res.Attributes, run)
 	}
+	forceable, err := h.runRepo.HoldCanBeForced(run)
+	if err != nil {
+		logger.Warnf("Reading whether the cancel of run %s can be forced: %v", run.ID, err)
+	}
+	res.Attributes.Actions.IsForceCancelable = forceable
 	return res
+}
+
+func runTaskStageRelationship(ids []string) *jsonapi.ManyRelationship {
+	data := make([]jsonapi.ResourceID, 0, len(ids))
+	for _, id := range ids {
+		data = append(data, jsonapi.ResourceID{ID: id, Type: "task-stages"})
+	}
+	return &jsonapi.ManyRelationship{Data: data}
 }
 
 func exactRunAddresses(attrs *RunAttributes, run *models.Run) {
@@ -555,7 +583,7 @@ func runCreateSource(c *gin.Context) string {
 // The status, actions, status-timestamps and the plan and apply relationships follow the TFE run
 // lifecycle (run_lifecycle.go). permissions is left for the caller, who knows who is asking:
 // RunHandlerV2.runResource fills it.
-func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repository.ConfigurationVersionRepository, sourceConnection func(context.Context, *models.ConfigurationVersion) *models.VCSConnection) jsonapi.Resource[RunAttributes] {
+func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repository.ConfigurationVersionRepository, sourceConnection func(context.Context, *models.ConfigurationVersion) *models.VCSConnection, taskStages *jsonapi.ManyRelationship) jsonapi.Resource[RunAttributes] {
 	// The run's source is stored when it is queued (models.RunSourceOf).
 	runSource := models.RunSourceOf(run)
 	var configVersion *models.ConfigurationVersion
@@ -670,9 +698,10 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 	plan := jsonapi.ToOne(run.ID, "plans")
 	apply := jsonapi.ToOne(run.ID, "applies")
 	relationships := RunRelationships{
-		Workspace: jsonapi.ToOne(run.WorkspaceID, "workspaces"),
-		Plan:      &plan,
-		Apply:     &apply,
+		TaskStages: taskStages,
+		Workspace:  jsonapi.ToOne(run.WorkspaceID, "workspaces"),
+		Plan:       &plan,
+		Apply:      &apply,
 	}
 	if run.ConfigurationVersionID != nil {
 		r := jsonapi.ToOne(*run.ConfigurationVersionID, "configuration-versions")
@@ -789,49 +818,22 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		return
 	}
 
-	// CRITICAL: Check if user has permission to create/plan runs
-	// Viewers should NOT be able to create runs - they only have RunRead permission, not RunWrite
-	// Creating a plan run requires both PermissionRuns (granular) AND PermissionWorkspaceWrite
-	// Check granular runs permission first
-	hasRunsPermission, err := h.rbacService.CheckResourcePermission(
-		c.Request.Context(),
-		userID,
-		rbac.ResourceTypeTerraformWorkspace,
-		workspaceID,
-		rbac.PermissionRuns, // Granular permission for runs
-		&workspace.ProjectID,
-	)
+	ctx := c.Request.Context()
+	canPlan, err := h.rbacService.CheckRunPermission(ctx, userID, workspaceID, workspace.ProjectID, "plan")
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		apierror.Internal(c, "Checking permission to queue plans", err)
 		return
 	}
-	// Also check workspace write permission - viewers don't have this
-	hasWorkspaceWrite, err := h.rbacService.CheckResourcePermission(
-		c.Request.Context(),
-		userID,
-		rbac.ResourceTypeTerraformWorkspace,
-		workspaceID,
-		rbac.PermissionWorkspaceWrite, // Required to create/modify runs
-		&workspace.ProjectID,
-	)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	// Both permissions required - viewers have neither PermissionRuns nor PermissionWorkspaceWrite
-	if !hasRunsPermission || !hasWorkspaceWrite {
-		apierror.RefuseInProject(c, h.rbacService, userID, workspace.ProjectID, "You do not have permission to create runs in this workspace. Viewers can only view runs, not create or plan them.", "Workspace not found")
+	if !canPlan {
+		apierror.RefuseInProject(c, h.rbacService, userID, workspace.ProjectID, runPermissionRefusal(ctx, queuePlanRefusal), "Workspace not found")
 		return
 	}
 
-	// Check if workspace is manually locked
-	// If locked, new runs cannot be created until user unlocks it
-	if workspace.Locked {
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is locked. Unlock the workspace to create new runs.")
-		return
-	}
+	// A locked workspace still takes new runs, as in TFE. A run that writes state stays pending until
+	// the workspace is unlocked; a plan-only run ignores the lock (#1450). The wait is enforced where
+	// runs are offered and claimed, so it covers the runs webhooks and run triggers create too.
 
-	// After the authorization and lock checks, like the destroy check below, so a caller who may not
+	// After the authorization checks, like the destroy check below, so a caller who may not
 	// create runs here still gets the 404, 403 or 409 it always got.
 	attrs := &req.Data.Attributes
 	if detail := unsupportedRunOptionsDetail(attrs); detail != "" {
@@ -868,10 +870,9 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	// only here: this handler is the single place a destroy run is created.
 	//
 	// The position is deliberate. It comes after the workspace lookup, the token's organization
-	// binding, the RBAC checks and the lock check, so a caller who may not create runs here still
-	// gets the 404 or 403 it always got and learns nothing about the setting, and a locked
-	// workspace still answers 409. It keys on the resolved operation, not on the `is-destroy`
-	// attribute, so it follows whatever resolveRunOperation decides is a destroy.
+	// binding and the RBAC checks, so a caller who may not create runs here still gets the 404 or
+	// 403 it always got and learns nothing about the setting. It keys on the resolved operation, not
+	// on the `is-destroy` attribute, so it follows whatever resolveRunOperation decides is a destroy.
 	//
 	// No primary source states the status or body Terraform Enterprise answers with. The 422 and
 	// its wording are ours: 422 is what this API uses for a well-formed request that a resource's
@@ -881,12 +882,9 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		return
 	}
 
-	// A destroy run has no speculative form yet: resolveRunOperation gives is-destroy precedence,
-	// so a request that also sends plan-only true would otherwise become an applyable destroy, and
-	// on an auto-apply workspace destroy the infrastructure the caller only meant to preview. The
-	// request is refused rather than run with either attribute dropped. Same position and status
-	// as the allow-destroy-plan check above; a destroy on a speculative configuration version is
-	// refused below, once the version is read.
+	// resolveRunOperation gives is-destroy precedence. Refuse an explicit plan-only true so the
+	// destroy never applies when the request asked for a preview. A destroy of a speculative
+	// configuration can omit plan-only, as checked below after reading the version.
 	if req.Data.Attributes.IsDestroy != nil && *req.Data.Attributes.IsDestroy &&
 		req.Data.Attributes.PlanOnly != nil && *req.Data.Attributes.PlanOnly {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", destroyPlanOnlyDetail)
@@ -933,6 +931,24 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", speculativeConfigurationApplyDetail)
 			return
 		}
+	}
+	canApply, err := h.rbacService.CheckRunPermission(ctx, userID, workspaceID, workspace.ProjectID, "apply")
+	if err != nil {
+		apierror.Internal(c, "Checking permission to apply runs", err)
+		return
+	}
+	if operation == models.RunOperationDestroy && !speculative && !canApply {
+		apierror.RefuseInProject(c, h.rbacService, userID, workspace.ProjectID, "You need permission to apply runs to queue a destroy run.", "Workspace not found")
+		return
+	}
+
+	if configVersionID == nil && workspace.VCSConnectionID == nil && workspace.VCSRepository != "" {
+		detail := "The workspace's VCS connection was removed."
+		if account := workspace.VCSDetachedAccountName; account != nil && *account != "" {
+			detail = fmt.Sprintf("The workspace's VCS connection was removed for account %q.", *account)
+		}
+		jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, detail)
+		return
 	}
 
 	// A run of a VCS-backed workspace created without a configuration version clones nothing here
@@ -1002,8 +1018,8 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 			writeWorkspaceProjectChanged(c)
 		}
 	}
-	reuse := !attrs.carriesRunOptions()
-	if fetching == nil {
+	reuse := canApply && !attrs.carriesRunOptions()
+	if canApply && fetching == nil {
 		var duplicate *models.Run
 		err = runRepo.WithWorkspaceProject(workspaceID, workspace.ProjectID, func(locked *repository.RunRepository, versions *repository.ConfigurationVersionRepository) {
 			tfservice.AutoCancelConflictingRuns(locked, workspaceID, supersedes)
@@ -1039,15 +1055,13 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 			return
 		}
 		if duplicate != nil {
-			jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, duplicate))
+			jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, duplicate, nil))
 			return
 		}
 	}
 
-	// TFE's exception, a run queued by a user who may not apply runs in the workspace does not
-	// auto-apply, holds without a check of its own: creating a run takes the same runs and
-	// workspace write permissions as applying one (see mayApplyRuns), checked above.
-	autoApply := runAutoApply(&req.Data.Attributes, workspace.AutoApply)
+	// A caller with only Plan can queue a confirmable run. Save no automatic apply intent.
+	autoApply := canApply && runAutoApply(attrs, workspace.AutoApply)
 	logger.Infof("Run creation: operation=%s applyable=%v auto_apply=%v", operation, applyable, autoApply)
 
 	// TFE execution-settings inheritance, resolved at run time down the chain
@@ -1078,17 +1092,15 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		Message:                req.Data.Attributes.Message,
 		AutoApplyAfterPlan:     applyable, // the "has an apply phase" marker; see above
 		AutoApply:              autoApply, // go-tfe `auto-apply`, defaulting to the workspace's
-		AutoApplyExplicit:      req.Data.Attributes.AutoApply != nil && *req.Data.Attributes.AutoApply,
-		// TFE's `allow-empty-apply`. It acts only on a run with an apply phase (Run.AppliesEmptyPlan)
-		// and needs no check of its own: creating a run takes the same permissions as applying one.
-		AllowEmptyApply: req.Data.Attributes.AllowEmptyApply != nil && *req.Data.Attributes.AllowEmptyApply,
-		Source:          runCreateSource(c),
-		TargetAddrs:     attrs.TargetAddrs,
-		ReplaceAddrs:    attrs.ReplaceAddrs,
-		SkipRefresh:     attrs.Refresh != nil && !*attrs.Refresh,
-		RefreshOnly:     attrs.RefreshOnly != nil && *attrs.RefreshOnly,
-		Variables:       sealedVariables,
-		AgentPoolID:     effectiveAgentPoolID, // workspace pool, or the inherited project default
+		AutoApplyExplicit:      canApply && attrs.AutoApply != nil && *attrs.AutoApply,
+		AllowEmptyApply:        canApply && attrs.AllowEmptyApply != nil && *attrs.AllowEmptyApply,
+		Source:                 runCreateSource(c),
+		TargetAddrs:            attrs.TargetAddrs,
+		ReplaceAddrs:           attrs.ReplaceAddrs,
+		SkipRefresh:            attrs.Refresh != nil && !*attrs.Refresh,
+		RefreshOnly:            attrs.RefreshOnly != nil && *attrs.RefreshOnly,
+		Variables:              sealedVariables,
+		AgentPoolID:            effectiveAgentPoolID, // workspace pool, or the inherited project default
 	}
 
 	create := func() error { return runRepo.Create(run, workspace.ProjectID) }
@@ -1096,7 +1108,9 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 		// The fetching version and the run are created in one transaction: neither exists alone.
 		create = func() error {
 			return runRepo.CreateRunCapture(c.Request.Context(), fetching, run, workspace, func(runs *repository.RunRepository) {
-				tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
+				if canApply {
+					tfservice.AutoCancelConflictingRuns(runs, workspaceID, supersedes)
+				}
 			})
 		}
 	}
@@ -1137,7 +1151,7 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 				return
 			}
 			if lookupErr == nil && latest != nil {
-				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, latest))
+				jsonapi.WriteDocument(c, http.StatusCreated, h.runResource(c, latest, nil))
 				return
 			}
 		}
@@ -1156,7 +1170,7 @@ func (h *RunHandlerV2) createRun(c *gin.Context, req *CreateRunRequestV2, userID
 	for _, v := range sealedVariables {
 		keys = append(keys, v.Key)
 	}
-	res := h.runResource(c, run)
+	res := h.runResource(c, run, nil)
 	res.Attributes.Variables = runVariableKeyList(keys)
 	jsonapi.WriteDocument(c, http.StatusCreated, res)
 }
@@ -1171,7 +1185,7 @@ func runHasDefaultOptions(runs *repository.RunRepository, run *models.Run) bool 
 }
 
 // authorizeRun loads a run by ID and enforces the caller's run permission at the
-// given level ("read" for views, "apply" for lifecycle actions) - AUD-010. The
+// given level ("read" for views, "apply" or a named force action for lifecycle actions) - AUD-010. The
 // run action/read endpoints previously performed no RBAC check, so any
 // authenticated user (incl. JWT identities, which bypass the org wall) could read
 // another tenant's plan/apply logs or cancel/discard/force-execute their runs by
@@ -1200,16 +1214,57 @@ func (h *RunHandlerV2) authorizeRunAs(c *gin.Context, runID, level, missing stri
 	}
 	workspace, err := h.workspaceRepo.GetByID(run.WorkspaceID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		switch {
+		case level == "read":
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", missing)
+		default:
+			apierror.Internal(c, "Checking run permissions", err)
+		}
 		return nil, false
 	}
-	allowed, err := h.rbacService.CheckRunPermission(c.Request.Context(), user.ID, run.WorkspaceID, workspace.ProjectID, level)
+	ctx := c.Request.Context()
+	permission := level
+	force := level == "force-cancel" || level == "force-execute"
+	if force {
+		permission = "apply"
+	}
+	allowed, err := h.rbacService.CheckRunPermission(ctx, user.ID, run.WorkspaceID, workspace.ProjectID, permission)
+	if err == nil && allowed && force {
+		allowed, err = h.checkForceRunPermission(ctx, user.ID, workspace, level)
+	}
+	if err != nil && permission == "apply" {
+		apierror.Internal(c, "Checking run permissions", err)
+		return nil, false
+	}
 	if err != nil || !allowed {
-		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to "+level+" this run", missing)
+		detail := "You do not have permission to read this run"
+		if permission == "apply" {
+			detail = "You need permission to apply runs in this workspace."
+			if level == "force-cancel" {
+				detail = "You need admin access to this workspace to force-cancel a run."
+			}
+			detail = runPermissionRefusal(ctx, detail)
+		}
+		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, detail, missing)
 		return nil, false
 	}
 	return run, true
 }
+
+// statusAwaitingDecision is go-tfe's RunPostPlanAwaitingDecision. The Terraform and OpenTofu CLIs read
+// the run every three seconds while they ask for an override, and give the prompt up on any status
+// but this one and policy_override: terraform apply then exits 0 without applying (#1622).
+// terraform-provider-tfe fails on this status, and does not continue from policy_override, so no
+// status serves both clients. It is never stored, and only a read by the CLI reports it: the run
+// keeps its *_running status for every other caller.
+const statusAwaitingDecision = "post_plan_awaiting_decision"
+
+// isCloudIntegration reports whether the X-Terraform-Integration header value is the one the cloud
+// backend of the Terraform and OpenTofu CLIs sends with every request. terraform-provider-tfe sends
+// no such header. It says how to word an answer and must never decide what a caller may do.
+func isCloudIntegration(header string) bool { return header == "cloud" }
 
 // Get returns a single run by ID (TFE-compatible)
 // GET /api/v2/runs/:id
@@ -1224,9 +1279,45 @@ func (h *RunHandlerV2) Get(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
-	res := h.runResource(c, run)
+	stageRepo := h.taskStageRepo.WithContext(c.Request.Context())
+	var stageIDs []string
+	var doc jsonapi.Document
+	if slices.Contains(splitList(c.Query("include")), "task_stages") {
+		stages, err := stageRepo.ListByRun(run.ID)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		stageIDs = make([]string, 0, len(stages))
+		included := make([]jsonapi.Resource[TaskStageAttributes], 0, len(stages))
+		canOverride := len(stages) > 0 && h.callerCanOverride(c, run)
+		for i := range stages {
+			stageIDs = append(stageIDs, stages[i].ID)
+			included = append(included, formatTaskStage(&stages[i], canOverride))
+		}
+		doc.Included = included
+	} else {
+		idsByRun, err := stageRepo.IDsByRuns([]string{run.ID})
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		stageIDs = idsByRun[run.ID]
+	}
+	res := h.runResource(c, run, runTaskStageRelationship(stageIDs))
 	res.Attributes.Variables = runVariableKeyList(keys)
-	jsonapi.WriteDocument(c, http.StatusOK, res)
+	if isCloudIntegration(c.GetHeader("X-Terraform-Integration")) {
+		waiting, err := stageRepo.AwaitsOverride(run.ID)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+		if waiting {
+			res.Attributes.Status = statusAwaitingDecision
+		}
+	}
+	doc.Data = res
+	jsonapi.WriteDoc(c, http.StatusOK, doc)
 }
 
 // GetOutputs returns outputs from the state version created by this run (TFE-aligned).
@@ -1276,12 +1367,7 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 	if !processVersion(c, h.stateService, version, nil) {
 		return
 	}
-	outputs, err := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
-	if err != nil {
-		apierror.Internal(c, "Reading run outputs", err)
-		return
-	}
-	jsonapi.WriteDocument(c, http.StatusOK, outputs)
+	writeMaterializedOutputs(c, h.stateService, h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
 }
 
 // ListTaskStages (GET /api/v2/runs/:id/task-stages) lives in task_stages.go with the rest of the
@@ -1422,14 +1508,13 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 	canReadFullPlan := h.canReadPrivatePlan(c, run)
 	structureOnly := ProtectedPlanDeliveryEnabled() || !canReadFullPlan
 	if len(run.PlanOutput) > 0 {
-		attributes.PlanJSON = run.PlanOutput
 		if structureOnly {
 			attributes.PlanJSON = projectPlanStructure(run.PlanOutput)
+		} else {
+			attributes.PlanJSON = maps.Clone(run.PlanOutput)
+			delete(attributes.PlanJSON, models.PlanOutputGeneratedTFCEnvironmentKey)
 		}
 		if run.RefreshOnly {
-			if !structureOnly {
-				attributes.PlanJSON = maps.Clone(attributes.PlanJSON)
-			}
 			attributes.PlanJSON["resource_drift_count"] = run.PlanOutput.ResourceDriftCount()
 		}
 	}
@@ -2009,45 +2094,13 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 // POST /api/v2/runs/:id/actions/apply
 // TFE-compatible: Transitions a plan-and-apply run from "planned" to "applying" status
 func (h *RunHandlerV2) Apply(c *gin.Context) {
-	// Authenticate user (required for applying runs)
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+	planRun, ok := h.authorizeRun(c, c.Param("id"), "apply")
+	if !ok {
 		return
 	}
-
-	planRunID := c.Param("id")
-	if planRunID == "" {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid run ID")
-		return
-	}
-
-	// Get the plan run
-	planRun, err := h.runRepo.GetByID(planRunID)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
-		return
-	}
-
-	// Get workspace to check permissions
 	workspace, err := h.workspaceRepo.GetByID(planRun.WorkspaceID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
-		return
-	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve workspace")
-		return
-	}
-
-	// Viewers may not apply runs: applying takes the granular runs permission and workspace write.
-	mayApply, err := h.mayApplyRuns(c, user.ID, workspace)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-		return
-	}
-	if !mayApply {
-		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to apply runs in this workspace. Viewers can only view runs, not apply them.", "Run not found")
 		return
 	}
 
@@ -2070,7 +2123,14 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		// A run whose apply was lost with its launcher is re-queued here, by a person, and never on
 		// its own (#933, decision 16): it goes back to its apply phase, unclaimed, and its saved plan
 		// is applied as a new attempt. The executor refuses the plan if the state moved meanwhile.
-		if planRun.Status == models.RunStatusErrored && planRun.ErrorMessage == repository.LostDuringApply {
+		lostApply := planRun.Status == models.RunStatusErrored && planRun.ErrorMessage == repository.LostDuringApply
+		// No apply starts on a locked workspace, and the run keeps waiting for its confirmation. A lock
+		// taken after this check still holds the apply back when a launcher claims it.
+		if workspace.Locked && (lostApply || runIsConfirmable(planRun)) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is locked. Unlock the workspace to apply this run.")
+			return
+		}
+		if lostApply {
 			ok, err := h.runRepo.WithContext(c.Request.Context()).RequeueLostApply(planRun.ID)
 			if err != nil {
 				if apierror.StateMutationConflict(c, err) {
@@ -2087,7 +2147,7 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve updated run")
 				return
 			}
-			jsonapi.WriteDocument(c, http.StatusAccepted, h.runResource(c, planRun))
+			jsonapi.WriteDocument(c, http.StatusAccepted, h.runResource(c, planRun, nil))
 			return
 		}
 		if !runIsConfirmable(planRun) {
@@ -2155,7 +2215,7 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		}
 
 		// TFE returns 202 Accepted with the updated run
-		jsonapi.WriteDocument(c, http.StatusAccepted, h.runResource(c, planRun))
+		jsonapi.WriteDocument(c, http.StatusAccepted, h.runResource(c, planRun, nil))
 		return
 	}
 
@@ -2209,7 +2269,11 @@ func (h *RunHandlerV2) ListByWorkspace(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs)
+	formattedRuns, err := h.runCollection(c, runs)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, runListMeta{
 		PaginationMeta:      jsonapi.NewPaginationMeta(page, perPage, total),
@@ -2227,7 +2291,7 @@ func (h *RunHandlerV2) Cancel(c *gin.Context) {
 
 	// A queued, planning or applying run is canceled, and so is one waiting on its run tasks
 	// (cancelableRunStatuses, what actions.is-cancelable reports); canceling also cancels its
-	// non-terminal task stages and results below. TFE answers 409 for any other run.
+	// non-terminal task stages and results. TFE answers 409 for any other run.
 	cancellableStatuses := cancelableRunStatuses
 	if !slices.Contains(cancellableStatuses, run.Status) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Run was not planning or applying; cancel not allowed.")
@@ -2239,8 +2303,9 @@ func (h *RunHandlerV2) Cancel(c *gin.Context) {
 	// A bare Save would clobber a runner completion that landed between the read
 	// and the write (reverting an applied run to cancelled + wiping its terminal
 	// columns). Mirrors ForceCancel.
-	now := time.Now()
-	ok, err := h.runRepo.TransitionStatus(run.ID, cancellableStatuses, models.RunStatusCancelled, map[string]any{"completed_at": now})
+	// The cancel frees the workspace in the same transaction (#933, D2), an interrupted apply once it
+	// has reported.
+	ok, err := h.runRepo.WithContext(c.Request.Context()).Cancel(run.ID, cancellableStatuses)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to cancel run")
 		return
@@ -2248,16 +2313,6 @@ func (h *RunHandlerV2) Cancel(c *gin.Context) {
 	if !ok {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Run is no longer in a cancellable state.")
 		return
-	}
-
-	// Cancel the run's non-terminal task stages/results too (no-op for runs without task stages),
-	// so external services' late callbacks find terminal results and the timeline reads canceled.
-	if err := h.taskStageRepo.CancelPendingForRun(run.ID); err != nil {
-		logger.Warnf("Failed to cancel task stages for canceled run %s: %v", run.ID, err)
-	}
-	// A canceled run releases the workspace state lock it holds (#933, D2).
-	if err := h.runRepo.ReleaseStateLock(run.WorkspaceID, run.ID); err != nil {
-		logger.Warnf("Failed to release the state lock of canceled run %s: %v", run.ID, err)
 	}
 
 	// TFE returns 202 Accepted for action endpoints (no body)
@@ -2301,11 +2356,6 @@ func (h *RunHandlerV2) Discard(c *gin.Context) {
 		return
 	}
 
-	// Cancel the run's non-terminal task stages/results (no-op for runs without task stages).
-	if err := h.taskStageRepo.CancelPendingForRun(run.ID); err != nil {
-		logger.Warnf("Failed to cancel task stages for discarded run %s: %v", run.ID, err)
-	}
-
 	// TFE returns 202 Accepted for action endpoints (no body)
 	c.Status(http.StatusAccepted)
 }
@@ -2313,7 +2363,7 @@ func (h *RunHandlerV2) Discard(c *gin.Context) {
 // ForceCancel forcefully cancels a run (TFE-compatible)
 // POST /api/v2/runs/:id/actions/force-cancel
 func (h *RunHandlerV2) ForceCancel(c *gin.Context) {
-	run, ok := h.authorizeRun(c, c.Param("id"), "apply")
+	run, ok := h.authorizeRun(c, c.Param("id"), "force-cancel")
 	if !ok {
 		return
 	}
@@ -2323,37 +2373,44 @@ func (h *RunHandlerV2) ForceCancel(c *gin.Context) {
 	// and was functionally dead. Accept the states a run can actually be in-flight in (pending
 	// before dispatch, planning or applying). The transition is guarded
 	// (AUD-017) so it cannot resurrect a run that has already reached a terminal state.
-	now := time.Now()
-	ok, err := h.runRepo.TransitionStatus(
-		run.ID,
-		[]models.RunStatus{
-			models.RunStatusPending, models.RunStatusPlanning,
-			models.RunStatusApplying,
-		},
-		models.RunStatusCancelled,
-		map[string]any{"completed_at": now},
-	)
+	//
+	// A run that was canceled during its apply, and whose launcher has not reported, still holds its
+	// workspace's state. Forcing that cancel gives the state up, in the same transaction.
+	forced, err := h.runRepo.WithContext(c.Request.Context()).ForceCancel(run.ID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to force-cancel run")
+		apierror.Internal(c, "Failed to force-cancel run", err)
 		return
 	}
-	if !ok {
+	if !forced {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Run cannot be force-cancelled in current state")
 		return
-	}
-	// A force-canceled run releases the workspace state lock it holds (#933, D2).
-	if err := h.runRepo.ReleaseStateLock(run.WorkspaceID, run.ID); err != nil {
-		logger.Warnf("Failed to release the state lock of force-canceled run %s: %v", run.ID, err)
 	}
 
 	// TFE returns 202 Accepted for action endpoints (no body)
 	c.Status(http.StatusAccepted)
 }
 
+// mayRemoveLock reports whether the caller may remove workspace's lock: their own with the lock
+// permission, as Unlock allows, or anyone's with admin access, as ForceUnlock allows. holder is the
+// only user whose lock they may remove, nil for anyone's.
+func (h *RunHandlerV2) mayRemoveLock(c *gin.Context, workspace *models.Workspace) (allowed bool, holder *uuid.UUID, err error) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return false, nil, err
+	}
+	ctx := c.Request.Context()
+	if workspace.LockedBy != nil && *workspace.LockedBy == user.ID {
+		allowed, err = h.rbacService.CheckWorkspaceLockingPermission(ctx, user.ID, workspace.ID, workspace.ProjectID)
+		return allowed, &user.ID, err
+	}
+	allowed, err = h.rbacService.CheckWorkspaceAdminPermission(ctx, user.ID, workspace.ID, workspace.ProjectID)
+	return allowed, nil, err
+}
+
 // ForceExecute forcefully executes a run (TFE-compatible)
 // POST /api/v2/runs/:id/actions/force-execute
 func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
-	run, ok := h.authorizeRun(c, c.Param("id"), "apply")
+	run, ok := h.authorizeRun(c, c.Param("id"), "force-execute")
 	if !ok {
 		return
 	}
@@ -2376,13 +2433,23 @@ func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
 		return
 	}
 
-	// TODO: Discard the run that's locking the workspace
-	// For now, just unlock the workspace and start the run
-	workspace.Locked = false
-	workspace.LockedBy = nil
-	workspace.LockedAt = nil
-	workspace.LockedReason = ""
-	if _, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, nil); err != nil {
+	// The lock is a person's, so removing it takes what unlocking takes: holding it, or admin access
+	// on the workspace for someone else's (#1450). Permission to apply runs is not enough.
+	mayUnlock, holder, err := h.mayRemoveLock(c, workspace)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+		return
+	}
+	if !mayUnlock {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The workspace is locked by a different user. Force-executing this run removes that lock, which requires admin access to the workspace")
+		return
+	}
+	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, holder)
+	if err == nil && !unlocked {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The workspace's lock changed meanwhile")
+		return
+	}
+	if err != nil {
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}
@@ -2394,10 +2461,7 @@ func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
 	// code set the legacy status `running`, which the orchestrator's dispatch query (which lists
 	// only `pending`/`applying`) never enqueues, so a force-executed run hung until the stuck-run
 	// reaper killed it. Left `pending`, the orchestrator picks it up on its next tick.
-	// Clear any stale dispatch claim (AUD-007/112) so the orchestrator can dispatch it afresh.
-	if err := h.runRepo.ClearDispatch(run.ID); err != nil {
-		logger.Warnf("Failed to clear dispatch claim on force-executed run %s: %v", run.ID, err)
-	}
+	// Its dispatch claim is left alone: the unlock wakes the launchers, so one may have started it.
 
 	// TFE returns 202 Accepted for action endpoints (no body)
 	c.Status(http.StatusAccepted)
@@ -2476,7 +2540,11 @@ func (h *RunHandlerV2) ListByOrganization(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs)
+	formattedRuns, err := h.runCollection(c, runs)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -2510,7 +2578,11 @@ func (h *RunHandlerV2) GetQueue(c *gin.Context) {
 	}
 
 	// Format each run in TFE-compatible JSON:API format
-	formattedRuns := h.runCollection(c, runs)
+	formattedRuns, err := h.runCollection(c, runs)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
 
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, formattedRuns, jsonapi.NewPaginationMeta(1, limit, total))
 }

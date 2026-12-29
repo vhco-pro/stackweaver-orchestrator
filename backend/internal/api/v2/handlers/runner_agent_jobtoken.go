@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -291,6 +292,10 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			return nil, false
 		}
 	}
+	if phase == "apply" {
+		// The launcher counts this timeout from now or, after a restart, again. The sweep waits for the latest.
+		metadata["apply_deadline"] = gorm.Expr("GREATEST(apply_deadline, ?)", time.Now().Add(time.Duration(timeout)*time.Second))
+	}
 	if len(metadata) > 0 {
 		if err := h.db.Model(target).Updates(metadata).Error; err != nil {
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -392,7 +397,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	}
 	expiresAt := time.Now().Add(time.Duration(timeout)*time.Second + apikey.JobTokenGrace)
 	principal := apikey.JobPrincipal{Kind: kind, JobID: jobID, RunnerID: runner.ID, Attempt: attempt}
-	_, raw, err := h.apiKeyService.CreateJobToken(orgID, runner.AgentPoolID, principal, expiresAt)
+	raw, err := h.issueJobToken(c.Request.Context(), orgID, runner.AgentPoolID, principal, expiresAt, time.Duration(timeout)*time.Second)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return nil, false
@@ -505,4 +510,23 @@ func lockLiveOrganization(c *gin.Context, tx *gorm.DB, orgID uuid.UUID) bool {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 	}
 	return false
+}
+
+// issueJobToken stores the job token and, for an apply, moves its attempt's state deadline to one
+// hour past the timeout this token gives the launcher, in one transaction. A launcher that restarts
+// counts the full timeout again from its new token, so the apply's state may arrive that much later.
+func (h *RunnerAgentHandler) issueJobToken(ctx context.Context, orgID uuid.UUID, poolID *uuid.UUID, p apikey.JobPrincipal, expiresAt time.Time, timeout time.Duration) (string, error) {
+	var raw string
+	err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if _, raw, err = apikey.NewService(repository.NewAPIKeyRepository(tx), nil, nil, nil).CreateJobToken(orgID, poolID, p, expiresAt); err != nil {
+			return err
+		}
+		if p.Kind != models.JobTypeTofuRun {
+			return nil
+		}
+		_, err = repository.NewApplyAttemptRepository(tx).ExtendDeadline(ctx, p.JobID, p.Attempt, time.Now().Add(timeout+models.ApplyStateGrace))
+		return err
+	})
+	return raw, err
 }

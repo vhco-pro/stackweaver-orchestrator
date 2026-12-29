@@ -72,6 +72,7 @@
           "url": "https://hooks.example.com/stackweaver/releases",
           "username": "stackweaver"
         },
+        "config-withheld": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Updated by the golden write harness",
         "has-secret": true,

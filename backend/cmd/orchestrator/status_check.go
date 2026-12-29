@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 )
@@ -102,7 +104,20 @@ func updatePRStatusCheck(
 	if vcsConn.Provider == models.VCSProviderGit {
 		return nil
 	}
-	owner, repo, ok := vcs.RepositoryParts(vcsConn.Provider, configVersion.VCSRepository)
+	name := configVersion.VCSRepository
+	if workspace.VCSRepositoryID != nil && *workspace.VCSRepositoryID != "" {
+		if workspace.VCSConnectionID == nil || *workspace.VCSConnectionID != *configVersion.VCSConnectionID ||
+			workspace.VCSRepository != name || configVersion.VCSLinkGeneration == nil || *configVersion.VCSLinkGeneration != workspace.VCSLinkGeneration {
+			return nil
+		}
+		name, err = vcsRegistry.CheckRepositoryIdentity(ctx, workspaceRepo.DB(), vcsConn, &models.Workspace{}, workspace.ID, vcs.RepositoryBinding{
+			ID: workspace.VCSRepositoryID, ConfiguredName: workspace.VCSRepository, CurrentName: workspace.VCSRepositoryCurrent,
+		})
+		if err != nil {
+			return fmt.Errorf("checking the repository for run %s status: %w", run.ID, err)
+		}
+	}
+	owner, repo, ok := vcs.RepositoryParts(vcsConn.Provider, name)
 	if !ok {
 		logger.Warnf("[STATUS_CHECK] Invalid VCS repository format '%s' for workspace %s, skipping", configVersion.VCSRepository, workspace.ID)
 		return nil
@@ -122,7 +137,7 @@ func updatePRStatusCheck(
 	postState, postDescription := state, description
 	if workspace.Project.Organization.AggregatedCommitStatusEnabled {
 		statusContext = "terraform-plan"
-		aggState, aggDescription, ok, err := aggregateCommitStatus(ctx, runRepo, configVersion, vcsConn, workspace.Project.OrganizationID)
+		aggState, aggDescription, ok, err := aggregateCommitStatus(ctx, runRepo, configVersion, vcsConn, workspace.Project.OrganizationID, workspace.VCSRepositoryID)
 		if err != nil {
 			return err
 		}
@@ -172,22 +187,25 @@ func updatePRStatusCheck(
 // status (tfe_organization aggregated_commit_status_enabled): worst state wins, with a
 // passed/total description. Returns ok=false when nothing aggregatable was found (the caller then
 // falls back to the per-run state).
-func aggregateCommitStatus(ctx context.Context, runRepo *repository.RunRepository, version *models.ConfigurationVersion, connection *models.VCSConnection, orgID uuid.UUID) (vcs.StatusState, string, bool, error) {
-	runs, err := runRepo.ListPRStatusRunsByRepositoryCommit(ctx, version, connection, orgID)
+func aggregateCommitStatus(ctx context.Context, runRepo *repository.RunRepository, version *models.ConfigurationVersion, connection *models.VCSConnection, orgID uuid.UUID, repositoryID *string) (vcs.StatusState, string, bool, error) {
+	runs, err := runRepo.ListPRStatusRunsByRepositoryCommit(ctx, version, connection, orgID, repositoryID)
 	if err != nil {
 		return "", "", false, fmt.Errorf("listing runs for aggregate commit status: %w", err)
 	}
 	var pending, passed, failed, cancelled, unavailable int
 	for i := range runs {
 		if obsoletePullRequestPlan(&runs[i].Run) {
+			progress.Report(ctx)
 			continue
 		}
 		if runs[i].PlanUnavailable {
 			unavailable++
+			progress.Report(ctx)
 			continue
 		}
 		st, _, ok := mapRunStatusToCheckState(&runs[i].Run)
 		if !ok {
+			progress.Report(ctx)
 			continue
 		}
 		switch st {
@@ -200,6 +218,7 @@ func aggregateCommitStatus(ctx context.Context, runRepo *repository.RunRepositor
 		case vcs.StatusStateError:
 			cancelled++
 		}
+		progress.Report(ctx)
 	}
 	total := pending + passed + failed + cancelled + unavailable
 	if total == 0 {
@@ -403,10 +422,7 @@ func buildPlannedDescription(run *models.Run) string {
 
 // buildTargetURL generates the run detail URL for status check links.
 func buildTargetURL(workspace *models.Workspace, runID string) string {
-	baseURL := os.Getenv("STACKWEAVER_BASE_URL")
-	if baseURL == "" {
-		baseURL = "http://localhost:5173"
-	}
+	baseURL := strings.TrimRight(cmp.Or(os.Getenv("STACKWEAVER_BASE_URL"), os.Getenv("STACKWEAVER_APP_URL"), "http://localhost:5173"), "/")
 	if workspace.Project.ID != (uuid.UUID{}) && workspace.Project.Organization.ID != (uuid.UUID{}) && workspace.Project.Organization.Name != "" {
 		return fmt.Sprintf("%s/app/%s/workspaces/%s/runs/%s", baseURL, workspace.Project.Organization.Name, workspace.Name, runID)
 	}

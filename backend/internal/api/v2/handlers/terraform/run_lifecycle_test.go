@@ -168,7 +168,7 @@ func TestPlanAndApplyPhases(t *testing.T) {
 // streams a destroy's apply logs through the apply relationship.
 func TestFormatRunResponse_PlanAndApplyRelationships(t *testing.T) {
 	for _, op := range []models.RunOperation{models.RunOperationPlanAndApply, models.RunOperationPlanOnly, models.RunOperationDestroy} {
-		res := formatRunResponse(&models.Run{ID: "run-1", WorkspaceID: "ws-1", Operation: op, Status: models.RunStatusPending}, nil, nil, nil)
+		res := formatRunResponse(&models.Run{ID: "run-1", WorkspaceID: "ws-1", Operation: op, Status: models.RunStatusPending}, nil, nil, nil, nil)
 		rels, ok := res.Relationships.(RunRelationships)
 		if !ok || rels.Plan == nil || rels.Apply == nil {
 			t.Errorf("%s run: relationships %+v; want both plan and apply", op, res.Relationships)
@@ -180,13 +180,13 @@ func TestFormatRunResponse_PlanAndApplyRelationships(t *testing.T) {
 // auto-apply intent, canceled-at once canceled (null until then), and refresh.
 func TestFormatRunResponse_Attributes(t *testing.T) {
 	run := &models.Run{ID: "run-1", WorkspaceID: "ws-1", Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPending, Message: "queued by e2e", AutoApply: true}
-	attrs := formatRunResponse(run, nil, nil, nil).Attributes
+	attrs := formatRunResponse(run, nil, nil, nil, nil).Attributes
 	if attrs.Message != "queued by e2e" || !attrs.AutoApply || !attrs.Refresh || attrs.RefreshOnly || attrs.AllowEmptyApply || attrs.CanceledAt != nil {
 		t.Errorf("pending run attributes: message %q auto-apply %v refresh %v refresh-only %v allow-empty-apply %v canceled-at %v",
 			attrs.Message, attrs.AutoApply, attrs.Refresh, attrs.RefreshOnly, attrs.AllowEmptyApply, attrs.CanceledAt)
 	}
 	run.Status, run.CompletedAt = models.RunStatusCancelled, ptrTime(tEnded)
-	if got := formatRunResponse(run, nil, nil, nil).Attributes.CanceledAt; got == nil || *got != "2026-11-09T10:01:30Z" {
+	if got := formatRunResponse(run, nil, nil, nil, nil).Attributes.CanceledAt; got == nil || *got != "2026-11-09T10:01:30Z" {
 		t.Errorf("canceled run canceled-at = %v, want 2026-11-09T10:01:30Z", got)
 	}
 }

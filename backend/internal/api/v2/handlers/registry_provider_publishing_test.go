@@ -29,15 +29,19 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/backend/internal/services/registry"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -127,7 +131,7 @@ func cleanupProviderTables(db *gorm.DB, org *models.Organization, user *models.U
 
 // TestCreateRegistryProvider exercises the go-tfe tfe_registry_provider create surface: a JSON:API
 // body with a kebab-case registry-name, and a response whose attributes are kebab-case with the
-// namespace defaulted to the organization for a private provider.
+// organization's spelling for a private namespace supplied in a different case.
 func TestCreateRegistryProvider(t *testing.T) {
 	db := setupTestDBForProvider(t)
 	org := setupTestOrgForProvider(t, db)
@@ -151,6 +155,7 @@ func TestCreateRegistryProvider(t *testing.T) {
 			"attributes": map[string]any{
 				"name":          "test-provider",
 				"registry-name": "private",
+				"namespace":     strings.ToUpper(org.Name),
 			},
 		},
 	}
@@ -194,10 +199,138 @@ func TestCreateRegistryProvider(t *testing.T) {
 	if response.Data.Attributes.CreatedAt == "" {
 		t.Error("created-at is empty (kebab-case attribute missing)")
 	}
+
+	t.Run("case-only rename preserves duplicate conflict", func(t *testing.T) {
+		renamed := *org
+		renamed.Name = strings.ToUpper(org.Name)
+		t.Cleanup(func() {
+			if err := db.Delete(&models.ReservedOrganizationName{}, "organization_id = ? AND name IN ?", org.ID,
+				[]string{org.Name, renamed.Name}).Error; err != nil {
+				t.Errorf("removing the test organization's name reservations: %v", err)
+			}
+		})
+		if err := orgRepo.Update(org, &renamed, false); err != nil {
+			t.Fatalf("renaming the organization: %v", err)
+		}
+
+		body := strings.NewReader(`{"data":{"type":"registry-providers","attributes":{"name":"test-provider","registry-name":"private"}}}`)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+			"/api/v2/organizations/"+renamed.Name+"/registry-providers", body)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "a private provider named test-provider already exists in this organization") {
+			t.Fatalf("creating the same private provider after renaming = %d %s, want the existing 409 duplicate error", w.Code, w.Body)
+		}
+	})
 }
 
-// TestPublishProviderPlatform publishes a signed platform under the composite provider address and
-// checks the persisted artifacts before trying to publish a different binary for the same platform.
+func TestCreateRegistryProviderConcurrentCaseOnlyDuplicate(t *testing.T) {
+	db := setupTestDBForProvider(t)
+	org := setupTestOrgForProvider(t, db)
+	user := setupTestUserForProvider(t, db)
+	teamID := makeUserOrgOwner(t, db, org, user)
+	t.Cleanup(func() {
+		for _, row := range []struct {
+			model any
+			where string
+			id    uuid.UUID
+		}{
+			{&models.Provider{}, "organization_id = ?", org.ID},
+			{&models.TeamMember{}, "team_id = ?", teamID},
+			{&models.Team{}, "id = ?", teamID},
+			{org, "id = ?", org.ID},
+			{user, "id = ?", user.ID},
+		} {
+			if err := db.Delete(row.model, row.where, row.id).Error; err != nil {
+				t.Errorf("removing test %T: %v", row.model, err)
+			}
+		}
+	})
+
+	providers := repository.NewProviderRepository(db)
+	handler := NewRegistryProviderResourceHandler(providers, repository.NewProviderVersionRepository(db),
+		repository.NewOrganizationRepository(db), auth.NewService(repository.NewUserRepository(db)), newProviderRBAC(db))
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", user.ID); c.Next() })
+	router.POST("/api/v2/organizations/:name/registry-providers", handler.CreateProvider)
+
+	// Hold both requests after their organization lookups. A case-only rename between
+	// those reads gives each request a different namespace for the same organization ID.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	var requests sync.WaitGroup
+	defer func() {
+		cancel()
+		requests.Wait()
+	}()
+	resolved := make(chan string, 2)
+	start := make(chan struct{})
+	const hook = "test:hold-provider-organization-lookup"
+	if err := db.Callback().Query().After("gorm:after_query").Register(hook, func(query *gorm.DB) {
+		row, ok := query.Statement.Dest.(*models.Organization)
+		if !ok || row.ID != org.ID || query.Error != nil ||
+			len(query.Statement.Vars) == 0 || query.Statement.Vars[0] != row.Name {
+			return
+		}
+		select {
+		case resolved <- row.Name:
+		case <-ctx.Done():
+			return
+		}
+		select {
+		case <-start:
+		case <-ctx.Done():
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Callback().Query().Remove(hook); err != nil {
+			t.Errorf("removing the organization lookup hook: %v", err)
+		}
+	})
+	const providerName = "concurrent-provider"
+	create := func(namespace string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := fmt.Sprintf(`{"data":{"type":"registry-providers","attributes":{"registry-name":"private","name":%q,"namespace":%q}}}`, providerName, namespace)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost,
+			"/api/v2/organizations/"+namespace+"/registry-providers", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		requests.Go(func() { router.ServeHTTP(w, req) })
+		select {
+		case got := <-resolved:
+			if got != namespace {
+				t.Fatalf("resolved namespace = %q, want %q", got, namespace)
+			}
+		case <-ctx.Done():
+			t.Fatalf("waiting for the %q organization lookup: %v", namespace, ctx.Err())
+		}
+		return w
+	}
+
+	first := create(org.Name)
+	renamed := strings.ToUpper(org.Name)
+	if err := db.Model(&models.Organization{}).Where("id = ?", org.ID).Update("name", renamed).Error; err != nil {
+		t.Fatalf("renaming the test organization: %v", err)
+	}
+	second := create(renamed)
+	close(start)
+	requests.Wait()
+
+	_, total, err := providers.ListByOrganization(org.ID, "private", 10, 0)
+	if err != nil {
+		t.Fatalf("counting private providers: %v", err)
+	}
+	if min(first.Code, second.Code) != http.StatusCreated || max(first.Code, second.Code) != http.StatusConflict || total != 1 {
+		t.Fatalf("concurrent creates = %d %s and %d %s, stored rows = %d, want one 201, one 409 and one row",
+			first.Code, first.Body, second.Code, second.Body, total)
+	}
+}
+
+// TestPublishProviderPlatform registers a private provider in a mixed-case organization, publishes
+// a signed platform, and checks its protocol address and persisted artifacts.
 func TestPublishProviderPlatform(t *testing.T) {
 	db := setupTestDBForProvider(t)
 	org := setupTestOrgForProvider(t, db)
@@ -206,15 +339,9 @@ func TestPublishProviderPlatform(t *testing.T) {
 	makeUserOrgOwner(t, db, org, user)
 	defer cleanupProviderTables(db, org, user)
 
-	provider := &models.Provider{
-		ID:             uuid.New(),
-		OrganizationID: org.ID,
-		Name:           "test-provider",
-		RegistryName:   "private",
-		Namespace:      org.Name,
-	}
-	if err := db.Create(provider).Error; err != nil {
-		t.Fatalf("Failed to create test provider: %v", err)
+	org.Name = "Acme-" + org.Name
+	if err := db.Model(org).Update("name", org.Name).Error; err != nil {
+		t.Fatalf("setting a mixed-case organization name: %v", err)
 	}
 	// AUD-106: the publisher signs SHA256SUMS offline with the private half of a key whose
 	// public half is registered here; the server verifies that signature against THIS key at
@@ -231,22 +358,41 @@ func TestPublishProviderPlatform(t *testing.T) {
 	}
 
 	store := &providerPublishStorage{Memory: storagetest.NewMemory()}
-	handler := NewRegistryProviderPublishingHandler(
-		repository.NewProviderRepository(db),
-		repository.NewProviderVersionRepository(db),
-		repository.NewOrganizationRepository(db),
-		repository.NewGPGKeyRepository(db),
-		auth.NewService(repository.NewUserRepository(db)),
-		newProviderRBAC(db),
-		store,
-	)
+	providerRepo := repository.NewProviderRepository(db)
+	versionRepo := repository.NewProviderVersionRepository(db)
+	orgRepo := repository.NewOrganizationRepository(db)
+	keyRepo := repository.NewGPGKeyRepository(db)
+	authService := auth.NewService(repository.NewUserRepository(db))
+	rbacService := newProviderRBAC(db)
+	resource := NewRegistryProviderResourceHandler(providerRepo, versionRepo, orgRepo, authService, rbacService)
+	handler := NewRegistryProviderPublishingHandler(providerRepo, versionRepo, orgRepo, keyRepo, authService, rbacService, store)
+	service := registry.NewProviderService(providerRepo, versionRepo, repository.NewProviderPlatformRepository(db),
+		repository.NewProviderDownloadRepository(db), orgRepo, store)
+	protocol := NewRegistryProviderHandler(service, keyRepo, authService, orgRepo, store, middleware.NewDBOrgResolver(db))
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("user_id", user.ID); c.Next() })
+	router.POST("/api/v2/organizations/:name/registry-providers", resource.CreateProvider)
 	router.POST("/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms", handler.PublishProviderPlatform)
+	router.GET("/v1/providers/:namespace/:name/versions", protocol.GetProviderVersions)
+	router.GET("/v1/providers/:namespace/:name/:version/download/:os/:arch", protocol.DownloadProvider)
 
-	url := fmt.Sprintf("/api/v2/organizations/%s/registry-providers/private/%s/%s/versions/1.0.0/platforms", org.Name, org.Name, provider.Name)
+	const providerName = "test-provider"
+	create := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/organizations/"+org.Name+"/registry-providers",
+		strings.NewReader(`{"data":{"type":"registry-providers","attributes":{"name":"test-provider","registry-name":"private"}}}`))
+	create.Header.Set("Content-Type", "application/json")
+	created := httptest.NewRecorder()
+	router.ServeHTTP(created, create)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("registering private provider in %q = %d %s, want 201", org.Name, created.Code, created.Body)
+	}
+	provider, err := providerRepo.GetByComposite(org.ID, "private", org.Name, providerName)
+	if err != nil {
+		t.Fatalf("reading provider by its stored mixed-case namespace: %v", err)
+	}
+
+	url := fmt.Sprintf("/api/v2/organizations/%s/registry-providers/private/%s/%s/versions/1.0.0/platforms", org.Name, org.Name, providerName)
 	makeRequest := func(t *testing.T, arch, filename, keyID, protocols string, binary, shasums, signature []byte) *http.Request {
 		t.Helper()
 		return providerPlatformRequest(t, url, arch, filename, keyID, protocols, binary, shasums, signature)
@@ -445,6 +591,44 @@ func TestPublishProviderPlatform(t *testing.T) {
 		if err != nil || !bytes.Equal(gotSig, winner.signature) {
 			t.Errorf("current signature does not match successful upload: %v", err)
 		}
+	})
+
+	t.Run("lowercase_namespace", func(t *testing.T) {
+		base := "/v1/providers/" + strings.ToLower(org.Name) + "/" + providerName
+		t.Run("versions", func(t *testing.T) {
+			w := serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/versions", http.NoBody))
+			if w.Code != http.StatusOK {
+				t.Fatalf("listing versions = %d %s, want 200", w.Code, w.Body)
+			}
+			var response ProviderVersionsResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatalf("decoding versions: %v", err)
+			}
+			if len(response.Versions) != 1 || response.Versions[0].Version != version.Version {
+				t.Errorf("versions = %+v, want only %s", response.Versions, version.Version)
+			}
+		})
+		t.Run("download", func(t *testing.T) {
+			w := serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/1.0.0/download/linux/amd64", http.NoBody))
+			if w.Code != http.StatusOK {
+				t.Fatalf("reading download metadata = %d %s, want 200", w.Code, w.Body)
+			}
+			// Let the handler's asynchronous download record finish before removing the fixture.
+			waitFor(t, "the download to be recorded", func() bool {
+				var downloaded models.ProviderVersion
+				if err := db.Select("downloads").Take(&downloaded, "id = ?", version.ID).Error; err != nil {
+					t.Fatalf("reading the download count: %v", err)
+				}
+				return downloaded.Downloads == 1
+			})
+			var response ProviderDownloadResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatalf("decoding download metadata: %v", err)
+			}
+			if response.Filename != binaryName || response.Shasum != shasum {
+				t.Errorf("download filename and checksum = %q and %q, want %q and %q", response.Filename, response.Shasum, binaryName, shasum)
+			}
+		})
 	})
 }
 
@@ -735,5 +919,91 @@ func TestPublishProviderPlatform_RejectsUnverifiedSignature(t *testing.T) {
 	db.Model(&models.ProviderVersion{}).Where("provider_id = ?", provider.ID).Count(&versions)
 	if versions != 0 {
 		t.Errorf("rejected publish created %d provider version(s); want 0", versions)
+	}
+}
+
+func TestCreateRegistryProviderValidatesAddress(t *testing.T) {
+	db := setupTestDBForProvider(t)
+	org := setupTestOrgForProvider(t, db)
+	org.Name = strings.Replace(org.Name, "-", "_", 1)
+	if err := db.Model(org).Update("name", org.Name).Error; err != nil {
+		t.Fatalf("setting an organization name with an underscore: %v", err)
+	}
+	user := setupTestUserForProvider(t, db)
+	makeUserOrgOwner(t, db, org, user)
+	t.Cleanup(func() { cleanupProviderTables(db, org, user) })
+
+	providerRepo := repository.NewProviderRepository(db)
+	handler := NewRegistryProviderResourceHandler(providerRepo, repository.NewProviderVersionRepository(db),
+		repository.NewOrganizationRepository(db), auth.NewService(repository.NewUserRepository(db)), newProviderRBAC(db))
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", user.ID); c.Next() })
+	router.POST("/api/v2/organizations/:name/registry-providers", handler.CreateProvider)
+
+	create := func(t *testing.T, registry, name, namespace string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := fmt.Sprintf(`{"data":{"type":"registry-providers","attributes":{"registry-name":%q,"name":%q,"namespace":%q}}}`, registry, name, namespace)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+			"/api/v2/organizations/"+org.Name+"/registry-providers", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	for _, tc := range []struct {
+		field, name, namespace string
+	}{
+		{"name", "MixedCase", "upstream"},
+		{"name", "with_underscore", "upstream"},
+		{"name", "double--dash", "upstream"},
+		{"namespace", "provider", "-upstream"},
+		{"namespace", "provider", "MixedCase"},
+		{"namespace", "provider", "double--dash"},
+		{"name", strings.Repeat("a", 65), "upstream"},
+		{"namespace", "provider", strings.Repeat("a", 65)},
+	} {
+		w := create(t, "public", tc.name, tc.namespace)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), tc.field+" must be") {
+			t.Errorf("create %s/%s = %d %s, want 422 with a %s error", tc.namespace, tc.name, w.Code, w.Body, tc.field)
+		}
+	}
+	for _, tc := range []struct{ registry, namespace string }{
+		{"private", ""},
+		{"public", "upstream"},
+	} {
+		w := create(t, tc.registry, "terraform-provider-example", tc.namespace)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"pointer":"/data/attributes/name"`) {
+			t.Errorf("create %s provider with a terraform- prefix = %d %s, want 422 with a name error", tc.registry, w.Code, w.Body)
+		}
+	}
+	w := create(t, "public", "provider", "my_org")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"pointer":"/data/attributes/namespace"`) {
+		t.Errorf("create public provider with underscore in namespace = %d %s, want 422 with a namespace error", w.Code, w.Body)
+	}
+	for _, namespace := range []string{"", org.Name} {
+		w = create(t, "private", "provider", namespace)
+		if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"pointer":"/data/attributes/namespace"`) {
+			t.Errorf("create private provider in %q with namespace %q = %d %s, want 422 with a namespace error", org.Name, namespace, w.Code, w.Body)
+		}
+	}
+	validOrgName := strings.Replace(org.Name, "_", "-", 1)
+	if err := db.Model(org).Update("name", validOrgName).Error; err != nil {
+		t.Fatalf("restoring a valid organization name: %v", err)
+	}
+	w = create(t, "private", "provider", "my_org")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"pointer":"/data/attributes/namespace"`) {
+		t.Errorf("creating a private provider with an invalid explicit namespace = %d %s, want 422 with a namespace pointer", w.Code, w.Body)
+	}
+	if _, total, err := providerRepo.ListByOrganization(org.ID, "", 10, 0); err != nil || total != 0 {
+		t.Errorf("provider count = %d, error %v, want zero providers", total, err)
+	}
+	name, namespace := strings.Repeat("a", 64), "my-org"
+	if w := create(t, "public", name, namespace); w.Code != http.StatusCreated {
+		t.Fatalf("create %s/%s = %d %s, want 201", namespace, name, w.Code, w.Body)
+	}
+	if _, err := providerRepo.GetByComposite(org.ID, "public", namespace, name); err != nil {
+		t.Errorf("reading the created provider: %v", err)
 	}
 }

@@ -1,0 +1,19 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/workflow-nodes/:id",
+  "case": "extra-vars-number-out-of-range",
+  "summary": "Extra vars contain a number outside the range the database can store.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+        "source": {
+          "pointer": "/data/attributes/extra-vars"
+        },
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

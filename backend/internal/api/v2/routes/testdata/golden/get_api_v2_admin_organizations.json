@@ -6,8 +6,11 @@
     "data": [
       {
         "attributes": {
+          "cache-size-limit": 0,
           "created-at": "\u003ctimestamp\u003e",
           "external-id": "\u003cuuid\u003e",
+          "hosted-max-concurrent-jobs": null,
+          "hosted-placement-group": "default",
           "is-disabled": false,
           "member-count": 4,
           "name": "demo",

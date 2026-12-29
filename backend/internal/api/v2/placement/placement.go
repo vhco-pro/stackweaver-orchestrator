@@ -25,7 +25,8 @@ type Attributes struct {
 	IdentityBindingID *string `json:"identity-binding-id"`
 	Node              string  `json:"node"`
 	// QueueReason says why waiting work on a hosted pool has not started: hosted_capacity_cap or
-	// no_hosted_capacity_in_group, empty otherwise (#933, D9, AC56). QueueCap and QueueInFlight are
+	// no_hosted_capacity_in_group (#933, D9, AC56). On any pool it is workspace_locked for a run that
+	// waits for its workspace's unlock (#1450). Empty otherwise. QueueCap and QueueInFlight are
 	// the hosted pool's cap (0 for unlimited) and its work in flight, null off a hosted pool.
 	QueueReason   string `json:"queue-reason"`
 	QueueCap      *int   `json:"queue-cap"`
@@ -34,6 +35,9 @@ type Attributes struct {
 	// off a hosted pool or once the item is not waiting.
 	QueuePosition *int `json:"queue-position"`
 }
+
+// QueueReasonWorkspaceLocked is the queue reason of a run that waits for its workspace's unlock.
+const QueueReasonWorkspaceLocked = "workspace_locked"
 
 // QueueReader reads a pool's queue state with the deployment's default cap, as an item queued at
 // queuedAt sees it (repository.HostedQueueAt).

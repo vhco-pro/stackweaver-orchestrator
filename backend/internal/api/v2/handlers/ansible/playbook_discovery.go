@@ -13,11 +13,14 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/backend/internal/services/ansiblefiles"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	corerepo "github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/vcs"
 	"gorm.io/gorm"
 )
 
@@ -193,13 +196,19 @@ func writeDiscoveryConnectionMissing(c *gin.Context) {
 // On a GitHub connection the repository name is matched without regard to capitals, as a delivery
 // from GitHub is: a playbook stored as Acme/Infra is the one registered for acme/infra, so an import
 // does not add it a second time.
-func (h *PlaybookHandler) findRegisteredPlaybooks(conn *models.VCSConnection, projectID uuid.UUID, repository, branch string, visible func(*models.AnsiblePlaybook) bool) (map[string]*models.AnsiblePlaybook, error) {
+func (h *PlaybookHandler) findRegisteredPlaybooks(ctx context.Context, conn *models.VCSConnection, projectID uuid.UUID, repository, branch, repositoryID string, visible func(*models.AnsiblePlaybook) bool) (map[string]*models.AnsiblePlaybook, error) {
 	connID := conn.ID
 	list := h.playbookRepo.ListByVCSRepositoryAndBranch
 	if conn.Provider == models.VCSProviderGitHub {
 		list = h.playbookRepo.ListByGitHubRepositoryAndBranch
 	}
-	playbooks, err := list(repository, branch)
+	var playbooks []models.AnsiblePlaybook
+	var err error
+	if repositoryID != "" {
+		playbooks, err = h.playbookRepo.MatchRepositoryDelivery(ctx, conn.Provider, repository, repositoryID, []uuid.UUID{connID}, branch)
+	} else {
+		playbooks, err = list(repository, branch)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +222,9 @@ func (h *PlaybookHandler) findRegisteredPlaybooks(conn *models.VCSConnection, pr
 			continue
 		}
 		if visible == nil || visible(pb) {
-			registered[strings.TrimPrefix(pb.PlaybookPath, "/")] = pb
+			if filePath, err := normalizePlaybookPath(pb.PlaybookPath); err == nil {
+				registered[filePath] = pb
+			}
 		}
 	}
 	return registered, nil
@@ -239,7 +250,7 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 	}
 
 	dc := h.resolveDiscoveryContext(c, c.Query("vcs_connection_id"), c.Query("project_id"), false)
-	if dc == nil {
+	if dc == nil || !apierror.AllowVCSFileBrowsing(c, dc.conn) {
 		return
 	}
 
@@ -253,20 +264,34 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 		return
 	}
 
+	ctx := c.Request.Context()
+	repositoryID := c.Query("repository-id")
+	if repositoryID != "" {
+		repository, err = vcs.ResolveRepositoryIdentity(ctx, provider, dc.conn, repositoryID, repository)
+		switch {
+		case errors.Is(err, vcs.ErrRepositoryIdentityNotFound):
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", err.Error())
+			return
+		case errors.Is(err, vcs.ErrNoRepositoryLookup):
+			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+			return
+		case err != nil:
+			jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+			return
+		}
+	}
 	owner, repo, _ := strings.Cut(repository, "/")
-	files, err := provider.ListFiles(c.Request.Context(), dc.conn, owner, repo, branch, []string{".yml", ".yaml"})
+	files, err := provider.ListFiles(ctx, dc.conn, owner, repo, branch, []string{".yml", ".yaml"})
 	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "not implemented") {
-			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", fmt.Sprintf("File listing is not yet supported for %s", dc.conn.Provider))
-		} else {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to list repository files: %v", err))
+		if !apierror.WriteVCSRefusal(c, err) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("listing repository files: %v", err))
 		}
 		return
 	}
 
 	candidates := ansiblefiles.Playbooks(files, scopePath)
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn, uuid.Nil, repository, branch, func(playbook *models.AnsiblePlaybook) bool {
+	registered, err := h.findRegisteredPlaybooks(ctx, dc.conn, uuid.Nil, repository, branch, repositoryID, func(playbook *models.AnsiblePlaybook) bool {
 		if playbook.Project.OrganizationID != dc.org.ID {
 			return false
 		}
@@ -308,11 +333,12 @@ type BulkImportRequest struct {
 	Data *struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			ProjectID       string `json:"project-id"`
-			VCSConnectionID string `json:"vcs-connection-id"`
-			Repository      string `json:"repository"`
-			Branch          string `json:"branch"`
-			SourceMode      string `json:"source-mode"`
+			ProjectID       string  `json:"project-id"`
+			VCSConnectionID string  `json:"vcs-connection-id"`
+			Repository      string  `json:"repository"`
+			VCSRepositoryID *string `json:"vcs-repository-id,omitempty"`
+			Branch          string  `json:"branch"`
+			SourceMode      string  `json:"source-mode"`
 			Playbooks       []struct {
 				Path string `json:"path"`
 				Name string `json:"name"`
@@ -337,26 +363,28 @@ func (h *PlaybookHandler) importOnePlaybook(
 	ctx context.Context,
 	registered map[string]*models.AnsiblePlaybook,
 	projectID uuid.UUID, connID uuid.UUID,
-	repository, branch, filePath, requestedName, sourceMode string,
+	binding *vcs.RepositoryBinding, branch, filePath, requestedName, sourceMode string,
 ) (*models.AnsiblePlaybook, bool, error) {
-	filePath = strings.TrimPrefix(strings.TrimSpace(filePath), "/")
-	if filePath == "" {
-		return nil, false, fmt.Errorf("path is required")
+	filePath, err := normalizePlaybookPath(strings.TrimSpace(filePath))
+	if err != nil {
+		return nil, false, err
 	}
 	if existing, ok := registered[filePath]; ok && existing.ProjectID == projectID {
 		return existing, false, nil
 	}
 
 	var lastErr error
-	for _, name := range playbookNameCandidates(filePath, repository, requestedName) {
+	for _, name := range playbookNameCandidates(filePath, binding.ConfiguredName, requestedName) {
 		playbook := &models.AnsiblePlaybook{
-			ProjectID:       projectID,
-			Name:            name,
-			VCSConnectionID: &connID,
-			VCSRepository:   repository,
-			VCSBranch:       branch,
-			PlaybookPath:    filePath,
-			SourceMode:      normalizeSourceMode(sourceMode),
+			ProjectID:            projectID,
+			Name:                 name,
+			VCSConnectionID:      &connID,
+			VCSRepository:        binding.ConfiguredName,
+			VCSRepositoryID:      binding.ID,
+			VCSRepositoryCurrent: binding.CurrentName,
+			VCSBranch:            branch,
+			PlaybookPath:         filePath,
+			SourceMode:           normalizeSourceMode(sourceMode),
 		}
 		err := h.playbookRepo.CreateWithVCSConnection(ctx, playbook)
 		if err == nil {
@@ -405,7 +433,15 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 		return
 	}
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn, dc.projectID, req.Repository, req.Branch, nil)
+	binding, ok := vcsbinding.Resolve(c, h.providers, dc.conn, req.Repository, req.VCSRepositoryID)
+	if !ok {
+		return
+	}
+	var repositoryID string
+	if binding.ID != nil {
+		repositoryID = *binding.ID
+	}
+	registered, err := h.findRegisteredPlaybooks(c.Request.Context(), dc.conn, dc.projectID, req.Repository, req.Branch, repositoryID, nil)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
@@ -416,7 +452,7 @@ func (h *PlaybookHandler) BulkImportPlaybooks(c *gin.Context) {
 	playbooks := make([]jsonapi.Resource[PlaybookAttributes], 0, len(req.Playbooks))
 	meta := BulkImportMeta{FailedRows: []BulkImportFailure{}}
 	for _, entry := range req.Playbooks {
-		playbook, wasCreated, err := h.importOnePlaybook(c.Request.Context(), registered, dc.projectID, dc.conn.ID, req.Repository, req.Branch, entry.Path, entry.Name, req.SourceMode)
+		playbook, wasCreated, err := h.importOnePlaybook(c.Request.Context(), registered, dc.projectID, dc.conn.ID, binding, req.Branch, entry.Path, entry.Name, req.SourceMode)
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			writeDiscoveryConnectionMissing(c)
@@ -447,13 +483,14 @@ type FindOrCreateRequest struct {
 	Data *struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			ProjectID       string `json:"project-id"`
-			VCSConnectionID string `json:"vcs-connection-id"`
-			Repository      string `json:"repository"`
-			Branch          string `json:"branch"`
-			Path            string `json:"path"`
-			Name            string `json:"name"`
-			SourceMode      string `json:"source-mode"`
+			ProjectID       string  `json:"project-id"`
+			VCSConnectionID string  `json:"vcs-connection-id"`
+			Repository      string  `json:"repository"`
+			VCSRepositoryID *string `json:"vcs-repository-id,omitempty"`
+			Branch          string  `json:"branch"`
+			Path            string  `json:"path"`
+			Name            string  `json:"name"`
+			SourceMode      string  `json:"source-mode"`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
 }
@@ -481,6 +518,11 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		return
 	}
 
+	if _, err := normalizePlaybookPath(strings.TrimSpace(req.Path)); err != nil {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "path", err.Error())
+		return
+	}
+
 	dc := h.resolveDiscoveryContext(c, req.VCSConnectionID, req.ProjectID, true)
 	if dc == nil {
 		return
@@ -495,13 +537,21 @@ func (h *PlaybookHandler) FindOrCreatePlaybook(c *gin.Context) {
 		return
 	}
 
-	registered, err := h.findRegisteredPlaybooks(dc.conn, dc.projectID, req.Repository, req.Branch, nil)
+	binding, ok := vcsbinding.Resolve(c, h.providers, dc.conn, req.Repository, req.VCSRepositoryID)
+	if !ok {
+		return
+	}
+	var repositoryID string
+	if binding.ID != nil {
+		repositoryID = *binding.ID
+	}
+	registered, err := h.findRegisteredPlaybooks(c.Request.Context(), dc.conn, dc.projectID, req.Repository, req.Branch, repositoryID, nil)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load registered playbooks")
 		return
 	}
 
-	playbook, wasCreated, err := h.importOnePlaybook(c.Request.Context(), registered, dc.projectID, dc.conn.ID, req.Repository, req.Branch, req.Path, req.Name, req.SourceMode)
+	playbook, wasCreated, err := h.importOnePlaybook(c.Request.Context(), registered, dc.projectID, dc.conn.ID, binding, req.Branch, req.Path, req.Name, req.SourceMode)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeDiscoveryConnectionMissing(c)
 		return

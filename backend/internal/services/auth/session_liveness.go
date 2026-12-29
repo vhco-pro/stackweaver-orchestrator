@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,7 +46,8 @@ const (
 
 // ZitadelLiveness checks a browser session against Zitadel: the session, its user and the user's
 // organisation, read in parallel with the login service account. A definite answer that any of
-// them is gone ends the session. Anything else (an outage, a timeout, a refused service-account
+// them is gone ends the session; one that is only missing counts while that account may read them all
+// (seesEverything). Anything else (an outage, a timeout, a refused service-account
 // token) keeps it and retries thirty seconds later, so Zitadel trouble never signs users out; the
 // idle and absolute limits bound how long that can last.
 type ZitadelLiveness struct {
@@ -65,9 +67,10 @@ func NewZitadelLiveness(store LivenessStore, zitadel ZitadelCaller, interval tim
 type verdict int
 
 const (
-	alive  verdict = iota
-	gone           // Zitadel answered definitely that the thing is gone or no longer allowed in
-	unsure         // no answer could be had
+	alive   verdict = iota
+	gone            // Zitadel answered definitely that the thing is gone or no longer allowed in
+	missing         // Zitadel does not know the thing, which is definite only for an account that sees everything
+	unsure          // no answer could be had
 )
 
 // Check claims the session's due check and runs it. A request that loses the claim proceeds on the
@@ -97,17 +100,32 @@ func (l *ZitadelLiveness) Check(ctx context.Context, s *models.BrowserSession) e
 	wg.Go(func() { orgV, orgWhy = l.readOrganization(ctx, s) })
 	wg.Wait()
 
+	verdicts, whys := []verdict{sessionV, userV, orgV}, []string{sessionWhy, userWhy, orgWhy}
+	if slices.Contains(verdicts, missing) && !slices.Contains(verdicts, gone) {
+		confirmed, fault := seesEverything(ctx, l.zitadel)
+		for i, v := range verdicts {
+			switch {
+			case v != missing:
+			case confirmed:
+				verdicts[i] = gone
+			case fault != "":
+				verdicts[i], whys[i] = unsure, string(fault)
+			default:
+				verdicts[i], whys[i] = unsure, whys[i]+", which the login service account could not confirm"
+			}
+		}
+	}
+
 	switch {
-	case sessionV == gone || userV == gone || orgV == gone:
-		logger.Infof("auth: ending browser session %s: %s", s.ID, firstReason(
-			[]verdict{sessionV, userV, orgV}, []string{sessionWhy, userWhy, orgWhy}, gone))
+	case slices.Contains(verdicts, gone):
+		logger.Infof("auth: ending browser session %s: %s", s.ID, firstReason(verdicts, whys, gone))
 		if err := l.store.DeleteByID(s.ID); err != nil {
 			logger.Errorf("auth: deleting ended session %s: %s", s.ID, failure.Class(err))
 		}
 		return ErrSessionEnded
-	case sessionV == unsure || userV == unsure || orgV == unsure:
+	case slices.Contains(verdicts, unsure):
 		logger.Warnf("auth: the liveness check of session %s reached no verdict, retrying in %s: %s", s.ID, livenessRetry,
-			firstReason([]verdict{sessionV, userV, orgV}, []string{sessionWhy, userWhy, orgWhy}, unsure))
+			firstReason(verdicts, whys, unsure))
 		if err := l.store.SetNextCheck(s.ID, l.now().Add(livenessRetry)); err != nil {
 			logger.Warnf("auth: rescheduling the liveness check of session %s: %s", s.ID, failure.Class(err))
 		}
@@ -131,7 +149,7 @@ func firstReason(vs []verdict, whys []string, want verdict) string {
 	return ""
 }
 
-// classify turns a read's outcome into a verdict: 404 is a definite "gone", 200 is an answer to
+// classify turns a read's outcome into a verdict: 404 is "missing", 200 is an answer to
 // look into, and anything else (a network error, a timeout, 5xx, or 401 and 403, which are about
 // the service account rather than the user) is no answer.
 func classify(status int, err error) (verdict, string, bool) {
@@ -139,7 +157,7 @@ func classify(status int, err error) (verdict, string, bool) {
 	case err != nil:
 		return unsure, failure.Class(err), false
 	case status == http.StatusNotFound:
-		return gone, "", false
+		return missing, "", false
 	case status == http.StatusOK:
 		return alive, "", true
 	default:
@@ -151,7 +169,7 @@ func (l *ZitadelLiveness) readSession(ctx context.Context, s *models.BrowserSess
 	status, body, err := l.zitadel.CallZitadel(ctx, http.MethodGet, "/v2/sessions/"+url.PathEscape(s.ZitadelSID), nil)
 	v, why, ok := classify(status, err)
 	if !ok {
-		if v == gone {
+		if v == missing {
 			why = "the Zitadel session no longer exists"
 		}
 		return v, "session read: " + why
@@ -178,45 +196,28 @@ func (l *ZitadelLiveness) readUser(ctx context.Context, s *models.BrowserSession
 	status, body, err := l.zitadel.CallZitadel(ctx, http.MethodGet, "/v2/users/"+url.PathEscape(s.ZitadelSubject), nil)
 	v, why, ok := classify(status, err)
 	if !ok {
-		if v == gone {
+		if v == missing {
 			why = "the user no longer exists"
 		}
 		return v, "user read: " + why, repository.SessionProfile{}
 	}
-	var parsed struct {
-		User struct {
-			State string `json:"state"`
-			Human *struct {
-				Profile struct {
-					GivenName   string `json:"givenName"`
-					FamilyName  string `json:"familyName"`
-					DisplayName string `json:"displayName"`
-					AvatarURL   string `json:"avatarUrl"`
-				} `json:"profile"`
-				Email struct {
-					Email      string `json:"email"`
-					IsVerified bool   `json:"isVerified"`
-				} `json:"email"`
-			} `json:"human"`
-		} `json:"user"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
+	// A read without a user state is no answer (#1128, AC-18): it keeps the session and retries.
+	u, err := parseZitadelUser(body)
+	if err != nil {
 		return unsure, "user read: " + failure.Class(err), repository.SessionProfile{}
 	}
-	u := parsed.User
 	if u.State != "USER_STATE_ACTIVE" {
 		return gone, "the user is not active", repository.SessionProfile{}
 	}
-	if u.Human == nil || !u.Human.Email.IsVerified {
+	if !u.Human || !u.EmailVerified {
 		return gone, "the user's email address is not verified", repository.SessionProfile{}
 	}
-	p := u.Human.Profile
-	name := p.DisplayName
+	name := u.DisplayName
 	if name == "" {
 		name = s.Name
 	}
 	return alive, "", repository.SessionProfile{
-		Email: u.Human.Email.Email, Name: name, GivenName: p.GivenName, FamilyName: p.FamilyName, Picture: p.AvatarURL,
+		Email: u.Email, Name: name, GivenName: u.GivenName, FamilyName: u.FamilyName, Picture: u.AvatarURL,
 	}
 }
 
@@ -228,6 +229,9 @@ func (l *ZitadelLiveness) readOrganization(ctx context.Context, s *models.Browse
 	status, body, err := l.zitadel.CallZitadel(ctx, http.MethodPost, "/v2/organizations/_search", query)
 	v, why, ok := classify(status, err)
 	if !ok {
+		if v == missing {
+			why = "the organisation no longer exists"
+		}
 		return v, "organisation read: " + why
 	}
 	var parsed struct {
@@ -247,5 +251,5 @@ func (l *ZitadelLiveness) readOrganization(ctx context.Context, s *models.Browse
 			return alive, ""
 		}
 	}
-	return gone, "the organisation no longer exists"
+	return missing, "the organisation no longer exists"
 }

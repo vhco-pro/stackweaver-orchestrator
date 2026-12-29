@@ -74,7 +74,7 @@ func (a *admissionTestAuthority) Ready(_ context.Context, _ runnercontract.Mutat
 }
 
 func TestRunnerMutationAdmission_VerifiedExactAttempt(t *testing.T) {
-	testVerifiedMutation(t, nil, false, false)
+	testVerifiedMutation(t, []string{"TFC_RUN_ID"}, false, false)
 }
 
 func testVerifiedMutation(t *testing.T, names []string, hcl, runOverride bool) {
@@ -96,11 +96,23 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 	}
 	router, keys := f.jobDataRouterWithMutationAuthority(t, mutationAuthority)
 	run := f.seedRun(t, f.runnerA1)
+	if slices.Contains(names, "TFC_RUN_ID") {
+		if err := f.db.Model(run).Updates(map[string]any{
+			"operation": models.RunOperationPlanAndApply, "claimed_phase": "plan",
+			"claimed_run_type": "plan", "phase_attempt": 1, "dispatched_at": time.Now(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	setEngineWorkspaceVersion(t, f.db, run, "1.9.2")
 	if code, _ := f.mintJobToken(t, router, keys, "a1", run.ID, "plan-job"); code != http.StatusOK {
 		t.Fatalf("minting plan job token: status %d", code)
 	}
-	input := collectPlanInputs(t, router, "plan-job", run.ID).StateInput
+	if err := f.db.Create(&models.Variable{WorkspaceID: run.WorkspaceID, Category: "env", Key: "TF_VAR_TFC_PROJECT_NAME", Value: "configured"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	planning := collectPlanInputs(t, router, "plan-job", run.ID)
+	input := planning.StateInput
 	plan := "PK\x03\x04 verified mutation plan"
 	invocation, engine := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	base := "/api/v2/runner/jobs/" + run.ID
@@ -113,6 +125,19 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 	router.ServeHTTP(uploaded, req)
 	if uploaded.Code != http.StatusOK {
 		t.Fatalf("uploading saved plan: status %d (%s)", uploaded.Code, uploaded.Body.String())
+	}
+	original := planning.GeneratedTFCEnvironment["TFC_WORKSPACE_NAME"]
+	if slices.Contains(names, "TFC_RUN_ID") {
+		report := runnercontract.JobCompleteRequest{
+			RunnerID: f.runnerA1.ID.String(), Attempt: 1, Phase: "plan", Status: "completed",
+			HasChanges: true, ResourceAdditions: 1, GeneratedTFCEnvironment: &planning.GeneratedTFCEnvironment,
+		}
+		if rec := runnerDo(t, router, "plan-job", http.MethodPost, base+"/complete", report); rec.Code != http.StatusOK {
+			t.Fatalf("completing saved plan: status %d (%s)", rec.Code, rec.Body)
+		}
+		if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Update("name", original+"-renamed").Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	setEngineWorkspaceVersion(t, f.db, run, "1.9.4")
 	f.startSavedPlanApply(t, router, keys, run.ID)
@@ -140,6 +165,15 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 		"placement_driver": "docker", "placement_placement_id": "job-attempt-2",
 	}).Error; err != nil {
 		t.Fatal(err)
+	}
+	if refusal != "" {
+		var claimed models.Run
+		if err := f.db.Take(&claimed, "id = ?", run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repository.NewApplyAttemptRepository(f.db).Open(t.Context(), &claimed, f.orgA, f.runnerA1.ID, time.Hour, time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if strings.HasPrefix(refusal, "before artifacts") {
 		state := []byte(`{"version":4,"serial":1,"lineage":"stale-plan","resources":[]}`)
@@ -179,6 +213,9 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 		}
 		if stored.Status != wantStatus || (wantStatus == models.RunStatusDiscarded && stored.StatusDetail != repository.StalePlanDetail) {
 			t.Errorf("stale run = %s, %q, want %s", stored.Status, stored.StatusDetail, wantStatus)
+		}
+		if wantStatus == models.RunStatusDiscarded {
+			wantApplyNeverStarted(t, f.db, run.ID, attempt)
 		}
 		return
 	}
@@ -226,6 +263,16 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 	if assets.Code != http.StatusOK || prep.MutationClaim == nil || prep.MutationClaim.ReporterID != key.ID.String() ||
 		prep.PlanOptions != nil || len(prep.Variables) != 0 || len(prep.EnvironmentVars) != 0 || strings.Contains(assets.Body.String(), "mutation-only") {
 		t.Fatalf("guarded preparation did not return credential-free artifacts: status %d", assets.Code)
+	}
+	for _, name := range []string{"TFC_WORKSPACE_NAME", "TF_VAR_TFC_WORKSPACE_NAME"} {
+		if got := prep.GeneratedTFCEnvironment[name]; got == "" || got != original {
+			t.Errorf("guarded preparation %s = %q, want planned name %q", name, got, original)
+		}
+	}
+	for _, name := range []string{"SYNTHETIC_PROVIDER_AUTH", "TF_VAR_TFC_PROJECT_NAME"} {
+		if _, found := prep.GeneratedTFCEnvironment[name]; found {
+			t.Errorf("guarded preparation included configured %s", name)
+		}
 	}
 	if prep.TofuVersion != "1.9.2" {
 		t.Errorf("guarded apply received OpenTofu %q, want the planned version 1.9.2", prep.TofuVersion)
@@ -305,6 +352,14 @@ func testMutationPreparation(t *testing.T, names []string, hcl, runOverride bool
 		t.Fatal(err)
 	}
 	receipt := response.Meta
+	for _, name := range []string{"TFC_RUN_ID", "TF_VAR_TFC_RUN_ID", "TF_VAR_TFC_WORKSPACE_NAME"} {
+		if _, present := receipt.EnvironmentVars[name]; present {
+			t.Errorf("admission returned generated %s already provided at preparation", name)
+		}
+	}
+	if got := receipt.EnvironmentVars["TF_VAR_TFC_PROJECT_NAME"]; got != "configured" {
+		t.Errorf("admitted TF_VAR_TFC_PROJECT_NAME = %q, want configured value", got)
+	}
 	if slices.Contains(names, "token") {
 		if len(receipt.Variables) != 1 || receipt.Variables["token"] != value || slices.Contains(receipt.VariablesHCL, "token") != hcl || len(receipt.VariablesHCL) > 1 {
 			t.Fatalf("admission returned incorrect variables or HCL keys")

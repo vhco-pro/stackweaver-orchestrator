@@ -27,12 +27,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
@@ -41,6 +41,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/storage"
@@ -89,7 +90,8 @@ func setupAtRestWriters(t *testing.T) *atRestWritersFixture {
 	f.declareCapabilities(t, f.runnerA1, runnercontract.CapabilityJobToken, runnercontract.CapabilityWorkItems)
 
 	// The TFE plan JSON route, reached as a run task's access token reaches it.
-	runs := terraformHandlers.NewRunHandlerV2(repository.NewRunRepository(f.db), nil, nil, nil, sealed, nil, nil, nil, nil, nil, nil, nil, nil, cs, nil, nil, nil)
+	runs := terraformHandlers.NewRunHandlerV2(repository.NewRunRepository(f.db), nil, nil, nil, sealed, nil, nil, nil, nil, nil, nil, nil, nil, cs, nil, repository.NewTaskResultRepository(f.db), nil)
+	runs.SetTaskPlanAccessRepo(repository.NewRunTaskRepository(f.db))
 	r := f.router(func(authed *gin.RouterGroup) {
 		authed.POST("/jobs/:id/start", middleware.RequireRunnerToken(), h.JobStart)
 		authed.POST("/jobs/:id/token", middleware.RequireRunnerToken(), h.JobToken)
@@ -100,8 +102,63 @@ func setupAtRestWriters(t *testing.T) *atRestWritersFixture {
 		authed.POST("/jobs/:id/state", middleware.JobData(), h.UploadState)
 		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
 	})
-	r.GET("/api/v2/plans/:id/json-output", func(c *gin.Context) { c.Set("task_token_result_id", "taskresult-test") }, runs.GetPlanJSONOutput)
+	r.GET("/api/v2/plans/:id/json-output", terraformHandlers.TaskTokenGate(terraformHandlers.MatchTaskPlan, runs.GetPlanJSONOutput))
 	return &atRestWritersFixture{agentPrepFixture: f, r: r, svc: svc, raw: raw, cs: cs, items: ansible.NewWorkItemService(f.db, nil)}
+}
+
+// approvedTaskToken is the access token of a run task whose workspace approved the full plan of run.
+func (f *atRestWritersFixture) approvedTaskToken(t *testing.T, run *models.Run) string {
+	t.Helper()
+	terraformHandlers.SetTaskTokenSecret([]byte("fixture-only-task-signature-key"))
+	t.Cleanup(func() { terraformHandlers.SetTaskTokenSecret(nil) })
+	tasks := repository.NewRunTaskRepository(f.db)
+	grantor := &models.User{ID: uuid.New(), ZitadelSubject: uuid.NewString(), Email: uuid.NewString() + "@example.test"}
+	task := &models.RunTask{
+		OrganizationID: f.orgA, Name: "at-rest-" + uuid.NewString()[:8], URL: "https://task-fixture.example.test/plan", Enabled: true,
+		GlobalEnabled: true, GlobalStages: models.StringArray{models.TaskStagePostPlan}, GlobalEnforcementLevel: models.TaskEnforcementMandatory,
+	}
+	stage := &models.TaskStage{RunID: run.ID, Stage: models.TaskStagePostPlan, Status: models.TaskStageStatusRunning}
+	for _, row := range []any{grantor, task, stage} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.db.Delete(row).Error; err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err := tasks.SetPlanData(t.Context(), task.ID, f.orgA, models.TaskPlanFull); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := tasks.SetPlanAccess(t.Context(), run.WorkspaceID, task.ID, f.orgA, grantor.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := &models.TaskResult{
+		TaskStageID: stage.ID, TaskID: &task.ID, TaskName: task.Name, TaskURL: task.URL, Status: models.TaskResultStatusPending,
+		EnforcementLevel: models.TaskEnforcementMandatory, PlanData: models.TaskPlanFull,
+		PlanAssociation: grant.Association, DestinationRev: grant.DestinationRevision,
+	}
+	if err := f.db.Create(result).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(result).Error; err != nil {
+			t.Error(err)
+		}
+		if err := f.db.Delete(&models.TaskPlanGrant{}, "workspace_id = ? AND task_id = ?", run.WorkspaceID, task.ID).Error; err != nil {
+			t.Error(err)
+		}
+	})
+	digest, err := runtask.PlanContentDigest(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return terraformHandlers.MintTaskPlanToken(terraformHandlers.TaskPlanTokenClaims{
+		ResultID: result.ID, RunID: run.ID, StageID: stage.ID, WorkspaceID: run.WorkspaceID, Purpose: models.TaskPlanFull,
+		PlanSHA256: digest, GrantRevision: grant.Revision, DestinationRevision: grant.DestinationRevision,
+	})
 }
 
 func (f *atRestWritersFixture) post(t *testing.T, key, path, contentType string, body []byte, header map[string]string) *httptest.ResponseRecorder {
@@ -213,7 +270,7 @@ func TestAtRestWriters_ConfigurationSnapshot(t *testing.T) {
 
 func TestAtRestWriters_LargeState(t *testing.T) {
 	f := setupAtRestWriters(t)
-	// A state comes from an apply.
+	// Only an apply stores a state.
 	run := f.seedApplyingRun(t)
 	t.Cleanup(func() { f.db.Where("workspace_id = ?", run.WorkspaceID).Delete(&models.StateVersion{}) })
 	if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", run.ID, "job"); code != http.StatusOK {
@@ -230,7 +287,11 @@ func TestAtRestWriters_LargeState(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
 		t.Fatal(err)
 	}
-	key := "workspaces/" + run.WorkspaceID + "/state/" + strconv.Itoa(saved.Version) + ".json"
+	var version models.StateVersion
+	if err := f.db.Take(&version, "workspace_id = ? AND version = ?", run.WorkspaceID, saved.Version).Error; err != nil {
+		t.Fatal(err)
+	}
+	key := version.ObjectKey()
 	data, err := f.raw.Get(t.Context(), key)
 	if err != nil {
 		t.Fatalf("no state object at %s: %v", key, err)
@@ -241,6 +302,7 @@ func TestAtRestWriters_LargeState(t *testing.T) {
 }
 
 func TestAtRestWriters_PlanJSON(t *testing.T) {
+	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "false")
 	f := setupAtRestWriters(t)
 	run := f.seedRun(t, f.runnerA1)
 	if err := f.db.Model(run).Updates(map[string]any{
@@ -273,9 +335,12 @@ func TestAtRestWriters_PlanJSON(t *testing.T) {
 	if vars, _ := read.PlanOutput["variables"].(map[string]any); vars == nil || read.PlanOutput["AddCount"] != float64(1) {
 		t.Errorf("the run reads back plan output %v", read.PlanOutput)
 	}
-	rec := runnerDo(t, f.r, "", http.MethodGet, "/api/v2/plans/"+run.ID+"/json-output", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), atRestSecret) || strings.Contains(rec.Body.String(), models.PlanOutputSealedKey) {
-		t.Errorf("GET plans/:id/json-output: %d %.200s, want the plaintext plan JSON", rec.Code, rec.Body.String())
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v2/plans/"+run.ID+"/json-output", nil)
+	req.Header.Set("Authorization", "Bearer "+f.approvedTaskToken(t, read))
+	rec := httptest.NewRecorder()
+	f.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("X-Stackweaver-Plan-Representation") != "exact" || rec.Body.String() != planJSON {
+		t.Errorf("GET plans/:id/json-output: status %d, representation %q, want exact plan JSON for approved access", rec.Code, rec.Header().Get("X-Stackweaver-Plan-Representation"))
 	}
 	// The workspace list reads has-changes in the database, from the sealed plan's flag.
 	latest, err := repository.NewRunRepository(f.db).GetLatestByWorkspaceIDs([]string{run.WorkspaceID})

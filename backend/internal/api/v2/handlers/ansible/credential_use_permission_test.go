@@ -308,11 +308,11 @@ func TestCredentialUse_InventorySource(t *testing.T) {
 	}
 	create := func(cred string) (int, []byte) {
 		return f.call(t, http.MethodPost, "/api/v2/ansible/inventories/"+f.ownInventory.String()+"/sources",
-			neighbourDocument(t, "ansible-inventory-sources", map[string]any{"name": "s-" + uuid.NewString()[:8], "source-type": "aws", "credential-id": cred}, nil, nil))
+			neighbourDocument(t, "inventory-sources", map[string]any{"name": "s-" + uuid.NewString()[:8], "source-type": "aws", "credential-id": cred}, nil, nil))
 	}
 	update := func(cred string) (int, []byte) {
 		return f.call(t, http.MethodPatch, "/api/v2/ansible/inventory-sources/"+source.ID.String(),
-			neighbourDocument(t, "ansible-inventory-sources", map[string]any{"credential-id": cred}, nil, nil))
+			neighbourDocument(t, "inventory-sources", map[string]any{"credential-id": cred}, nil, nil))
 	}
 
 	f.grant(t, &models.TeamOrganizationAccess{ManageAnsibleInventories: true}, nil)
@@ -369,7 +369,7 @@ func TestCredentialUse_DecidedOnTheLockedRow(t *testing.T) {
 	holder = holdRow(t, f.db, "ansible_inventory_sources", source.ID, "credential_id = NULL")
 	done = inBackground(func() {
 		code, body = f.call(t, http.MethodPatch, "/api/v2/ansible/inventory-sources/"+source.ID.String(),
-			neighbourDocument(t, "ansible-inventory-sources", map[string]any{"credential-id": f.awsCred}, nil, nil))
+			neighbourDocument(t, "inventory-sources", map[string]any{"credential-id": f.awsCred}, nil, nil))
 	})
 	holder.commitBehind(t, f.db, done)
 	assertStatus(t, "a source update naming a credential removed meanwhile", code, body, http.StatusForbidden)

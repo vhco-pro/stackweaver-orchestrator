@@ -790,7 +790,7 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.WithContext(c.Request.Context()).Update(&loaded, project); err != nil {
+	if err := h.projectRepo.WithContext(c.Request.Context()).UpdateWithTagBindings(&loaded, project, req.Data.Relationships.bindings()); err != nil {
 		if repository.IsUniqueViolationOn(err, "idx_org_project") {
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Project with this name already exists in this organization")
 			return

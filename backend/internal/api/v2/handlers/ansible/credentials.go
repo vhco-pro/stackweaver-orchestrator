@@ -333,6 +333,10 @@ func (h *CredentialHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != "ansible-credentials" {
+		jsonapi.WriteWrongType(c, "ansible-credentials", req.Data.Type)
+		return
+	}
 
 	if !req.Data.Attributes.VaultID.accepted(c) || !req.Data.Attributes.Inputs.accepted(c) {
 		return
@@ -627,6 +631,10 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 	var req UpdateCredentialRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != "ansible-credentials" {
+		jsonapi.WriteWrongType(c, "ansible-credentials", req.Data.Type)
 		return
 	}
 

@@ -1,5 +1,5 @@
-version: 60
-inputs: 3b07526559950c2741ae71c16d56f132550ffd1db33f90fcd274b60fc77a9fb3
+version: 66
+inputs: ff52c15d143fffec54b82a909a1d6fb5e28723d64caf1e0ffb70940b130f6e3c
 baseline: core/v0.634.0
 == fresh
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -100,7 +100,13 @@ column ansible_inventories.updated_at timestamp with time zone nullable=YES
 column ansible_inventories.variables jsonb nullable=YES default jsonb_build_object()
 column ansible_inventories.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_inventories.vcs_connection_id uuid nullable=YES
+column ansible_inventories.vcs_detached_account_id text nullable=YES
+column ansible_inventories.vcs_detached_account_name character varying(255) nullable=YES
+column ansible_inventories.vcs_detached_provider character varying(50) nullable=YES
 column ansible_inventories.vcs_repository character varying(500) nullable=YES
+column ansible_inventories.vcs_repository_current character varying(500) nullable=YES
+column ansible_inventories.vcs_repository_id text nullable=YES
+column ansible_inventories.vcs_repository_status text nullable=YES
 column ansible_inventory_groups.created_at timestamp with time zone nullable=YES
 column ansible_inventory_groups.description text nullable=YES
 column ansible_inventory_groups.id uuid nullable=NO default uuid_generate_v4()
@@ -386,7 +392,13 @@ column ansible_playbooks.source_mode character varying(20) nullable=NO default '
 column ansible_playbooks.updated_at timestamp with time zone nullable=YES
 column ansible_playbooks.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_playbooks.vcs_connection_id uuid nullable=YES
+column ansible_playbooks.vcs_detached_account_id text nullable=YES
+column ansible_playbooks.vcs_detached_account_name character varying(255) nullable=YES
+column ansible_playbooks.vcs_detached_provider character varying(50) nullable=YES
 column ansible_playbooks.vcs_repository character varying(500) nullable=YES
+column ansible_playbooks.vcs_repository_current character varying(500) nullable=YES
+column ansible_playbooks.vcs_repository_id text nullable=YES
+column ansible_playbooks.vcs_repository_status text nullable=YES
 column ansible_schedule_skips.id uuid nullable=NO default uuid_generate_v4()
 column ansible_schedule_skips.reason character varying(50) nullable=NO
 column ansible_schedule_skips.schedule_id uuid nullable=NO
@@ -552,6 +564,21 @@ column api_keys.scopes jsonb nullable=YES default '[]'::jsonb
 column api_keys.team_id uuid nullable=YES
 column api_keys.updated_at timestamp with time zone nullable=YES
 column api_keys.user_id uuid nullable=YES
+column apply_attempts.attempt bigint nullable=NO
+column apply_attempts.close_reason character varying(32) nullable=NO default ''::character varying
+column apply_attempts.closed_at timestamp with time zone nullable=YES
+column apply_attempts.created_at timestamp with time zone nullable=YES
+column apply_attempts.id uuid nullable=NO default uuid_generate_v4()
+column apply_attempts.last_digest bytea nullable=YES
+column apply_attempts.last_sequence bigint nullable=NO default 0
+column apply_attempts.last_version_id character varying(20) nullable=YES
+column apply_attempts.launcher_id uuid nullable=NO
+column apply_attempts.organization_id uuid nullable=NO
+column apply_attempts.run_id character varying(20) nullable=NO
+column apply_attempts.starting_generation bigint nullable=NO
+column apply_attempts.state_deadline timestamp with time zone nullable=NO
+column apply_attempts.stopped_at timestamp with time zone nullable=YES
+column apply_attempts.workspace_id character varying(20) nullable=NO
 column audit_chain_heads.chain_scope character varying(50) nullable=NO
 column audit_chain_heads.hash bytea nullable=NO
 column audit_chain_heads.seq bigint nullable=NO
@@ -704,6 +731,9 @@ column git_credentials.path_prefix character varying(1024) nullable=NO default '
 column git_credentials.updated_at timestamp with time zone nullable=YES
 column git_credentials.username character varying(255) nullable=NO default ''::character varying
 column git_credentials.vcs_connection_id uuid nullable=YES
+column git_credentials.vcs_detached_account_id text nullable=YES
+column git_credentials.vcs_detached_account_name character varying(255) nullable=YES
+column git_credentials.vcs_detached_provider character varying(50) nullable=YES
 column gpg_keys.ascii_armor text nullable=NO
 column gpg_keys.created_at timestamp with time zone nullable=YES
 column gpg_keys.created_by uuid nullable=YES
@@ -727,6 +757,27 @@ column identity_bindings.reference boolean nullable=NO default false
 column identity_bindings.reported_at timestamp with time zone nullable=YES
 column identity_bindings.service_account character varying(253) nullable=NO
 column identity_bindings.updated_at timestamp with time zone nullable=YES
+column identity_sweep_lease.expires_at timestamp with time zone nullable=NO
+column identity_sweep_lease.id bigint nullable=NO
+column identity_sweep_lease.token uuid nullable=YES
+column jit_token_origins.api_key_id uuid nullable=NO
+column jit_token_origins.minted_with character varying(16) nullable=NO
+column kept_states.attempt bigint nullable=NO
+column kept_states.created_at timestamp with time zone nullable=YES
+column kept_states.deleting_at timestamp with time zone nullable=YES
+column kept_states.digest bytea nullable=NO
+column kept_states.empty_since timestamp with time zone nullable=YES
+column kept_states.final boolean nullable=NO default false
+column kept_states.id uuid nullable=NO default uuid_generate_v4()
+column kept_states.kept_at timestamp with time zone nullable=YES
+column kept_states.organization_id uuid nullable=NO
+column kept_states.parts bigint nullable=NO default 0
+column kept_states.reason character varying(64) nullable=NO
+column kept_states.run_id character varying(20) nullable=NO
+column kept_states.sequence bigint nullable=YES
+column kept_states.size_bytes bigint nullable=NO default 0
+column kept_states.status character varying(16) nullable=NO
+column kept_states.workspace_id character varying(20) nullable=NO
 column login_transactions.browser_binding character varying(255) nullable=NO
 column login_transactions.code_verifier character varying(255) nullable=NO
 column login_transactions.created_at timestamp with time zone nullable=NO
@@ -768,7 +819,13 @@ column modules.published_by uuid nullable=YES
 column modules.source character varying(500) nullable=YES
 column modules.updated_at timestamp with time zone nullable=YES
 column modules.vcs_connection_id uuid nullable=YES
+column modules.vcs_detached_account_id text nullable=YES
+column modules.vcs_detached_account_name character varying(255) nullable=YES
+column modules.vcs_detached_provider character varying(50) nullable=YES
 column modules.vcs_repository character varying(500) nullable=YES
+column modules.vcs_repository_current character varying(500) nullable=YES
+column modules.vcs_repository_id text nullable=YES
+column modules.vcs_repository_status text nullable=YES
 column modules.vcs_webhook_secret character varying(255) nullable=YES
 column modules.verified boolean nullable=YES default false
 column notification_configurations.created_at timestamp with time zone nullable=YES
@@ -1092,6 +1149,7 @@ column runners.updated_at timestamp with time zone nullable=YES
 column runs.agent_pool_id uuid nullable=YES
 column runs.agent_pool_source character varying(32) nullable=YES
 column runs.allow_empty_apply boolean nullable=NO default false
+column runs.apply_deadline timestamp with time zone nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.assessment boolean nullable=NO default false
@@ -1110,6 +1168,7 @@ column runs.created_by uuid nullable=YES
 column runs.dispatched_at timestamp with time zone nullable=YES
 column runs.engine_version character varying(50) nullable=NO default ''::character varying
 column runs.error_message text nullable=YES
+column runs.holds_state boolean nullable=NO default false
 column runs.id character varying(20) nullable=NO
 column runs.last_commit_status_state character varying(20) nullable=YES
 column runs.message text nullable=NO default ''::text
@@ -1129,6 +1188,7 @@ column runs.plan_completed_at timestamp with time zone nullable=YES
 column runs.plan_expires_at timestamp with time zone nullable=YES
 column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
+column runs.queued_at timestamp with time zone nullable=YES
 column runs.refresh_only boolean nullable=NO default false
 column runs.replace_addrs jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
@@ -1139,6 +1199,7 @@ column runs.started_at timestamp with time zone nullable=YES
 column runs.status character varying(50) nullable=NO default 'pending'::character varying
 column runs.status_detail text nullable=NO default ''::text
 column runs.target_addrs jsonb nullable=YES
+column runs.triggers_attempted_at timestamp with time zone nullable=YES
 column runs.updated_at timestamp with time zone nullable=YES
 column runs.workspace_id character varying(20) nullable=NO
 column schema_migration_seed.cutover_cutoff timestamp with time zone nullable=NO
@@ -1199,6 +1260,9 @@ column state_recoveries.state_version_id character varying(20) nullable=YES
 column state_recoveries.unlock_requested_at timestamp with time zone nullable=YES
 column state_recoveries.upload_owner_id uuid nullable=NO
 column state_recoveries.workspace_id character varying(20) nullable=NO
+column state_recovery_sources.source_key text nullable=NO
+column state_recovery_sources.state_version_id character varying(20) nullable=NO
+column state_recovery_sources.workspace_id character varying(20) nullable=NO
 column state_version_outputs.created_at timestamp with time zone nullable=YES
 column state_version_outputs.id character varying(24) nullable=NO
 column state_version_outputs.name text nullable=NO
@@ -1391,6 +1455,12 @@ column usage_executions.organization_id uuid nullable=NO
 column usage_executions.organization_name character varying(255) nullable=NO
 column usage_executions.started_at timestamp with time zone nullable=NO
 column usage_executions.work_id text nullable=NO
+column user_identities.changed_at timestamp with time zone nullable=YES
+column user_identities.state character varying(16) nullable=NO default 'active'::character varying
+column user_identities.unanswered_since timestamp with time zone nullable=YES
+column user_identities.user_id uuid nullable=NO
+column user_identities.verified_at timestamp with time zone nullable=YES
+column user_identities.zitadel_state character varying(32) nullable=YES
 column users.bio text nullable=YES
 column users.company character varying(255) nullable=YES
 column users.created_at timestamp with time zone nullable=YES
@@ -1506,15 +1576,19 @@ column vcs_connection_health.rate_reset_at timestamp with time zone nullable=YES
 column vcs_connection_health.updated_at timestamp with time zone nullable=YES
 column vcs_connection_health.vcs_connection_id uuid nullable=NO
 column vcs_connections.access_token text nullable=YES
+column vcs_connections.account_id text nullable=YES
 column vcs_connections.account_name character varying(255) nullable=YES
 column vcs_connections.account_type character varying(50) nullable=YES
 column vcs_connections.account_verified_at timestamp with time zone nullable=YES
 column vcs_connections.created_at timestamp with time zone nullable=YES
 column vcs_connections.id uuid nullable=NO default uuid_generate_v4()
+column vcs_connections.identity_check_after timestamp with time zone nullable=YES
 column vcs_connections.installation_id character varying(255) nullable=YES
+column vcs_connections.last_reattach jsonb nullable=YES
 column vcs_connections.organization_id uuid nullable=NO
 column vcs_connections.organization_scoped boolean nullable=NO default true
 column vcs_connections.provider character varying(50) nullable=NO
+column vcs_connections.reattach_pending_at timestamp with time zone nullable=YES
 column vcs_connections.refresh_token text nullable=YES
 column vcs_connections.token_expires_at timestamp with time zone nullable=YES
 column vcs_connections.updated_at timestamp with time zone nullable=YES
@@ -1536,6 +1610,7 @@ column vcs_poll_targets.poll_tags boolean nullable=NO default false
 column vcs_poll_targets.pull_heads jsonb nullable=YES
 column vcs_poll_targets.pulls_etag character varying(255) nullable=NO default ''::character varying
 column vcs_poll_targets.repository character varying(500) nullable=NO
+column vcs_poll_targets.repository_id text nullable=YES
 column vcs_poll_targets.tags_etag character varying(255) nullable=NO default ''::character varying
 column vcs_poll_targets.updated_at timestamp with time zone nullable=YES
 column vcs_poll_targets.vcs_connection_id uuid nullable=NO
@@ -1616,6 +1691,7 @@ column work_items.sync_sequence bigint nullable=NO default 0
 column work_items.timeout_seconds bigint nullable=NO default 0
 column work_items.triggered_by character varying(40) nullable=YES
 column work_items.updated_at timestamp with time zone nullable=YES
+column work_items.vcs_repository_id text nullable=YES
 column workspace_tasks.created_at timestamp with time zone nullable=YES
 column workspace_tasks.enforcement_level character varying(20) nullable=NO
 column workspace_tasks.id character varying(32) nullable=NO
@@ -1678,10 +1754,16 @@ column workspaces.trigger_prefixes text nullable=YES
 column workspaces.updated_at timestamp with time zone nullable=YES
 column workspaces.vcs_branch character varying(255) nullable=YES default ''::character varying
 column workspaces.vcs_connection_id uuid nullable=YES
+column workspaces.vcs_detached_account_id text nullable=YES
+column workspaces.vcs_detached_account_name character varying(255) nullable=YES
+column workspaces.vcs_detached_provider character varying(50) nullable=YES
 column workspaces.vcs_ingress_submodules boolean nullable=YES default false
 column workspaces.vcs_link_generation bigint nullable=NO default 0
 column workspaces.vcs_provider character varying(50) nullable=YES
 column workspaces.vcs_repository character varying(500) nullable=YES
+column workspaces.vcs_repository_current character varying(500) nullable=YES
+column workspaces.vcs_repository_id text nullable=YES
+column workspaces.vcs_repository_status text nullable=YES
 column workspaces.vcs_tags_regex character varying(500) nullable=YES
 column workspaces.vcs_webhook_secret character varying(255) nullable=YES
 column workspaces.working_directory character varying(500) nullable=YES
@@ -1835,6 +1917,10 @@ index CREATE INDEX idx_api_keys_project_id ON public.api_keys USING btree (proje
 index CREATE INDEX idx_api_keys_scopes ON public.api_keys USING gin (scopes jsonb_path_ops)
 index CREATE INDEX idx_api_keys_team_id ON public.api_keys USING btree (team_id)
 index CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
+index CREATE UNIQUE INDEX apply_attempts_pkey ON public.apply_attempts USING btree (id)
+index CREATE INDEX idx_apply_attempts_launcher_id ON public.apply_attempts USING btree (launcher_id)
+index CREATE INDEX idx_apply_attempts_workspace_id ON public.apply_attempts USING btree (workspace_id)
+index CREATE UNIQUE INDEX uq_apply_attempt_run_attempt ON public.apply_attempts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX audit_chain_heads_pkey ON public.audit_chain_heads USING btree (chain_scope)
 index CREATE UNIQUE INDEX audit_logs_chain_seq_key ON public.audit_logs USING btree (chain_scope, seq)
 index CREATE UNIQUE INDEX audit_logs_invocation_phase_key ON public.audit_logs USING btree (invocation_id, phase) WHERE ((phase)::text = ANY ((ARRAY['attempt'::character varying, 'outcome'::character varying])::text[]))
@@ -1889,6 +1975,13 @@ index CREATE INDEX idx_gpg_keys_organization_id ON public.gpg_keys USING btree (
 index CREATE UNIQUE INDEX identity_bindings_pkey ON public.identity_bindings USING btree (id)
 index CREATE UNIQUE INDEX idx_identity_binding_pool_name ON public.identity_bindings USING btree (agent_pool_id, name)
 index CREATE INDEX idx_identity_bindings_organization_id ON public.identity_bindings USING btree (organization_id)
+index CREATE UNIQUE INDEX identity_sweep_lease_pkey ON public.identity_sweep_lease USING btree (id)
+index CREATE UNIQUE INDEX jit_token_origins_pkey ON public.jit_token_origins USING btree (api_key_id)
+index CREATE INDEX idx_kept_states_organization_id ON public.kept_states USING btree (organization_id)
+index CREATE INDEX idx_kept_states_status ON public.kept_states USING btree (status)
+index CREATE INDEX idx_kept_states_workspace_id ON public.kept_states USING btree (workspace_id)
+index CREATE UNIQUE INDEX kept_states_pkey ON public.kept_states USING btree (id)
+index CREATE UNIQUE INDEX uq_kept_state_attempt_digest ON public.kept_states USING btree (run_id, attempt, digest) WHERE ((status)::text = 'kept'::text)
 index CREATE INDEX idx_login_transactions_expires_at ON public.login_transactions USING btree (expires_at)
 index CREATE UNIQUE INDEX login_transactions_pkey ON public.login_transactions USING btree (state)
 index CREATE INDEX idx_module_downloads_downloaded_at ON public.module_downloads USING btree (downloaded_at)
@@ -2005,6 +2098,7 @@ index CREATE UNIQUE INDEX idx_state_recoveries_credential_id ON public.state_rec
 index CREATE INDEX idx_state_recoveries_workspace_id ON public.state_recoveries USING btree (workspace_id)
 index CREATE UNIQUE INDEX state_recoveries_pkey ON public.state_recoveries USING btree (id)
 index CREATE UNIQUE INDEX uq_active_state_recovery ON public.state_recoveries USING btree (hold_id) WHERE (retired_at IS NULL)
+index CREATE UNIQUE INDEX state_recovery_sources_pkey ON public.state_recovery_sources USING btree (source_key)
 index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_version_outputs USING btree (state_version_id)
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
@@ -2050,6 +2144,7 @@ index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USIN
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
 index CREATE UNIQUE INDEX idx_usage_executions_attempt ON public.usage_executions USING btree (kind, work_id, attempt)
 index CREATE INDEX idx_usage_executions_org_ended ON public.usage_executions USING btree (organization_id, ended_at)
+index CREATE UNIQUE INDEX user_identities_pkey ON public.user_identities USING btree (user_id)
 index CREATE UNIQUE INDEX idx_users_account_email_lower ON public.users USING btree (lower((email)::text)) WHERE (((email)::text <> ''::text) AND ((zitadel_subject)::text !~~ 'invited-%'::text))
 index CREATE UNIQUE INDEX idx_users_zitadel_subject ON public.users USING btree (zitadel_subject)
 index CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
@@ -2238,6 +2333,12 @@ constraint ansible_workflows fk_projects_workflows FOREIGN KEY (project_id) REFE
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
 constraint api_keys fk_api_keys_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint api_keys fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id)
+constraint apply_attempts apply_attempts_pkey PRIMARY KEY (id)
+constraint apply_attempts ck_apply_attempt_digest CHECK (((last_digest IS NULL) OR (octet_length(last_digest) = 32)))
+constraint apply_attempts ck_apply_attempt_generation_nonnegative CHECK ((starting_generation >= 0))
+constraint apply_attempts ck_apply_attempt_positive CHECK ((attempt > 0))
+constraint apply_attempts ck_apply_attempt_sequence_nonnegative CHECK ((last_sequence >= 0))
+constraint apply_attempts fk_apply_attempts_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint audit_chain_heads audit_chain_heads_hash_length_check CHECK ((octet_length(hash) = 32))
 constraint audit_chain_heads audit_chain_heads_pkey PRIMARY KEY (chain_scope)
 constraint audit_chain_heads audit_chain_heads_seq_check CHECK ((seq >= 1))
@@ -2269,6 +2370,17 @@ constraint git_credential_workspaces git_credential_workspaces_pkey PRIMARY KEY 
 constraint gpg_keys fk_gpg_keys_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gpg_keys gpg_keys_pkey PRIMARY KEY (id)
 constraint identity_bindings identity_bindings_pkey PRIMARY KEY (id)
+constraint identity_sweep_lease identity_sweep_lease_pkey PRIMARY KEY (id)
+constraint jit_token_origins chk_jit_token_origins_minted_with CHECK (((minted_with)::text = ANY ((ARRAY['personal'::character varying, 'agent_token'::character varying])::text[])))
+constraint jit_token_origins fk_jit_token_origins_api_key FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
+constraint jit_token_origins jit_token_origins_pkey PRIMARY KEY (api_key_id)
+constraint kept_states ck_kept_state_attempt_positive CHECK ((attempt > 0))
+constraint kept_states ck_kept_state_digest CHECK ((octet_length(digest) = 32))
+constraint kept_states ck_kept_state_parts_nonnegative CHECK ((parts >= 0))
+constraint kept_states ck_kept_state_sequence_nonnegative CHECK (((sequence IS NULL) OR (sequence >= 0)))
+constraint kept_states ck_kept_state_size_nonnegative CHECK ((size_bytes >= 0))
+constraint kept_states ck_kept_state_status CHECK (((status)::text = ANY ((ARRAY['receiving'::character varying, 'kept'::character varying, 'deleting'::character varying])::text[])))
+constraint kept_states kept_states_pkey PRIMARY KEY (id)
 constraint login_transactions login_transactions_pkey PRIMARY KEY (state)
 constraint module_downloads fk_module_downloads_module_version FOREIGN KEY (module_version_id) REFERENCES module_versions(id) ON DELETE CASCADE
 constraint module_downloads module_downloads_pkey PRIMARY KEY (id)
@@ -2371,6 +2483,7 @@ constraint state_recoveries ck_recovery_candidate_digest CHECK ((octet_length(ca
 constraint state_recoveries ck_recovery_candidate_serial CHECK ((candidate_serial >= 0))
 constraint state_recoveries ck_recovery_generation CHECK ((generation >= 0))
 constraint state_recoveries state_recoveries_pkey PRIMARY KEY (id)
+constraint state_recovery_sources state_recovery_sources_pkey PRIMARY KEY (source_key)
 constraint state_version_outputs fk_state_version_outputs_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
 constraint state_version_outputs state_version_outputs_pkey PRIMARY KEY (id)
 constraint state_version_resources fk_state_version_resources_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
@@ -2407,6 +2520,8 @@ constraint team_workspace_accesses fk_team_workspace_accesses_workspace FOREIGN 
 constraint team_workspace_accesses fk_teams_workspace_access FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint team_workspace_accesses team_workspace_accesses_pkey PRIMARY KEY (id)
 constraint tofu_versions tofu_versions_pkey PRIMARY KEY (id)
+constraint user_identities fk_user_identities_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+constraint user_identities user_identities_pkey PRIMARY KEY (user_id)
 constraint users users_pkey PRIMARY KEY (id)
 constraint variables fk_workspaces_variables FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint variables variables_pkey PRIMARY KEY (id)
@@ -2586,7 +2701,13 @@ column ansible_inventories.updated_at timestamp with time zone nullable=YES
 column ansible_inventories.variables jsonb nullable=YES default jsonb_build_object()
 column ansible_inventories.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_inventories.vcs_connection_id uuid nullable=YES
+column ansible_inventories.vcs_detached_account_id text nullable=YES
+column ansible_inventories.vcs_detached_account_name character varying(255) nullable=YES
+column ansible_inventories.vcs_detached_provider character varying(50) nullable=YES
 column ansible_inventories.vcs_repository character varying(500) nullable=YES
+column ansible_inventories.vcs_repository_current character varying(500) nullable=YES
+column ansible_inventories.vcs_repository_id text nullable=YES
+column ansible_inventories.vcs_repository_status text nullable=YES
 column ansible_inventory_groups.created_at timestamp with time zone nullable=YES
 column ansible_inventory_groups.description text nullable=YES
 column ansible_inventory_groups.id uuid nullable=NO default uuid_generate_v4()
@@ -2873,7 +2994,13 @@ column ansible_playbooks.source_mode character varying(20) nullable=NO default '
 column ansible_playbooks.updated_at timestamp with time zone nullable=YES
 column ansible_playbooks.vcs_branch character varying(255) nullable=YES default 'main'::character varying
 column ansible_playbooks.vcs_connection_id uuid nullable=YES
+column ansible_playbooks.vcs_detached_account_id text nullable=YES
+column ansible_playbooks.vcs_detached_account_name character varying(255) nullable=YES
+column ansible_playbooks.vcs_detached_provider character varying(50) nullable=YES
 column ansible_playbooks.vcs_repository character varying(500) nullable=YES
+column ansible_playbooks.vcs_repository_current character varying(500) nullable=YES
+column ansible_playbooks.vcs_repository_id text nullable=YES
+column ansible_playbooks.vcs_repository_status text nullable=YES
 column ansible_schedule_skips.id uuid nullable=NO default uuid_generate_v4()
 column ansible_schedule_skips.reason character varying(50) nullable=NO
 column ansible_schedule_skips.schedule_id uuid nullable=NO
@@ -3039,6 +3166,21 @@ column api_keys.scopes jsonb nullable=YES default '[]'::jsonb
 column api_keys.team_id uuid nullable=YES
 column api_keys.updated_at timestamp with time zone nullable=YES
 column api_keys.user_id uuid nullable=YES
+column apply_attempts.attempt bigint nullable=NO
+column apply_attempts.close_reason character varying(32) nullable=NO default ''::character varying
+column apply_attempts.closed_at timestamp with time zone nullable=YES
+column apply_attempts.created_at timestamp with time zone nullable=YES
+column apply_attempts.id uuid nullable=NO default uuid_generate_v4()
+column apply_attempts.last_digest bytea nullable=YES
+column apply_attempts.last_sequence bigint nullable=NO default 0
+column apply_attempts.last_version_id character varying(20) nullable=YES
+column apply_attempts.launcher_id uuid nullable=NO
+column apply_attempts.organization_id uuid nullable=NO
+column apply_attempts.run_id character varying(20) nullable=NO
+column apply_attempts.starting_generation bigint nullable=NO
+column apply_attempts.state_deadline timestamp with time zone nullable=NO
+column apply_attempts.stopped_at timestamp with time zone nullable=YES
+column apply_attempts.workspace_id character varying(20) nullable=NO
 column audit_chain_heads.chain_scope character varying(50) nullable=NO
 column audit_chain_heads.hash bytea nullable=NO
 column audit_chain_heads.seq bigint nullable=NO
@@ -3203,6 +3345,9 @@ column git_credentials.path_prefix character varying(1024) nullable=NO default '
 column git_credentials.updated_at timestamp with time zone nullable=YES
 column git_credentials.username character varying(255) nullable=NO default ''::character varying
 column git_credentials.vcs_connection_id uuid nullable=YES
+column git_credentials.vcs_detached_account_id text nullable=YES
+column git_credentials.vcs_detached_account_name character varying(255) nullable=YES
+column git_credentials.vcs_detached_provider character varying(50) nullable=YES
 column gpg_keys.ascii_armor text nullable=NO
 column gpg_keys.created_at timestamp with time zone nullable=YES
 column gpg_keys.created_by uuid nullable=YES
@@ -3226,6 +3371,27 @@ column identity_bindings.reference boolean nullable=NO default false
 column identity_bindings.reported_at timestamp with time zone nullable=YES
 column identity_bindings.service_account character varying(253) nullable=NO
 column identity_bindings.updated_at timestamp with time zone nullable=YES
+column identity_sweep_lease.expires_at timestamp with time zone nullable=NO
+column identity_sweep_lease.id bigint nullable=NO
+column identity_sweep_lease.token uuid nullable=YES
+column jit_token_origins.api_key_id uuid nullable=NO
+column jit_token_origins.minted_with character varying(16) nullable=NO
+column kept_states.attempt bigint nullable=NO
+column kept_states.created_at timestamp with time zone nullable=YES
+column kept_states.deleting_at timestamp with time zone nullable=YES
+column kept_states.digest bytea nullable=NO
+column kept_states.empty_since timestamp with time zone nullable=YES
+column kept_states.final boolean nullable=NO default false
+column kept_states.id uuid nullable=NO default uuid_generate_v4()
+column kept_states.kept_at timestamp with time zone nullable=YES
+column kept_states.organization_id uuid nullable=NO
+column kept_states.parts bigint nullable=NO default 0
+column kept_states.reason character varying(64) nullable=NO
+column kept_states.run_id character varying(20) nullable=NO
+column kept_states.sequence bigint nullable=YES
+column kept_states.size_bytes bigint nullable=NO default 0
+column kept_states.status character varying(16) nullable=NO
+column kept_states.workspace_id character varying(20) nullable=NO
 column login_transactions.browser_binding character varying(255) nullable=NO
 column login_transactions.code_verifier character varying(255) nullable=NO
 column login_transactions.created_at timestamp with time zone nullable=NO
@@ -3267,7 +3433,13 @@ column modules.published_by uuid nullable=YES
 column modules.source character varying(500) nullable=YES
 column modules.updated_at timestamp with time zone nullable=YES
 column modules.vcs_connection_id uuid nullable=YES
+column modules.vcs_detached_account_id text nullable=YES
+column modules.vcs_detached_account_name character varying(255) nullable=YES
+column modules.vcs_detached_provider character varying(50) nullable=YES
 column modules.vcs_repository character varying(500) nullable=YES
+column modules.vcs_repository_current character varying(500) nullable=YES
+column modules.vcs_repository_id text nullable=YES
+column modules.vcs_repository_status text nullable=YES
 column modules.vcs_webhook_secret character varying(255) nullable=YES
 column modules.verified boolean nullable=YES default false
 column notification_configurations.created_at timestamp with time zone nullable=YES
@@ -3591,6 +3763,7 @@ column runners.updated_at timestamp with time zone nullable=YES
 column runs.agent_pool_id uuid nullable=YES
 column runs.agent_pool_source character varying(32) nullable=YES
 column runs.allow_empty_apply boolean nullable=NO default false
+column runs.apply_deadline timestamp with time zone nullable=YES
 column runs.apply_started_at timestamp with time zone nullable=YES
 column runs.artifact_sequence bigint nullable=NO default 0
 column runs.assessment boolean nullable=NO default false
@@ -3609,6 +3782,7 @@ column runs.created_by uuid nullable=YES
 column runs.dispatched_at timestamp with time zone nullable=YES
 column runs.engine_version character varying(50) nullable=NO default ''::character varying
 column runs.error_message text nullable=YES
+column runs.holds_state boolean nullable=NO default false
 column runs.id character varying(20) nullable=NO
 column runs.last_commit_status_state character varying(20) nullable=YES
 column runs.message text nullable=NO default ''::text
@@ -3628,6 +3802,7 @@ column runs.plan_completed_at timestamp with time zone nullable=YES
 column runs.plan_expires_at timestamp with time zone nullable=YES
 column runs.plan_json_digest character varying(64) nullable=NO default ''::character varying
 column runs.plan_output jsonb nullable=YES
+column runs.queued_at timestamp with time zone nullable=YES
 column runs.refresh_only boolean nullable=NO default false
 column runs.replace_addrs jsonb nullable=YES
 column runs.run_triggers_fired_at timestamp with time zone nullable=YES
@@ -3638,6 +3813,7 @@ column runs.started_at timestamp with time zone nullable=YES
 column runs.status character varying(50) nullable=NO default 'pending'::character varying
 column runs.status_detail text nullable=NO default ''::text
 column runs.target_addrs jsonb nullable=YES
+column runs.triggers_attempted_at timestamp with time zone nullable=YES
 column runs.updated_at timestamp with time zone nullable=YES
 column runs.workspace_id character varying(20) nullable=NO
 column schema_migration_seed.cutover_cutoff timestamp with time zone nullable=NO
@@ -3698,6 +3874,9 @@ column state_recoveries.state_version_id character varying(20) nullable=YES
 column state_recoveries.unlock_requested_at timestamp with time zone nullable=YES
 column state_recoveries.upload_owner_id uuid nullable=NO
 column state_recoveries.workspace_id character varying(20) nullable=NO
+column state_recovery_sources.source_key text nullable=NO
+column state_recovery_sources.state_version_id character varying(20) nullable=NO
+column state_recovery_sources.workspace_id character varying(20) nullable=NO
 column state_version_outputs.created_at timestamp with time zone nullable=YES
 column state_version_outputs.id character varying(24) nullable=NO
 column state_version_outputs.name text nullable=NO
@@ -3890,6 +4069,12 @@ column usage_executions.organization_id uuid nullable=NO
 column usage_executions.organization_name character varying(255) nullable=NO
 column usage_executions.started_at timestamp with time zone nullable=NO
 column usage_executions.work_id text nullable=NO
+column user_identities.changed_at timestamp with time zone nullable=YES
+column user_identities.state character varying(16) nullable=NO default 'active'::character varying
+column user_identities.unanswered_since timestamp with time zone nullable=YES
+column user_identities.user_id uuid nullable=NO
+column user_identities.verified_at timestamp with time zone nullable=YES
+column user_identities.zitadel_state character varying(32) nullable=YES
 column users.bio text nullable=YES
 column users.company character varying(255) nullable=YES
 column users.created_at timestamp with time zone nullable=YES
@@ -4005,15 +4190,19 @@ column vcs_connection_health.rate_reset_at timestamp with time zone nullable=YES
 column vcs_connection_health.updated_at timestamp with time zone nullable=YES
 column vcs_connection_health.vcs_connection_id uuid nullable=NO
 column vcs_connections.access_token text nullable=YES
+column vcs_connections.account_id text nullable=YES
 column vcs_connections.account_name character varying(255) nullable=YES
 column vcs_connections.account_type character varying(50) nullable=YES
 column vcs_connections.account_verified_at timestamp with time zone nullable=YES
 column vcs_connections.created_at timestamp with time zone nullable=YES
 column vcs_connections.id uuid nullable=NO default uuid_generate_v4()
+column vcs_connections.identity_check_after timestamp with time zone nullable=YES
 column vcs_connections.installation_id character varying(255) nullable=YES
+column vcs_connections.last_reattach jsonb nullable=YES
 column vcs_connections.organization_id uuid nullable=NO
 column vcs_connections.organization_scoped boolean nullable=NO default true
 column vcs_connections.provider character varying(50) nullable=NO
+column vcs_connections.reattach_pending_at timestamp with time zone nullable=YES
 column vcs_connections.refresh_token text nullable=YES
 column vcs_connections.token_expires_at timestamp with time zone nullable=YES
 column vcs_connections.updated_at timestamp with time zone nullable=YES
@@ -4035,6 +4224,7 @@ column vcs_poll_targets.poll_tags boolean nullable=NO default false
 column vcs_poll_targets.pull_heads jsonb nullable=YES
 column vcs_poll_targets.pulls_etag character varying(255) nullable=NO default ''::character varying
 column vcs_poll_targets.repository character varying(500) nullable=NO
+column vcs_poll_targets.repository_id text nullable=YES
 column vcs_poll_targets.tags_etag character varying(255) nullable=NO default ''::character varying
 column vcs_poll_targets.updated_at timestamp with time zone nullable=YES
 column vcs_poll_targets.vcs_connection_id uuid nullable=NO
@@ -4115,6 +4305,7 @@ column work_items.sync_sequence bigint nullable=NO default 0
 column work_items.timeout_seconds bigint nullable=NO default 0
 column work_items.triggered_by character varying(40) nullable=YES
 column work_items.updated_at timestamp with time zone nullable=YES
+column work_items.vcs_repository_id text nullable=YES
 column workspace_tasks.created_at timestamp with time zone nullable=YES
 column workspace_tasks.enforcement_level character varying(20) nullable=NO
 column workspace_tasks.id character varying(32) nullable=NO
@@ -4177,10 +4368,16 @@ column workspaces.trigger_prefixes text nullable=YES
 column workspaces.updated_at timestamp with time zone nullable=YES
 column workspaces.vcs_branch character varying(255) nullable=YES default ''::character varying
 column workspaces.vcs_connection_id uuid nullable=YES
+column workspaces.vcs_detached_account_id text nullable=YES
+column workspaces.vcs_detached_account_name character varying(255) nullable=YES
+column workspaces.vcs_detached_provider character varying(50) nullable=YES
 column workspaces.vcs_ingress_submodules boolean nullable=YES default false
 column workspaces.vcs_link_generation bigint nullable=NO default 0
 column workspaces.vcs_provider character varying(50) nullable=YES
 column workspaces.vcs_repository character varying(500) nullable=YES
+column workspaces.vcs_repository_current character varying(500) nullable=YES
+column workspaces.vcs_repository_id text nullable=YES
+column workspaces.vcs_repository_status text nullable=YES
 column workspaces.vcs_tags_regex character varying(500) nullable=YES
 column workspaces.vcs_webhook_secret character varying(255) nullable=YES
 column workspaces.working_directory character varying(500) nullable=YES
@@ -4334,6 +4531,10 @@ index CREATE INDEX idx_api_keys_project_id ON public.api_keys USING btree (proje
 index CREATE INDEX idx_api_keys_scopes ON public.api_keys USING gin (scopes jsonb_path_ops)
 index CREATE INDEX idx_api_keys_team_id ON public.api_keys USING btree (team_id)
 index CREATE INDEX idx_api_keys_user_id ON public.api_keys USING btree (user_id)
+index CREATE UNIQUE INDEX apply_attempts_pkey ON public.apply_attempts USING btree (id)
+index CREATE INDEX idx_apply_attempts_launcher_id ON public.apply_attempts USING btree (launcher_id)
+index CREATE INDEX idx_apply_attempts_workspace_id ON public.apply_attempts USING btree (workspace_id)
+index CREATE UNIQUE INDEX uq_apply_attempt_run_attempt ON public.apply_attempts USING btree (run_id, attempt)
 index CREATE UNIQUE INDEX audit_chain_heads_pkey ON public.audit_chain_heads USING btree (chain_scope)
 index CREATE UNIQUE INDEX audit_logs_chain_seq_key ON public.audit_logs USING btree (chain_scope, seq)
 index CREATE UNIQUE INDEX audit_logs_invocation_phase_key ON public.audit_logs USING btree (invocation_id, phase) WHERE ((phase)::text = ANY ((ARRAY['attempt'::character varying, 'outcome'::character varying])::text[]))
@@ -4393,6 +4594,13 @@ index CREATE INDEX idx_gpg_keys_organization_id ON public.gpg_keys USING btree (
 index CREATE UNIQUE INDEX identity_bindings_pkey ON public.identity_bindings USING btree (id)
 index CREATE UNIQUE INDEX idx_identity_binding_pool_name ON public.identity_bindings USING btree (agent_pool_id, name)
 index CREATE INDEX idx_identity_bindings_organization_id ON public.identity_bindings USING btree (organization_id)
+index CREATE UNIQUE INDEX identity_sweep_lease_pkey ON public.identity_sweep_lease USING btree (id)
+index CREATE UNIQUE INDEX jit_token_origins_pkey ON public.jit_token_origins USING btree (api_key_id)
+index CREATE INDEX idx_kept_states_organization_id ON public.kept_states USING btree (organization_id)
+index CREATE INDEX idx_kept_states_status ON public.kept_states USING btree (status)
+index CREATE INDEX idx_kept_states_workspace_id ON public.kept_states USING btree (workspace_id)
+index CREATE UNIQUE INDEX kept_states_pkey ON public.kept_states USING btree (id)
+index CREATE UNIQUE INDEX uq_kept_state_attempt_digest ON public.kept_states USING btree (run_id, attempt, digest) WHERE ((status)::text = 'kept'::text)
 index CREATE INDEX idx_login_transactions_expires_at ON public.login_transactions USING btree (expires_at)
 index CREATE UNIQUE INDEX login_transactions_pkey ON public.login_transactions USING btree (state)
 index CREATE INDEX idx_module_downloads_downloaded_at ON public.module_downloads USING btree (downloaded_at)
@@ -4509,6 +4717,7 @@ index CREATE UNIQUE INDEX idx_state_recoveries_credential_id ON public.state_rec
 index CREATE INDEX idx_state_recoveries_workspace_id ON public.state_recoveries USING btree (workspace_id)
 index CREATE UNIQUE INDEX state_recoveries_pkey ON public.state_recoveries USING btree (id)
 index CREATE UNIQUE INDEX uq_active_state_recovery ON public.state_recoveries USING btree (hold_id) WHERE (retired_at IS NULL)
+index CREATE UNIQUE INDEX state_recovery_sources_pkey ON public.state_recovery_sources USING btree (source_key)
 index CREATE INDEX idx_state_version_outputs_state_version_id ON public.state_version_outputs USING btree (state_version_id)
 index CREATE UNIQUE INDEX state_version_outputs_pkey ON public.state_version_outputs USING btree (id)
 index CREATE INDEX idx_svr_sv_mode ON public.state_version_resources USING btree (state_version_id, mode)
@@ -4554,6 +4763,7 @@ index CREATE UNIQUE INDEX idx_tofu_versions_version ON public.tofu_versions USIN
 index CREATE UNIQUE INDEX tofu_versions_pkey ON public.tofu_versions USING btree (id)
 index CREATE UNIQUE INDEX idx_usage_executions_attempt ON public.usage_executions USING btree (kind, work_id, attempt)
 index CREATE INDEX idx_usage_executions_org_ended ON public.usage_executions USING btree (organization_id, ended_at)
+index CREATE UNIQUE INDEX user_identities_pkey ON public.user_identities USING btree (user_id)
 index CREATE UNIQUE INDEX idx_users_account_email_lower ON public.users USING btree (lower((email)::text)) WHERE (((email)::text <> ''::text) AND ((zitadel_subject)::text !~~ 'invited-%'::text))
 index CREATE UNIQUE INDEX idx_users_zitadel_subject ON public.users USING btree (zitadel_subject)
 index CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
@@ -4742,6 +4952,12 @@ constraint ansible_workflows fk_projects_workflows FOREIGN KEY (project_id) REFE
 constraint api_keys api_keys_pkey PRIMARY KEY (id)
 constraint api_keys fk_api_keys_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint api_keys fk_api_keys_user FOREIGN KEY (user_id) REFERENCES users(id)
+constraint apply_attempts apply_attempts_pkey PRIMARY KEY (id)
+constraint apply_attempts ck_apply_attempt_digest CHECK (((last_digest IS NULL) OR (octet_length(last_digest) = 32)))
+constraint apply_attempts ck_apply_attempt_generation_nonnegative CHECK ((starting_generation >= 0))
+constraint apply_attempts ck_apply_attempt_positive CHECK ((attempt > 0))
+constraint apply_attempts ck_apply_attempt_sequence_nonnegative CHECK ((last_sequence >= 0))
+constraint apply_attempts fk_apply_attempts_run FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
 constraint audit_chain_heads audit_chain_heads_hash_length_check CHECK ((octet_length(hash) = 32))
 constraint audit_chain_heads audit_chain_heads_pkey PRIMARY KEY (chain_scope)
 constraint audit_chain_heads audit_chain_heads_seq_check CHECK ((seq >= 1))
@@ -4774,6 +4990,17 @@ constraint git_credential_workspaces git_credential_workspaces_pkey PRIMARY KEY 
 constraint gpg_keys fk_gpg_keys_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
 constraint gpg_keys gpg_keys_pkey PRIMARY KEY (id)
 constraint identity_bindings identity_bindings_pkey PRIMARY KEY (id)
+constraint identity_sweep_lease identity_sweep_lease_pkey PRIMARY KEY (id)
+constraint jit_token_origins chk_jit_token_origins_minted_with CHECK (((minted_with)::text = ANY ((ARRAY['personal'::character varying, 'agent_token'::character varying])::text[])))
+constraint jit_token_origins fk_jit_token_origins_api_key FOREIGN KEY (api_key_id) REFERENCES api_keys(id) ON DELETE CASCADE
+constraint jit_token_origins jit_token_origins_pkey PRIMARY KEY (api_key_id)
+constraint kept_states ck_kept_state_attempt_positive CHECK ((attempt > 0))
+constraint kept_states ck_kept_state_digest CHECK ((octet_length(digest) = 32))
+constraint kept_states ck_kept_state_parts_nonnegative CHECK ((parts >= 0))
+constraint kept_states ck_kept_state_sequence_nonnegative CHECK (((sequence IS NULL) OR (sequence >= 0)))
+constraint kept_states ck_kept_state_size_nonnegative CHECK ((size_bytes >= 0))
+constraint kept_states ck_kept_state_status CHECK (((status)::text = ANY ((ARRAY['receiving'::character varying, 'kept'::character varying, 'deleting'::character varying])::text[])))
+constraint kept_states kept_states_pkey PRIMARY KEY (id)
 constraint login_transactions login_transactions_pkey PRIMARY KEY (state)
 constraint module_downloads fk_module_downloads_module_version FOREIGN KEY (module_version_id) REFERENCES module_versions(id) ON DELETE CASCADE
 constraint module_downloads module_downloads_pkey PRIMARY KEY (id)
@@ -4876,6 +5103,7 @@ constraint state_recoveries ck_recovery_candidate_digest CHECK ((octet_length(ca
 constraint state_recoveries ck_recovery_candidate_serial CHECK ((candidate_serial >= 0))
 constraint state_recoveries ck_recovery_generation CHECK ((generation >= 0))
 constraint state_recoveries state_recoveries_pkey PRIMARY KEY (id)
+constraint state_recovery_sources state_recovery_sources_pkey PRIMARY KEY (source_key)
 constraint state_version_outputs fk_state_version_outputs_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
 constraint state_version_outputs state_version_outputs_pkey PRIMARY KEY (id)
 constraint state_version_resources fk_state_version_resources_state_version FOREIGN KEY (state_version_id) REFERENCES state_versions(id) ON DELETE CASCADE
@@ -4912,6 +5140,8 @@ constraint team_workspace_accesses fk_team_workspace_accesses_workspace FOREIGN 
 constraint team_workspace_accesses fk_teams_workspace_access FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
 constraint team_workspace_accesses team_workspace_accesses_pkey PRIMARY KEY (id)
 constraint tofu_versions tofu_versions_pkey PRIMARY KEY (id)
+constraint user_identities fk_user_identities_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+constraint user_identities user_identities_pkey PRIMARY KEY (user_id)
 constraint users users_pkey PRIMARY KEY (id)
 constraint variables fk_workspaces_variables FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
 constraint variables variables_pkey PRIMARY KEY (id)

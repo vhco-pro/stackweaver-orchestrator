@@ -14,5 +14,94 @@
         "total-pages": 1
       }
     }
-  }
+  },
+  "variants": [
+    {
+      "data": [
+        {
+          "attributes": {
+            "actions": {
+              "is-cancelable": true,
+              "is-confirmable": false,
+              "is-discardable": true,
+              "is-force-cancelable": false
+            },
+            "allow-empty-apply": false,
+            "auto-apply": false,
+            "canceled-at": null,
+            "completed-at": "\u003ctimestamp\u003e",
+            "created-at": "\u003ctimestamp\u003e",
+            "engine-version": null,
+            "has-changes": false,
+            "is-destroy": false,
+            "message": "",
+            "operation": "plan-and-apply",
+            "permissions": {
+              "can-apply": true,
+              "can-cancel": true,
+              "can-discard": true,
+              "can-force-cancel": true,
+              "can-force-execute": true
+            },
+            "plan-expires-at": null,
+            "plan-only": false,
+            "position-in-queue": 0,
+            "refresh": true,
+            "refresh-only": false,
+            "replace-addrs": null,
+            "source": "tfe-api",
+            "started-at": "\u003ctimestamp\u003e",
+            "status": "pending",
+            "status-detail": "",
+            "status-timestamps": {
+              "plan-queueable-at": "\u003ctimestamp\u003e",
+              "planning-at": "\u003ctimestamp\u003e"
+            },
+            "target-addrs": null,
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "apply": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "applies"
+              }
+            },
+            "plan": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "plans"
+              }
+            },
+            "task-stages": {
+              "data": [
+                {
+                  "id": "\u003cid\u003e",
+                  "type": "task-stages"
+                }
+              ]
+            },
+            "workspace": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "workspaces"
+              }
+            }
+          },
+          "type": "runs"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "current-page": 1,
+          "next-page": null,
+          "page-size": 50,
+          "prev-page": null,
+          "total-count": 1,
+          "total-pages": 1
+        }
+      }
+    }
+  ]
 }

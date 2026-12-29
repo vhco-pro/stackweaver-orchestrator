@@ -53,7 +53,7 @@ func TestFormatRunResponse_ReportsTheStoredSource(t *testing.T) {
 			c.Set("auth_method", method)
 			run := tc.run
 			run.ID, run.WorkspaceID, run.Status, run.CreatedAt = "run-source-test", "ws-source-test", models.RunStatusPending, time.Now()
-			if got := formatRunResponse(&run, c, nil, nil).Attributes.Source; got != tc.want {
+			if got := formatRunResponse(&run, c, nil, nil, nil).Attributes.Source; got != tc.want {
 				t.Errorf("%s read by %s: source = %q, want %q", tc.name, method, got, tc.want)
 			}
 		}

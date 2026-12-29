@@ -50,7 +50,6 @@
         "source": "tfe-api",
         "speculative": true,
         "status": "pending",
-        "updated-at": "",
         "upload-url": "http://example.com/api/v2/configuration-versions/\u003cid\u003e/upload?token=\u003csigned\u003e="
       },
       "id": "\u003cid\u003e",

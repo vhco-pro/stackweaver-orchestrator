@@ -22,6 +22,8 @@ func TestExtraVarsColumn(t *testing.T) {
 		{name: "the empty object", attr: "{}", want: "{}"},
 		{name: "an object is stored as sent", attr: `{"region": "eu", "hosts": ["a", "b"]}`, want: `{"region": "eu", "hosts": ["a", "b"]}`},
 		{name: "an object with surrounding space", attr: " {\"a\":1}\n", want: " {\"a\":1}\n"},
+		{name: "exact nested numbers", attr: `{"values":[9007199254740993,1.0,1.230e-5]}`, want: `{"values":[9007199254740993,1.0,1.230e-5]}`},
+		{name: "a number PostgreSQL can store outside float64 range", attr: `{"values":[1e400]}`, want: `{"values":[1e400]}`},
 		{name: "a nested object", attr: `{"a":{"b":null}}`, want: `{"a":{"b":null}}`},
 		{name: "text that is not JSON", attr: "region: eu", wantErr: true},
 		{name: "a truncated object", attr: `{"region":`, wantErr: true},
@@ -36,7 +38,7 @@ func TestExtraVarsColumn(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := extraVarsColumn(tt.attr)
+			got, _, err := extraVarsColumn(tt.attr)
 			if tt.wantErr {
 				if !errors.Is(err, errExtraVarsNotObject) {
 					t.Fatalf("extraVarsColumn(%q) error = %v, want errExtraVarsNotObject", tt.attr, err)

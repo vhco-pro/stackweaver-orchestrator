@@ -101,7 +101,7 @@ func TestEffectiveVariables_OwnerSeesTheMergeWithSecretsMasked(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	f.effectiveVariablesRoute()
 	tpl := f.template(t, "preview")
-	tpl.ExtraVars = models.InventoryVariables{"region": "eu-west"}
+	tpl.ExtraVars = models.ExtraVariables{"region": "eu-west"}
 	if err := f.db.Model(tpl).Update("extra_vars", tpl.ExtraVars).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestEffectiveVariables_WithholdsSetsTheCallerCannotRead(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	f.effectiveVariablesRoute()
 	tpl := f.template(t, "mixed")
-	tpl.ExtraVars = models.InventoryVariables{"secret_name": "from-template"}
+	tpl.ExtraVars = models.ExtraVariables{"secret_name": "from-template"}
 	if err := f.db.Model(tpl).Update("extra_vars", tpl.ExtraVars).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestEffectiveVariables_JobCatalog(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	f.effectiveVariablesRoute()
 	tpl := f.template(t, "catalog")
-	tpl.ExtraVars = models.InventoryVariables{"awx_job_id": "7", "tower_user_name": "from-template", "region": "eu-west"}
+	tpl.ExtraVars = models.ExtraVariables{"awx_job_id": "7", "tower_user_name": "from-template", "region": "eu-west"}
 	if err := f.db.Model(tpl).Update("extra_vars", tpl.ExtraVars).Error; err != nil {
 		t.Fatal(err)
 	}

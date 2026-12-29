@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -220,7 +221,10 @@ func (h *NotificationHandler) List(c *gin.Context) {
 	for i := range templates {
 		resource := h.formatNotificationTemplate(&templates[i])
 		if !manages && resource.Attributes.Config != nil {
-			resource.Attributes.Config = readerConfig(templates[i].Type, resource.Attributes.Config)
+			full := resource.Attributes.Config
+			reduced := readerConfig(templates[i].Type, full)
+			resource.Attributes.ConfigWithheld = !reflect.DeepEqual(full, reduced)
+			resource.Attributes.Config = reduced
 		}
 		data = append(data, resource)
 	}

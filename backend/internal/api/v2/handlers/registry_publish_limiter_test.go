@@ -3,12 +3,15 @@
 package handlers
 
 import (
+	"bufio"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -110,5 +113,79 @@ func TestRegistryPublishLimiter_BusyResponse(t *testing.T) {
 	writeRegistryPublishBusy(c)
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" || rec.Header().Get("Connection") != "close" {
 		t.Errorf("busy response was %d with headers %v, want 503, Retry-After 5, and Connection close", rec.Code, rec.Header())
+	}
+}
+
+// Firefox reads the answer to an upload only once it has sent the body. Closing the connection
+// before that resets it, and the browser reports a network error instead of the refusal.
+func TestRegistryPublishLimiter_BusyReachesAClientStillUploading(t *testing.T) {
+	router := gin.New()
+	router.POST("/", func(c *gin.Context) { writeRegistryPublishBusy(c) })
+	server := httptest.NewServer(router)
+	defer server.Close()
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const size = 32 << 20
+	if _, err := fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: registry\r\nContent-Length: %d\r\n\r\n", size); err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for sent := 0; sent < size; sent += len(chunk) {
+		if _, err := conn.Write(chunk); err != nil {
+			t.Fatalf("the upload was cut off after %d MiB: %v", sent>>20, err)
+		}
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("reading the refusal: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") != "5" {
+		t.Errorf("answer = %d, Retry-After %q", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}
+
+// The refusal does not wait for the body, and a client that never sends it is not waited for.
+func TestRegistryPublishLimiter_BusyAnswersBeforeTheBody(t *testing.T) {
+	old := registryBusyDrain
+	registryBusyDrain = 200 * time.Millisecond
+	defer func() { registryBusyDrain = old }()
+	router := gin.New()
+	handled := make(chan struct{})
+	router.POST("/", func(c *gin.Context) {
+		defer close(handled)
+		writeRegistryPublishBusy(c)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprint(conn, "POST / HTTP/1.1\r\nHost: registry\r\nContent-Length: 1000\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("answer = %d, want 503", resp.StatusCode)
+	}
+	select {
+	case <-handled:
+	case <-time.After(5 * time.Second):
+		t.Error("the handler still waits for a body that never comes")
 	}
 }

@@ -17,8 +17,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/jsonexact"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/gorm"
 )
 
@@ -63,6 +66,64 @@ func TestJobArtifacts_SensitiveVariablesReachOnlyTheExecutor(t *testing.T) {
 	if !slices.Equal(arts.SecretExtraVars, []string{"db_password"}) {
 		t.Errorf("artifacts secret_extra_vars = %v, want db_password alone", arts.SecretExtraVars)
 	}
+}
+
+func TestJobArtifacts_SensitiveNumbersReachTheExecutorFileAfterRelaunch(t *testing.T) {
+	f := setupJobVariablesRunWith(t, setupAgentPrepFixture(t))
+	cs, err := crypto.NewCryptoService(secretVarsTestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, server := newExtraVarsExecutorServer(t, f, cs)
+	const want = `{"values":[9007199254740993,1.50,1.230e-5]}`
+	var secret any
+	if err := jsonexact.Unmarshal([]byte(want), &secret); err != nil {
+		t.Fatal(err)
+	}
+	original, err := f.jobs.LaunchJob(t.Context(), ansible.LaunchJobInput{
+		ProjectID: f.projectA, InventoryID: f.inventory, PlaybookID: f.playbook.ID, AgentPoolID: &f.poolA,
+		SecretExtraVars: map[string]any{"numeric_secret": secret},
+	})
+	if err != nil {
+		t.Fatalf("launching the job: %v", err)
+	}
+
+	check := func(t *testing.T, id uuid.UUID) {
+		t.Helper()
+		stored := f.job(t, "id = ?", id)
+		if _, plain := stored.ExtraVars["numeric_secret"]; plain || stored.SecretExtraVars["numeric_secret"] == "" {
+			t.Fatal("the job should store numeric_secret only as an encrypted value")
+		}
+		rec := authzRequest(t, f.api, http.MethodGet, "/ansible/jobs/"+id.String(), f.ada, nil)
+		var doc struct {
+			Data struct {
+				Attributes struct {
+					ExtraVars map[string]json.RawMessage `json:"extra-vars"`
+				} `json:"attributes"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &doc); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("reading the public job: status %d, %v", rec.Code, err)
+		}
+		masked, err := json.Marshal(models.EncryptedPlaceholder)
+		if err != nil || string(doc.Data.Attributes.ExtraVars["numeric_secret"]) != string(masked) ||
+			strings.Contains(rec.Body.String(), "9007199254740993") {
+			t.Fatal("the public job should show only the placeholder for numeric_secret")
+		}
+		token := "job-" + id.String()
+		f.claim(t, id, "a1", token)
+		file := readExecutorExtraVars(t, server.URL, token, f.runnerA1.ID.String(), id.String())
+		if string(file["numeric_secret"]) != want {
+			t.Error("numeric_secret in the executor file lost its exact numeric tokens")
+		}
+	}
+	t.Run("original", func(t *testing.T) { check(t, original.ID) })
+
+	relaunch, err := f.jobs.RelaunchJob(t.Context(), original.ID, &f.ada)
+	if err != nil {
+		t.Fatalf("relaunching the job: %v", err)
+	}
+	t.Run("relaunch", func(t *testing.T) { check(t, relaunch.ID) })
 }
 
 // seedSecretJob seeds a job claimed by runner a1 that holds one sensitive variable.

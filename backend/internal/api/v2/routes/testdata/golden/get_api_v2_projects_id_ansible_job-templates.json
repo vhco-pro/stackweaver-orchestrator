@@ -3,15 +3,110 @@
   "path": "/api/v2/projects/:id/ansible/job-templates",
   "status": 200,
   "body": {
-    "data": [],
+    "data": [
+      {
+        "attributes": {
+          "allow-callbacks": false,
+          "allow-simultaneous": false,
+          "ask-diff-mode-on-launch": false,
+          "ask-job-type-on-launch": false,
+          "ask-limit-on-launch": false,
+          "ask-skip-tags-on-launch": false,
+          "ask-source-mode-on-launch": false,
+          "ask-tags-on-launch": false,
+          "ask-variables-on-launch": false,
+          "become-enabled": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "description": "",
+          "diff-mode": false,
+          "enabled": true,
+          "extra-vars": {},
+          "forks": 5,
+          "has-host-config-key": false,
+          "host-config-key": "",
+          "identity-binding-id": null,
+          "job-slice-count": 1,
+          "job-type": "run",
+          "launch-on-webhook": false,
+          "limit": "",
+          "name": "baseline-compliance",
+          "playbook-source-mode": null,
+          "recent-runs": [
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "failed-job-id": "\u003cuuid\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "failed"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "failed-job-id": "\u003cuuid\u003e",
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "failed"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "failed-job-id": null,
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            },
+            {
+              "created-at": "\u003ctimestamp\u003e",
+              "failed-job-id": null,
+              "finished-at": "\u003ctimestamp\u003e",
+              "id": "\u003cuuid\u003e",
+              "job-count": 1,
+              "status": "successful"
+            }
+          ],
+          "retention-days": null,
+          "run-image-id": null,
+          "schedule-cron": "",
+          "schedule-enabled": false,
+          "skip-tags": "",
+          "tags": "",
+          "timeout-seconds": 0,
+          "updated-at": "\u003ctimestamp\u003e",
+          "verbosity": 0
+        },
+        "id": "\u003cuuid\u003e",
+        "relationships": {
+          "inventory": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-inventories"
+            }
+          },
+          "playbook": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "ansible-playbooks"
+            }
+          },
+          "project": {
+            "data": {
+              "id": "\u003cuuid\u003e",
+              "type": "projects"
+            }
+          }
+        },
+        "type": "ansible-job-templates"
+      }
+    ],
     "meta": {
       "pagination": {
         "current-page": 1,
-        "next-page": null,
-        "page-size": 20,
+        "next-page": 2,
+        "page-size": 1,
         "prev-page": null,
-        "total-count": 0,
-        "total-pages": 1
+        "total-count": 4,
+        "total-pages": 4
       },
       "supports": [
         "launch-prompts",

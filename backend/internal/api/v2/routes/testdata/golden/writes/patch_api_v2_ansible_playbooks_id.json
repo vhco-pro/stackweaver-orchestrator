@@ -46,6 +46,9 @@
                 "vcs-repository": {
                   "type": "string",
                   "nullable": true
+                },
+                "vcs-repository-id": {
+                  "type": "string"
                 }
               }
             },

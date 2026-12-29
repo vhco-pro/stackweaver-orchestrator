@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -170,6 +169,21 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 		return
 	}
 
+	var counts map[uuid.UUID]int64
+	if c.Query("include-resource-count") == "true" && len(connections) > 0 {
+		user, err := h.authService.GetUserFromContext(c)
+		if err == nil {
+			allowed, err := h.rbacService.CheckOrgManageVCSSettings(c.Request.Context(), user.ID, org.ID)
+			if err == nil && allowed {
+				counts, err = h.vcsConnectionRepo.ResourceCounts(c.Request.Context(), org.ID)
+				if err != nil {
+					jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not count resources on VCS connections.")
+					return
+				}
+			}
+		}
+	}
+
 	responseData := make([]jsonapi.Resource[VCSConnectionAttributes], 0, len(connections))
 	for i := range connections {
 		conn := &connections[i]
@@ -177,6 +191,9 @@ func (h *VCSConnectionHandlerV2) List(c *gin.Context) {
 			resource, ok := h.readVCSConnectionResource(c, conn, audience)
 			if !ok {
 				return
+			}
+			if counts != nil {
+				resource.Attributes.ResourceCount = new(counts[conn.ID])
 			}
 			responseData = append(responseData, resource)
 		}
@@ -616,6 +633,9 @@ func (h *VCSConnectionHandlerV2) ListRepositories(c *gin.Context) {
 		repos, err = provider.ListRepositories(c.Request.Context(), connection, page, perPage)
 	}
 	if err != nil {
+		if apierror.WriteVCSRefusal(c, err) {
+			return
+		}
 		switch {
 		case isNotImplemented(err):
 			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", fmt.Sprintf("Repository listing is not yet supported for %s", connection.Provider))
@@ -624,18 +644,22 @@ func (h *VCSConnectionHandlerV2) ListRepositories(c *gin.Context) {
 				"Open https://dev.azure.com/ in a browser, sign in with the same Microsoft account you used to authorize Stackweaver, "+
 				"then delete this VCS connection and reconnect.")
 		default:
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to list repositories: %v", err))
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("listing repositories: %v", err))
 		}
 		return
 	}
 
 	data := make([]jsonapi.Resource[VCSRepositoryAttributes], 0, len(repos))
 	for _, r := range repos {
+		repoID := r.ID
+		if repoID == "" {
+			repoID = "0"
+		}
 		data = append(data, jsonapi.Resource[VCSRepositoryAttributes]{
-			ID:   strconv.FormatInt(r.ID, 10),
+			ID:   repoID,
 			Type: "vcs-repositories",
 			Attributes: VCSRepositoryAttributes{
-				Name: r.Name, FullName: r.FullName, Description: r.Description, Private: r.Private,
+				RepositoryID: r.ID, Name: r.Name, FullName: r.FullName, Description: r.Description, Private: r.Private,
 				DefaultBranch: r.DefaultBranch, URL: r.URL, CloneURL: r.CloneURL, SSHURL: r.SSHURL,
 			},
 		})
@@ -689,6 +713,27 @@ func (h *VCSConnectionHandlerV2) ListProjects(c *gin.Context) {
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewProviderPageMeta(page, perPage, len(projects)))
 }
 
+// checkedRepositoryPath resolves a browse request that carries a repository ID. Requests made
+// before a repository is selected can still browse by name.
+func checkedRepositoryPath(c *gin.Context, provider vcs.ProviderService, conn *models.VCSConnection, owner, repo string) (string, string, bool) {
+	id := c.Query("repository-id")
+	if id == "" {
+		return owner, repo, true
+	}
+	name, err := vcs.ResolveRepositoryIdentity(c.Request.Context(), provider, conn, id, owner+"/"+repo)
+	switch {
+	case errors.Is(err, vcs.ErrRepositoryIdentityNotFound):
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", err.Error())
+	case errors.Is(err, vcs.ErrNoRepositoryLookup):
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+	case err != nil:
+		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+	default:
+		return vcs.RepositoryParts(conn.Provider, name)
+	}
+	return "", "", false
+}
+
 // ListBranches lists branches for a repository
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/branches
 func (h *VCSConnectionHandlerV2) ListBranches(c *gin.Context) {
@@ -714,12 +759,20 @@ func (h *VCSConnectionHandlerV2) ListBranches(c *gin.Context) {
 		return
 	}
 
+	owner, repo, ok := checkedRepositoryPath(c, provider, connection, owner, repo)
+	if !ok {
+		return
+	}
+
 	branches, err := provider.ListBranches(c.Request.Context(), connection, owner, repo, page, perPage)
 	if err != nil {
+		if apierror.WriteVCSRefusal(c, err) {
+			return
+		}
 		if isNotImplemented(err) {
 			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", fmt.Sprintf("Branch listing is not yet supported for %s", connection.Provider))
 		} else {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to list branches: %v", err))
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("listing branches: %v", err))
 		}
 		return
 	}
@@ -743,7 +796,7 @@ func writeVCSBranches(c *gin.Context, page, perPage int, branches []vcs.Branch) 
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/contents/*path
 func (h *VCSConnectionHandlerV2) GetFileContent(c *gin.Context) {
 	connection, _ := h.readableConnection(c)
-	if connection == nil {
+	if connection == nil || !apierror.AllowVCSFileBrowsing(c, connection) {
 		return
 	}
 
@@ -760,12 +813,15 @@ func (h *VCSConnectionHandlerV2) GetFileContent(c *gin.Context) {
 		return
 	}
 
+	owner, repo, ok := checkedRepositoryPath(c, provider, connection, owner, repo)
+	if !ok {
+		return
+	}
+
 	content, err := provider.GetFileContent(c.Request.Context(), connection, owner, repo, path, ref)
 	if err != nil {
-		if isNotImplemented(err) {
-			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", fmt.Sprintf("File content retrieval is not yet supported for %s", connection.Provider))
-		} else {
-			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("Failed to get file content: %v", err))
+		if !apierror.WriteVCSRefusal(c, err) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", fmt.Sprintf("getting file content: %v", err))
 		}
 		return
 	}
@@ -781,7 +837,7 @@ func (h *VCSConnectionHandlerV2) GetFileContent(c *gin.Context) {
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/yaml-files
 func (h *VCSConnectionHandlerV2) ListYamlFiles(c *gin.Context) {
 	connection, _ := h.readableConnection(c)
-	if connection == nil {
+	if connection == nil || !apierror.AllowVCSFileBrowsing(c, connection) {
 		return
 	}
 
@@ -794,12 +850,15 @@ func (h *VCSConnectionHandlerV2) ListYamlFiles(c *gin.Context) {
 		return
 	}
 
+	owner, repo, ok := checkedRepositoryPath(c, provider, connection, owner, repo)
+	if !ok {
+		return
+	}
+
 	files, err := provider.ListFiles(c.Request.Context(), connection, owner, repo, ref, []string{".yaml", ".yml"})
 	if err != nil {
-		if isNotImplemented(err) {
-			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", fmt.Sprintf("YAML file listing is not yet supported for %s", connection.Provider))
-		} else {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to list YAML files: %v", err))
+		if !apierror.WriteVCSRefusal(c, err) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("listing YAML files: %v", err))
 		}
 		return
 	}
@@ -815,7 +874,7 @@ func (h *VCSConnectionHandlerV2) ListYamlFiles(c *gin.Context) {
 // GET /api/v2/vcs-connections/:id/repositories/:owner/:repo/inventory-files?ref=&path=
 func (h *VCSConnectionHandlerV2) ListInventoryFiles(c *gin.Context) {
 	connection, _ := h.readableConnection(c)
-	if connection == nil {
+	if connection == nil || !apierror.AllowVCSFileBrowsing(c, connection) {
 		return
 	}
 
@@ -828,12 +887,15 @@ func (h *VCSConnectionHandlerV2) ListInventoryFiles(c *gin.Context) {
 		return
 	}
 
+	owner, repo, ok := checkedRepositoryPath(c, provider, connection, owner, repo)
+	if !ok {
+		return
+	}
+
 	files, err := listInventoryCandidates(c.Request.Context(), provider, connection, owner, repo, ref, c.Query("path"))
 	if err != nil {
-		if isNotImplemented(err) {
-			jsonapi.WriteError(c, http.StatusNotImplemented, "Not Implemented", fmt.Sprintf("Inventory file listing is not yet supported for %s", connection.Provider))
-		} else {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to list inventory files: %v", err))
+		if !apierror.WriteVCSRefusal(c, err) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("listing inventory files: %v", err))
 		}
 		return
 	}

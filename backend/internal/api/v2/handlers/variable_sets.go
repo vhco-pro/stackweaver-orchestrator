@@ -69,25 +69,27 @@ func NewVariableSetHandlerV2(
 	}
 }
 
-// encryptVarsetValue encrypts a variable-set variable's value in place when it is
-// sensitive, setting the Encrypted flag - mirroring the workspace-variable path
-// (varsvc.Service.CreateVariable). Non-sensitive values are stored verbatim with
-// Encrypted=false. When no variable service is configured the value is left as-is so
-// callers degrade to the previous (plaintext) behavior rather than erroring; in
-// production the encryption key fails loud at startup (AUD-013), so this never triggers.
-// AUD-104: sensitive variable-set values were previously stored in cleartext at rest.
+// encryptVarsetValue encrypts a sensitive value and sets its Encrypted flag.
 func (h *VariableSetHandlerV2) encryptVarsetValue(v *models.VariableSetVariable) error {
-	if !v.Sensitive || h.variableService == nil {
+	if !v.Sensitive {
 		v.Encrypted = false
 		return nil
 	}
 	enc, err := h.variableService.Encrypt(v.Value)
 	if err != nil {
-		return fmt.Errorf("failed to encrypt variable value: %w", err)
+		return fmt.Errorf("encrypting the variable value: %w", err)
 	}
 	v.Value = enc
 	v.Encrypted = true
 	return nil
+}
+
+func writeVarsetEncryptionError(c *gin.Context, err error) {
+	if errors.Is(err, varsvc.ErrEncryptionNotConfigured) {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Encrypting the variable value: "+varsvc.ErrEncryptionNotConfigured.Error())
+		return
+	}
+	apierror.Internal(c, "Encrypting the variable value", err)
 }
 
 // storedPlaintext returns a variable-set variable's value as the tfvars writers will eventually
@@ -910,8 +912,7 @@ func (h *VariableSetHandlerV2) CreateVariableSet(c *gin.Context) {
 			// AUD-104: encrypt sensitive values before storage. A failure here must abort
 			// the whole create (AUD-119) rather than silently drop the variable or store cleartext.
 			if err := h.encryptVarsetValue(variable); err != nil {
-				logger.Warnf("Failed to encrypt varset variable %q: %v", key, err)
-				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encrypt sensitive variable")
+				writeVarsetEncryptionError(c, err)
 				return
 			}
 			variables = append(variables, variable)
@@ -1553,6 +1554,7 @@ type CreateVariableSetVariableRequestV2 struct {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#update-a-variable-in-a-variable-set
 type UpdateVariableSetVariableRequestV2 struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"Optional. A nonempty ID must match the variable ID in the URL or the API returns HTTP 400."`
 		Type       string `json:"type" binding:"required"` // Must be "vars"
 		Attributes struct {
 			Key         *string `json:"key,omitempty"`
@@ -1688,7 +1690,7 @@ func (h *VariableSetHandlerV2) CreateVariableSetVariable(c *gin.Context) {
 	}
 	// AUD-104: encrypt the value at rest when the variable is sensitive.
 	if err := h.encryptVarsetValue(variable); err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to encrypt variable value")
+		writeVarsetEncryptionError(c, err)
 		return
 	}
 
@@ -1771,6 +1773,11 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 	// Validate JSON:API format
 	if req.Data.Type != "vars" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'vars'")
+		return
+	}
+
+	if req.Data.ID != "" && req.Data.ID != variableID {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.id must match the variable ID in the URL")
 		return
 	}
 
@@ -1895,6 +1902,9 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 		return
 	case repository.IsUniqueViolation(err):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "A variable with this key already exists in this variable set. Variable keys must be unique within a variable set.")
+		return
+	case errors.Is(err, varsvc.ErrEncryptionNotConfigured):
+		writeVarsetEncryptionError(c, err)
 		return
 	case err != nil:
 		logger.Errorf("Failed to update variable set variable %s: %v", variableID, err)

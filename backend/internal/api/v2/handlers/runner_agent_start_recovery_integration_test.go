@@ -26,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
@@ -60,7 +61,12 @@ type claimRouteFixture struct {
 // setupClaimRouteFixture uses stored bearer keys through the production authentication middleware.
 func setupClaimRouteFixture(t *testing.T) *claimRouteFixture {
 	t.Helper()
-	f := setupAgentPrepFixture(t)
+	return setupClaimRouteFixtureWith(t, setupAgentPrepFixture(t))
+}
+
+// setupClaimRouteFixtureWith is setupClaimRouteFixture on f's database.
+func setupClaimRouteFixtureWith(t *testing.T, f *agentPrepFixture) *claimRouteFixture {
+	t.Helper()
 	user := &models.User{ID: uuid.New(), ZitadelSubject: "claim-auth-" + uuid.NewString(), Email: uuid.NewString() + "@example.invalid"}
 	if err := f.db.Create(user).Error; err != nil {
 		t.Fatal(err)
@@ -90,8 +96,9 @@ func setupClaimRouteFixture(t *testing.T) *claimRouteFixture {
 		inventoryRepo: repository.NewAnsibleInventoryRepository(f.db), credentialRepo: repository.NewAnsibleCredentialRepository(f.db),
 		ansibleConfigRepo: repository.NewAnsibleConfigRepository(f.db), cryptoService: cs,
 		storageClient: newSnapshotStore(), vcsRegistry: vcs.NewProviderRegistry(nil, nil, nil, nil),
-		workItems: ansible.NewWorkItemRuntime(f.db, nil, nil),
+		workItems: ansible.NewWorkItemRuntime(f.db, nil, nil), keptStateCapacity: new(state.KeptStateCapacity),
 	}
+	h.stateService = state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), h.storageClient, nil, cs)
 	fixture := &claimRouteFixture{agentPrepFixture: f, handler: h, keys: keys, token: raw}
 	authService := auth.NewService(repository.NewUserRepository(f.db))
 	authService.SetAPIKeyService(keys)
@@ -104,6 +111,8 @@ func setupClaimRouteFixture(t *testing.T) *claimRouteFixture {
 	group.POST("/heartbeat", middleware.RequireRunnerToken(), h.Heartbeat)
 	group.GET("/jobs/:id/status", h.GetJobStatus)
 	group.POST("/jobs/:id/output", h.JobOutput)
+	group.POST("/jobs/:id/state", middleware.JobData(), h.UploadState)
+	group.POST("/jobs/:id/kept-state", middleware.JobData(), h.KeepState)
 	group.POST("/jobs/:id/events", h.JobEvents)
 	group.POST("/jobs/:id/complete", func(c *gin.Context) {
 		if fixture.beforeComplete != nil {

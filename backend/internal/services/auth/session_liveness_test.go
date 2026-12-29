@@ -34,6 +34,10 @@ import (
 // fakeLivenessZitadel answers the session, user and organisation reads the way Zitadel's v2 API
 // does, with whatever the test sets.
 type fakeLivenessZitadel struct {
+	// accountStatus and accountBody answer the service account's own permission list; 0 gives an
+	// account that may read everything.
+	accountStatus int
+	accountBody   string
 	mu            sync.Mutex
 	sessionStatus int
 	userStatus    int
@@ -50,6 +54,7 @@ type fakeLivenessZitadel struct {
 	calls         map[string]int
 	callErr       error
 	subject       string // the user the Zitadel session names
+	userRaw       []byte // when set, the user read's body as given
 }
 
 func newFakeLivenessZitadel() *fakeLivenessZitadel {
@@ -67,6 +72,14 @@ func (f *fakeLivenessZitadel) count(kind string) int {
 }
 
 func (f *fakeLivenessZitadel) CallZitadel(ctx context.Context, method, path string, _ any) (int, []byte, error) {
+	if method == http.MethodPost && path == permissionsPath {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.accountStatus != 0 {
+			return f.accountStatus, []byte(f.accountBody), nil
+		}
+		return http.StatusOK, []byte(allUsersReadable), nil
+	}
 	kind := ""
 	switch {
 	case method == http.MethodGet && strings.HasPrefix(path, "/v2/sessions/"):
@@ -122,6 +135,9 @@ func (f *fakeLivenessZitadel) CallZitadel(ctx context.Context, method, path stri
 			result = []any{}
 		}
 		body = map[string]any{"result": result}
+	}
+	if kind == "user" && f.userRaw != nil {
+		return status, f.userRaw, nil
 	}
 	raw, _ := json.Marshal(body)
 	return status, raw, nil
@@ -258,6 +274,53 @@ func TestLiveness_DefiniteAnswersEndTheSession(t *testing.T) {
 	}
 }
 
+// A missing session, user or organisation is a definite answer only while the login service account
+// may read every one of them. With a wrong address Zitadel answers 404 for everything, and an account
+// without rights finds no organisation; neither signs anybody out.
+func TestLiveness_MissingNeedsAWorkingServiceAccount(t *testing.T) {
+	missing := map[string]func(*fakeLivenessZitadel){
+		"session":             func(f *fakeLivenessZitadel) { f.sessionStatus = http.StatusNotFound },
+		"user":                func(f *fakeLivenessZitadel) { f.userStatus = http.StatusNotFound },
+		"organisation":        func(f *fakeLivenessZitadel) { f.orgStatus = http.StatusNotFound },
+		"organisation unseen": func(f *fakeLivenessZitadel) { f.orgMissing = true },
+	}
+	account := map[string]func(*fakeLivenessZitadel){
+		"wrong address": func(f *fakeLivenessZitadel) { f.accountStatus = http.StatusNotFound },
+		"no rights":     func(f *fakeLivenessZitadel) { f.accountStatus, f.accountBody = http.StatusOK, `{"result":[]}` },
+		"outage":        func(f *fakeLivenessZitadel) { f.accountStatus = http.StatusServiceUnavailable },
+	}
+	for what, set := range missing {
+		for why, fault := range account {
+			t.Run(what+", "+why, func(t *testing.T) {
+				r := newLivenessRig(t, 5*time.Minute)
+				set(r.zitadel)
+				fault(r.zitadel)
+				r.due(t)
+				before := time.Now()
+				if _, err := r.sessions.Resolve(t.Context(), r.raw); err != nil {
+					t.Fatalf("Resolve = %v, want the session kept", err)
+				}
+				s := r.stored(t)
+				if s == nil {
+					t.Fatal("the session was deleted")
+				}
+				if next := s.NextCheckAt.Sub(before); next < 25*time.Second || next > 35*time.Second {
+					t.Errorf("next check in %s, want about 30s", next)
+				}
+			})
+		}
+	}
+	t.Run("a deactivated user is definite whatever the account's rights", func(t *testing.T) {
+		r := newLivenessRig(t, 5*time.Minute)
+		r.zitadel.userState = "USER_STATE_INACTIVE"
+		r.zitadel.accountStatus = http.StatusNotFound
+		r.due(t)
+		if _, err := r.sessions.Resolve(t.Context(), r.raw); !errors.Is(err, ErrSessionEnded) {
+			t.Fatalf("Resolve = %v, want ErrSessionEnded", err)
+		}
+	})
+}
+
 // AC25: an outage, a timeout or a refused service-account token keeps the session, and the check
 // is retried thirty seconds later rather than at the next interval.
 func TestLiveness_NoVerdictKeepsTheSessionAndRetriesSoon(t *testing.T) {
@@ -297,6 +360,40 @@ func TestLiveness_NoVerdictKeepsTheSessionAndRetriesSoon(t *testing.T) {
 			}
 			if want := now.Add(30 * time.Second); !s.NextCheckAt.Equal(want) {
 				t.Errorf("next check at %v, want %v", s.NextCheckAt, want)
+			}
+		})
+	}
+}
+
+// A 200 user read without a non-empty user.state is no answer (#1128, AC-18): the session stays
+// usable with the thirty-second retry scheduled, and the next request, with a valid read, succeeds.
+func TestLiveness_MalformedUserReadIsNoAnswer(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty object": `{}`,
+		"empty user":   `{"user":{}}`,
+		"empty state":  `{"user":{"state":""}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newLivenessRig(t, 5*time.Minute)
+			r.zitadel.userRaw = []byte(body)
+			r.due(t)
+			before := time.Now()
+			if _, err := r.sessions.Resolve(context.Background(), r.raw); err != nil {
+				t.Fatalf("a malformed user read refused the session: %v", err)
+			}
+			s := r.stored(t)
+			if s == nil {
+				t.Fatal("a malformed user read deleted the session")
+			}
+			if next := s.NextCheckAt.Sub(before); next < 25*time.Second || next > 35*time.Second {
+				t.Errorf("next check in %s, want about 30s", next)
+			}
+			r.zitadel.mu.Lock()
+			r.zitadel.userRaw = nil
+			r.zitadel.mu.Unlock()
+			r.due(t)
+			if _, err := r.sessions.Resolve(context.Background(), r.raw); err != nil {
+				t.Fatalf("the next request after a valid read: %v", err)
 			}
 		})
 	}

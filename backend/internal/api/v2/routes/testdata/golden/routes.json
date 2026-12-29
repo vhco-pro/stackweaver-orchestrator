@@ -131,19 +131,61 @@
         "q",
         "q[email]",
         "q[name]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "hosted-max-concurrent-jobs": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
       "method": "GET",
       "path": "/api/v2/admin/organizations/:name",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminOrganizationsHandlerV2).Show-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminOrganizationsHandlerV2).Show-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "hosted-max-concurrent-jobs": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "PATCH",
       "path": "/api/v2/admin/organizations/:name",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminOrganizationsHandlerV2).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/organizations/:name/hosted-capacity",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*HostedCapacityHandler).AdminGet-fm"
     },
     {
       "method": "GET",
@@ -2054,6 +2096,24 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v2/kept-states/:id",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*KeptStateHandler).Delete-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/kept-states/:id",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*KeptStateHandler).Get-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/kept-states/:id/download",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*KeptStateHandler).Download-fm"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v2/notification-configurations/:id",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*NotificationConfigurationHandlerV2).Delete-fm"
@@ -2866,6 +2926,7 @@
         "path",
         "project_id",
         "repository",
+        "repository-id",
         "vcs_connection_id"
       ]
     },
@@ -3329,6 +3390,12 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryPublishingHandler).GetModule-fm"
     },
     {
+      "method": "PATCH",
+      "path": "/api/v2/organizations/:name/registry/modules/:module_name/:provider",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryPublishingHandler).UpdateModule-fm"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/organizations/:name/registry/modules/:module_name/:provider/versions",
       "mutating": false,
@@ -3479,7 +3546,44 @@
       "method": "GET",
       "path": "/api/v2/organizations/:name/runs/queue",
       "mutating": false,
-      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetQueue-fm"
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).GetQueue-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "canceled-at": {
+                        "type": "string"
+                      },
+                      "engine-version": {
+                        "type": "string"
+                      },
+                      "plan-expires-at": {
+                        "type": "string"
+                      },
+                      "replace-addrs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "target-addrs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "GET",
@@ -3679,7 +3783,8 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).List-fm",
       "query": [
-        "filter[project]"
+        "filter[project]",
+        "include-resource-count"
       ]
     },
     {
@@ -4265,6 +4370,43 @@
       "query": [
         "page[number]",
         "page[size]"
+      ],
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "properties": {
+                  "attributes": {
+                    "properties": {
+                      "identity-binding-id": {
+                        "type": "string"
+                      },
+                      "playbook-source-mode": {
+                        "type": "string"
+                      },
+                      "recent-runs": {
+                        "items": {
+                          "properties": {
+                            "failed-job-id": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "retention-days": {
+                        "type": "integer"
+                      },
+                      "run-image-id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       ]
     },
     {
@@ -4569,6 +4711,12 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/runner/jobs/:id/kept-state",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).KeepState-fm"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/runner/jobs/:id/output",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RunnerAgentHandler).JobOutput-fm"
@@ -4724,6 +4872,9 @@
       "path": "/api/v2/runs/:id",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*RunHandlerV2).Get-fm",
+      "query": [
+        "include"
+      ],
       "response_null_types": [
         {
           "properties": {
@@ -4731,6 +4882,39 @@
               "properties": {
                 "attributes": {
                   "properties": {
+                    "engine-version": {
+                      "type": "string"
+                    },
+                    "plan-expires-at": {
+                      "type": "string"
+                    },
+                    "replace-addrs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "target-addrs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "canceled-at": {
+                      "type": "string"
+                    },
                     "engine-version": {
                       "type": "string"
                     },
@@ -5644,7 +5828,8 @@
         "page",
         "page[number]",
         "page[size]",
-        "per_page"
+        "per_page",
+        "repository-id"
       ]
     },
     {
@@ -5653,7 +5838,8 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).GetFileContent-fm",
       "query": [
-        "ref"
+        "ref",
+        "repository-id"
       ]
     },
     {
@@ -5663,7 +5849,8 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).ListInventoryFiles-fm",
       "query": [
         "path",
-        "ref"
+        "ref",
+        "repository-id"
       ]
     },
     {
@@ -5672,7 +5859,8 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSConnectionHandlerV2).ListYamlFiles-fm",
       "query": [
-        "ref"
+        "ref",
+        "repository-id"
       ]
     },
     {
@@ -6028,6 +6216,12 @@
       "path": "/api/v2/workspaces/:id/effective-team-access",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*TeamWorkspaceAccessHandlerV2).ListEffective-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/kept-states",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*KeptStateHandler).List-fm"
     },
     {
       "method": "GET",

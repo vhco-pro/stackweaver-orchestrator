@@ -53,13 +53,13 @@ func init() {
 		invalidWorkspaceConnection("/api/v2/workspaces/:id"),
 		invalidWorkspaceConnection("/api/v2/organizations/:name/workspaces/:workspace_name"),
 		inventory("null-vcs-connection", nullInventoryConnectionSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
-			return newVCSInventory(t, w).id, nullData(document("inventories", map[string]any{}), "vcs-connection")
+			return newVCSInventory(t, w).id, nullData(document("ansible-inventories", map[string]any{}), "vcs-connection")
 		}),
 		inventory("null-project", nullInventoryProjectSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
-			return newHandWriteInventory(t, w).id, nullData(document("inventories", map[string]any{}), "project")
+			return newHandWriteInventory(t, w).id, nullData(document("ansible-inventories", map[string]any{}), "project")
 		}),
 		inventory("null-input-inventory-ids", nullInventoryInputsSummary, func(t *testing.T, w *writeRun) (string, map[string]any) {
-			return newHandWriteInventory(t, w).id, document("inventories", map[string]any{"input-inventory-ids": nil})
+			return newHandWriteInventory(t, w).id, document("ansible-inventories", map[string]any{"input-inventory-ids": nil})
 		}),
 	)
 }

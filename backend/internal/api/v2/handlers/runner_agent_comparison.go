@@ -39,6 +39,8 @@ func (h *RunnerAgentHandler) comparisonArtifacts(ctx context.Context, item *mode
 		return fmt.Errorf("loading the comparison's repository: %w", err)
 	}
 	gate.comparison = capture
+	// The guarded comparison can cover multiple projects. LoadComparisonCapture
+	// checked that at least one candidate may use this Generic Git connection.
 	conn, err := repository.NewVCSConnectionRepository(h.db).GetInOrganization(ctx, capture.ConnectionID, item.OrganizationID)
 	if err != nil {
 		return err

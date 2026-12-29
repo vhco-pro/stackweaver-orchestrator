@@ -98,6 +98,11 @@ func projectMoveBlockers(db *gorm.DB, proposed *models.Workspace, allowedRegistr
 	}
 	if run {
 		out = append(out, ProjectMoveBlocker{"unfinished-run", "Finish or discard the workspace's unfinished runs before moving it."})
+	} else if err := repository.RefuseRunHoldingState(db, proposed.ID); errors.Is(err, repository.ErrWorkspaceLockedByRun) {
+		// A run that was canceled or timed out has finished by its status, but its interrupted apply still saves its state.
+		out = append(out, ProjectMoveBlocker{"unfinished-run", "Wait until the workspace's canceled or timed-out apply has stopped, or force-cancel its run, before moving the workspace."})
+	} else if err != nil {
+		return nil, fmt.Errorf("checking for an apply that is stopping: %w", err)
 	}
 	if snapshot {
 		out = append(out, ProjectMoveBlocker{"unfinished-snapshot", "Wait for the configuration snapshot to finish before moving the workspace."})
@@ -162,7 +167,7 @@ func projectMoveVCSBlockers(db *gorm.DB, proposed *models.Workspace, lock bool) 
 	}
 	for _, grant := range grants {
 		credential := grant.Credential
-		if credential.Kind != models.GitCredentialKindGitHubApp {
+		if credential.Kind != models.GitCredentialKindGitHubApp || (credential.VCSConnectionID == nil && credential.VCSDetachedProvider != nil) {
 			continue
 		}
 		var ok bool

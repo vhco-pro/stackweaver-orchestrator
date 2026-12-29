@@ -60,6 +60,10 @@
                 "vcs-repository": {
                   "type": "string",
                   "description": "Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."
+                },
+                "vcs-repository-id": {
+                  "type": "string",
+                  "nullable": true
                 }
               }
             },
@@ -139,7 +143,10 @@
         "vcs-account-name": "stackweaver-demo",
         "vcs-branch": "main",
         "vcs-provider": "github",
-        "vcs-repository": "stackweaver-demo/ansible-playbooks"
+        "vcs-repository": "stackweaver-demo/ansible-playbooks",
+        "vcs-repository-current": "stackweaver-demo/ansible-playbooks",
+        "vcs-repository-id": "42",
+        "vcs-status": "connected"
       },
       "id": "\u003cuuid\u003e",
       "relationships": {

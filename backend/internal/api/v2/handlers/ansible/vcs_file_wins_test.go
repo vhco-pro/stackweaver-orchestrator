@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -32,6 +33,7 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
 	"gorm.io/gorm"
 )
@@ -711,7 +713,7 @@ func TestVCSFileWins_OtherTypesUnchanged(t *testing.T) {
 
 	source := func(inventory uuid.UUID) (int, []byte) {
 		return f.send(t, http.MethodPost, "/api/v2/ansible/inventories/"+inventory.String()+"/sources",
-			neighbourDocument(t, "ansible-inventory-sources", map[string]any{"name": "src-" + uuid.NewString()[:8], "source-type": "custom"}, nil, nil))
+			neighbourDocument(t, "inventory-sources", map[string]any{"name": "src-" + uuid.NewString()[:8], "source-type": "custom"}, nil, nil))
 	}
 	if code, body := source(f.vcs.id); code != http.StatusCreated {
 		t.Errorf("creating a source on the VCS inventory = %d, want 201 (%s)", code, body)
@@ -821,4 +823,100 @@ func (f *fileWinsRoutesFixture) assertLegacyRenameIsBadRequest(t *testing.T, s f
 	if after := f.snapshot(t, s.id); after != before {
 		t.Errorf("the inventory changed after a 400:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
+}
+
+// A file sync stores the engine's numbers exactly, and a host PATCH that resends them compares by
+// exact value (#1274, AC-05, D7). The host enters through the file sync's completion, and its
+// stored values are read by SQL before any request. Another spelling of the same numbers answers
+// 200 and leaves the stored text as it was; a value past float64 precision answers 409; a number
+// the database cannot store answers 422. No refused request writes anything.
+func TestVCSFileWins_ExactNumbersCompareByValue(t *testing.T) {
+	f := setupFileWinsRoutes(t)
+	// Registered after the fixture's cleanup, so it runs first: the sync's work item and history.
+	t.Cleanup(func() {
+		f.db.Where("inventory_id = ?", f.vcs.id).Delete(&models.WorkItem{})
+		f.db.Where("inventory_id = ?", f.vcs.id).Delete(&models.AnsibleInventorySync{})
+	})
+	name := "exact-" + f.sfx
+	output := `{"_meta": {"hostvars": {"` + name + `": {"n": 1000, "small": 0.00001230, "big": 9007199254740993, "huge": 1e400}}},
+	  "all": {"children": ["ungrouped"]}, "ungrouped": {"hosts": ["` + name + `"]}}`
+
+	now := time.Now()
+	item := &models.WorkItem{
+		OrganizationID: f.orgID, Kind: models.WorkItemInventoryFileSync, InventoryID: &f.vcs.id,
+		Status: models.WorkItemStatusRunning, TriggeredBy: "manual", QueuedAt: &now, StartedAt: &now, Attempt: 1,
+	}
+	if err := f.db.Create(item).Error; err != nil {
+		t.Fatalf("seeding the file sync: %v", err)
+	}
+	runtime := ansiblesvc.NewWorkItemRuntime(f.db, nil, nil)
+	if err := runtime.Started(item); err != nil {
+		t.Fatalf("starting the file sync: %v", err)
+	}
+	finished, err := runtime.FinishedContext(t.Context(), item, models.WorkItemStatusCompleted, "", &runnercontract.WorkResult{Inventory: json.RawMessage(output)})
+	if err != nil || !finished {
+		t.Fatalf("finishing the file sync: finished %v, %v", finished, err)
+	}
+	var status string
+	if err := f.db.Raw("SELECT status FROM work_items WHERE id = ?", item.ID).Scan(&status).Error; err != nil || status != models.WorkItemStatusCompleted {
+		t.Fatalf("the file sync reads %q (%v), want completed", status, err)
+	}
+
+	host := f.hostByName(t, name)
+	hostPath := "/api/v2/ansible/hosts/" + host.ID.String()
+	variablesText := func(t *testing.T) string {
+		t.Helper()
+		var text string
+		if err := f.db.Raw("SELECT variables::text FROM ansible_inventory_hosts WHERE id = ?", host.ID).Scan(&text).Error; err != nil {
+			t.Fatalf("reading the host's variables: %v", err)
+		}
+		return text
+	}
+	// The sync's values, read by SQL before any request.
+	for path, want := range map[string]string{"n": "1000", "small": "0.00001230", "big": "9007199254740993", "huge": "1" + strings.Repeat("0", 400)} {
+		var row struct{ Text, Typ string }
+		if err := f.db.Raw("SELECT variables ->> ? AS text, jsonb_typeof(variables -> ?) AS typ FROM ansible_inventory_hosts WHERE id = ?", path, path, host.ID).Scan(&row).Error; err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		if row.Text != want || row.Typ != "number" {
+			t.Fatalf("%s = %q (%s) after the sync, want the number %s", path, row.Text, row.Typ, want)
+		}
+	}
+
+	t.Run("another spelling of the same numbers answers 200 and keeps the stored text", func(t *testing.T) {
+		before := variablesText(t)
+		code, body := f.send(t, http.MethodPatch, hostPath, hostDoc(t, map[string]any{"description": "resent", "variables": map[string]any{
+			"n": json.Number("1e3"), "small": json.Number("1.230e-5"), "big": json.Number("9007199254740993"), "huge": json.Number("1e400"),
+		}}))
+		if code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (%s)", code, body)
+		}
+		if after := variablesText(t); after != before {
+			t.Errorf("the stored variables went from %s to %s", before, after)
+		}
+	})
+
+	t.Run("a value past float64 precision answers 409", func(t *testing.T) {
+		before := f.snapshot(t, f.vcs.id)
+		code, body := f.send(t, http.MethodPatch, hostPath, hostDoc(t, map[string]any{"variables": map[string]any{
+			"n": json.Number("1000"), "small": json.Number("0.00001230"), "big": json.Number("9007199254740992"), "huge": json.Number("1e400"),
+		}}))
+		assertRefusal(t, code, body, vcsRefusal)
+		if after := f.snapshot(t, f.vcs.id); after != before {
+			t.Errorf("the refused update changed the inventory:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
+
+	t.Run("a number the database cannot store answers 422", func(t *testing.T) {
+		before := f.snapshot(t, f.vcs.id)
+		code, body := f.send(t, http.MethodPatch, hostPath, hostDoc(t, map[string]any{"variables": map[string]any{"x": json.Number("0e1073741824")}}))
+		if code != http.StatusUnprocessableEntity {
+			t.Errorf("status = %d, want 422 (%s)", code, body)
+		} else if !strings.Contains(string(body), "data.attributes.variables holds a number outside the range the database can store") {
+			t.Errorf("the 422 does not name the field and the limit: %s", body)
+		}
+		if after := f.snapshot(t, f.vcs.id); after != before {
+			t.Errorf("the refused update changed the inventory:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	})
 }

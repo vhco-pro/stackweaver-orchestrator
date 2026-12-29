@@ -135,13 +135,14 @@ var wallRegistry = map[string]routeEntry{
 	// Platform administration (#132): install-wide, no organization to resolve. The admin
 	// handlers call platformadmin.Service.Require, which is the whole check and never consults
 	// the key owner's memberships; the settings read answers every authenticated identity.
-	"/api/v2/admin/users":                          handlerScopedRoute(),
-	"/api/v2/admin/users/:id/actions/grant_admin":  handlerScopedRoute(),
-	"/api/v2/admin/users/:id/actions/revoke_admin": handlerScopedRoute(),
-	"/api/v2/admin/organizations":                  handlerScopedRoute(),
-	"/api/v2/admin/organizations/:name":            handlerScopedRoute(),
-	"/api/v2/admin/organizations/:name/usage":      handlerScopedRoute(),
-	"/api/v2/admin/usage-organizations":            handlerScopedRoute(),
+	"/api/v2/admin/users":                               handlerScopedRoute(),
+	"/api/v2/admin/users/:id/actions/grant_admin":       handlerScopedRoute(),
+	"/api/v2/admin/users/:id/actions/revoke_admin":      handlerScopedRoute(),
+	"/api/v2/admin/organizations":                       handlerScopedRoute(),
+	"/api/v2/admin/organizations/:name":                 handlerScopedRoute(),
+	"/api/v2/admin/organizations/:name/hosted-capacity": handlerScopedRoute(),
+	"/api/v2/admin/organizations/:name/usage":           handlerScopedRoute(),
+	"/api/v2/admin/usage-organizations":                 handlerScopedRoute(),
 	// The platform audit verify route calls platformadmin.Service.Require like the routes above.
 	"/api/v2/admin/audit-events/actions/verify": handlerScopedRoute(),
 	"/api/v2/platform/settings":                 handlerScopedRoute(),
@@ -293,6 +294,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/workspaces/:id/configuration-versions":           resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/state-versions":                   resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/state-versions/remove-resource":   resource("id", rWorkspace),
+	"/api/v2/workspaces/:id/kept-states":                      resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/current-state-version":            resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/current-state-version-outputs":    resource("id", rWorkspace),
 	"/api/v2/workspaces/:id/current-state-version-resources":  resource("id", rWorkspace),
@@ -356,7 +358,11 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/state-versions/:id":          resource("id", rStateVersion),
 	"/api/v2/state-versions/:id/download": resource("id", rStateVersion),
 	"/api/v2/state-versions/:id/outputs":  resource("id", rStateVersion),
-	"/api/v2/state-version-outputs/:id":   resource("id", rStateVersionOutput),
+	// The handler resolves the workspace and answers every refusal as an unknown ID: the wall would
+	// tell another organization's kept state (403) from one that does not exist (404).
+	"/api/v2/kept-states/:id":           agnostic(),
+	"/api/v2/kept-states/:id/download":  agnostic(),
+	"/api/v2/state-version-outputs/:id": resource("id", rStateVersionOutput),
 
 	// --- variable sets ---
 	"/api/v2/organizations/:name/varsets":                                     orgByName(),
@@ -442,6 +448,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/runner/jobs/:id/blob/*name":             agnostic(),
 	"/api/v2/runner/jobs/:id/output":                 agnostic(),
 	"/api/v2/runner/jobs/:id/complete":               agnostic(),
+	"/api/v2/runner/jobs/:id/kept-state":             agnostic(),
 	"/api/v2/runner/jobs/:id/state":                  agnostic(),
 	"/api/v2/runner/jobs/:id/admit-mutation":         agnostic(),
 	"/api/v2/runner/jobs/:id/git-credential":         agnostic(),

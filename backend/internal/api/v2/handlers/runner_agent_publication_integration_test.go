@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -131,6 +132,26 @@ func testRunnerStatePublication(t *testing.T, changeGeneration, failBeforePublic
 	}
 	if got := post(raw, ""); got.Code != http.StatusConflict {
 		t.Fatalf("an unsigned snapshot answered %d, want 409", got.Code)
+	}
+	if !changeGeneration && !failBeforePublication {
+		t.Run("checkpoint-sized read", func(t *testing.T) {
+			document := []byte(`{"version":4,"serial":1,"lineage":"test","padding":"` + strings.Repeat("x", 1<<20) + `"}`)
+			proof := checkpoint(document)
+			document[len(document)-3] = 'y'
+			runtime.GC()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			rec := post(document, proof)
+			runtime.ReadMemStats(&after)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "does not match the checkpoint") || store.writes.Load() != 0 {
+				t.Fatalf("checkpoint response: %d (%s), writes %d", rec.Code, rec.Body.String(), store.writes.Load())
+			}
+			allocated := after.TotalAlloc - before.TotalAlloc
+			t.Logf("reading %d checkpoint bytes allocated %d bytes", len(document), allocated)
+			if allocated > 7*uint64(len(document))/4 {
+				t.Errorf("allocation exceeds the checkpoint read budget of %d bytes", 7*uint64(len(document))/4)
+			}
+		})
 	}
 	proof := checkpoint(raw)
 	result := make(chan *httptest.ResponseRecorder, 1)

@@ -4,11 +4,13 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/michielvha/stackweaver/backend/internal/api/tlstest"
 )
@@ -36,14 +38,24 @@ func TestGitHubAppKeyFileAtStartup(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			db, redis := tlstest.NewListener(t), tlstest.NewListener(t)
+			var listen net.ListenConfig
+			health, err := listen.Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			healthPort := health.Addr().(*net.TCPAddr).Port
+			if err := health.Close(); err != nil {
+				t.Fatal(err)
+			}
 			vars := map[string]string{
 				"DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": strconv.Itoa(db.Port()),
 				"REDIS_HOST": "127.0.0.1", "REDIS_PORT": strconv.Itoa(redis.Port()),
+				"ORCHESTRATOR_HEALTH_HOST": "127.0.0.1", "ORCHESTRATOR_HEALTH_PORT": strconv.Itoa(healthPort),
 			}
 			if tt.path != "" {
 				vars["GITHUB_APP_ID"], vars["GITHUB_APP_NAME"], vars["GITHUB_APP_PRIVATE_KEY_PATH"] = "1", "test-app", tt.path
 			}
-			code, out := runMain(t, isolatedEnv(vars))
+			code, out := runMain(t, isolatedEnv(vars), 60*time.Second)
 			// These listeners never answer as a server, so the run fails either way: what differs is
 			// whether it got as far as contacting one.
 			if code == 0 {

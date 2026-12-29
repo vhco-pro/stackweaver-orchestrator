@@ -142,7 +142,7 @@ type ZitadelVerifier struct {
 	keySet       oidc.KeySet
 	internalAddr string   // K8s-internal service address (e.g. "zitadel:8080"), bypasses TLS
 	hostOverride string   // External issuer hostname sent as Host header for tenant routing
-	acceptedAuds []string // client_ids a token's `aud` may contain (AUD-012); empty disables enforcement
+	acceptedAuds []string // Stackweaver client IDs a token may name as its audience
 }
 
 // AcceptAudience registers a client_id that an access token's `aud` may contain. Real user
@@ -156,13 +156,8 @@ func (v *ZitadelVerifier) AcceptAudience(clientID string) {
 	}
 }
 
-// audienceAccepted reports whether the token's `aud` intersects the configured set of
-// Stackweaver client_ids. When no audiences are configured it returns true, preserving
-// availability for unconfigured deployments (enforcement is opt-in via AcceptAudience).
+// audienceAccepted reports whether the token names a configured Stackweaver client.
 func (v *ZitadelVerifier) audienceAccepted(aud []string) bool {
-	if len(v.acceptedAuds) == 0 {
-		return true
-	}
 	for _, want := range v.acceptedAuds {
 		if slices.Contains(aud, want) {
 			return true
@@ -214,6 +209,10 @@ func NewZitadelVerifier(issuer, clientID, clientSecret, internalAddr string) (*Z
 // VerifyToken verifies a JWT token and returns the claims using the OIDC library
 // Returns both the validated claims and the raw claims map (for custom Zitadel fields)
 func (v *ZitadelVerifier) VerifyToken(ctx context.Context, tokenString string) (*oidc.AccessTokenClaims, map[string]interface{}, error) {
+	if len(v.acceptedAuds) == 0 {
+		return nil, nil, failure.New("no Stackweaver token audience is configured")
+	}
+
 	// Verify that token is a JWT (has dots separating header.payload.signature)
 	if !strings.Contains(tokenString, ".") {
 		return nil, nil, failure.New("token is not a JWT (expected JWT format, got opaque token). Please configure Zitadel to issue JWT tokens")
@@ -249,12 +248,6 @@ func (v *ZitadelVerifier) VerifyToken(ctx context.Context, tokenString string) (
 		return nil, nil, failure.Wrap("issuer validation failed", err)
 	}
 
-	// AUD-012: enforce that the token is intended for a Stackweaver client. Previously the
-	// audience error was discarded ("lenient"), so any token signed by the same Zitadel
-	// instance - for any client/project - authenticated and auto-provisioned a user. Real
-	// user access tokens are issued to the frontend PKCE client, so we accept the frontend
-	// client id (registered via AcceptAudience) as well as the API client id, and reject
-	// tokens whose `aud` names only other clients.
 	if !v.audienceAccepted(claims.GetAudience()) {
 		return nil, nil, failure.New("token audience does not include a Stackweaver client")
 	}

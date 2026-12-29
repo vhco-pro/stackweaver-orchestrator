@@ -3,6 +3,7 @@
 package vcspoll
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -23,18 +24,21 @@ type Settings struct {
 	Interval time.Duration
 }
 
-// SettingsFrom reads STACKWEAVER_VCS_POLLING, enabled unless it is "disabled", and
+// SettingsFrom reads STACKWEAVER_VCS_POLLING, enabled when unset, and
 // STACKWEAVER_VCS_POLL_INTERVAL, a duration such as 90s that is raised to 30 seconds when shorter.
-func SettingsFrom(getenv func(string) string) Settings {
+func SettingsFrom(lookupEnv func(string) (string, bool)) (Settings, error) {
 	s := Settings{Enabled: true, Interval: defaultInterval}
-	switch v := strings.ToLower(strings.TrimSpace(getenv("STACKWEAVER_VCS_POLLING"))); v {
-	case "", "enabled":
-	case "disabled":
-		s.Enabled = false
-	default:
-		logger.Warnf(`STACKWEAVER_VCS_POLLING is %q, want "enabled" or "disabled"; polling stays enabled`, v)
+	if v, set := lookupEnv("STACKWEAVER_VCS_POLLING"); set {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "enabled", "true", "1", "yes", "on":
+		case "disabled", "false", "0", "no", "off":
+			s.Enabled = false
+		default:
+			return Settings{}, fmt.Errorf("STACKWEAVER_VCS_POLLING is %q, use enabled, true, 1, yes, on to turn polling on or disabled, false, 0, no, off to turn it off", v)
+		}
 	}
-	if v := strings.TrimSpace(getenv("STACKWEAVER_VCS_POLL_INTERVAL")); v != "" {
+	rawInterval, _ := lookupEnv("STACKWEAVER_VCS_POLL_INTERVAL")
+	if v := strings.TrimSpace(rawInterval); v != "" {
 		switch d, err := time.ParseDuration(v); {
 		case err != nil:
 			logger.Warnf("STACKWEAVER_VCS_POLL_INTERVAL is %q, want a duration such as 60s; using %s", v, s.Interval)
@@ -45,5 +49,5 @@ func SettingsFrom(getenv func(string) string) Settings {
 			s.Interval = d
 		}
 	}
-	return s
+	return s, nil
 }

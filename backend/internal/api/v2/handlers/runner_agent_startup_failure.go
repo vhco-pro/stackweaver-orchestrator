@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -37,10 +38,17 @@ func failStartedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (models.Jo
 		}).Error; err != nil {
 			return models.JobTypeTofuRun, "", err
 		}
+		if err := repository.NewTaskStageRepository(tx).CancelPendingForRun(id); err != nil {
+			return models.JobTypeTofuRun, "", fmt.Errorf("canceling unreached task stages of run %s: %w", id, err)
+		}
 		if err := repository.CloseUsageExecution(tx, []string{models.UsageKindPlan, models.UsageKindApply}, id, req.Attempt); err != nil {
 			return models.JobTypeTofuRun, "", err
 		}
-		return models.JobTypeTofuRun, metrics.ClaimFailed, repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID)
+		runs := repository.NewRunRepository(tx)
+		if err := runs.EndUnstartedApply(tx.Statement.Context, run.ID); err != nil {
+			return models.JobTypeTofuRun, "", err
+		}
+		return models.JobTypeTofuRun, metrics.ClaimFailed, runs.ReleaseStateLock(run.WorkspaceID, run.ID)
 	default:
 		jobID, err := uuid.Parse(id)
 		if err != nil {
@@ -91,7 +99,7 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 			return "", false, err
 		}
 		if err := tx.Model(&models.Run{}).Where("id = ?", run.ID).
-			Updates(map[string]any{"status": models.RunStatusPending, "runner_id": nil, "dispatched_at": nil, "started_at": nil}).Error; err != nil {
+			Updates(map[string]any{"status": models.RunStatusPending, "runner_id": nil, "dispatched_at": nil, "started_at": nil, "queued_at": time.Now()}).Error; err != nil {
 			return "", false, err
 		}
 		if err := repository.CloseUsageExecution(tx, []string{models.UsageKindPlan, models.UsageKindApply}, id, req.Attempt); err != nil {

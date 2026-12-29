@@ -260,7 +260,7 @@ func newNullReferences(t *testing.T) *nullReferences {
 	}
 
 	inventory := func(inv *models.AnsibleInventory) referenceMember {
-		return referenceMember{route: inv.Name + " inventory", path: at("ansible/inventories/%s", inv.ID), typ: "inventories", table: "ansible_inventories", id: inv.ID}
+		return referenceMember{route: inv.Name + " inventory", path: at("ansible/inventories/%s", inv.ID), typ: "ansible-inventories", table: "ansible_inventories", id: inv.ID}
 	}
 	m := inventory(vcsInventory)
 	m.attr, m.column, m.value = "identity-binding-id", "identity_binding_id", binding.ID
@@ -291,12 +291,12 @@ func newNullReferences(t *testing.T) *nullReferences {
 		table: "ansible_inventory_groups", column: "parent_id", id: child.ID, value: parent.ID,
 	})
 	add(referenceMember{
-		route: "ansible credential", path: at("ansible/credentials/%s", ssh.ID), typ: "credentials", rel: "project",
+		route: "ansible credential", path: at("ansible/credentials/%s", ssh.ID), typ: "ansible-credentials", rel: "project",
 		table: "ansible_credentials", column: "project_id", id: ssh.ID, value: project.ID,
 		empty: refusal{http.StatusBadRequest, "Invalid project ID"},
 	})
 	add(referenceMember{
-		route: "custom credential", path: at("ansible/credentials/%s", custom.ID), typ: "credentials", rel: "credential-type",
+		route: "custom credential", path: at("ansible/credentials/%s", custom.ID), typ: "ansible-credentials", rel: "credential-type",
 		table: "ansible_credentials", column: "credential_type_id", id: custom.ID, value: customType.ID,
 		null: nullOf("data.relationships.credential-type.data"), empty: nullOf("data.relationships.credential-type.data"),
 	})
@@ -517,7 +517,7 @@ func TestNullInputInventoriesAreRefusedOnEveryType(t *testing.T) {
 	f := newNullReferences(t)
 	seen := map[string]bool{}
 	for _, m := range f.members {
-		if m.typ != "inventories" || seen[m.path] {
+		if m.typ != "ansible-inventories" || seen[m.path] {
 			continue
 		}
 		seen[m.path] = true

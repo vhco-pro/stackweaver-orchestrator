@@ -15,21 +15,23 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
 )
 
 // launchAccepted answers a launch's service error the same way on every launch endpoint (#1376): a
 // pool the launch may not use, a referent of another organization or another refused input is 400
-// with the service's sentence, an identity binding the pool does not offer is 422 with its sentence,
-// a disabled template, one whose playbook belongs to another project, one edited during the
-// launch and a relaunch of a provisioning callback's job are 409, a project or organization that is being
+// with the service's sentence. An identity binding the pool does not offer and an extra-vars value
+// outside the JSONB range are 422. A disabled template, one whose playbook belongs to another project, one edited
+// during the launch and a relaunch of a provisioning callback's job are 409, a project or organization that is being
 // deleted or was deleted is 409 or 404 (answeredDeletedParent), and anything else
 // is logged and answered with failure. It returns true when err is nil.
 func launchAccepted(c *gin.Context, err error, failure string) bool {
 	switch {
 	case err == nil:
 		return true
+	case writeExtraVarsNotStorable(c, err):
 	case errors.Is(err, ansible.ErrIdentityNotOffered):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
 	case errors.Is(err, ansible.ErrPoolNotFound), errors.Is(err, ansible.ErrPoolNotUsable), errors.Is(err, ansible.ErrInvalidInput):
@@ -51,6 +53,16 @@ func launchAccepted(c *gin.Context, err error, failure string) bool {
 		apierror.Internal(c, failure, err)
 	}
 	return false
+}
+
+// writeExtraVarsNotStorable answers a range refusal without exposing any variable values.
+func writeExtraVarsNotStorable(c *gin.Context, err error) bool {
+	if !errors.Is(err, models.ErrVariablesNotStorable) {
+		return false
+	}
+	jsonapi.WriteAttributeError(c, "Unprocessable Entity", "extra-vars",
+		"data.attributes.extra-vars holds a number outside the range the database can store")
+	return true
 }
 
 // answeredProjectReferent describes the scope checked without looking up the refused reference.

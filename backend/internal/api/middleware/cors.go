@@ -44,6 +44,7 @@ func CORSMiddleware(p OriginPolicy) gin.HandlerFunc {
 		if allowed {
 			c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
 			c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+			c.Writer.Header().Set("Access-Control-Expose-Headers", "Retry-After")
 		}
 		c.Writer.Header().Set("Access-Control-Allow-Headers", corsAllowHeaders)
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE, PATCH")

@@ -22,7 +22,8 @@ func TestRunResourceEngineVersion(t *testing.T) {
 	h := &RunHandlerV2{
 		runRepo: repository.NewRunRepository(f.db), workspaceRepo: repository.NewWorkspaceRepository(f.db),
 		authService: auth.NewService(repository.NewUserRepository(f.db)), orgRepo: orgs,
-		rbacService: rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)),
+		taskStageRepo: repository.NewTaskStageRepository(f.db),
+		rbacService:   rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)),
 	}
 	f.router.GET("/runs/:id", h.Get)
 

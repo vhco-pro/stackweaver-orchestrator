@@ -35,7 +35,7 @@ func (f *neighbourScopeFixture) sourcePaths() (create, update string) {
 
 func sourceDocument(t *testing.T, attrs map[string]any) string {
 	t.Helper()
-	return neighbourDocument(t, "ansible-inventory-sources", attrs, nil, nil)
+	return neighbourDocument(t, "inventory-sources", attrs, nil, nil)
 }
 
 func TestInventorySourceReferents_AnotherOrganizationReadsAsNotFound(t *testing.T) {

@@ -77,6 +77,7 @@
           "url": "https://hooks.example.com/stackweaver/deploys",
           "username": "stackweaver"
         },
+        "config-withheld": false,
         "created-at": "\u003ctimestamp\u003e",
         "description": "Recorded by the golden write harness",
         "has-secret": true,

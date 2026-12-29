@@ -6,6 +6,9 @@
     "body": {
       "data": {
         "attributes": {
+          "cache-size-limit": 21474836480,
+          "hosted-max-concurrent-jobs": null,
+          "hosted-placement-group": "blue",
           "registry-storage-limit": 107374182400
         },
         "type": "organizations"
@@ -20,9 +23,25 @@
           "properties": {
             "attributes": {
               "type": "object",
+              "nullable": true,
               "properties": {
+                "cache-size-limit": {
+                  "type": "integer",
+                  "description": "Cache limit in bytes. Zero uses the deployment default."
+                },
+                "hosted-max-concurrent-jobs": {
+                  "type": "integer",
+                  "description": "Zero is unlimited. Null uses the deployment default.",
+                  "nullable": true
+                },
+                "hosted-placement-group": {
+                  "type": "string",
+                  "description": "Hosted launcher placement group, 1 to 100 characters after trimming."
+                },
                 "registry-storage-limit": {
-                  "type": "integer"
+                  "type": "integer",
+                  "description": "Storage limit in bytes. Zero uses the deployment default.",
+                  "nullable": true
                 }
               }
             },
@@ -43,8 +62,11 @@
   "response": {
     "data": {
       "attributes": {
+        "cache-size-limit": 21474836480,
         "created-at": "\u003ctimestamp\u003e",
         "external-id": "\u003cuuid\u003e",
+        "hosted-max-concurrent-jobs": null,
+        "hosted-placement-group": "blue",
         "is-disabled": false,
         "member-count": 4,
         "name": "demo",
@@ -54,6 +76,21 @@
       },
       "id": "demo",
       "type": "organizations"
+    }
+  },
+  "response_null_types": {
+    "properties": {
+      "data": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "hosted-max-concurrent-jobs": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -218,7 +218,7 @@ func TestAnsibleArtifacts_UndecryptableKeyOrPassphrase(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cred := whole()
 			spoil(&cred)
-			f.refusedJob(t, f.credential(t, cred).ID, "The credential's SSH key or its passphrase cannot be decrypted", key, passphrase, password)
+			f.refusedJob(t, f.credential(t, cred).ID, "could not be decrypted", key, passphrase, password)
 		})
 	}
 }

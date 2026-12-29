@@ -345,3 +345,27 @@ func planModulesRef(artifact *models.RunnerPlanArtifact) *runnercontract.BlobRef
 	}
 	return &runnercontract.BlobRef{Path: planModulesPath(artifact.RunID), SizeBytes: artifact.ModulesSizeBytes, SHA256: hex.EncodeToString(artifact.ModulesDigest)}
 }
+
+// savedTFCEnvironment reads the generated defaults recorded with the completed plan.
+func savedTFCEnvironment(plan models.PlanOutput) (map[string]string, error) {
+	value, found := plan[models.PlanOutputGeneratedTFCEnvironmentKey]
+	if !found {
+		return nil, nil //nolint:nilnil // the plan recorded no defaults
+	}
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return nil, errors.New("reading the saved plan's generated TFC environment: expected an object")
+	}
+	env := make(map[string]string, len(fields))
+	for key, field := range fields {
+		text, ok := field.(string)
+		if !ok {
+			return nil, errors.New("reading the saved plan's generated TFC environment: expected a string")
+		}
+		env[key] = text
+	}
+	if !runnercontract.ValidGeneratedTFCEnvironment(env) {
+		return nil, errors.New("reading the saved plan's generated TFC environment: invalid name")
+	}
+	return env, nil
+}

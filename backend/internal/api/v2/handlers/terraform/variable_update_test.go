@@ -152,6 +152,34 @@ func TestWorkspaceVariableUpdate(t *testing.T) {
 		return p
 	}
 
+	t.Run("creating a sensitive variable requires encryption", func(t *testing.T) {
+		h.variableService = nil
+		t.Cleanup(func() { h.variableService = varSvc })
+		code, resp := do(http.MethodPost, base, `{"data":{"type":"vars","attributes":{"key":"encrypted_sample","value":"sample","category":"terraform","sensitive":true}}}`)
+		if code != http.StatusInternalServerError || !strings.Contains(fmt.Sprint(resp), "encryption is not configured") {
+			t.Errorf("create = %d %v, want an encryption configuration error", code, resp)
+		}
+		var n int64
+		if err := db.Model(&models.Variable{}).Where("workspace_id = ? AND key = ?", workspace.ID, "encrypted_sample").Count(&n).Error; err != nil || n != 0 {
+			t.Errorf("variable count = %d, error %v, want zero variables", n, err)
+		}
+	})
+
+	t.Run("editing a sensitive variable requires encryption", func(t *testing.T) {
+		id := create(`{"key":"encrypted_edit","value":"sample","sensitive":true}`)
+		before := load(id)
+		h.variableService = nil
+		t.Cleanup(func() { h.variableService = varSvc })
+		code, resp := patch(id, `{"value":"replacement"}`)
+		if code != http.StatusInternalServerError || !strings.Contains(fmt.Sprint(resp), "encryption is not configured") {
+			t.Errorf("update = %d %v, want an encryption configuration error", code, resp)
+		}
+		after := load(id)
+		if after.Value != before.Value || !after.Sensitive || !after.Encrypted {
+			t.Error("the refused update changed the stored value or its protection")
+		}
+	})
+
 	t.Run("explicit empty description clears it", func(t *testing.T) {
 		id := create(`{"key":"DESC_CLEAR_` + sfx + `","value":"v","description":"old"}`)
 		if code, resp := patch(id, `{"description":""}`); code != http.StatusOK {

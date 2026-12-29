@@ -63,6 +63,10 @@
                 },
                 "vcs-connection-id": {
                   "type": "string"
+                },
+                "vcs-repository-id": {
+                  "type": "string",
+                  "nullable": true
                 }
               }
             },
@@ -103,7 +107,10 @@
           "vcs-account-name": "stackweaver-demo",
           "vcs-branch": "main",
           "vcs-provider": "github",
-          "vcs-repository": "stackweaver-demo/ansible-playbooks"
+          "vcs-repository": "stackweaver-demo/ansible-playbooks",
+          "vcs-repository-current": "stackweaver-demo/ansible-playbooks",
+          "vcs-repository-id": "42",
+          "vcs-status": "connected"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {
@@ -143,7 +150,10 @@
           "vcs-account-name": "stackweaver-demo",
           "vcs-branch": "main",
           "vcs-provider": "github",
-          "vcs-repository": "stackweaver-demo/ansible-playbooks"
+          "vcs-repository": "stackweaver-demo/ansible-playbooks",
+          "vcs-repository-current": "stackweaver-demo/ansible-playbooks",
+          "vcs-repository-id": "42",
+          "vcs-status": "connected"
         },
         "id": "\u003cuuid\u003e",
         "relationships": {

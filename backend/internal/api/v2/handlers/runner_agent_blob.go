@@ -103,8 +103,18 @@ func (h *RunnerAgentHandler) readRunnerState(ctx context.Context, profileName st
 	if err != nil {
 		return nil, nil, err
 	}
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			release()
+		}
+	}()
 	raw, err := h.stateService.ReadBoundedVersionObject(ctx, version.ID, limit)
-	return raw, release, err
+	if err != nil {
+		return nil, nil, err
+	}
+	handedOff = true
+	return raw, release, nil
 }
 
 // GetJobBlob serves required configuration or state through the API. Persisted recovery claims

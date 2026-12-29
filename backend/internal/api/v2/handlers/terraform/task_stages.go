@@ -3,12 +3,14 @@
 package terraform
 
 import (
+	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/runtask"
@@ -206,7 +208,8 @@ func (h *RunHandlerV2) GetTaskStage(c *gin.Context) {
 		return
 	}
 	resp := jsonapi.Document{Data: formatTaskStage(ts, h.callerCanOverride(c, run))}
-	if inc := c.Query("include"); inc == "task_results" || inc == "task-results" {
+	includes := splitList(c.Query("include"))
+	if slices.Contains(includes, "task_results") || slices.Contains(includes, "task-results") {
 		included := make([]jsonapi.Resource[TaskResultAttributes], 0, len(ts.TaskResults))
 		for i := range ts.TaskResults {
 			included = append(included, formatTaskResult(&ts.TaskResults[i]))
@@ -238,19 +241,17 @@ func (h *RunHandlerV2) OverrideTaskStage(c *gin.Context) {
 	}
 	_ = c.ShouldBindJSON(&body) // body optional
 
-	ok, err := h.taskStageRepo.Override(ts.ID, user.ID, body.Comment)
-	if err != nil {
-		taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to override task stage")
+	// The stage passes only together with its run moving on, so a 200 means both happened: a client
+	// that reads the run next finds it continued.
+	if err := runtask.NewEngine(h.runRepo, h.taskStageRepo).OverrideStage(ts, user.ID, body.Comment); err != nil {
+		switch {
+		case errors.Is(err, runtask.ErrStageNotOverridable):
+			taskError(c, http.StatusConflict, "Conflict", "Task stage is not awaiting an override")
+		case apierror.StateMutationConflict(c, err):
+		default:
+			apierror.Internal(c, "Failed to override task stage", err)
+		}
 		return
-	}
-	if !ok {
-		taskError(c, http.StatusConflict, "Conflict", "Task stage is not awaiting an override")
-		return
-	}
-	if err := runtask.NewEngine(h.runRepo, h.taskStageRepo).ContinueRun(ts); err != nil {
-		// The stage IS overridden; the orchestrator's finalize backstop will retry the run
-		// continuation, so report success with a warning rather than a misleading error.
-		logger.Warnf("override of stage %s recorded but run continuation failed (backstop will retry): %v", ts.ID, err)
 	}
 
 	reloaded, err := h.taskStageRepo.GetByID(ts.ID)

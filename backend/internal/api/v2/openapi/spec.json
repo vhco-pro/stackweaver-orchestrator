@@ -37,6 +37,155 @@
           }
         }
       },
+      "admin-organizations-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "cache-size-limit": {
+                      "type": "integer"
+                    },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "external-id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "hosted-max-concurrent-jobs": {
+                      "type": "integer",
+                      "nullable": true
+                    },
+                    "hosted-placement-group": {
+                      "type": "string"
+                    },
+                    "is-disabled": {
+                      "type": "boolean"
+                    },
+                    "member-count": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "notification-email": {
+                      "type": "string"
+                    },
+                    "registry-storage-limit": {
+                      "type": "integer"
+                    },
+                    "workspace-count": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "admin-organizations-response": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "cache-size-limit": {
+                    "type": "integer"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "external-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "hosted-max-concurrent-jobs": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "hosted-placement-group": {
+                    "type": "string"
+                  },
+                  "is-disabled": {
+                    "type": "boolean"
+                  },
+                  "member-count": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "notification-email": {
+                    "type": "string"
+                  },
+                  "registry-storage-limit": {
+                    "type": "integer"
+                  },
+                  "workspace-count": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "agent-jit-tokens-response": {
         "type": "object",
         "properties": {
@@ -1640,11 +1789,19 @@
                       "type": "object",
                       "additionalProperties": true
                     },
+                    "synced-variables-display": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
                     "updated-at": {
                       "type": "string",
                       "format": "date-time"
                     },
                     "variables": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "variables-display": {
                       "type": "object",
                       "additionalProperties": true
                     }
@@ -1763,6 +1920,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "synced-variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "updated-at": {
                     "type": "string",
                     "format": "date-time"
@@ -1775,6 +1936,20 @@
                       },
                       "max_clients": {
                         "type": "integer"
+                      },
+                      "region": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "variables-display": {
+                    "type": "object",
+                    "properties": {
+                      "http_port": {
+                        "type": "string"
+                      },
+                      "max_clients": {
+                        "type": "string"
                       },
                       "region": {
                         "type": "string"
@@ -1892,6 +2067,10 @@
                       "format": "date-time"
                     },
                     "variables": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "variables-display": {
                       "type": "object",
                       "additionalProperties": true
                     }
@@ -2034,6 +2213,17 @@
                         "type": "integer"
                       }
                     }
+                  },
+                  "variables-display": {
+                    "type": "object",
+                    "properties": {
+                      "ansible_user": {
+                        "type": "string"
+                      },
+                      "http_port": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               },
@@ -2171,6 +2361,10 @@
                       "type": "object",
                       "additionalProperties": true
                     },
+                    "synced-variables-display": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
                     "update-cache-timeout": {
                       "type": "integer"
                     },
@@ -2185,10 +2379,20 @@
                       "type": "object",
                       "additionalProperties": true
                     },
+                    "variables-display": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
                     "vcs-branch": {
                       "type": "string"
                     },
                     "vcs-repository": {
+                      "type": "string"
+                    },
+                    "vcs-repository-current": {
+                      "type": "string"
+                    },
+                    "vcs-status": {
                       "type": "string"
                     }
                   }
@@ -2364,6 +2568,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "synced-variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "update-cache-timeout": {
                     "type": "integer"
                   },
@@ -2378,10 +2586,20 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "vcs-branch": {
                     "type": "string"
                   },
                   "vcs-repository": {
+                    "type": "string"
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
                     "type": "string"
                   }
                 }
@@ -2514,6 +2732,10 @@
                     },
                     "forks": {
                       "type": "integer"
+                    },
+                    "has-host-config-key": {
+                      "type": "boolean",
+                      "description": "Whether a host config key is stored, including when the caller cannot see its value."
                     },
                     "host-config-key": {
                       "type": "string"
@@ -2780,6 +3002,10 @@
                   },
                   "forks": {
                     "type": "integer"
+                  },
+                  "has-host-config-key": {
+                    "type": "boolean",
+                    "description": "Whether a host config key is stored, including when the caller cannot see its value."
                   },
                   "host-config-key": {
                     "type": "string"
@@ -3957,6 +4183,91 @@
           }
         }
       },
+      "ansible-notification-templates-collection": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "config": {
+                      "type": "object",
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "config-withheld": {
+                      "type": "boolean",
+                      "description": "True when access restrictions withhold any part of the stored config from this response."
+                    },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "has-secret": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "notification-type": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "ansible-notification-templates-response": {
         "type": "object",
         "properties": {
@@ -3990,6 +4301,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "config-withheld": {
+                    "type": "boolean"
                   },
                   "created-at": {
                     "type": "string",
@@ -4093,6 +4407,15 @@
                       "type": "string"
                     },
                     "vcs-repository": {
+                      "type": "string"
+                    },
+                    "vcs-repository-current": {
+                      "type": "string"
+                    },
+                    "vcs-repository-id": {
+                      "type": "string"
+                    },
+                    "vcs-status": {
                       "type": "string"
                     }
                   }
@@ -4267,6 +4590,15 @@
                     "type": "string"
                   },
                   "vcs-repository": {
+                    "type": "string"
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
                     "type": "string"
                   }
                 }
@@ -5964,7 +6296,8 @@
                     "type": "string"
                   },
                   "updated-at": {
-                    "type": "string"
+                    "type": "string",
+                    "format": "date-time"
                   },
                   "upload-url": {
                     "type": "string"
@@ -6937,6 +7270,28 @@
         ]
       },
       "delete-api-v2-identity-bindings-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete-api-v2-kept-states-id-error-404": {
         "type": "object",
         "properties": {
           "errors": {
@@ -9320,6 +9675,28 @@
           }
         }
       },
+      "get-api-v2-admin-organizations-name-hosted-capacity-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-agent-pools-id-authentication-tokens-9c3bbd": {
         "type": "object",
         "properties": {
@@ -10333,6 +10710,50 @@
           }
         }
       },
+      "get-api-v2-kept-states-id-download-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-kept-states-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-oidc-configurations-id-error-404": {
         "type": "object",
         "properties": {
@@ -10409,50 +10830,6 @@
                 },
                 "title": {
                   "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get-api-v2-organizations-name-ansible-notification-templates-9820ac": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
                 }
               }
             }
@@ -10834,7 +11211,222 @@
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": true
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "actions": {
+                      "type": "object",
+                      "properties": {
+                        "is-cancelable": {
+                          "type": "boolean"
+                        },
+                        "is-confirmable": {
+                          "type": "boolean"
+                        },
+                        "is-discardable": {
+                          "type": "boolean"
+                        },
+                        "is-force-cancelable": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "allow-empty-apply": {
+                      "type": "boolean"
+                    },
+                    "auto-apply": {
+                      "type": "boolean"
+                    },
+                    "canceled-at": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "completed-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "engine-version": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "has-changes": {
+                      "type": "boolean"
+                    },
+                    "is-destroy": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "operation": {
+                      "type": "string"
+                    },
+                    "permissions": {
+                      "type": "object",
+                      "properties": {
+                        "can-apply": {
+                          "type": "boolean"
+                        },
+                        "can-cancel": {
+                          "type": "boolean"
+                        },
+                        "can-discard": {
+                          "type": "boolean"
+                        },
+                        "can-force-cancel": {
+                          "type": "boolean"
+                        },
+                        "can-force-execute": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "plan-expires-at": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "plan-only": {
+                      "type": "boolean"
+                    },
+                    "position-in-queue": {
+                      "type": "integer"
+                    },
+                    "refresh": {
+                      "type": "boolean"
+                    },
+                    "refresh-only": {
+                      "type": "boolean"
+                    },
+                    "replace-addrs": {
+                      "type": "array",
+                      "nullable": true,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "started-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "status-detail": {
+                      "type": "string"
+                    },
+                    "status-timestamps": {
+                      "type": "object",
+                      "properties": {
+                        "plan-queueable-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "planning-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "target-addrs": {
+                      "type": "array",
+                      "nullable": true,
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "updated-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "apply": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "plan": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "task-stages": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "workspace": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
+              }
             }
           },
           "meta": {
@@ -10993,56 +11585,6 @@
                   "type": "string"
                 },
                 "title": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      },
-      "get-api-v2-projects-id-ansible-job-templates-cbfd6b": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": true
-            }
-          },
-          "meta": {
-            "type": "object",
-            "properties": {
-              "pagination": {
-                "type": "object",
-                "properties": {
-                  "current-page": {
-                    "type": "integer"
-                  },
-                  "next-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "page-size": {
-                    "type": "integer"
-                  },
-                  "prev-page": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-count": {
-                    "type": "integer",
-                    "nullable": true
-                  },
-                  "total-pages": {
-                    "type": "integer",
-                    "nullable": true
-                  }
-                }
-              },
-              "supports": {
-                "type": "array",
-                "items": {
                   "type": "string"
                 }
               }
@@ -12458,6 +13000,50 @@
         }
       },
       "get-api-v2-workspaces-id-effective-tag-bindings-9c10a3": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "pagination": {
+                "type": "object",
+                "properties": {
+                  "current-page": {
+                    "type": "integer"
+                  },
+                  "next-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "page-size": {
+                    "type": "integer"
+                  },
+                  "prev-page": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-count": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "total-pages": {
+                    "type": "integer",
+                    "nullable": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-workspaces-id-kept-states-b50b5e": {
         "type": "object",
         "properties": {
           "data": {
@@ -16206,19 +16792,10 @@
                       "format": "uuid",
                       "nullable": true
                     },
-                    "is-disabled": {
-                      "type": "boolean"
-                    },
                     "max-ttl-enabled": {
                       "type": "boolean"
                     },
-                    "member-count": {
-                      "type": "integer"
-                    },
                     "name": {
-                      "type": "string"
-                    },
-                    "notification-email": {
                       "type": "string"
                     },
                     "owners-team-saml-role-id": {
@@ -16368,9 +16945,6 @@
                     },
                     "user-tokens-enabled": {
                       "type": "boolean"
-                    },
-                    "workspace-count": {
-                      "type": "integer"
                     }
                   }
                 },
@@ -16498,19 +17072,10 @@
                     "format": "uuid",
                     "nullable": true
                   },
-                  "is-disabled": {
-                    "type": "boolean"
-                  },
                   "max-ttl-enabled": {
                     "type": "boolean"
                   },
-                  "member-count": {
-                    "type": "integer"
-                  },
                   "name": {
-                    "type": "string"
-                  },
-                  "notification-email": {
                     "type": "string"
                   },
                   "owners-team-saml-role-id": {
@@ -16660,9 +17225,6 @@
                   },
                   "user-tokens-enabled": {
                     "type": "boolean"
-                  },
-                  "workspace-count": {
-                    "type": "integer"
                   }
                 }
               },
@@ -16888,9 +17450,25 @@
             "properties": {
               "attributes": {
                 "type": "object",
+                "nullable": true,
                 "properties": {
+                  "cache-size-limit": {
+                    "type": "integer",
+                    "description": "Cache limit in bytes. Zero uses the deployment default."
+                  },
+                  "hosted-max-concurrent-jobs": {
+                    "type": "integer",
+                    "description": "Zero is unlimited. Null uses the deployment default.",
+                    "nullable": true
+                  },
+                  "hosted-placement-group": {
+                    "type": "string",
+                    "description": "Hosted launcher placement group, 1 to 100 characters after trimming."
+                  },
                   "registry-storage-limit": {
-                    "type": "integer"
+                    "type": "integer",
+                    "description": "Storage limit in bytes. Zero uses the deployment default.",
+                    "nullable": true
                   }
                 }
               },
@@ -17575,6 +18153,28 @@
           }
         }
       },
+      "patch-api-v2-ansible-groups-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-groups-id-request": {
         "type": "object",
         "properties": {
@@ -17661,6 +18261,28 @@
                 "code": {
                   "type": "string"
                 },
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-hosts-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
                 "detail": {
                   "type": "string"
                 },
@@ -17788,6 +18410,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "synced-variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "update-cache-timeout": {
                     "type": "integer"
                   },
@@ -17809,6 +18435,17 @@
                       }
                     }
                   },
+                  "variables-display": {
+                    "type": "object",
+                    "properties": {
+                      "ansible_port": {
+                        "type": "string"
+                      },
+                      "ansible_user": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "vcs-branch": {
                     "type": "string"
                   },
@@ -17817,6 +18454,15 @@
                     "format": "uuid"
                   },
                   "vcs-repository": {
+                    "type": "string"
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
                     "type": "string"
                   }
                 }
@@ -18076,6 +18722,9 @@
                   "vcs-repository": {
                     "type": "string",
                     "nullable": true
+                  },
+                  "vcs-repository-id": {
+                    "type": "string"
                   }
                 }
               },
@@ -18803,6 +19452,9 @@
                   "vcs-repository": {
                     "type": "string",
                     "nullable": true
+                  },
+                  "vcs-repository-id": {
+                    "type": "string"
                   }
                 }
               },
@@ -18848,6 +19500,36 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-schedules-schedule_id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -18967,6 +19649,36 @@
           }
         }
       },
+      "patch-api-v2-ansible-workflow-nodes-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-workflow-nodes-id-request": {
         "type": "object",
         "properties": {
@@ -19047,6 +19759,36 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-workflows-id-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -19793,6 +20535,64 @@
           "data"
         ]
       },
+      "patch-api-v2-organizations-name-registry-modules-module_name-provider-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-organizations-name-registry-modules-module_name-provider-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
+                  "vcs_connection_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "vcs_repository": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "patch-api-v2-organizations-name-request": {
         "type": "object",
         "properties": {
@@ -20044,6 +20844,28 @@
           }
         }
       },
+      "patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-404": {
         "type": "object",
         "properties": {
@@ -20100,6 +20922,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "Optional. A nonempty ID must match the variable ID in the URL or the API returns HTTP 400."
               },
               "type": {
                 "type": "string"
@@ -20511,6 +21337,9 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
                   "working-directory": {
                     "type": "string",
                     "nullable": true
@@ -20684,6 +21513,9 @@
                         "type": "boolean"
                       },
                       "can-move": {
+                        "type": "boolean"
+                      },
+                      "can-queue-apply": {
                         "type": "boolean"
                       },
                       "can-queue-destroy": {
@@ -22267,6 +23099,28 @@
           }
         }
       },
+      "patch-api-v2-varsets-id-relationships-vars-variable_id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-varsets-id-relationships-vars-variable_id-error-404": {
         "type": "object",
         "properties": {
@@ -22323,6 +23177,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "Optional. A nonempty ID must match the variable ID in the URL or the API returns HTTP 400."
               },
               "type": {
                 "type": "string"
@@ -23228,6 +24086,9 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
                   "working-directory": {
                     "type": "string",
                     "nullable": true
@@ -23401,6 +24262,9 @@
                         "type": "boolean"
                       },
                       "can-move": {
+                        "type": "boolean"
+                      },
+                      "can-queue-apply": {
                         "type": "boolean"
                       },
                       "can-queue-destroy": {
@@ -24966,6 +25830,36 @@
           }
         }
       },
+      "post-api-v2-ansible-inventories-id-actions-run-command-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-inventories-id-actions-run-command-request": {
         "type": "object",
         "properties": {
@@ -25020,6 +25914,9 @@
                 "required": [
                   "module"
                 ]
+              },
+              "type": {
+                "type": "string"
               }
             }
           }
@@ -25102,6 +25999,28 @@
                 "code": {
                   "type": "string"
                 },
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-inventories-id-groups-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
                 "detail": {
                   "type": "string"
                 },
@@ -25202,6 +26121,28 @@
                 "code": {
                   "type": "string"
                 },
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-inventories-id-hosts-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
                 "detail": {
                   "type": "string"
                 },
@@ -25745,6 +26686,36 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-job-templates-id-launch-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -26704,6 +27675,36 @@
           }
         }
       },
+      "post-api-v2-ansible-workflows-id-launch-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-ansible-workflows-id-launch-request": {
         "type": "object",
         "properties": {
@@ -26740,6 +27741,36 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-ansible-workflows-id-nodes-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -28204,6 +29235,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "synced-variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "update-cache-timeout": {
                     "type": "integer"
                   },
@@ -28225,6 +29260,17 @@
                       }
                     }
                   },
+                  "variables-display": {
+                    "type": "object",
+                    "properties": {
+                      "ansible_user": {
+                        "type": "string"
+                      },
+                      "ntp_server": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "vcs-branch": {
                     "type": "string"
                   },
@@ -28233,6 +29279,15 @@
                     "format": "uuid"
                   },
                   "vcs-repository": {
+                    "type": "string"
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
                     "type": "string"
                   }
                 }
@@ -28463,6 +29518,10 @@
                   },
                   "vcs-repository": {
                     "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string",
+                    "nullable": true
                   }
                 },
                 "required": [
@@ -28850,6 +29909,36 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ansible-jobs-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -29293,6 +30382,10 @@
                   },
                   "vcs-connection-id": {
                     "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string",
+                    "nullable": true
                   }
                 }
               },
@@ -29358,6 +30451,10 @@
                   },
                   "vcs-connection-id": {
                     "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string",
+                    "nullable": true
                   }
                 }
               },
@@ -29423,6 +30520,10 @@
                   "vcs-repository": {
                     "type": "string",
                     "description": "Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."
+                  },
+                  "vcs-repository-id": {
+                    "type": "string",
+                    "nullable": true
                   }
                 }
               },
@@ -29713,6 +30814,36 @@
           }
         }
       },
+      "post-api-v2-organizations-name-ansible-schedules-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-ansible-schedules-request": {
         "type": "object",
         "properties": {
@@ -29807,6 +30938,36 @@
               "properties": {
                 "detail": {
                   "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-ansible-workflows-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
                 },
                 "status": {
                   "type": "string"
@@ -30667,6 +31828,10 @@
                   },
                   "provider": {
                     "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string",
+                    "nullable": true
                   },
                   "vcs_connection_id": {
                     "nullable": true
@@ -31683,6 +32848,106 @@
           }
         }
       },
+      "post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-200": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "account_name": {
+                    "type": "string"
+                  },
+                  "account_type": {
+                    "type": "string"
+                  },
+                  "last-reattach": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "counts": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "reattach-pending": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {},
+              "meta": {},
+              "relationships": {},
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-201": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "account_name": {
+                    "type": "string"
+                  },
+                  "account_type": {
+                    "type": "string"
+                  },
+                  "last-reattach": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "counts": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "reattach-pending": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "links": {},
+              "meta": {},
+              "relationships": {},
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-error-404": {
         "type": "object",
         "properties": {
@@ -31704,6 +32969,31 @@
             }
           }
         }
+      },
+      "post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
       },
       "post-api-v2-organizations-name-vcs-connections-request": {
         "type": "object",
@@ -31981,6 +33271,10 @@
                   "vcs-repository": {
                     "type": "string"
                   },
+                  "vcs-repository-id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "working-directory": {
                     "type": "string"
                   }
@@ -32152,6 +33446,9 @@
                         "type": "boolean"
                       },
                       "can-move": {
+                        "type": "boolean"
+                      },
+                      "can-queue-apply": {
                         "type": "boolean"
                       },
                       "can-queue-destroy": {
@@ -33141,6 +34438,11 @@
           "exit_code": {
             "type": "integer"
           },
+          "generated_tfc_environment": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
           "has_changes": {
             "type": "boolean"
           },
@@ -33206,6 +34508,9 @@
           "recap": {
             "type": "string"
           },
+          "reported_by_launcher": {
+            "type": "boolean"
+          },
           "resource_additions": {
             "type": "integer"
           },
@@ -33218,8 +34523,14 @@
           "runner_id": {
             "type": "string"
           },
+          "state_lost": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
           },
           "timed_out": {
             "type": "boolean"
@@ -33428,6 +34739,42 @@
           "path",
           "protocol"
         ]
+      },
+      "post-api-v2-runner-jobs-id-kept-state-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-runner-jobs-id-kept-state-meta": {
+        "type": "object",
+        "properties": {
+          "meta": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        }
       },
       "post-api-v2-runner-jobs-id-output-0fcec5": {
         "type": "object",
@@ -39264,6 +40611,22 @@
                   "provider": {
                     "type": "string"
                   },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
+                    "type": "string"
+                  },
+                  "vcs_account_name": {
+                    "type": "string"
+                  },
+                  "vcs_connection_id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "vcs_provider": {
+                    "type": "string"
+                  },
                   "vcs_repository": {
                     "type": "string"
                   }
@@ -40480,6 +41843,25 @@
                         }
                       }
                     },
+                    "task-stages": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
                     "workspace": {
                       "type": "object",
                       "properties": {
@@ -40677,6 +42059,10 @@
                   "status-timestamps": {
                     "type": "object",
                     "properties": {
+                      "applied-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
                       "applying-at": {
                         "type": "string",
                         "format": "date-time"
@@ -40777,6 +42163,25 @@
                       }
                     }
                   },
+                  "task-stages": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
                   "workspace": {
                     "type": "object",
                     "properties": {
@@ -40797,6 +42202,122 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          },
+          "included": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "actions": {
+                      "type": "object",
+                      "properties": {
+                        "is-overridable": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "permissions": {
+                      "type": "object",
+                      "properties": {
+                        "can-override": {
+                          "type": "boolean"
+                        },
+                        "can-override-policy": {
+                          "type": "boolean"
+                        },
+                        "can-override-tasks": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "stage": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "status-timestamps": {
+                      "type": "object",
+                      "properties": {
+                        "passed-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "updated-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "policy-evaluations": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        }
+                      }
+                    },
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "task-results": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -42176,6 +43697,103 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          },
+          "included": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "created-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "status-timestamps": {
+                      "type": "object",
+                      "properties": {
+                        "passed-at": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    },
+                    "task-id": {
+                      "type": "string"
+                    },
+                    "task-name": {
+                      "type": "string"
+                    },
+                    "task-url": {
+                      "type": "string"
+                    },
+                    "updated-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "workspace-task-enforcement-level": {
+                      "type": "string"
+                    },
+                    "workspace-task-id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "relationships": {
+                  "type": "object",
+                  "properties": {
+                    "task-stage": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "task_stage": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "type": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -44537,6 +46155,10 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "account_id": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "account_name": {
                       "type": "string"
                     },
@@ -44559,11 +46181,32 @@
                     "installation_id": {
                       "type": "string"
                     },
+                    "last-reattach": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "counts": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    },
                     "organization-scoped": {
                       "type": "boolean"
                     },
                     "provider": {
                       "type": "string"
+                    },
+                    "reattach-pending": {
+                      "type": "boolean"
+                    },
+                    "resource-count": {
+                      "type": "integer",
+                      "nullable": true
                     },
                     "token_expires_at": {
                       "type": "string",
@@ -44676,6 +46319,10 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "account_id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "account_name": {
                     "type": "string"
                   },
@@ -44698,11 +46345,28 @@
                   "installation_id": {
                     "type": "string"
                   },
+                  "last-reattach": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "counts": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  },
                   "organization-scoped": {
                     "type": "boolean"
                   },
                   "provider": {
                     "type": "string"
+                  },
+                  "reattach-pending": {
+                    "type": "boolean"
                   },
                   "token_expires_at": {
                     "type": "string",
@@ -45974,6 +47638,9 @@
                         "can-move": {
                           "type": "boolean"
                         },
+                        "can-queue-apply": {
+                          "type": "boolean"
+                        },
                         "can-queue-destroy": {
                           "type": "boolean"
                         },
@@ -46106,6 +47773,12 @@
                           "type": "string"
                         }
                       }
+                    },
+                    "vcs-repository-current": {
+                      "type": "string"
+                    },
+                    "vcs-status": {
+                      "type": "string"
                     },
                     "working-directory": {
                       "type": "string"
@@ -46460,6 +48133,9 @@
                         "type": "boolean"
                       },
                       "can-move": {
+                        "type": "boolean"
+                      },
+                      "can-queue-apply": {
                         "type": "boolean"
                       },
                       "can-queue-destroy": {
@@ -47544,7 +49220,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/organizations-collection"
+                  "$ref": "#/components/schemas/admin-organizations-collection"
                 }
               }
             },
@@ -47586,7 +49262,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/organizations-response"
+                  "$ref": "#/components/schemas/admin-organizations-response"
                 }
               }
             },
@@ -47608,6 +49284,7 @@
         }
       },
       "patch": {
+        "description": "A platform administrator can update any subset of the four settings in one request. Omitted settings keep their values. Use an administrator session or a user token with platform:admin.",
         "operationId": "patch-api-v2-admin-organizations-name",
         "parameters": [
           {
@@ -47625,6 +49302,9 @@
               "example": {
                 "data": {
                   "attributes": {
+                    "cache-size-limit": 21474836480,
+                    "hosted-max-concurrent-jobs": null,
+                    "hosted-placement-group": "blue",
                     "registry-storage-limit": 107374182400
                   },
                   "type": "organizations"
@@ -47635,7 +49315,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -47643,7 +49323,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/organizations-response"
+                  "$ref": "#/components/schemas/admin-organizations-response"
                 }
               }
             },
@@ -47677,13 +49357,64 @@
                 }
               }
             },
-            "description": "The registry storage limit is negative or the request supplied an unsupported attribute."
+            "description": "A settings value is invalid or the request supplied an unsupported attribute."
           }
         },
         "summary": "PATCH /api/v2/admin/organizations/:name",
         "tags": [
           "admin"
         ]
+      }
+    },
+    "/api/v2/admin/organizations/{name}/hosted-capacity": {
+      "get": {
+        "description": "Returns effective capacity and live counts for the named organization. Use an administrator session or a user token with platform:admin.",
+        "operationId": "get-api-v2-admin-organizations-name-hosted-capacity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/hosted-capacities-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-admin-organizations-name-hosted-capacity-error-404"
+                }
+              }
+            },
+            "description": "The organization or hosted pool was not found, or the caller lacks platform administrator access."
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/admin/organizations/:name/hosted-capacity",
+        "tags": [
+          "admin"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-admin-organizations-name-hosted-capacity",
+          "pagination": []
+        }
       }
     },
     "/api/v2/admin/organizations/{name}/usage": {
@@ -48317,6 +50048,7 @@
         }
       },
       "patch": {
+        "description": "Updates customer agent pools. Requests for a hosted pool that reach the handler return 404. Use PATCH /api/v2/admin/organizations/{name} to set hosted capacity.",
         "operationId": "patch-api-v2-agent-pools-id",
         "parameters": [
           {
@@ -49384,7 +51116,7 @@
         ]
       },
       "get": {
-        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. `variables-display` and `synced-variables-display` hold the text of each variable, with every digit of a number, and are ignored in writes. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
         "operationId": "get-api-v2-ansible-groups-id",
         "parameters": [
           {
@@ -49561,6 +51293,30 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "variables-not-storable": {
+                    "summary": "The variables hold a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.variables holds a number outside the range the database can store",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-groups-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/groups/:id",
@@ -49629,6 +51385,7 @@
         ]
       },
       "get": {
+        "description": "Use `variables` to read or write host variables with their Ansible markers. The read-only `variables-display` attribute maps each name to display text. It shows tagged strings literally and uses `Vault-encrypted` for vault values, including inside lists and objects. Numbers retain their precision. The API ignores `variables-display` in writes.",
         "operationId": "get-api-v2-ansible-hosts-id",
         "parameters": [
           {
@@ -49667,7 +51424,7 @@
         }
       },
       "patch": {
-        "description": "Group membership is not a host attribute: `group_ids` or `group-ids` answers 400 with a `source.pointer` to it, whatever its value, and nothing of the request is saved. A client that always sends an empty list or null leaves the attribute out. A host joins and leaves a group with POST and DELETE on `/api/v2/ansible/hosts/:id/groups/:group_id`.",
+        "description": "Group membership is not a host attribute: `group_ids` or `group-ids` answers 400 with a `source.pointer` to it, whatever its value, and nothing of the request is saved. A client that always sends an empty list or null leaves the attribute out. A host joins and leaves a group with POST and DELETE on `/api/v2/ansible/hosts/:id/groups/:group_id`. Use `variables` to read or write host variables with their Ansible markers. The read-only `variables-display` attribute maps each name to display text. It shows tagged strings literally and uses `Vault-encrypted` for vault values, including inside lists and objects. Numbers retain their precision. The API ignores `variables-display` in writes.",
         "operationId": "patch-api-v2-ansible-hosts-id",
         "parameters": [
           {
@@ -49772,6 +51529,30 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "variables-not-storable": {
+                    "summary": "The variables hold a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.variables holds a number outside the range the database can store",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-hosts-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/hosts/:id",
@@ -50005,7 +51786,7 @@
         ]
       },
       "get": {
-        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials.",
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. `variables-display` and `synced-variables-display` hold the text of each variable, with every digit of a number, and are ignored in writes. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials. The vcs-repository attribute keeps the configured name. The vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
         "operationId": "get-api-v2-ansible-inventories-id",
         "parameters": [
           {
@@ -50067,7 +51848,7 @@
                       "ansible_user": "deploy"
                     }
                   },
-                  "type": "inventories"
+                  "type": "ansible-inventories"
                 }
               },
               "schema": {
@@ -50224,6 +52005,18 @@
                         }
                       ]
                     }
+                  },
+                  "variables-not-storable": {
+                    "summary": "The variables hold a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.variables holds a number outside the range the database can store",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
                   }
                 },
                 "schema": {
@@ -50365,6 +52158,33 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-actions-run-command-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/inventories/:id/actions/run-command",
@@ -50481,7 +52301,7 @@
     },
     "/api/v2/ansible/inventories/{id}/groups": {
       "get": {
-        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
+        "description": "synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. `variables-display` and `synced-variables-display` hold the text of each variable, with every digit of a number, and are ignored in writes. The parent and children links are as reported by the source, together with the parent set by hand. Sources can report links that close a loop; the inventory a job receives leaves out the link that closes it.",
         "operationId": "get-api-v2-ansible-inventories-id-groups",
         "parameters": [
           {
@@ -50662,6 +52482,30 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "variables-not-storable": {
+                    "summary": "The variables hold a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.variables holds a number outside the range the database can store",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-groups-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/inventories/:id/groups",
@@ -50672,6 +52516,7 @@
     },
     "/api/v2/ansible/inventories/{id}/hosts": {
       "get": {
+        "description": "Use `variables` to read or write host variables with their Ansible markers. The read-only `variables-display` attribute maps each name to display text. It shows tagged strings literally and uses `Vault-encrypted` for vault values, including inside lists and objects. Numbers retain their precision. The API ignores `variables-display` in writes.",
         "operationId": "get-api-v2-ansible-inventories-id-hosts",
         "parameters": [
           {
@@ -50730,7 +52575,7 @@
         }
       },
       "post": {
-        "description": "Group membership is not a host attribute: `group_ids` or `group-ids` answers 400 with a `source.pointer` to it, whatever its value, and nothing of the request is saved. A client that always sends an empty list or null leaves the attribute out. A host joins and leaves a group with POST and DELETE on `/api/v2/ansible/hosts/:id/groups/:group_id`.",
+        "description": "Group membership is not a host attribute: `group_ids` or `group-ids` answers 400 with a `source.pointer` to it, whatever its value, and nothing of the request is saved. A client that always sends an empty list or null leaves the attribute out. A host joins and leaves a group with POST and DELETE on `/api/v2/ansible/hosts/:id/groups/:group_id`. Use `variables` to read or write host variables with their Ansible markers. The read-only `variables-display` attribute maps each name to display text. It shows tagged strings literally and uses `Vault-encrypted` for vault values, including inside lists and objects. Numbers retain their precision. The API ignores `variables-display` in writes.",
         "operationId": "post-api-v2-ansible-inventories-id-hosts",
         "parameters": [
           {
@@ -50849,6 +52694,30 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "variables-not-storable": {
+                    "summary": "The variables hold a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.variables holds a number outside the range the database can store",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-inventories-id-hosts-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/inventories/:id/hosts",
@@ -51039,7 +52908,7 @@
         }
       },
       "post": {
-        "description": "enabled-var is the host variable by which a sync enables and disables the source's hosts: names separated by single dots, such as state.name, without white space. With enabled-value a host is enabled when the text of the variable equals it, in any case, and disabled otherwise; without one it is enabled when the variable is neither false, zero, empty nor null. A host without the variable stays as it is. Each of the two is text of at most 255 characters. Null or an empty string clears an attribute, clearing enabled-var clears both, and enabled-value needs an enabled-var. A custom source takes neither, because it cannot sync. A refused value answers 422 with a source.pointer to its attribute.",
+        "description": "A GCP source requires `config.projects`, a non-empty list of GCP project IDs. enabled-var is the host variable by which a sync enables and disables the source's hosts: names separated by single dots, such as state.name, without white space. With enabled-value a host is enabled when the text of the variable equals it, in any case, and disabled otherwise; without one it is enabled when the variable is neither false, zero, empty nor null. A host without the variable stays as it is. Each of the two is text of at most 255 characters. Null or an empty string clears an attribute, clearing enabled-var clears both, and enabled-value needs an enabled-var. A custom source takes neither, because it cannot sync. A refused value answers 422 with a source.pointer to its attribute.",
         "operationId": "post-api-v2-ansible-inventories-id-sources",
         "parameters": [
           {
@@ -51270,7 +53139,7 @@
         }
       },
       "patch": {
-        "description": "enabled-var is the host variable by which a sync enables and disables the source's hosts: names separated by single dots, such as state.name, without white space. With enabled-value a host is enabled when the text of the variable equals it, in any case, and disabled otherwise; without one it is enabled when the variable is neither false, zero, empty nor null. A host without the variable stays as it is. Each of the two is text of at most 255 characters. Null or an empty string clears an attribute, clearing enabled-var clears both, and enabled-value needs an enabled-var. A custom source takes neither, because it cannot sync. A refused value answers 422 with a source.pointer to its attribute. A changed or cleared rule does not change any host by itself: the next sync applies it. It cancels the source's unfinished syncs, and a waiting job starts after a new sync when the source updates on launch, and with a warning otherwise.",
+        "description": "When replacing `config` on a GCP source, include a non-empty list of GCP project IDs in `config.projects`. enabled-var is the host variable by which a sync enables and disables the source's hosts: names separated by single dots, such as state.name, without white space. With enabled-value a host is enabled when the text of the variable equals it, in any case, and disabled otherwise; without one it is enabled when the variable is neither false, zero, empty nor null. A host without the variable stays as it is. Each of the two is text of at most 255 characters. Null or an empty string clears an attribute, clearing enabled-var clears both, and enabled-value needs an enabled-var. A custom source takes neither, because it cannot sync. A refused value answers 422 with a source.pointer to its attribute. A changed or cleared rule does not change any host by itself: the next sync applies it. It cancels the source's unfinished syncs, and a waiting job starts after a new sync when the source updates on launch, and with a warning otherwise.",
         "operationId": "patch-api-v2-ansible-inventory-sources-source_id",
         "parameters": [
           {
@@ -51343,7 +53212,7 @@
     },
     "/api/v2/ansible/inventory-sources/{source_id}/actions/sync": {
       "post": {
-        "description": "Takes no request body. The request waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and requests no sync. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. ",
+        "description": "Takes no request body. The request waits up to two seconds while the project or organization is being deleted. If that has not ended by then it answers 409 and requests no sync. The delete can still be refused, so send the request again. A resource that was deleted meanwhile answers 404, and the error names it. A GCP sync fails before discovery if the source lacks a valid project list.",
         "operationId": "post-api-v2-ansible-inventory-sources-source_id-actions-sync",
         "parameters": [
           {
@@ -51677,6 +53546,21 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
                   "negative-forks": {
                     "summary": "Forks must be 0 or greater; the source names the attribute.",
                     "value": {
@@ -52117,7 +54001,7 @@
     },
     "/api/v2/ansible/job-templates/{id}/effective-settings": {
       "get": {
-        "description": "The optional `agent-pool-name` attribute names the pool identified by `agent-pool-id` when that pool belongs to the template's organization, including when the project can no longer use it.",
+        "description": "The optional `name` member of `agent-pool-id` names the pool when it belongs to the template's organization, including when the project can no longer use it.",
         "operationId": "get-api-v2-ansible-job-templates-id-effective-settings",
         "parameters": [
           {
@@ -52310,6 +54194,33 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-job-templates-id-launch-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/job-templates/:id/launch",
@@ -53302,6 +55213,7 @@
         ]
       },
       "get": {
+        "description": "The vcs-repository attribute keeps the configured name. The vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
         "operationId": "get-api-v2-ansible-playbooks-id",
         "parameters": [
           {
@@ -53718,6 +55630,33 @@
               }
             },
             "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Schedule config.extra_vars contains a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.config.extra_vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/config/extra_vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-schedules-schedule_id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/schedules/:schedule_id",
@@ -54308,7 +56247,7 @@
         ]
       },
       "patch": {
-        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it.",
+        "description": "The values that the request sends are held to the prompts of the node's job template. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it.",
         "operationId": "patch-api-v2-ansible-workflow-nodes-id",
         "parameters": [
           {
@@ -54398,6 +56337,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-workflow-nodes-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/workflow-nodes/:id",
@@ -54533,6 +56499,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-workflows-id-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/ansible/workflows/:id",
@@ -54796,6 +56789,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflows-id-launch-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/workflows/:id/launch",
@@ -54844,7 +56864,7 @@
         }
       },
       "post": {
-        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
+        "description": "The values of a job template node are held to that template's prompts. `extra-vars` may change a job template's variables only while its `ask-variables-on-launch` is on, `limit` only with `ask-limit-on-launch`, `tags` with `ask-tags-on-launch` and `skip-tags` with `ask-skip-tags-on-launch`. A value equal to the template's own changes nothing and passes. Any other value answers 400, with one error for each refused value whose `source.pointer` names it. An empty limit, tags or skip-tags value sets nothing. While the workflow has a limit, that one replaces the node's, which is then not checked. A `verbosity` of `0` inherits the job template's verbosity. A nonzero value must match the template's verbosity, and the caller must have read access to the template. A refused `verbosity` answers 400 without a `source.pointer`. The workflow's own limit is held to the template as well, and is refused with a pointer to the `job-template` relationship. The job runs the playbook with the playbook's own source mode. A `source-mode` answers 400 with a `source.pointer` to it. A node of the `workflow` type answers 422: a workflow cannot run another one.",
         "operationId": "post-api-v2-ansible-workflows-id-nodes",
         "parameters": [
           {
@@ -54917,6 +56937,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-ansible-workflows-id-nodes-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/ansible/workflows/:id/nodes",
@@ -56361,6 +58408,101 @@
         "summary": "PATCH /api/v2/identity-bindings/:id",
         "tags": [
           "identity-bindings"
+        ]
+      }
+    },
+    "/api/v2/kept-states/{id}": {
+      "delete": {
+        "description": "Takes no request body.",
+        "operationId": "delete-api-v2-kept-states-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success. No content."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/delete-api-v2-kept-states-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "DELETE /api/v2/kept-states/:id",
+        "tags": [
+          "kept-states"
+        ]
+      },
+      "get": {
+        "operationId": "get-api-v2-kept-states-id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-kept-states-id-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/kept-states/:id",
+        "tags": [
+          "kept-states"
+        ]
+      }
+    },
+    "/api/v2/kept-states/{id}/download": {
+      "get": {
+        "operationId": "get-api-v2-kept-states-id-download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-kept-states-id-download-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "GET /api/v2/kept-states/:id/download",
+        "tags": [
+          "kept-states"
         ]
       }
     },
@@ -58029,7 +60171,7 @@
     },
     "/api/v2/organizations/{name}/ansible/inventories": {
       "get": {
-        "description": "Holds the inventories the caller may read. synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials.",
+        "description": "Holds the inventories the caller may read. synced-variables holds what the inventory's syncs set on this level. It is read-only, and like variables it is returned to every caller who may read the inventory. `variables-display` and `synced-variables-display` hold the text of each variable, with every digit of a number, and are ignored in writes. The credential relationship is the cloud credential the file sync of a VCS inventory uses, null when it has none, and credential-name is its name, also for a caller who may not read credentials.",
         "operationId": "get-api-v2-organizations-name-ansible-inventories",
         "parameters": [
           {
@@ -58121,7 +60263,7 @@
                       }
                     }
                   },
-                  "type": "inventories"
+                  "type": "ansible-inventories"
                 }
               },
               "schema": {
@@ -58225,6 +60367,18 @@
                           "source": {
                             "pointer": "/data/attributes/vcs_branch"
                           },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
+                  "variables-not-storable": {
+                    "summary": "The variables hold a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.variables holds a number outside the range the database can store",
                           "status": "422",
                           "title": "Unprocessable Entity"
                         }
@@ -58414,6 +60568,21 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  },
                   "negative-forks": {
                     "summary": "Forks must be 0 or greater; the source names the attribute.",
                     "value": {
@@ -58669,6 +60838,33 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-jobs-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/jobs",
@@ -58874,7 +61070,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-organizations-name-ansible-notification-templates-9820ac"
+                  "$ref": "#/components/schemas/ansible-notification-templates-collection"
                 }
               }
             },
@@ -59152,6 +61348,7 @@
     },
     "/api/v2/organizations/{name}/ansible/playbooks/actions/bulk-import": {
       "post": {
+        "description": "Send vcs-repository-id with the repository name from the picker. An unresolved name or a mismatched ID answers 422.",
         "operationId": "post-api-v2-organizations-name-ansible-playbooks-actions-bulk-import",
         "parameters": [
           {
@@ -59226,6 +61423,7 @@
     },
     "/api/v2/organizations/{name}/ansible/playbooks/actions/find-or-create": {
       "post": {
+        "description": "Send vcs-repository-id with the repository name from the picker. An unresolved name or a mismatched ID answers 422.",
         "operationId": "post-api-v2-organizations-name-ansible-playbooks-actions-find-or-create",
         "parameters": [
           {
@@ -59448,6 +61646,33 @@
               }
             },
             "description": "Bad Request"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Schedule config.extra_vars contains a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.config.extra_vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/config/extra_vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-schedules-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/schedules",
@@ -59594,6 +61819,7 @@
     },
     "/api/v2/organizations/{name}/ansible/vcs-playbook-files": {
       "get": {
+        "description": "Send the repository-id query parameter to browse an identified repository. A repository with the same name and a different ID is never browsed. Answers 422 when the connection does not support browsing repository files. Answers 403 with a reason when GitHub rejects the connection's personal access token.",
         "operationId": "get-api-v2-organizations-name-ansible-vcs-playbook-files",
         "parameters": [
           {
@@ -59631,6 +61857,15 @@
           {
             "in": "query",
             "name": "repository",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The permanent repository ID to use when resolving the repository name.",
+            "in": "query",
+            "name": "repository-id",
             "required": false,
             "schema": {
               "type": "string"
@@ -59793,6 +62028,33 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "extra-vars-number-out-of-range": {
+                    "summary": "Extra vars contain a number outside the range the database can store.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.extra-vars holds a number outside the range the database can store",
+                          "source": {
+                            "pointer": "/data/attributes/extra-vars"
+                          },
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-ansible-workflows-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "POST /api/v2/organizations/:name/ansible/workflows",
@@ -62090,6 +64352,7 @@
         ]
       },
       "get": {
+        "description": "The vcs_repository attribute keeps the configured name. The vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
         "operationId": "get-api-v2-organizations-name-registry-modules-module_name-provider",
         "parameters": [
           {
@@ -62142,6 +64405,82 @@
           "key": "get-api-v2-organizations-name-registry-modules-module_name-provider",
           "pagination": []
         }
+      },
+      "patch": {
+        "description": "Relink a module without replacing it or changing its published versions. Requires manage-modules permission in the module's organization. Supply a connection from that organization. On GitHub and Azure DevOps a supplied vcs-repository-id must match the repository name. An unresolved name or a mismatched ID answers 422.",
+        "operationId": "patch-api-v2-organizations-name-registry-modules-module_name-provider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module_name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.api+json": {
+              "example": {
+                "data": {
+                  "attributes": {
+                    "vcs_connection_id": "\u003cuuid\u003e",
+                    "vcs_repository": "infra/modules"
+                  },
+                  "type": "registry-modules"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/patch-api-v2-organizations-name-registry-modules-module_name-provider-request"
+              }
+            }
+          },
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/registry-modules-response"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-registry-modules-module_name-provider-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "summary": "PATCH /api/v2/organizations/:name/registry/modules/:module_name/:provider",
+        "tags": [
+          "registry"
+        ]
       }
     },
     "/api/v2/organizations/{name}/registry/modules/{module_name}/{provider}/versions": {
@@ -64114,7 +66453,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -64127,6 +66466,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "id-mismatch": {
+                    "summary": "The body names a different variable ID than the URL.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -64265,7 +66628,7 @@
     },
     "/api/v2/organizations/{name}/vcs-connections": {
       "get": {
-        "description": "The collection metadata lists supported-providers. Connections report their capabilities.",
+        "description": "The collection metadata lists supported-providers. Connections report their capabilities and any completed repository reattachment. Callers with manage-vcs-settings can request a resource count per connection.",
         "operationId": "get-api-v2-organizations-name-vcs-connections",
         "parameters": [
           {
@@ -64282,6 +66645,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the number of attached resources per connection. Requires permission to manage VCS settings.",
+            "in": "query",
+            "name": "include-resource-count",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -64561,7 +66933,7 @@
     },
     "/api/v2/organizations/{name}/vcs-connections/github/installations/{installation_id}": {
       "post": {
-        "description": "Not recorded: a successful call needs a system outside the machine. The server exchanges the code GitHub issued when a person authorized the GitHub App, confirms with GitHub that the person can access the installation, and asks GitHub which account the installation belongs to before it stores the connection. Success needs a browser sign-in at GitHub, a real installation of that App and GitHub to answer for it. The code is sent as the code attribute of a vcs-connections document. No request was sent, so this operation's request body and success response are not described.",
+        "description": "Not recorded: a successful call needs a system outside the machine. The server exchanges the code GitHub issued when a person authorized the GitHub App, confirms with GitHub that the person can access the installation, and asks GitHub which account the installation belongs to before it stores the connection. Success needs a browser sign-in at GitHub, a real installation of that App and GitHub to answer for it. The code is sent as the code attribute of a vcs-connections document. No request was sent: the request body and the answers are described from their types. Connecting a verified GitHub App account again reattaches eligible repositories in the same organization. If the background pass still needs to finish, the response includes reattach-pending. After completion, last-reattach contains the counts.",
         "operationId": "post-api-v2-organizations-name-vcs-connections-github-installations-installation_id",
         "parameters": [
           {
@@ -64589,7 +66961,37 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-request"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-200"
+                }
+              }
+            },
+            "description": "The installation is already connected."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-201"
+                }
+              }
+            },
+            "description": "The installation is connected."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -65179,6 +67581,7 @@
         ]
       },
       "get": {
+        "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
         "operationId": "get-api-v2-organizations-name-workspaces-workspace_name",
         "parameters": [
           {
@@ -66034,7 +68437,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/get-api-v2-projects-id-ansible-job-templates-cbfd6b"
+                  "$ref": "#/components/schemas/ansible-job-templates-collection"
                 }
               }
             },
@@ -67309,6 +69712,7 @@
     },
     "/api/v2/runner/cache/promotions/{id}/drop": {
       "post": {
+        "description": "A 503 can also mean the drop committed and the server did not receive confirmation. After a committed drop, a repeat request returns 200 with `{\"status\":\"dropped\"}` while the promotion still exists. It adds no audit or job event. If the promotion has been removed, the repeat request returns 404.",
         "operationId": "post-api-v2-runner-cache-promotions-id-drop",
         "parameters": [
           {
@@ -68005,6 +70409,59 @@
           }
         },
         "summary": "POST /api/v2/runner/jobs/:id/git-credential",
+        "tags": [
+          "runner"
+        ]
+      }
+    },
+    "/api/v2/runner/jobs/{id}/kept-state": {
+      "post": {
+        "operationId": "post-api-v2-runner-jobs-id-kept-state",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "description": "A binary body. Its content is not described here.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-kept-state-meta"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-runner-jobs-id-kept-state-error-403"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "POST /api/v2/runner/jobs/:id/kept-state",
         "tags": [
           "runner"
         ]
@@ -69129,6 +71586,15 @@
             "in": "path",
             "name": "id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A comma-separated list. Use task_stages to include the stages named in the run's task-stages relationship.",
+            "in": "query",
+            "name": "include",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -70948,6 +73414,7 @@
             }
           },
           {
+            "description": "A comma-separated list. Use task_results or task-results to include the stage's task results. policy_evaluations is accepted and adds no resources.",
             "in": "query",
             "name": "include",
             "required": false,
@@ -73104,7 +75571,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -73117,6 +75584,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "id-mismatch": {
+                    "summary": "The body names a different variable ID than the URL.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-varsets-id-relationships-vars-variable_id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -74143,6 +76634,7 @@
     },
     "/api/v2/vcs-connections/{id}/repositories": {
       "get": {
+        "description": "GitHub and Azure DevOps repository resources use the provider's permanent repository ID as text. It is also available as repository-id in attributes. A GitHub user token lists repositories accessible to the authenticated user, including private repositories the token can access. Answers 403 with a reason when GitHub rejects the connection's personal access token.",
         "operationId": "get-api-v2-vcs-connections-id-repositories",
         "parameters": [
           {
@@ -74218,6 +76710,7 @@
     },
     "/api/v2/vcs-connections/{id}/repositories/{owner}/{repo}/branches": {
       "get": {
+        "description": "Answers 403 with a reason when GitHub rejects the connection's personal access token.",
         "operationId": "get-api-v2-vcs-connections-id-repositories-owner-repo-branches",
         "parameters": [
           {
@@ -74279,6 +76772,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "description": "The permanent repository ID to use when resolving the repository name.",
+            "in": "query",
+            "name": "repository-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -74301,6 +76803,7 @@
     },
     "/api/v2/vcs-connections/{id}/repositories/{owner}/{repo}/contents/{path}": {
       "get": {
+        "description": "Answers 422 when the connection does not support browsing repository files. Answers 403 with a reason when GitHub rejects the connection's personal access token.",
         "operationId": "get-api-v2-vcs-connections-id-repositories-owner-repo-contents-path",
         "parameters": [
           {
@@ -74342,6 +76845,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The permanent repository ID to use when resolving the repository name.",
+            "in": "query",
+            "name": "repository-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -74364,6 +76876,7 @@
     },
     "/api/v2/vcs-connections/{id}/repositories/{owner}/{repo}/inventory-files": {
       "get": {
+        "description": "Answers 422 when the connection does not support browsing repository files. Answers 403 with a reason when GitHub rejects the connection's personal access token.",
         "operationId": "get-api-v2-vcs-connections-id-repositories-owner-repo-inventory-files",
         "parameters": [
           {
@@ -74405,6 +76918,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The permanent repository ID to use when resolving the repository name.",
+            "in": "query",
+            "name": "repository-id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -74427,6 +76949,7 @@
     },
     "/api/v2/vcs-connections/{id}/repositories/{owner}/{repo}/yaml-files": {
       "get": {
+        "description": "Answers 422 when the connection does not support browsing repository files. Answers 403 with a reason when GitHub rejects the connection's personal access token.",
         "operationId": "get-api-v2-vcs-connections-id-repositories-owner-repo-yaml-files",
         "parameters": [
           {
@@ -74456,6 +76979,15 @@
           {
             "in": "query",
             "name": "ref",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The permanent repository ID to use when resolving the repository name.",
+            "in": "query",
+            "name": "repository-id",
             "required": false,
             "schema": {
               "type": "string"
@@ -74708,6 +77240,7 @@
         ]
       },
       "get": {
+        "description": "After a rename, vcs-repo.identifier keeps the configured name and vcs-repo.display-identifier shows the current name. The native vcs-repository-id, vcs-repository-current and vcs-status attributes describe its VCS binding.",
         "operationId": "get-api-v2-workspaces-id",
         "parameters": [
           {
@@ -75634,6 +78167,46 @@
         ],
         "x-stackweaver-client": {
           "key": "get-api-v2-workspaces-id-effective-team-access",
+          "pagination": []
+        }
+      }
+    },
+    "/api/v2/workspaces/{id}/kept-states": {
+      "get": {
+        "operationId": "get-api-v2-workspaces-id-kept-states",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-kept-states-b50b5e"
+                }
+              }
+            },
+            "description": "Success"
+          }
+        },
+        "security": [
+          {
+            "apiToken": []
+          }
+        ],
+        "summary": "GET /api/v2/workspaces/:id/kept-states",
+        "tags": [
+          "workspaces"
+        ],
+        "x-stackweaver-client": {
+          "key": "get-api-v2-workspaces-id-kept-states",
           "pagination": []
         }
       }

@@ -121,7 +121,7 @@ func TestRelaunchPrompts_TheContentCheckHoldsTheRecordedVariables(t *testing.T) 
 	// The template's own connection variable is nothing the launch sent.
 	f.editor(t)
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Select("extra_vars").
-		Updates(&models.AnsibleJobTemplate{ExtraVars: models.InventoryVariables{"ansible_connection": "local"}}).Error; err != nil {
+		Updates(&models.AnsibleJobTemplate{ExtraVars: models.ExtraVariables{"ansible_connection": "local"}}).Error; err != nil {
 		t.Fatal(err)
 	}
 	code, body := f.launch(t, nil)
@@ -187,7 +187,7 @@ func TestRelaunchPrompts_AValueEqualToTheTemplatesWasSent(t *testing.T) {
 	f := setupPrompts(t)
 	own := map[string]any{"ansible_connection": "local", "release": "{{ inventory_hostname }}"}
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Select("extra_vars").
-		Updates(&models.AnsibleJobTemplate{ExtraVars: models.InventoryVariables(own)}).Error; err != nil {
+		Updates(&models.AnsibleJobTemplate{ExtraVars: models.ExtraVariables(own)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for name, value := range own {
@@ -219,7 +219,7 @@ func TestRelaunchPrompts_NoRefusalNamesAVariable(t *testing.T) {
 	f := setupPrompts(t)
 	const restricted, plain = "ansible_connection", "color"
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Select("extra_vars").
-		Updates(&models.AnsibleJobTemplate{ExtraVars: models.InventoryVariables{restricted: "local"}}).Error; err != nil {
+		Updates(&models.AnsibleJobTemplate{ExtraVars: models.ExtraVariables{restricted: "local"}}).Error; err != nil {
 		t.Fatal(err)
 	}
 	f.prioritySet(t, restricted, "local")

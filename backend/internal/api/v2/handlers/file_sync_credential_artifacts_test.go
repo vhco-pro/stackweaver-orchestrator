@@ -296,7 +296,7 @@ func TestWorkItemArtifacts_FileSyncCredential(t *testing.T) {
 		if err := f.db.Model(&models.AnsibleCredential{}).Where("id = ?", credential).Update("aws_secret_access_key", "marker-secret-that-is-no-ciphertext").Error; err != nil {
 			t.Fatal(err)
 		}
-		f.assertRefused(t, item.ID, "the inventory's credential could not be decrypted")
+		f.assertRefused(t, item.ID, "its secret access key could not be decrypted")
 	})
 }
 

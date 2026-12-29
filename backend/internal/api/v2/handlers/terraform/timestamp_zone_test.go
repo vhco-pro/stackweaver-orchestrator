@@ -44,7 +44,7 @@ func TestFormatRunResponse_TimestampsAreUTC(t *testing.T) {
 		CreatedAt: *created, UpdatedAt: *updated,
 		StartedAt: started, PlanCompletedAt: planned, ApplyStartedAt: applying, CompletedAt: completed,
 	}
-	attrs := formatRunResponse(run, c, nil, nil).Attributes
+	attrs := formatRunResponse(run, c, nil, nil, nil).Attributes
 	for name, got := range map[string][2]string{
 		"created-at":   {attrs.CreatedAt, wantCreated},
 		"updated-at":   {attrs.UpdatedAt, wantUpdated},
@@ -61,7 +61,7 @@ func TestFormatRunResponse_TimestampsAreUTC(t *testing.T) {
 	}
 
 	pending := &models.Run{ID: "run-zone-pending", WorkspaceID: "ws-zone-test", Status: models.RunStatusPending, CreatedAt: *created, UpdatedAt: *created}
-	if got := formatRunResponse(pending, c, nil, nil).Attributes.StatusTimestamps.PlanQueueableAt; got != wantCreated {
+	if got := formatRunResponse(pending, c, nil, nil, nil).Attributes.StatusTimestamps.PlanQueueableAt; got != wantCreated {
 		t.Errorf("plan-queueable-at = %q, want %q", got, wantCreated)
 	}
 }

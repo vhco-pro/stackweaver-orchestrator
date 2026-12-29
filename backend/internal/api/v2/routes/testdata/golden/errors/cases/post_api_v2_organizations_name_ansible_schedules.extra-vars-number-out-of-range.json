@@ -1,0 +1,19 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/ansible/schedules",
+  "case": "extra-vars-number-out-of-range",
+  "summary": "Schedule config.extra_vars contains a number outside the range the database can store.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.attributes.config.extra_vars holds a number outside the range the database can store",
+        "source": {
+          "pointer": "/data/attributes/config/extra_vars"
+        },
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

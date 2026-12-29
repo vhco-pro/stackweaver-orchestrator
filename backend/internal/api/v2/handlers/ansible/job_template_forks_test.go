@@ -221,21 +221,21 @@ func TestJobTemplateForks_LaunchesAndRunCommand(t *testing.T) {
 
 	t.Run("Run Command without or with null forks stores 0 and refuses negative", func(t *testing.T) {
 		code, body := f.call(t, http.MethodPost, "/api/v2/ansible/inventories/"+f.inventoryID+"/actions/run-command",
-			`{"data":{"type":"adhoc-commands","attributes":{"module":"ping","project-id":"`+f.project+`"}}}`)
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"ping","project-id":"`+f.project+`"}}}`)
 		job := createdResource(t, code, body)
 		if got := job.Attributes["forks"]; got != float64(0) {
 			t.Errorf("ad hoc job forks = %v, want 0", got)
 		}
 
 		nullCode, nullBody := f.call(t, http.MethodPost, "/api/v2/ansible/inventories/"+f.inventoryID+"/actions/run-command",
-			`{"data":{"type":"adhoc-commands","attributes":{"module":"ping","project-id":"`+f.project+`","forks":null}}}`)
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"ping","project-id":"`+f.project+`","forks":null}}}`)
 		nullJob := createdResource(t, nullCode, nullBody)
 		if got := nullJob.Attributes["forks"]; got != float64(0) {
 			t.Errorf("ad hoc job with null forks = %v, want 0", got)
 		}
 
 		negCode, negBody := f.call(t, http.MethodPost, "/api/v2/ansible/inventories/"+f.inventoryID+"/actions/run-command",
-			`{"data":{"type":"adhoc-commands","attributes":{"module":"ping","project-id":"`+f.project+`","forks":-1}}}`)
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"ping","project-id":"`+f.project+`","forks":-1}}}`)
 		assertForksError(t, negCode, negBody, http.StatusBadRequest)
 	})
 }

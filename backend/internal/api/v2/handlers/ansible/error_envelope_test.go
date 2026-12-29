@@ -488,7 +488,7 @@ func TestAnsibleErrorEnvelope(t *testing.T) {
 		},
 		{
 			"source: create with a malformed credential id", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/sources",
-			`{"data":{"attributes":{"name":"errenv-x","source-type":"aws","credential-id":"not-a-uuid"}}}`, 400, badRequest, "Invalid credential_id",
+			`{"data":{"type":"inventory-sources","attributes":{"name":"errenv-x","source-type":"aws","credential-id":"not-a-uuid"}}}`, 400, badRequest, "Invalid credential_id",
 		},
 		{
 			"source: update bind failure", http.MethodPatch, "/ansible/inventory-sources/" + f.sourceID, `[]`, 400, badRequest,
@@ -498,16 +498,16 @@ func TestAnsibleErrorEnvelope(t *testing.T) {
 		{"source: sync without work items", http.MethodPost, "/ansible/inventory-sources/" + f.sourceID + "/actions/sync", "", 500, internal, "Syncs are not available"},
 		{
 			"source: create with a credential of the wrong type", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/sources",
-			`{"data":{"attributes":{"name":"errenv-x","source-type":"aws","credential-id":"` + f.sshCredentialID + `"}}}`, 400, badRequest,
+			`{"data":{"type":"inventory-sources","attributes":{"name":"errenv-x","source-type":"aws","credential-id":"` + f.sshCredentialID + `"}}}`, 400, badRequest,
 			"credential type ssh is not valid for source type aws",
 		},
 		{
 			"source: create naming a credential that does not exist", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/sources",
-			`{"data":{"attributes":{"name":"errenv-x","source-type":"aws","credential-id":"` + missing + `"}}}`, 400, badRequest, "credential not found",
+			`{"data":{"type":"inventory-sources","attributes":{"name":"errenv-x","source-type":"aws","credential-id":"` + missing + `"}}}`, 400, badRequest, "credential not found",
 		},
 		{
 			"source: create with an unknown Azure auth method", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/sources",
-			`{"data":{"attributes":{"name":"errenv-x","source-type":"azure","config":{"auth_method":"carrier_pigeon"}}}}`, 400, badRequest,
+			`{"data":{"type":"inventory-sources","attributes":{"name":"errenv-x","source-type":"azure","config":{"auth_method":"carrier_pigeon"}}}}`, 400, badRequest,
 			`invalid auth_method "carrier_pigeon" (want managed_identity|credential|oidc|workload_identity)`,
 		},
 
@@ -519,15 +519,15 @@ func TestAnsibleErrorEnvelope(t *testing.T) {
 		},
 		{
 			"ad hoc: missing inventory", http.MethodPost, "/ansible/inventories/" + missing + "/actions/run-command",
-			`{"data":{"attributes":{"module":"ping"}}}`, 404, notFound, "Inventory not found",
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"ping"}}}`, 404, notFound, "Inventory not found",
 		},
 		{
 			"ad hoc: malformed project id", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/actions/run-command",
-			`{"data":{"attributes":{"module":"ping","project-id":"not-a-uuid"}}}`, 400, badRequest, "Invalid project-id",
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"ping","project-id":"not-a-uuid"}}}`, 400, badRequest, "Invalid project-id",
 		},
 		{
 			"ad hoc: module outside the allowlist", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/actions/run-command",
-			`{"data":{"attributes":{"module":"errenv_forbidden"}}}`, 400, badRequest,
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"errenv_forbidden"}}}`, 400, badRequest,
 			"Module errenv_forbidden is not in the organization's ad hoc module allowlist",
 		},
 		// The detail was "inventory does not belong to this organization" until #916: this
@@ -541,7 +541,7 @@ func TestAnsibleErrorEnvelope(t *testing.T) {
 		// TestLaunchAdHoc_InvalidInput pins in core.
 		{
 			"ad hoc: project of another organization", http.MethodPost, "/ansible/inventories/" + f.inventoryID + "/actions/run-command",
-			`{"data":{"attributes":{"module":"ping","project-id":"` + f.otherProjectID + `"}}}`, 400, badRequest,
+			`{"data":{"type":"ansible-jobs","attributes":{"module":"ping","project-id":"` + f.otherProjectID + `"}}}`, 400, badRequest,
 			"Project not found in this organization",
 		},
 		{"ad hoc: modules of a missing organization", http.MethodGet, "/organizations/errenv-no-such-org/ansible/adhoc-modules", "", 404, notFound, "Organization not found"},

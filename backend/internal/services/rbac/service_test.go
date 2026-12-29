@@ -669,21 +669,31 @@ func TestGetPermissionsFromWorkspaceAccess_GranularCustom(t *testing.T) {
 				ID: uuid.New(), TeamID: uuid.New(), Runs: &runsRead,
 			},
 			mustHave:       []Permission{PermissionRunRead},
-			mustNotHaveAny: []Permission{PermissionRuns},
+			mustNotHaveAny: []Permission{PermissionRuns, PermissionRunWrite},
 		},
 		{
-			name: "Runs=plan grants Runs",
+			name: "Runs=plan grants read and plan",
 			workspaceAccess: &models.TeamWorkspaceAccess{
 				ID: uuid.New(), TeamID: uuid.New(), Runs: &runsPlan,
 			},
-			mustHave: []Permission{PermissionRuns},
+			mustHave:       []Permission{PermissionRunRead, PermissionRuns},
+			mustNotHaveAny: []Permission{PermissionRunWrite, PermissionWorkspaceWrite, PermissionFullStateRead},
 		},
 		{
-			name: "Runs=apply grants Runs",
+			name: "Runs=apply grants read, plan and apply",
 			workspaceAccess: &models.TeamWorkspaceAccess{
 				ID: uuid.New(), TeamID: uuid.New(), Runs: &runsApply,
 			},
-			mustHave: []Permission{PermissionRuns},
+			mustHave:       []Permission{PermissionRunRead, PermissionRuns, PermissionRunWrite},
+			mustNotHaveAny: []Permission{PermissionWorkspaceWrite, PermissionFullStateRead},
+		},
+		{
+			name: "Fixed Read does not use a stored custom Runs value",
+			workspaceAccess: &models.TeamWorkspaceAccess{
+				ID: uuid.New(), TeamID: uuid.New(), Access: &runsRead, Runs: &runsApply,
+			},
+			mustHave:       []Permission{PermissionRunRead},
+			mustNotHaveAny: []Permission{PermissionRuns, PermissionRunWrite, PermissionWorkspaceWrite},
 		},
 		{
 			name: "Variables=read grants Variables",
@@ -990,5 +1000,28 @@ func TestGetPermissionsFromOrganizationAccess_FineGrainedAnsible(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOrganizationTokenCannotPlanOrApplyAsItsOwner(t *testing.T) {
+	s := &Service{}
+	ctx := WithRequestKey(t.Context(), RequestKey{Level: "admin", OrganizationToken: true})
+	for _, level := range []string{"plan", "apply"} {
+		if allowed, err := s.CheckRunPermission(ctx, uuid.New(), "ws-example", uuid.New(), level); allowed || err != nil {
+			t.Errorf("organization token %s permission = %t, %v", level, allowed, err)
+		}
+	}
+
+	project := uuid.New()
+	grants := WorkspaceGrants{inOrg: true, owner: true, organizationToken: true}
+	for _, permission := range []Permission{PermissionRuns, PermissionRunWrite} {
+		if grants.Has(project, "ws-example", permission) {
+			t.Errorf("organization token inherits %s from the owner", permission)
+		}
+	}
+	for _, permission := range []Permission{PermissionRunRead, PermissionWorkspaceRead} {
+		if !grants.Has(project, "ws-example", permission) {
+			t.Errorf("organization token lost %s", permission)
+		}
 	}
 }

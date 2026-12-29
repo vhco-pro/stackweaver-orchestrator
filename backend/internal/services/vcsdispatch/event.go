@@ -4,6 +4,7 @@ package vcsdispatch
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -110,6 +111,10 @@ func (d *Dispatcher) Ignored(targets []Target, e Event, message string) {
 }
 
 func (d *Dispatcher) record(b *byOrganization, e Event, summarize func(*Reached) (status, message string)) {
+	d.recordWithContext(context.Background(), b, e, summarize)
+}
+
+func (d *Dispatcher) recordWithContext(ctx context.Context, b *byOrganization, e Event, summarize func(*Reached) (status, message string)) {
 	if d.Events == nil {
 		return
 	}
@@ -126,7 +131,7 @@ func (d *Dispatcher) record(b *byOrganization, e Event, summarize func(*Reached)
 				row.Message = "The delivery had no default branch, so workspaces following the default branch were not considered; " + row.Message
 			}
 		}
-		if err := d.Events.Create(row); err != nil {
+		if err := d.Events.WithContext(ctx).Create(row); err != nil {
 			logger.Errorf("Recording the %s event of %s: %v", e.Type, e.Repository, err)
 		}
 	}

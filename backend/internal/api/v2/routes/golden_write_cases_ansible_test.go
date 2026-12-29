@@ -89,6 +89,7 @@ func ansibleVCSConnection(t *testing.T, w *writeRun) string {
 		Provider:       models.VCSProviderGitHub,
 		AccountName:    "stackweaver-demo",
 		AccountType:    "organization",
+		AccessToken:    goldenGitHubToken,
 	}
 	if err := w.db.Create(&conn).Error; err != nil {
 		t.Fatalf("create a VCS connection: %v", err)
@@ -102,7 +103,7 @@ func ansibleVCSConnection(t *testing.T, w *writeRun) string {
 func ansibleVCSInventoryDocument(t *testing.T, w *writeRun) map[string]any {
 	t.Helper()
 	return related(
-		document("inventories", map[string]any{
+		document("ansible-inventories", map[string]any{
 			"name":           "golden-write-aws-fleet",
 			"description":    "Recorded by the golden write harness",
 			"inventory-type": "vcs",
@@ -148,7 +149,7 @@ func init() {
 			route: "POST /api/v2/organizations/:name/ansible/inventories",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/organizations/:name/ansible/inventories"), related(
-					document("inventories", map[string]any{
+					document("ansible-inventories", map[string]any{
 						"name":           "golden-write-inventory",
 						"description":    "Recorded by the golden write harness",
 						"inventory-type": "static",
@@ -177,7 +178,7 @@ func init() {
 			route: "PATCH /api/v2/ansible/inventories/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/inventories/:id"),
-					document("inventories", map[string]any{
+					document("ansible-inventories", map[string]any{
 						"description": "Updated by the golden write harness",
 						"variables":   map[string]any{"ansible_user": "deploy", "ansible_port": 2222},
 					}))
@@ -188,7 +189,7 @@ func init() {
 					prepare: func(t *testing.T, w *writeRun) *http.Request {
 						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"), ansibleVCSInventoryDocument(t, w))
 						return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/inventories/"+id,
-							related(document("inventories", map[string]any{}), "credential", "ansible-credentials", ansibleAWSCredential(t, w)))
+							related(document("ansible-inventories", map[string]any{}), "credential", "ansible-credentials", ansibleAWSCredential(t, w)))
 					},
 				},
 				{
@@ -196,7 +197,7 @@ func init() {
 					prepare: func(t *testing.T, w *writeRun) *http.Request {
 						id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"), ansibleVCSInventoryDocument(t, w))
 						return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/inventories/"+id,
-							related(document("inventories", map[string]any{}), "vcs-connection", "vcs-connections", ansibleVCSConnection(t, w)))
+							related(document("ansible-inventories", map[string]any{}), "vcs-connection", "vcs-connections", ansibleVCSConnection(t, w)))
 					},
 				},
 			},
@@ -207,7 +208,7 @@ func init() {
 			route: "DELETE /api/v2/ansible/inventories/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"),
-					document("inventories", map[string]any{"name": "golden-write-doomed"}))
+					document("ansible-inventories", map[string]any{"name": "golden-write-doomed"}))
 				return w.jsonRequest(t, http.MethodDelete, "/api/v2/ansible/inventories/"+id, nil)
 			},
 		},
@@ -218,7 +219,7 @@ func init() {
 			route: "POST /api/v2/ansible/inventories/:id/actions/sync",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				id := ansibleCreated(t, w, w.path("/api/v2/organizations/:name/ansible/inventories"),
-					document("inventories", map[string]any{
+					document("ansible-inventories", map[string]any{
 						"name":                "golden-write-constructed",
 						"inventory-type":      "constructed",
 						"input-inventory-ids": []string{w.id("inventories")},
@@ -1051,6 +1052,10 @@ func init() {
 			route: "POST /api/v2/ansible/workflows/:id/nodes",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				ansiblePrompts(t, w)
+				const verbosity = 1
+				if err := w.db.Exec("UPDATE ansible_job_templates SET verbosity = ? WHERE id = ?", verbosity, w.id("job-templates")).Error; err != nil {
+					t.Fatalf("setting template verbosity: %v", err)
+				}
 				return w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/workflows/:id/nodes"), related(related(
 					document("ansible-workflow-nodes", map[string]any{
 						"node-type":                 "job_template",
@@ -1060,7 +1065,7 @@ func init() {
 						"extra-vars":                `{"smoke_tests":true}`,
 						"limit":                     "webservers",
 						"tags":                      "verify",
-						"verbosity":                 1,
+						"verbosity":                 verbosity,
 						"all-parents-must-converge": true,
 					}),
 					"job-template", "ansible-job-templates", w.id("job-templates")),
@@ -1071,14 +1076,20 @@ func init() {
 			route: "PATCH /api/v2/ansible/workflow-nodes/:id",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				ansiblePrompts(t, w)
-				return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+ansibleSeededNode(t, w),
+				const verbosity = 2
+				node := ansibleSeededNode(t, w)
+				// The node's own template: the seed has more than one.
+				if err := w.db.Exec("UPDATE ansible_job_templates SET verbosity = ? WHERE id = (SELECT job_template_id FROM ansible_workflow_nodes WHERE id = ?)", verbosity, node).Error; err != nil {
+					t.Fatalf("setting template verbosity: %v", err)
+				}
+				return w.jsonRequest(t, http.MethodPatch, "/api/v2/ansible/workflow-nodes/"+node,
 					document("ansible-workflow-nodes", map[string]any{
 						"position-x": 80,
 						"position-y": 120,
 						"extra-vars": `{"reboot":false}`,
 						"limit":      "webservers",
 						"skip-tags":  "slow",
-						"verbosity":  2,
+						"verbosity":  verbosity,
 					}))
 			},
 		},

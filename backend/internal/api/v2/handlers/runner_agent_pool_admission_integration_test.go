@@ -459,6 +459,54 @@ func TestPoolAdmission_ApplyAfterARevocationIsRefused(t *testing.T) {
 	if got := f.reloadRun(t, run.ID); got.Status != models.RunStatusErrored || got.ErrorMessage != want {
 		t.Errorf("run = %s %q, want errored with the message", got.Status, got.ErrorMessage)
 	}
+	wantApplyNeverStarted(t, f.db, run.ID, 2)
+}
+
+// An apply whose launcher reports that it could not start it, before any token was issued, changed nothing.
+func TestPoolAdmission_FailedStartOfAnApplyLeavesNoUnknownOutcome(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	r := f.launcherRouter()
+	f.allowProject(t)
+	run := f.claimedRun(t, f.poolWorkspace(t, models.AgentPoolSourceWorkspace), models.AgentPoolSourceWorkspace)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
+		"status": models.RunStatusApplying, "runner_id": nil, "dispatched_at": nil, "claimed_phase": "", "claimed_run_type": "",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.startA1(t, run.ID)
+	if rec := runnerDo(t, r, "a1", http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/complete", runnercontract.JobCompleteRequest{
+		RunnerID: f.runnerA1.ID.String(), Attempt: 2, Phase: "apply", Status: "failed", ErrorMessage: "the launcher could not start the job",
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("failed start = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := f.reloadRun(t, run.ID); got.Status != models.RunStatusErrored {
+		t.Errorf("run = %s %q, want errored", got.Status, got.ErrorMessage)
+	}
+	wantApplyNeverStarted(t, f.db, run.ID, 2)
+}
+
+// wantApplyNeverStarted asserts that attempt of the run's apply is settled as one that changed nothing:
+// closed, without a valid job token, and no reason to keep the workspace from being deleted.
+func wantApplyNeverStarted(t *testing.T, db *gorm.DB, runID string, attempt int) {
+	t.Helper()
+	row, err := repository.NewApplyAttemptRepository(db).Get(t.Context(), runID, attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.ClosedAt == nil {
+		t.Error("the attempt of an apply that never started is still open")
+	}
+	var tokens int64
+	if err := db.Model(&models.APIKey{}).Where("scopes @> jsonb_build_array(?::text) AND (expires_at IS NULL OR expires_at > now())",
+		repository.JobScope(models.JobTypeTofuRun, runID)).Count(&tokens).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tokens != 0 {
+		t.Errorf("%d job tokens of an apply that never started are still valid", tokens)
+	}
+	if kept, err := repository.NewWorkspaceRepository(db).HasActiveInfrastructure(row.WorkspaceID); err != nil || kept {
+		t.Errorf("HasActiveInfrastructure = %t, %v after an apply that never started, want false", kept, err)
+	}
 }
 
 // Hosted capacity carries no pool policy and is not checked: on an organization whose only customer

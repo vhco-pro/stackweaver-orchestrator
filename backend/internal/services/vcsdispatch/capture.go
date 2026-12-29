@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/michielvha/stackweaver/core/models"
@@ -24,6 +23,7 @@ type Capture struct {
 	// was matched. IsDefaultBranch is whether a workspace that follows the default branch matches it too.
 	Branch          string
 	IsDefaultBranch bool
+	RepositoryID    string
 	Committer       string
 	SourceBranch    string
 	PRNumber        int
@@ -74,8 +74,7 @@ func (d *Dispatcher) QueueRun(ctx context.Context, ws *models.Workspace, c Captu
 	}
 	// A move can also edit the settings used to match the delivery. Keep its decision only
 	// when the repository, branch and path rules still match the workspace that was read.
-	if current.VCSLinkGeneration != ws.VCSLinkGeneration || current.VCSRepository != ws.VCSRepository ||
-		current.VCSBranch != ws.VCSBranch || !reflect.DeepEqual(current.VCSConnectionID, ws.VCSConnectionID) ||
+	if !repository.SameWorkspaceCaptureLink(ws, current) || current.VCSBranch != ws.VCSBranch ||
 		current.AutoQueueRuns != ws.AutoQueueRuns || current.SpeculativeEnabled != ws.SpeculativeEnabled ||
 		current.FileTriggersEnabled != ws.FileTriggersEnabled || current.WorkingDirectory != ws.WorkingDirectory ||
 		current.TriggerPatterns != ws.TriggerPatterns || current.TriggerPrefixes != ws.TriggerPrefixes ||
@@ -118,7 +117,7 @@ func (d *Dispatcher) queueRun(ctx context.Context, ws *models.Workspace, c Captu
 	} else {
 		supersede = withCurrentAutoApply(run, supersede)
 	}
-	match := repository.CaptureMatch{Workspace: ws, Branch: &c.Branch, IsDefaultBranch: c.IsDefaultBranch}
+	match := repository.CaptureMatch{Workspace: ws, Branch: &c.Branch, IsDefaultBranch: c.IsDefaultBranch, RepositoryID: c.RepositoryID}
 	if c.Speculative {
 		err = d.captureInTurn(ctx, ws.ID, func() (err error) {
 			created, err = d.Runs.CreateMatchedCapture(ctx, cv, run, match, nil, supersede)

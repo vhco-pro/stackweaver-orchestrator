@@ -133,8 +133,8 @@ var duplicateNameAndInsertCases = []errorCase{
 	duplicateNameCase(http.MethodPatch, "", "/git-credentials", "git-credentials", "Git credential", duplicateGitCredentialDocument),
 	duplicateNameCase(http.MethodPost, "", "/ssh-keys", "ssh-keys", "SSH key", duplicateSSHKeyDocument),
 	duplicateNameCase(http.MethodPatch, "", "/ssh-keys", "ssh-keys", "SSH key", duplicateSSHKeyDocument),
-	duplicateNameCase(http.MethodPost, "/ansible", "/inventories", "inventories", "inventory", duplicateInventoryDocument),
-	duplicateNameCase(http.MethodPatch, "/ansible", "/inventories", "inventories", "inventory", duplicateInventoryDocument),
+	duplicateNameCase(http.MethodPost, "/ansible", "/inventories", "ansible-inventories", "inventory", duplicateInventoryDocument),
+	duplicateNameCase(http.MethodPatch, "/ansible", "/inventories", "ansible-inventories", "inventory", duplicateInventoryDocument),
 	duplicateNameCase(http.MethodPost, "/ansible", "/credentials", "ansible-credentials", "Ansible credential", duplicateCredentialDocument),
 	duplicateNameCase(http.MethodPatch, "/ansible", "/credentials", "ansible-credentials", "Ansible credential", duplicateCredentialDocument),
 	duplicateNameCase(http.MethodPost, "/ansible", "/notification-templates", "ansible-notification-templates", "notification template", duplicateNotificationDocument),
@@ -208,7 +208,7 @@ func duplicateSSHKeyDocument(t *testing.T, name string) map[string]any {
 }
 
 func duplicateInventoryDocument(_ *testing.T, name string) map[string]any {
-	return document("inventories", map[string]any{"name": name, "inventory-type": "static"})
+	return document("ansible-inventories", map[string]any{"name": name, "inventory-type": "static"})
 }
 
 func duplicateCredentialDocument(_ *testing.T, name string) map[string]any {
@@ -302,7 +302,7 @@ func duplicateNameCase(method, prefix, collection, resourceType, noun string, cr
 			}
 			create := func(name string) *http.Request {
 				doc := createDoc(t, name)
-				if resourceType == "inventories" || resourceType == "ansible-credentials" {
+				if resourceType == "ansible-inventories" || resourceType == "ansible-credentials" {
 					doc = related(doc, "project", "projects", w.id("projects"))
 				}
 				return w.jsonRequest(t, http.MethodPost, w.path(createPath), doc)

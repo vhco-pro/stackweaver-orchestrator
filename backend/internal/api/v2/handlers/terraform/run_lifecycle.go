@@ -52,8 +52,8 @@ func runIsConfirmable(run *models.Run) bool {
 	return runHasApplyPhase(run.Operation) && slices.Contains(confirmableRunStatuses, run.Status)
 }
 
-// runActions is the run's `actions` block. A run's cancel is immediate, so there is never a
-// cancel in progress to force, and is-force-cancelable is always false.
+// runActions is the run's `actions` block as its status decides it. Whether a cancel can be forced depends
+// on what the canceled run still holds, which RunHandlerV2.runResource reads.
 func runActions(run *models.Run) RunActions {
 	return RunActions{
 		IsCancelable:  slices.Contains(cancelableRunStatuses, run.Status),

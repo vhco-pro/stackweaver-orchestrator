@@ -125,7 +125,7 @@ func TestLauncherCredentials_KeepTheirAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint a personal token: %v", err)
 	}
-	_, jit, err := keys.CreateJITToken(owner, f.poolA, f.orgA, time.Hour)
+	_, jit, err := keys.CreateJITToken(t.Context(), owner, f.poolA, f.orgA, time.Hour, models.JITMintedWithPersonal)
 	if err != nil {
 		t.Fatalf("mint a just-in-time token: %v", err)
 	}

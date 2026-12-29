@@ -64,7 +64,7 @@ func refusedMode(t *testing.T, f *launchPolicyFixture, attribute, attributes str
 	t.Helper()
 	before := f.jobCount(t)
 	code, body := f.call(t, http.MethodPost, "/api/v2/ansible/inventories/"+f.inventory.String()+"/actions/run-command",
-		`{"data":{"type":"ansible-ad-hoc-commands","attributes":`+attributes+`}}`)
+		`{"data":{"type":"ansible-jobs","attributes":`+attributes+`}}`)
 	if code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400 (%s)", code, body)
 	}

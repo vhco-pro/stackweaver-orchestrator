@@ -52,7 +52,8 @@ func openKeyLevelRun(t *testing.T, r *writeRecorder, label string, env map[strin
 	for name, value := range env {
 		t.Setenv(name, value)
 	}
-	acceptAzureDevOpsTokens(t) // a VCS connection is created only once Azure DevOps confirms its token
+	acceptAzureDevOpsTokens(t)       // a VCS connection is created only once Azure DevOps confirms its token
+	serveGoldenGitHubRepositories(t) // a playbook is created only once GitHub names its repository
 	w, done := r.open(t, label)
 	t.Cleanup(done)
 	k := &keyLevelRun{writeRun: w, keys: apikey.NewService(

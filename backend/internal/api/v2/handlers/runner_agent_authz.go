@@ -47,12 +47,17 @@ func writeRunnerForbidden(c *gin.Context, detail string) {
 // Org path is Run → Workspace → Project → Organization (Workspace has no direct
 // OrganizationID). The pool is the run's own pool, falling back to the workspace's.
 func (h *RunnerAgentHandler) runOrgAndPool(run *models.Run) (orgID uuid.UUID, poolID *uuid.UUID, err error) {
+	return runOrgAndPoolIn(h.db, run)
+}
+
+// runOrgAndPoolIn is runOrgAndPool on db, which is unscoped to find a deleted workspace too.
+func runOrgAndPoolIn(db *gorm.DB, run *models.Run) (orgID uuid.UUID, poolID *uuid.UUID, err error) {
 	var ws models.Workspace
-	if err = h.db.First(&ws, "id = ?", run.WorkspaceID).Error; err != nil {
+	if err = db.First(&ws, "id = ?", run.WorkspaceID).Error; err != nil {
 		return uuid.Nil, nil, err
 	}
 	var proj models.Project
-	if err = h.db.First(&proj, "id = ?", ws.ProjectID).Error; err != nil {
+	if err = db.First(&proj, "id = ?", ws.ProjectID).Error; err != nil {
 		return uuid.Nil, nil, err
 	}
 	pool := run.AgentPoolID
@@ -79,7 +84,7 @@ func (h *RunnerAgentHandler) ansibleJobOrgAndPool(job *models.AnsibleJob) (orgID
 // the atomic claim carry the guarantee. Returns true iff the caller is authorized;
 // otherwise it has already written the error response.
 func (h *RunnerAgentHandler) authorizeRunnerForRun(c *gin.Context, run *models.Run, requireAssigned bool) bool {
-	return h.authorizeRunnerForRunAs(c, run, requireAssigned, runFinished(run))
+	return h.authorizeRunnerForRunAs(c, h.db, run, requireAssigned, runFinished(run))
 }
 
 // authorizeRunnerForRunReport authorizes the final report of a run's job: its output, the state it
@@ -88,20 +93,23 @@ func (h *RunnerAgentHandler) authorizeRunnerForRun(c *gin.Context, run *models.R
 // saves the state of what it already changed, and that state must reach the workspace, as TFE keeps
 // the state of an interrupted apply. The job token still has to be the run's, for its runner and
 // its current attempt, and the completion revokes it, so the report is accepted once.
+//
+// A canceled run is over, so its workspace may be deleted while its executor still stops. The report is
+// taken all the same: the state the executor holds is what a restore needs.
 func (h *RunnerAgentHandler) authorizeRunnerForRunReport(c *gin.Context, run *models.Run) bool {
-	return h.authorizeRunnerForRunAs(c, run, true, runFinished(run) && run.Status != models.RunStatusCancelled)
+	return h.authorizeRunnerForRunAs(c, h.db.Unscoped().Session(&gorm.Session{}), run, true, runFinished(run) && run.Status != models.RunStatusCancelled)
 }
 
 // runOrganizationKey holds the organization of the run a request was authorized for.
 const runOrganizationKey = "runner_run_organization"
 
-func (h *RunnerAgentHandler) authorizeRunnerForRunAs(c *gin.Context, run *models.Run, requireAssigned, finished bool) bool {
+func (h *RunnerAgentHandler) authorizeRunnerForRunAs(c *gin.Context, db *gorm.DB, run *models.Run, requireAssigned, finished bool) bool {
 	runner, ok := callingRunner(c)
 	if !ok {
 		writeRunnerForbidden(c, "launcher identity required")
 		return false
 	}
-	orgID, poolID, err := h.runOrgAndPool(run)
+	orgID, poolID, err := runOrgAndPoolIn(db, run)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		writeRunnerJobReadError(c, err) // its workspace or project is deleted, so the job is too
 		return false

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
@@ -171,5 +172,68 @@ func TestAttemptFence_OutputAfterCompletionChangesNothing(t *testing.T) {
 	}
 	if got := f.reload(t, item.ID); got.Output != itemBefore.Output {
 		t.Errorf("late output changed the work item's output: %q, was %q", got.Output, itemBefore.Output)
+	}
+}
+
+func TestAttemptFence_CacheReadAfterCancel(t *testing.T) {
+	for _, kind := range []string{"inventory-sync", "ansible-job"} {
+		t.Run(kind, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			var id string
+			var cancel func()
+			if kind == "inventory-sync" {
+				inv := f.fileSyncInventory(t, models.InventoryTypeVCS)
+				item, err := f.items.RequestInventorySync(t.Context(), inv, "manual")
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.onPool(t, item)
+				id = item.ID
+				f.claim(t, "a1", id, "cache-reader")
+				cancel = func() {
+					f.editSource(t, inv.ID, "acme/replaced-"+uuid.NewString()[:6])
+					f.wantCanceledBySourceEdit(t, id)
+				}
+			} else {
+				job := f.seedJob(t, nil, f.runnerA1)
+				id = job.ID.String()
+				if code, _ := f.mintJobToken(t, f.r, f.svc, "a1", id, "cache-reader"); code != http.StatusOK {
+					t.Fatalf("minting the job token: %d", code)
+				}
+				cancel = func() {
+					ok, err := f.h.ansibleJobRepo.WithContext(t.Context()).CancelIfActive(job.ID, time.Now())
+					if err != nil || !ok {
+						t.Fatalf("canceling the running job: updated=%v, error=%v", ok, err)
+					}
+				}
+			}
+
+			entry := f.seedCacheEntry(t, f.store, f.orgA, "tofu", []byte("cached package"))
+			var before, after models.CacheEntry
+			if err := f.db.First(&before, "id = ?", entry.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			// Commit the cancel after the request passes its initial authorization and before it opens the object.
+			fired := onQuery(t, f.agentPrepFixture, false, func(tx *gorm.DB) bool {
+				return tx.Statement.Table == "cache_entries"
+			}, cancel)
+			path := "/api/v2/runner/jobs/" + id
+			got := cacheDo(t, f.r, "cache-reader", http.MethodGet, path+"/blob/cache/tofu/"+entry.SHA256, nil)
+			if !fired() {
+				t.Fatalf("the request never reached the cache lookup: %d %s", got.Code, got.Body.String())
+			}
+			if got.Code != http.StatusForbidden || errorCode(t, got.Body.Bytes()) != runnercontract.ErrorCodeJobTerminal {
+				t.Errorf("cache after cancel = %d %q, want 403 %s", got.Code, got.Body.String(), runnercontract.ErrorCodeJobTerminal)
+			}
+			if f.store.opened != 0 {
+				t.Errorf("cache after cancel opened %d stream(s), want none", f.store.opened)
+			}
+			if err := f.db.First(&after, "id = ?", entry.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !after.LastUsedAt.Equal(before.LastUsedAt) {
+				t.Errorf("cache after cancel moved last_used_at from %v to %v", before.LastUsedAt, after.LastUsedAt)
+			}
+		})
 	}
 }

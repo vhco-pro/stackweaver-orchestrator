@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,10 +22,11 @@ import (
 
 // PushChange is a branch that moved to a new commit.
 type PushChange struct {
-	Targets    []Target
-	Provider   models.VCSProvider
-	Repository string // owner/name, or project/name on Azure DevOps
-	Branch     string
+	Targets      []Target
+	Provider     models.VCSProvider
+	Repository   string // owner/name, or project/name on Azure DevOps
+	RepositoryID string
+	Branch       string
 	// DefaultBranch is the repository's default branch, which the workspaces without a branch follow. It is
 	// empty when the source of the change did not name it.
 	DefaultBranch string
@@ -68,20 +71,22 @@ var errOvertaken = errors.New("a newer commit took the branch over")
 func (d *Dispatcher) Push(ctx context.Context, c PushChange) (Reached, error) {
 	reached := newByOrganization(c.Targets)
 	err := d.push(ctx, &c, reached)
-	d.recordPush(&c, reached)
+	d.recordPush(ctx, &c, reached)
+	if err == nil {
+		err = ctx.Err()
+	}
 	return reached.total(), err
 }
 
 func (d *Dispatcher) push(ctx context.Context, c *PushChange, reached *byOrganization) error {
 	return errors.Join(
 		d.pushWorkspaces(ctx, c, reached),
-		// The Ansible requests outlive the caller's request, as their work does.
-		d.pushAnsible(context.WithoutCancel(ctx), c, reached),
+		d.pushAnsible(ctx, c, reached),
 	)
 }
 
-func (d *Dispatcher) recordPush(c *PushChange, reached *byOrganization) {
-	d.record(reached, Event{
+func (d *Dispatcher) recordPush(ctx context.Context, c *PushChange, reached *byOrganization) {
+	d.recordWithContext(ctx, reached, Event{
 		Type: "push", Provider: c.Provider, Repository: c.Repository, Branch: c.Branch, Commit: c.Commit,
 		DefaultBranch: c.DefaultBranch, Source: c.Source, Payload: c.Payload,
 	}, (*Reached).Summary)
@@ -90,7 +95,7 @@ func (d *Dispatcher) recordPush(c *PushChange, reached *byOrganization) {
 // affects reports whether the change touches the files of a workspace, as seen through its connection.
 func (d *Dispatcher) affects(ctx context.Context, c *PushChange, t *Target, ws *models.Workspace) bool {
 	if t.Files == nil && c.FilesInRepository && ws.FileTriggersEnabled {
-		files := d.readFiles(context.WithoutCancel(ctx), ws, c)
+		files := d.readFiles(ctx, ws, c)
 		t.Files = &files // each connection reads the repository once, with its own rights
 	}
 	if t.Files != nil {
@@ -104,13 +109,13 @@ func (d *Dispatcher) pushWorkspaces(ctx context.Context, c *PushChange, reached 
 	if len(conns) == 0 {
 		return nil
 	}
-	workspaces, err := d.PushedWorkspaces(c.Provider, c.Repository, c.Branch, c.Branch == c.DefaultBranch)
+	workspaces, err := d.PushedWorkspaces(ctx, *c)
 	if err != nil {
 		logger.Errorf("Finding the workspaces of %s@%s: %v", c.Repository, c.Branch, err)
 		return repeatable(err)
 	}
 	var errs []error
-	for _, ws := range d.KeepWorkspaces(workspaces, conns) {
+	for _, ws := range d.KeepWorkspacesWithContext(ctx, workspaces, conns) {
 		t, newer := c.target(*ws.VCSConnectionID), ""
 		if !current(t) {
 			continue // overtaken at an earlier workspace
@@ -123,7 +128,8 @@ func (d *Dispatcher) pushWorkspaces(ctx context.Context, c *PushChange, reached 
 		run, created, err := d.QueueRun(ctx, &ws, Capture{
 			Commit: c.Commit, FetchRef: "refs/heads/" + c.Branch, Committer: c.Committer,
 			Branch: c.Branch, IsDefaultBranch: c.Branch == c.DefaultBranch,
-			AtHead: c.AtHead, CheckHead: c.Unlisted,
+			RepositoryID: c.RepositoryID,
+			AtHead:       c.AtHead, CheckHead: c.Unlisted,
 		}, func(tx *gorm.DB, runs *repository.RunRepository, _ *repository.ConfigurationVersionRepository) {
 			// The checkpoint cannot move until this run is there for the newer change to cancel.
 			var err error
@@ -211,7 +217,7 @@ func (d *Dispatcher) pushAnsible(ctx context.Context, c *PushChange, reached *by
 	}
 	var errs []error
 	if d.Inventories != nil {
-		inventories, err := d.pushedInventories(c.Provider, c.Repository, c.Branch)
+		inventories, err := d.Inventories.MatchRepositoryDelivery(ctx, c.Provider, c.Repository, c.RepositoryID, slices.Collect(maps.Keys(conns)), c.Branch)
 		if err != nil {
 			logger.Errorf("Finding the inventories of %s@%s: %v", c.Repository, c.Branch, err)
 			errs = append(errs, repeatable(err))
@@ -229,7 +235,7 @@ func (d *Dispatcher) pushAnsible(ctx context.Context, c *PushChange, reached *by
 		}
 	}
 	if d.Playbooks != nil {
-		playbooks, err := d.pushedPlaybooks(c.Provider, c.Repository, c.Branch)
+		playbooks, err := d.Playbooks.MatchRepositoryDelivery(ctx, c.Provider, c.Repository, c.RepositoryID, slices.Collect(maps.Keys(conns)), c.Branch)
 		if err != nil {
 			logger.Errorf("Finding the playbooks of %s@%s: %v", c.Repository, c.Branch, err)
 			errs = append(errs, repeatable(err))
@@ -292,7 +298,7 @@ func (d *Dispatcher) LaunchTemplates(ctx context.Context, pb *models.AnsiblePlay
 	if d.Templates == nil || d.Jobs == nil || capture == nil {
 		return 0, nil
 	}
-	templates, err := d.Templates.ListWebhookLaunchByPlaybook(pb.ID)
+	templates, err := d.Templates.WithContext(ctx).ListWebhookLaunchByPlaybook(pb.ID)
 	if err != nil {
 		logger.Errorf("Push launch: listing the templates of playbook %s: %v", pb.ID, err)
 		return 0, repeatable(err)
@@ -340,7 +346,9 @@ func (d *Dispatcher) RequestPlaybookSync(ctx context.Context, pb *models.Ansible
 	if d.WorkItems == nil {
 		return nil, nil //nolint:nilnil // without the service nothing is requested, and nothing failed
 	}
-	ctx = context.WithoutCancel(ctx)
+	if triggeredBy != models.VCSChangeSourcePoll {
+		ctx = context.WithoutCancel(ctx)
+	}
 	item, err := d.WorkItems.RequestPlaybookSnapshotOf(ctx, pb, triggeredBy, pb.SnapshotSource())
 	if err == nil {
 		return item, nil
@@ -385,12 +393,16 @@ func (d *Dispatcher) RequestPlaybookSync(ctx context.Context, pb *models.Ansible
 // a sync, recorded the refusal or failure, or left it to an active sync; false when the source
 // changed before the queueing or the record, or when the queueing or the record failed.
 //
-// The request outlives the cancellation of ctx. The error is one a repeat of the push may get past.
+// Webhook requests outlive the cancellation of ctx. The error is one a repeat of the push may get past.
 func (d *Dispatcher) RequestInventorySync(ctx context.Context, inv *models.AnsibleInventory, triggeredBy string) (counted bool, retry error) {
 	if d.WorkItems == nil {
 		return true, nil
 	}
-	timeout, base := cmp.Or(d.SyncTimeout, defaultSyncTimeout), context.WithoutCancel(ctx)
+	base := ctx
+	if triggeredBy != models.VCSChangeSourcePoll {
+		base = context.WithoutCancel(ctx)
+	}
+	timeout := cmp.Or(d.SyncTimeout, defaultSyncTimeout)
 	ctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	source := coreansible.SourceOf(inv)

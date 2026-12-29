@@ -28,6 +28,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
+	"github.com/michielvha/stackweaver/backend/internal/services/vcsidentity"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -138,6 +139,7 @@ func (h *VCSAppInstallationHandlerV2) dispatcher() *vcsdispatch.Dispatcher {
 		GitHubStatus:      h.statusService,
 		AzureDevOpsStatus: h.adoStatusService,
 		Providers:         h.vcsRegistry,
+		TargetURL:         runURL,
 		WorkspacesLoaded:  h.prWorkspacesLoaded,
 		CaptureTimeout:    h.captureTimeout,
 		BranchHead:        h.branchHead,
@@ -444,6 +446,22 @@ func (h *VCSAppInstallationHandlerV2) HandleAzureDevOpsWebhook(c *gin.Context) {
 	}
 }
 
+func (h *VCSAppInstallationHandlerV2) checkDeliveredRepository(ctx context.Context, conns []models.VCSConnection, name, id string) {
+	if id == "" || h.vcsRegistry == nil || h.workspaceRepo == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for _, conn := range conns {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := vcsidentity.CheckDelivery(ctx, h.workspaceRepo.DB(), h.vcsRegistry, conn, name, id); err != nil {
+			logger.Warnf("Checking delivered repository %s for VCS connection %s: %v", name, conn.ID, err)
+		}
+	}
+}
+
 // handleAzureDevOpsPushEvent handles Azure DevOps git.push events: it dispatches every branch the push
 // updated, through the connections that have proven access to the delivery's Azure DevOps organization. The
 // delivery lists its files without their branch, so each branch's are read from the repository. A deleted
@@ -460,6 +478,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 			Targets:           vcsdispatch.TargetsOf(conns),
 			Provider:          models.VCSProviderAzureDevOps,
 			Repository:        wp.Repository,
+			RepositoryID:      wp.RepositoryID,
 			Branch:            update.Branch,
 			DefaultBranch:     wp.DefaultBranch,
 			PreviousCommit:    update.OldCommit,
@@ -487,6 +506,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPushEvent(c *gin.Context,
 		return
 	}
 	defer release()
+	h.checkDeliveredRepository(c.Request.Context(), conns, wp.Repository, wp.RepositoryID)
 	reached, err := d.DeliverPush(c.Request.Context(), changes[0], changes[1:]...)
 	if err != nil {
 		logger.Errorf("Azure DevOps push to %s@%s: %v", wp.Repository, changes[0].Branch, err)
@@ -505,7 +525,7 @@ const forkPullRequestIgnored = "Pull requests from forks do not start speculativ
 // As in Terraform Enterprise by default, a pull request from a fork starts none.
 func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.Context, conns []models.VCSConnection, wp *vcs.WebhookPayload, payload []byte) {
 	if wp.EventType == "pull_request_closed" {
-		h.closePullRequest(c, conns, models.VCSProviderAzureDevOps, wp.Repository, wp.BaseBranch, wp.Commit, wp.PRNumber, payload)
+		h.closePullRequest(c, conns, models.VCSProviderAzureDevOps, wp.Repository, wp.RepositoryID, wp.BaseBranch, wp.Commit, wp.PRNumber, payload)
 		return
 	}
 	if wp.BaseBranch == "" || wp.HeadBranch == "" {
@@ -515,9 +535,6 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 	}
 
 	d := h.dispatcher()
-	d.TargetURL = func(ws *models.Workspace, runID string) string {
-		return runURL(cmp.Or(os.Getenv("STACKWEAVER_BASE_URL"), "http://localhost:5173"), ws, runID)
-	}
 	if wp.FromFork {
 		d.Ignored(vcsdispatch.TargetsOf(conns), vcsdispatch.Event{
 			Type: "pull_request", Provider: models.VCSProviderAzureDevOps, Repository: wp.Repository, Branch: wp.BaseBranch,
@@ -533,6 +550,7 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		Targets:       vcsdispatch.TargetsOf(conns),
 		Provider:      models.VCSProviderAzureDevOps,
 		Repository:    wp.Repository,
+		RepositoryID:  wp.RepositoryID,
 		BaseBranch:    wp.BaseBranch,
 		DefaultBranch: wp.DefaultBranch,
 		HeadBranch:    wp.HeadBranch,
@@ -553,7 +571,8 @@ func (h *VCSAppInstallationHandlerV2) handleAzureDevOpsPullRequestEvent(c *gin.C
 		return
 	}
 	defer release()
-	restoreHead := h.stagePullHead(ctx, conns, wp.Repository, wp.PRNumber, models.PullHeadRevision(wp.Commit, wp.BaseBranch))
+	h.checkDeliveredRepository(ctx, conns, wp.Repository, wp.RepositoryID)
+	restoreHead := h.stagePullHead(ctx, conns, wp.Repository, wp.RepositoryID, wp.PRNumber, models.PullHeadRevision(wp.Commit, wp.BaseBranch))
 	reached, ignored, err := d.PullRequest(ctx, change)
 	if err != nil {
 		logger.Errorf("Azure DevOps pull request #%d of %s: %v", wp.PRNumber, wp.Repository, err)
@@ -723,6 +742,11 @@ func (h *VCSAppInstallationHandlerV2) HandleInstallationWebhook(c *gin.Context) 
 		return
 	}
 
+	if eventType == "repository" {
+		h.handleGitHubRepositoryEvent(c, payload)
+		return
+	}
+
 	if eventType != "installation" && eventType != "installation_repositories" {
 		// Ignore other event types
 		response.Message(c, http.StatusOK, "Event ignored")
@@ -813,6 +837,30 @@ func (h *VCSAppInstallationHandlerV2) HandleInstallationWebhook(c *gin.Context) 
 	}
 }
 
+func (h *VCSAppInstallationHandlerV2) handleGitHubRepositoryEvent(c *gin.Context, payload []byte) {
+	var event struct {
+		Action     string `json:"action"`
+		Repository struct {
+			ID       int64  `json:"id"`
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+		Installation struct {
+			ID int64 `json:"id"`
+		} `json:"installation"`
+	}
+	if err := json.Unmarshal(payload, &event); err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid repository event payload")
+		return
+	}
+	if event.Action != "renamed" {
+		response.Message(c, http.StatusOK, "Event ignored")
+		return
+	}
+	conns := h.installationConnections(strconv.FormatInt(event.Installation.ID, 10))
+	h.checkDeliveredRepository(c.Request.Context(), conns, event.Repository.FullName, deliveryGitHubRepositoryID(event.Repository.ID))
+	response.Message(c, http.StatusOK, "Repository rename event processed")
+}
+
 // handlePushEvent handles GitHub push events for tag-based module publishing
 func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []byte) {
 	if h.registryPublisher == nil || h.moduleRepo == nil {
@@ -856,13 +904,18 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 
 	d := h.registryPublisher.dispatcher()
 	d.Connections = h.vcsConnectionRepo
+	ctx := context.WithoutCancel(c.Request.Context())
+	conns := h.installationConnections(strconv.FormatInt(pushEvent.Installation.ID, 10))
+	repositoryID := deliveryGitHubRepositoryID(pushEvent.Repository.ID)
+	h.checkDeliveredRepository(ctx, conns, repositoryFullName, repositoryID)
 	// GitHub drops the delivery after 10 seconds, and one organization being deleted can take 2 seconds for
 	// each module. The modules after it are still captured.
-	tagged, err := d.Tag(context.WithoutCancel(c.Request.Context()), vcsdispatch.TagChange{
-		Targets:    vcsdispatch.TargetsOf(h.installationConnections(strconv.FormatInt(pushEvent.Installation.ID, 10))),
-		Provider:   models.VCSProviderGitHub,
-		Repository: repositoryFullName,
-		Tag:        tagName,
+	tagged, err := d.Tag(ctx, vcsdispatch.TagChange{
+		Targets:      vcsdispatch.TargetsOf(conns),
+		Provider:     models.VCSProviderGitHub,
+		Repository:   repositoryFullName,
+		RepositoryID: repositoryID,
+		Tag:          tagName,
 	})
 	if err != nil {
 		logger.Errorf("Tag %s of %s: %v", tagName, repositoryFullName, err)
@@ -872,6 +925,13 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 		message += fmt.Sprintf("; %d not queued because the organization is being deleted: %s", n, strings.Join(tagged.Deleting, ", "))
 	}
 	response.Message(c, http.StatusOK, message)
+}
+
+func deliveryGitHubRepositoryID(id int64) string {
+	if id <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(id, 10)
 }
 
 // handleBranchPushEvent handles GitHub branch push events for workspace runs
@@ -929,7 +989,8 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 
 	logger.Infof("Received branch push event - ref=%s, branch=%s, repository=%s, commit=%s", pushEvent.Ref, branchName, repositoryFullName, commitHash)
 
-	targets := vcsdispatch.TargetsOf(h.installationConnections(strconv.FormatInt(pushEvent.Installation.ID, 10)))
+	conns := h.installationConnections(strconv.FormatInt(pushEvent.Installation.ID, 10))
+	targets := vcsdispatch.TargetsOf(conns)
 	if pushEvent.Deleted || branchDeleted(commitHash) {
 		h.dispatcher().Ignored(targets, vcsdispatch.Event{
 			Type: "push", Provider: models.VCSProviderGitHub, Repository: repositoryFullName, Branch: branchName,
@@ -949,10 +1010,12 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 	// differ from before. Without a list it reaches every workspace on the branch, as in Terraform Enterprise.
 	files.Complete = !pushEvent.Forced && len(pushEvent.Commits) > 0
 
+	repositoryID := deliveryGitHubRepositoryID(pushEvent.Repository.ID)
 	change := vcsdispatch.PushChange{
 		Targets:        targets,
 		Provider:       models.VCSProviderGitHub,
 		Repository:     repositoryFullName,
+		RepositoryID:   repositoryID,
 		Branch:         branchName,
 		DefaultBranch:  pushEvent.Repository.DefaultBranch,
 		PreviousCommit: pushEvent.Before,
@@ -969,6 +1032,7 @@ func (h *VCSAppInstallationHandlerV2) handleBranchPushEvent(c *gin.Context, payl
 		return
 	}
 	defer release()
+	h.checkDeliveredRepository(c.Request.Context(), conns, repositoryFullName, repositoryID)
 	reached, err := d.DeliverPush(c.Request.Context(), change)
 	if err != nil {
 		logger.Errorf("GitHub push to %s@%s: %v", repositoryFullName, branchName, err)
@@ -1056,12 +1120,10 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 	head, base, repo := prEvent.PullRequest.Head, prEvent.PullRequest.Base, prEvent.Repository.FullName
 	conns := h.installationConnections(installationID)
 	if prEvent.Action == "closed" {
-		h.closePullRequest(c, conns, models.VCSProviderGitHub, repo, base.Ref, head.SHA, prEvent.Number, payload)
+		h.closePullRequest(c, conns, models.VCSProviderGitHub, repo, deliveryGitHubRepositoryID(prEvent.Repository.ID), base.Ref, head.SHA, prEvent.Number, payload)
 		return
 	}
 	d := h.dispatcher()
-	origin := requestOrigin(c)
-	d.TargetURL = func(ws *models.Workspace, runID string) string { return runURL(origin, ws, runID) }
 	if !strings.EqualFold(head.Repo.FullName, repo) {
 		d.Ignored(vcsdispatch.TargetsOf(conns), vcsdispatch.Event{
 			Type: "pull_request", Provider: models.VCSProviderGitHub, Repository: repo, Branch: base.Ref,
@@ -1073,10 +1135,12 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 	// The sender stops waiting after some seconds (GitHub after 10) and does not deliver again, so the
 	// work outlives its request.
 	ctx := context.WithoutCancel(c.Request.Context())
+	repositoryID := deliveryGitHubRepositoryID(prEvent.Repository.ID)
 	change := vcsdispatch.PullRequestChange{
 		Targets:            vcsdispatch.TargetsOf(conns),
 		Provider:           models.VCSProviderGitHub,
 		Repository:         repo,
+		RepositoryID:       repositoryID,
 		BaseBranch:         base.Ref,
 		DefaultBranch:      prEvent.Repository.DefaultBranch,
 		HeadBranch:         head.Ref,
@@ -1100,7 +1164,8 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 		return
 	}
 	defer release()
-	restoreHead := h.stagePullHead(ctx, conns, repo, prEvent.Number, models.PullHeadRevision(head.SHA, base.Ref))
+	h.checkDeliveredRepository(ctx, conns, repo, repositoryID)
+	restoreHead := h.stagePullHead(ctx, conns, repo, repositoryID, prEvent.Number, models.PullHeadRevision(head.SHA, base.Ref))
 	reached, ignored, err := d.PullRequest(ctx, change)
 	if err != nil {
 		logger.Errorf("GitHub pull request #%d of %s: %v", prEvent.Number, repo, err)
@@ -1113,11 +1178,11 @@ func (h *VCSAppInstallationHandlerV2) handlePullRequestEvent(c *gin.Context, pay
 	response.Message(c, http.StatusOK, fmt.Sprintf("Pull request event processed: %d workspace(s) queued for speculative plans", len(reached.Workspaces)))
 }
 
-func (h *VCSAppInstallationHandlerV2) closePullRequest(c *gin.Context, conns []models.VCSConnection, provider models.VCSProvider, repo, base, head string, number int, payload []byte) {
+func (h *VCSAppInstallationHandlerV2) closePullRequest(c *gin.Context, conns []models.VCSConnection, provider models.VCSProvider, repo, repositoryID, base, head string, number int, payload []byte) {
 	ctx := context.WithoutCancel(c.Request.Context())
-	restoreHead := h.stagePullHead(ctx, conns, repo, number, models.ClosedPullHead)
+	restoreHead := h.stagePullHead(ctx, conns, repo, repositoryID, number, models.ClosedPullHead)
 	if err := h.dispatcher().CancelPullRequestPlans(ctx, vcsdispatch.PullRequestChange{
-		Targets: vcsdispatch.TargetsOf(conns), Provider: provider, Repository: repo, BaseBranch: base,
+		Targets: vcsdispatch.TargetsOf(conns), Provider: provider, Repository: repo, RepositoryID: repositoryID, BaseBranch: base,
 		HeadCommit: head, Number: number, Source: models.VCSChangeSourceWebhook, Payload: string(payload),
 	}); err != nil {
 		logger.Errorf("Closing pull request #%d of %s: %v", number, repo, err)
@@ -1128,7 +1193,7 @@ func (h *VCSAppInstallationHandlerV2) closePullRequest(c *gin.Context, conns []m
 	response.Message(c, http.StatusOK, "Pull request closed")
 }
 
-// requestOrigin is the origin the delivery was sent to, which serves the SPA too.
+// requestOrigin returns the origin serving the request.
 func requestOrigin(c *gin.Context) string {
 	scheme := forwardedScheme(c)
 	if scheme == "" {
@@ -1141,7 +1206,8 @@ func requestOrigin(c *gin.Context) string {
 }
 
 // runURL is the SPA page of a run, by names when the workspace carries its organization.
-func runURL(origin string, ws *models.Workspace, runID string) string {
+func runURL(ws *models.Workspace, runID string) string {
+	origin := strings.TrimRight(cmp.Or(os.Getenv("STACKWEAVER_BASE_URL"), os.Getenv("STACKWEAVER_APP_URL"), "http://localhost:5173"), "/")
 	if org := ws.Project.Organization.Name; org != "" {
 		return fmt.Sprintf("%s/app/%s/workspaces/%s/runs/%s", origin, org, ws.Name, runID)
 	}

@@ -50,7 +50,9 @@ func TestRunCleanupLoopSweepsEachMinute(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runCleanupLoop(ctx, repository.NewRunRepository(db), func() {})
+			runEvery(ctx, cleanupInterval, func(ctx context.Context, now time.Time) {
+				discardWaitingPlans(ctx, repository.NewRunRepository(db), now)
+			})
 		}()
 		defer func() {
 			cancel()

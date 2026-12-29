@@ -115,7 +115,12 @@ func init() {
 			route: "PATCH /api/v2/admin/organizations/:name",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				return w.jsonRequest(t, http.MethodPatch, "/api/v2/admin/organizations/"+w.org(),
-					document("organizations", map[string]any{"registry-storage-limit": int64(100) << 30}))
+					document("organizations", map[string]any{
+						"registry-storage-limit":     int64(100) << 30,
+						"cache-size-limit":           int64(20) << 30,
+						"hosted-max-concurrent-jobs": nil,
+						"hosted-placement-group":     "blue",
+					}))
 			},
 		},
 		writeCase{
@@ -495,6 +500,20 @@ func init() {
 	)
 	registerWriteCases(platformVarsetCases("/api/v2/varsets")...)
 	registerWriteCases(platformVarsetCases("/api/v2/organizations/:name/varsets")...)
+	for _, tree := range []string{"/api/v2/varsets", "/api/v2/organizations/:name/varsets"} {
+		path := tree + "/:id/relationships/vars/:variable_id"
+		registerErrorCases(errorCase{
+			route:   "PATCH " + path,
+			name:    "id-mismatch",
+			summary: "The body names a different variable ID than the URL.",
+			status:  http.StatusBadRequest,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				doc := document("vars", map[string]any{"description": "Updated by the golden write harness"})
+				doc["data"].(map[string]any)["id"] = "var-conflicting"
+				return w.jsonRequest(t, http.MethodPatch, w.path(path), doc)
+			},
+		})
+	}
 }
 
 // platformVarsetCases is the cases for the routes both variable-set trees register, under one

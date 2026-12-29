@@ -19,7 +19,7 @@ func TestUpgradeStepsFollowAutoMigrateAndStopOnError(t *testing.T) {
 	if auto < 0 {
 		t.Fatalf("the sequence has no %s step", stepNameAutoMigrate)
 	}
-	for _, name := range []string{stepLaunchPrompts, stepWorkspaceNames, stepNameCancelLegacySyncs, stepNameRewriteSyncWarnings, stepProjectOwnedSets, stepRunTriggersFiredAt, stepQueuedAt, stepNotificationMarkers, stepCloudSourceOptions, stepHostDefaultPort, stepOrphanedWorkItems, stepWorkspaceVCSBranch, stepResourceCount} {
+	for _, name := range []string{stepNameIdentityLeaseSeed, stepLaunchPrompts, stepWorkspaceNames, stepNameCancelLegacySyncs, stepNameRewriteSyncWarnings, stepProjectOwnedSets, stepRunTriggersFiredAt, stepQueuedAt, stepNotificationMarkers, stepCloudSourceOptions, stepHostDefaultPort, stepOrphanedWorkItems, stepWorkspaceVCSBranch, stepResourceCount} {
 		i := index(name)
 		if i < 0 {
 			t.Errorf("the sequence has no %s step", name)
@@ -45,7 +45,7 @@ func TestStepNamesAreUnique(t *testing.T) {
 		seen[n] = true
 	}
 	// Recovery keeps 14 shared steps. The release adds default-branch and resource-count backfills.
-	// Project-limited connections add their column and relation through AutoMigrate.
+	// Project-limited connections and repository identity add their fields through AutoMigrate.
 	if got := len(RecordedStepNames()); got != 16 {
 		t.Errorf("recorded steps = %d, want 16", got)
 	}

@@ -126,6 +126,9 @@ func eventually(t *testing.T, what string, ok func() bool) {
 func (f *deliveryFixture) stage(t *testing.T, who tenant, stage string, status models.RunStatus, url string) (*models.Run, *models.TaskStage) {
 	t.Helper()
 	run := &models.Run{WorkspaceID: who.workspace.ID, Operation: models.RunOperationPlanAndApply, Status: status}
+	if stage != models.TaskStagePrePlan {
+		run.PlanOutput = models.PlanOutput{"format_version": "1.2"}
+	}
 	f.create(t, run)
 	ts := &models.TaskStage{RunID: run.ID, Stage: stage, Status: models.TaskStageStatusPending}
 	f.create(t, ts)

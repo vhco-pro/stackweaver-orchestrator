@@ -21,7 +21,7 @@ func TestFormatRunResponse_ProtectedDeliveryKeepsServerErrors(t *testing.T) {
 		"provider said: secret value s3cr3t leaked": generic,
 	} {
 		run := &models.Run{ID: "run-err", WorkspaceID: "ws-err", Status: models.RunStatusErrored, ErrorMessage: msg}
-		if got := formatRunResponse(run, nil, nil, nil).Attributes.ErrorMessage; got != want {
+		if got := formatRunResponse(run, nil, nil, nil, nil).Attributes.ErrorMessage; got != want {
 			t.Errorf("error %q reads %q, want %q", msg, got, want)
 		}
 	}

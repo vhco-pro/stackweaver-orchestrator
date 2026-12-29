@@ -28,6 +28,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/dbtest"
@@ -84,12 +85,16 @@ type requestContractFixture struct {
 	owner        uuid.UUID
 	orgName      string
 	projectID    string
+	playbookID   string
 	scheduleID   string
 	templateID   string
 	credentialID string
 	workflowID   string
 	gateID       string
 	inventoryID  string
+	hostID       string
+	groupID      string
+	sourceID     string
 	channelID    string
 	connectionID string
 	providers    *int
@@ -117,6 +122,9 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	project := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "reqc-proj-" + sfx}
 	admin := "admin"
 	inventory := &models.AnsibleInventory{ID: uuid.New(), OrganizationID: org.ID, ProjectID: &project.ID, Name: "reqc-inv-" + sfx, Type: models.InventoryTypeStatic}
+	host := &models.AnsibleInventoryHost{ID: uuid.New(), InventoryID: inventory.ID, Name: "host"}
+	group := &models.AnsibleInventoryGroup{ID: uuid.New(), InventoryID: inventory.ID, Name: "group"}
+	source := &models.AnsibleInventorySource{ID: uuid.New(), InventoryID: inventory.ID, Name: "source", Type: models.InventorySourceTypeAWS}
 	credential := &models.AnsibleCredential{ID: uuid.New(), OrganizationID: org.ID, Name: "reqc-cred-" + sfx, Type: models.CredentialTypeSSH}
 	playbook := &models.AnsiblePlaybook{ID: uuid.New(), ProjectID: project.ID, Name: "reqc-pb-" + sfx, PlaybookPath: "site.yml", SourceMode: "cached"}
 	template := &models.AnsibleJobTemplate{ID: uuid.New(), ProjectID: project.ID, PlaybookID: playbook.ID, InventoryID: inventory.ID, Name: "reqc-tmpl-" + sfx}
@@ -130,7 +138,7 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 		&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: owner.ID},
 		&models.TeamMember{ID: uuid.New(), TeamID: team.ID, UserID: owner.ID},
 		&models.TeamProjectAccess{ID: uuid.New(), TeamID: team.ID, ProjectID: project.ID, Access: &admin},
-		inventory, credential, playbook, template, workflow, gate, channel, connection, job,
+		inventory, host, group, source, credential, playbook, template, workflow, gate, channel, connection, job,
 		&models.AnsibleJobEvent{ID: uuid.New(), JobID: job.ID, Counter: 1, Event: "runner_on_ok", Stdout: "PLAY [all]\n"},
 		&models.AnsibleJobEvent{ID: uuid.New(), JobID: job.ID, Counter: 2, Event: "playbook_on_stats", Stdout: "ok=1 changed=0\n"},
 	} {
@@ -141,6 +149,9 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 
 	t.Cleanup(func() {
 		// Children before parents, every statement scoped to this run's ids.
+		if err := db.Where("organization_id = ? OR project_id = ?", org.ID, project.ID).Delete(&models.AnsibleConfig{}).Error; err != nil {
+			t.Errorf("cleaning up Ansible configs: %v", err)
+		}
 		db.Where("organization_id = ?", org.ID).Delete(&models.AnsibleSchedule{})
 		db.Where("notification_template_id = ?", channel.ID).Delete(&models.AnsibleNotificationAttachment{})
 		db.Where("organization_id = ?", org.ID).Delete(&models.AnsibleNotificationTemplate{})
@@ -213,7 +224,30 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 	varsHandler := NewJobTemplateVariableHandlerV2(repository.NewAnsibleJobTemplateVariableRepository(db), templateRepo, authService, rbacService, nil)
 	varsHandler.SetRepositories(orgRepo, projectRepo)
 
+	inventoryService := ansiblesvc.NewInventoryService(inventoryRepo, orgRepo)
+	inventories := NewInventoryHandler(inventoryService, inventoryRepo, orgRepo, projectRepo, authService, rbacService, nil, nil, nil)
+	credentials := NewCredentialHandler(ansiblesvc.NewCredentialService(credentialRepo, nil), orgRepo, projectRepo, authService, rbacService)
+	hosts := NewHostHandler(inventoryService, inventoryRepo, authService, rbacService)
+	groups := NewGroupHandler(inventoryService, inventoryRepo, authService, rbacService)
+	sources := NewInventorySourceHandler(sourceService, inventoryService, authService, rbacService, nil)
+	commands := NewAdHocHandler(inventoryRepo, orgRepo, projectRepo, repository.NewAgentPoolRepository(db), jobService, authService, rbacService)
+	configs := handlers.NewAnsibleConfigHandler(repository.NewAnsibleConfigRepository(db), orgRepo, projectRepo, rbacService, db)
+
 	router := storedAsSentRouter()
+	router.POST("/organizations/:name/ansible/inventories", inventories.Create)
+	router.PATCH("/ansible/inventories/:id", inventories.Update)
+	router.POST("/organizations/:name/ansible/credentials", credentials.Create)
+	router.PATCH("/ansible/credentials/:id", credentials.Update)
+	router.POST("/ansible/inventories/:id/hosts", hosts.Create)
+	router.PATCH("/ansible/hosts/:id", hosts.Update)
+	router.POST("/ansible/inventories/:id/groups", groups.Create)
+	router.PATCH("/ansible/groups/:id", groups.Update)
+	router.POST("/ansible/inventories/:id/sources", sources.Create)
+	router.PATCH("/ansible/inventory-sources/:source_id", sources.Update)
+	router.POST("/ansible/inventories/:id/actions/run-command", commands.RunCommand)
+	router.POST("/organizations/:name/ansible/jobs", jobHandler.LaunchByOrganization)
+	router.PUT("/organizations/:name/ansible-config", configs.UpsertByOrganization)
+	router.PUT("/projects/:id/ansible-config", configs.UpsertByProject)
 	// The paths and parameter names of ansible_routes.go.
 	router.PATCH("/ansible/schedules/:schedule_id", scheduleHandler.Update)
 	router.POST("/organizations/:name/ansible/schedules", scheduleHandler.Create)
@@ -247,12 +281,16 @@ func setupRequestContract(t *testing.T) *requestContractFixture {
 		owner:        owner.ID,
 		orgName:      org.Name,
 		projectID:    project.ID.String(),
+		playbookID:   playbook.ID.String(),
 		scheduleID:   schedule.ID.String(),
 		templateID:   template.ID.String(),
 		credentialID: credential.ID.String(),
 		workflowID:   workflow.ID.String(),
 		gateID:       gate.ID.String(),
 		inventoryID:  inventory.ID.String(),
+		hostID:       host.ID.String(),
+		groupID:      group.ID.String(),
+		sourceID:     source.ID.String(),
 		channelID:    channel.ID.String(),
 		connectionID: connection.ID.String(),
 		providers:    &providerCalls,
@@ -345,6 +383,39 @@ func wrongType(path, want, got string) string {
 	return path + `.type must be "` + want + `" (got "` + got + `")`
 }
 
+func TestAnsibleWritesRequireResourceType(t *testing.T) {
+	f := setupRequestContract(t)
+	org := "/organizations/" + f.orgName + "/ansible"
+	inventory := "/ansible/inventories/" + f.inventoryID
+	for _, tc := range []struct {
+		method, path, resourceType, attributes string
+	}{
+		{http.MethodPost, org + "/inventories", "ansible-inventories", `{"name":"new-inventory"}`},
+		{http.MethodPatch, inventory, "ansible-inventories", `{}`},
+		{http.MethodPost, org + "/credentials", "ansible-credentials", `{"name":"new-credential","credential-type":"ssh"}`},
+		{http.MethodPatch, "/ansible/credentials/" + f.credentialID, "ansible-credentials", `{}`},
+		{http.MethodPost, inventory + "/hosts", "ansible-hosts", `{"name":"new-host","hostname":"example.test"}`},
+		{http.MethodPatch, "/ansible/hosts/" + f.hostID, "ansible-hosts", `{}`},
+		{http.MethodPost, inventory + "/groups", "ansible-groups", `{"name":"new-group"}`},
+		{http.MethodPatch, "/ansible/groups/" + f.groupID, "ansible-groups", `{}`},
+		{http.MethodPost, inventory + "/sources", "inventory-sources", `{"name":"new-source","source-type":"aws"}`},
+		{http.MethodPatch, "/ansible/inventory-sources/" + f.sourceID, "inventory-sources", `{}`},
+		{http.MethodPost, inventory + "/actions/run-command", "ansible-jobs", `{"module":"ping"}`},
+		{http.MethodPost, org + "/jobs", "ansible-jobs", `{"job-type":"run"}`},
+		{http.MethodPut, "/organizations/" + f.orgName + "/ansible-config", "ansible-configs", `{"config-content":"[defaults]\nforks=5"}`},
+		{http.MethodPut, "/projects/" + f.projectID + "/ansible-config", "ansible-configs", `{"config-content":"[defaults]\nforks=5"}`},
+		{http.MethodPatch, "/ansible/playbooks/" + f.playbookID, "ansible-playbooks", `{}`},
+		{http.MethodPatch, "/ansible/job-templates/" + f.templateID, "ansible-job-templates", `{}`},
+		{http.MethodPatch, "/ansible/workflows/" + f.workflowID, "ansible-workflows", `{}`},
+		{http.MethodPatch, "/ansible/workflow-nodes/" + f.gateID, "ansible-workflow-nodes", `{}`},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			f.refused(t, tc.method, tc.path, `{"data":{"type":"wrong","attributes":`+tc.attributes+`}}`, wrongType("data", tc.resourceType, "wrong"))
+			f.refused(t, tc.method, tc.path, `{"data":{"attributes":`+tc.attributes+`}}`, wrongType("data", tc.resourceType, ""))
+		})
+	}
+}
+
 func TestAnsibleRequestContract(t *testing.T) {
 	f := setupRequestContract(t)
 
@@ -415,6 +486,24 @@ func TestAnsibleRequestContract(t *testing.T) {
 		assertStoredBool(t, "attach", res.Attributes, "on-started", true)
 		assertStoredBool(t, "attach", res.Attributes, "on-success", true)
 		assertStoredBool(t, "attach", res.Attributes, "on-failure", true)
+	})
+
+	t.Run("template create returns its attached credential", func(t *testing.T) {
+		path := "/organizations/" + f.orgName + "/ansible/job-templates"
+		body := `{"data":{"type":"ansible-job-templates","attributes":{"name":"with-credential"},"relationships":{` +
+			`"playbook":{"data":{"type":"ansible-playbooks","id":"` + f.playbookID + `"}},` +
+			`"inventory":{"data":{"type":"ansible-inventories","id":"` + f.inventoryID + `"}},` +
+			`"credentials":{"data":[{"type":"ansible-credentials","id":"` + f.credentialID + `"}]}}}}`
+		res := one(t, f.accepted(t, http.MethodPost, path, body, http.StatusCreated), "ansible-job-templates")
+		var credentials struct {
+			Data []struct{ Type, ID string } `json:"data"`
+		}
+		if err := json.Unmarshal(res.Relationships["credentials"], &credentials); err != nil {
+			t.Fatalf("decoding credentials: %v", err)
+		}
+		if len(credentials.Data) != 1 || credentials.Data[0].ID != f.credentialID || credentials.Data[0].Type != "ansible-credentials" {
+			t.Errorf("create credentials = %s, want ansible-credentials %s", res.Relationships["credentials"], f.credentialID)
+		}
 	})
 
 	t.Run("credential attach takes a resource identifier", func(t *testing.T) {

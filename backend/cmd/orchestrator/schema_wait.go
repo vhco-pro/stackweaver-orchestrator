@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // configureAuditSchema passes DATABASE_SCHEMA, `public` when unset, to models.SetAuditSchema before the
@@ -27,46 +29,94 @@ func configureAuditSchema(getenv func(string) string) error {
 	return nil
 }
 
-// schemaCheck is the catalog half of the check the orchestrator waits on (schemaReady makes it once
-// the schema version is published): every table, column and audit object this release reads. It
-// passes ctx to MissingSchema through the handle, so a stop signal also cancels a check that waits on
-// a lock.
-func schemaCheck(ctx context.Context, db *gorm.DB) func() ([]string, error) {
-	return func() ([]string, error) { return models.MissingSchema(db.WithContext(ctx)) }
+type schemaWaitTiming struct {
+	interval      time.Duration
+	checkTimeout  time.Duration
+	failureWindow time.Duration
 }
 
-// schemaWaitInterval is how often the orchestrator checks the schema while it waits.
-const schemaWaitInterval = 5 * time.Second
+var defaultSchemaWaitTiming = schemaWaitTiming{
+	interval:      5 * time.Second,
+	checkTimeout:  10 * time.Second,
+	failureWindow: 2 * time.Minute,
+}
 
-// waitForSchema returns once check reports nothing missing: the API, which owns the migrations,
-// has migrated the database to this release. The orchestrator reads that schema directly, and on an
-// upgrade it can start before the API has finished migrating (Compose starts it beside the API,
-// Helm rolls its Deployment beside the API's), so its start-time sweeps of the previous release's
-// work would otherwise fail on a column that is not there yet and wait a whole sweep interval for
-// their next try. A failing check (the database not reachable yet) is retried the same way. It
-// returns ctx's error when ctx ends first.
-func waitForSchema(ctx context.Context, check func() ([]string, error), interval time.Duration, logf func(string, ...any)) error {
-	for {
-		missing, err := check()
-		var newer *schema.NewerVersionError
-		switch {
-		case errors.As(err, &newer):
-			return err
-		case err != nil:
-			logf("Waiting for the database schema: %v", err)
-		case len(missing) == 0:
-			return nil
+var errSchemaWaitTimeout = errors.New("schema checks exceeded the failure window")
+
+// waitForDatabaseSchema keeps the retry diagnostics off the check loop so a full
+// output pipe cannot prevent a database failure from ending startup.
+func waitForDatabaseSchema(ctx context.Context, db *gorm.DB, timing schemaWaitTiming) error {
+	db = db.Session(&gorm.Session{Logger: db.Logger.LogMode(gormlogger.Silent)})
+	messages := make(chan string, 1)
+	defer close(messages)
+	go func() {
+		for message := range messages {
+			logger.Warn(message)
+		}
+	}()
+	return waitForSchema(ctx, func(ctx context.Context) ([]string, error) {
+		return schemaReady(ctx, db)
+	}, timing, func(format string, args ...any) {
+		select {
+		case messages <- fmt.Sprintf(format, args...):
 		default:
-			shown := missing
-			if len(shown) > 5 {
-				shown = shown[:5]
+		}
+	})
+}
+
+// waitForSchema retries until the API publishes this release's schema. A
+// successful check, even one that reports missing schema, ends any failure streak.
+func waitForSchema(ctx context.Context, check func(context.Context) ([]string, error), timing schemaWaitTiming, logf func(string, ...any)) error {
+	var failureDeadline time.Time
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		started := time.Now()
+		if !failureDeadline.IsZero() && !started.Before(failureDeadline) {
+			return errSchemaWaitTimeout
+		}
+		checkDeadline := started.Add(timing.checkTimeout)
+		if !failureDeadline.IsZero() && failureDeadline.Before(checkDeadline) {
+			checkDeadline = failureDeadline
+		}
+		checkCtx, cancel := context.WithDeadline(ctx, checkDeadline)
+		missing, err := check(checkCtx)
+		if err == nil {
+			err = checkCtx.Err()
+		}
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var newer *schema.NewerVersionError
+		if errors.As(err, &newer) {
+			return err
+		}
+
+		delay := timing.interval
+		if err != nil {
+			if failureDeadline.IsZero() {
+				failureDeadline = started.Add(timing.failureWindow)
 			}
+			remaining := time.Until(failureDeadline)
+			if remaining <= 0 {
+				return errSchemaWaitTimeout
+			}
+			delay = min(delay, remaining)
+			logf("Waiting for the database schema: %v", err)
+		} else {
+			failureDeadline = time.Time{}
+			if len(missing) == 0 {
+				return nil
+			}
+			shown := missing[:min(len(missing), 5)]
 			logf("Waiting for the API to migrate the database to this release: %d tables or columns missing (%s)", len(missing), strings.Join(shown, ", "))
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(interval):
+		case <-time.After(delay):
 		}
 	}
 }
@@ -91,5 +141,5 @@ func schemaReady(ctx context.Context, db *gorm.DB) ([]string, error) {
 	if published < binary {
 		return []string{fmt.Sprintf("schema version %d (recorded %d)", binary, published)}, nil
 	}
-	return schemaCheck(ctx, db)()
+	return models.MissingSchema(db.WithContext(ctx))
 }

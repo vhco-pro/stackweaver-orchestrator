@@ -61,6 +61,7 @@ type captureFixture struct {
 	wsApp, wsADO  *models.Workspace
 	adoSecret     string
 	githubAPI     *httptest.Server
+	githubMux     *http.ServeMux
 	githubManager *vcs.GitHubAppManager
 	// prFiles answers GitHub's List pull request files call; nil lists main.tf.
 	prFiles http.HandlerFunc
@@ -126,6 +127,7 @@ func setupCapture(t *testing.T) *captureFixture {
 	// A GitHub App whose installation tokens name their installation, so a capture's clone shows
 	// which connection it authenticated with.
 	mux := http.NewServeMux()
+	f.githubMux = mux
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") == tokenlessInstallation {
 			http.Error(w, "installation suspended", http.StatusInternalServerError)

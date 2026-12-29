@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -64,7 +65,9 @@ func (f *fileSyncCredentialFixture) syncThrough(t *testing.T, conn *models.VCSCo
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h.vcsRegistry = vcs.NewProviderRegistry(nil, azure, repository.NewVCSConnectionRepository(f.db).UpdateTokens, cryptoService)
+	f.h.vcsRegistry = vcs.NewProviderRegistry(nil, azure, func(ctx context.Context, conn *models.VCSConnection) error {
+		return repository.NewVCSConnectionRepository(f.db).WithContext(ctx).UpdateTokens(conn)
+	}, cryptoService)
 	f.h.SetRepositoryIdentifier(nil)
 
 	conn.ID, conn.OrganizationID, conn.AccountName = uuid.New(), f.orgA, "acme-"+uuid.NewString()[:8]

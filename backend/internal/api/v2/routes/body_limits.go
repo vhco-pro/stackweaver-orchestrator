@@ -49,6 +49,7 @@ func LargeBodyLimits() map[string]int64 {
 		"POST /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms": handlers.MaxProviderUploadBytes,
 		"POST /api/v2/runner/jobs/:id/complete":                                                                                    maxJobCompleteBytes,
 		"POST /api/v2/runner/jobs/:id/state":                                                                                       maxStateUploadBodyBytes,
+		"POST /api/v2/runner/jobs/:id/kept-state":                                                                                  handlers.MaxKeptStateBytes + bodyMargin,
 		"POST /api/v2/runner/jobs/:id/plan":                                                                                        handlers.MaxPlanFileBytes + bodyMargin,
 		"POST /api/v2/runner/jobs/:id/plan-modules":                                                                                handlers.MaxPlanModulesBytes + bodyMargin,
 		"POST /api/v2/runner/jobs/:id/snapshot":                                                                                    runnercontract.MaxSnapshotBytes + runnercontract.MaxManifestBytes + bodyMargin,

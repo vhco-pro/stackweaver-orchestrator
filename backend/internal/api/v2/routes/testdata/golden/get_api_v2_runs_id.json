@@ -61,6 +61,9 @@
             "type": "plans"
           }
         },
+        "task-stages": {
+          "data": []
+        },
         "workspace": {
           "data": {
             "id": "\u003cid\u003e",
@@ -131,6 +134,9 @@
               "type": "plans"
             }
           },
+          "task-stages": {
+            "data": []
+          },
           "workspace": {
             "data": {
               "id": "\u003cid\u003e",
@@ -140,6 +146,125 @@
         },
         "type": "runs"
       }
+    },
+    {
+      "data": {
+        "attributes": {
+          "actions": {
+            "is-cancelable": false,
+            "is-confirmable": false,
+            "is-discardable": false,
+            "is-force-cancelable": false
+          },
+          "allow-empty-apply": false,
+          "auto-apply": false,
+          "canceled-at": null,
+          "completed-at": "\u003ctimestamp\u003e",
+          "created-at": "\u003ctimestamp\u003e",
+          "engine-version": null,
+          "has-changes": false,
+          "is-destroy": false,
+          "message": "",
+          "operation": "plan-and-apply",
+          "permissions": {
+            "can-apply": true,
+            "can-cancel": true,
+            "can-discard": true,
+            "can-force-cancel": true,
+            "can-force-execute": true
+          },
+          "plan-expires-at": null,
+          "plan-only": false,
+          "position-in-queue": 0,
+          "refresh": true,
+          "refresh-only": false,
+          "replace-addrs": null,
+          "source": "tfe-api",
+          "started-at": "\u003ctimestamp\u003e",
+          "status": "applied",
+          "status-detail": "",
+          "status-timestamps": {
+            "applied-at": "\u003ctimestamp\u003e",
+            "plan-queueable-at": "\u003ctimestamp\u003e",
+            "planning-at": "\u003ctimestamp\u003e"
+          },
+          "target-addrs": null,
+          "updated-at": "\u003ctimestamp\u003e",
+          "variables": []
+        },
+        "id": "\u003cid\u003e",
+        "relationships": {
+          "apply": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "applies"
+            }
+          },
+          "plan": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "plans"
+            }
+          },
+          "task-stages": {
+            "data": [
+              {
+                "id": "\u003cid\u003e",
+                "type": "task-stages"
+              }
+            ]
+          },
+          "workspace": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "workspaces"
+            }
+          }
+        },
+        "type": "runs"
+      },
+      "included": [
+        {
+          "attributes": {
+            "actions": {
+              "is-overridable": false
+            },
+            "created-at": "\u003ctimestamp\u003e",
+            "permissions": {
+              "can-override": true,
+              "can-override-policy": false,
+              "can-override-tasks": true
+            },
+            "stage": "post_plan",
+            "status": "passed",
+            "status-timestamps": {
+              "passed-at": "\u003ctimestamp\u003e"
+            },
+            "updated-at": "\u003ctimestamp\u003e"
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "policy-evaluations": {
+              "data": []
+            },
+            "run": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "runs"
+              }
+            },
+            "task-results": {
+              "data": [
+                {
+                  "id": "\u003cid\u003e",
+                  "type": "task-results"
+                }
+              ]
+            }
+          },
+          "type": "task-stages"
+        }
+      ]
     }
   ]
 }

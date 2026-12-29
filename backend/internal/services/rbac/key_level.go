@@ -16,6 +16,8 @@ import (
 // Subject the key is judged as.
 type RequestKey struct {
 	ID uuid.UUID
+	// OrganizationToken identifies the singleton organization authentication token.
+	OrganizationToken bool
 	// Level is the key's KeyLevel: "read", "write", "admin", LevelUnrestricted, or empty for a key that
 	// names none, which reaches no level.
 	Level string
@@ -75,6 +77,12 @@ func DescribingChange(ctx context.Context) context.Context {
 func requestKeyFrom(ctx context.Context) (RequestKey, bool) {
 	key, ok := ctx.Value(requestKeyKey{}).(RequestKey)
 	return key, ok
+}
+
+// IsOrganizationToken distinguishes the organization authentication token from scoped API keys.
+func IsOrganizationToken(ctx context.Context) bool {
+	key, _ := requestKeyFrom(ctx)
+	return key.OrganizationToken
 }
 
 // heldToKeyLevel is the answer of a check that administers an organization: who has access to it, and

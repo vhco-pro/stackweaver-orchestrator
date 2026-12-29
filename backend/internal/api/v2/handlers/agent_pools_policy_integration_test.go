@@ -59,7 +59,6 @@ func setupPoolPolicyFixture(t *testing.T) *poolPolicyFixture {
 	poolRepo := repository.NewAgentPoolRepository(f.db)
 	f.h = NewAgentPoolHandlerV2(poolRepo, repository.NewRunnerRepository(f.db), repository.NewOrganizationRepository(f.db), f.authSvc,
 		rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))
-	f.h.SetPlatformAdmin(f.admins)
 	r := platformAdminRouter()
 	r.POST("/api/v2/organizations/:name/agent-pools", f.h.Create)
 	r.PATCH("/api/v2/agent-pools/:id", f.h.Update)
@@ -194,39 +193,6 @@ func TestAgentPoolPolicy_FailedEditsLeaveThePool(t *testing.T) {
 	f.db.First(&kept, "id = ?", pool.ID)
 	if !kept.OrganizationScoped {
 		t.Error("a failed set write still committed the attribute change")
-	}
-}
-
-func TestAgentPoolPolicy_ConcurrentHostedEditsBothSurvive(t *testing.T) {
-	f := setupPoolPolicyFixture(t)
-	hosted := models.NewHostedPool(f.orgA.ID)
-	if err := f.db.Create(hosted).Error; err != nil {
-		t.Fatal(err)
-	}
-	r := platformAdminRouter()
-	r.PATCH("/api/v2/agent-pools/:id", f.h.Update)
-	holder := f.db.Begin()
-	t.Cleanup(func() { holder.Rollback() })
-	if err := holder.Exec("SELECT id FROM agent_pools WHERE id = ? FOR UPDATE", hosted.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	codes := make([]int, 2)
-	for i, attrs := range []string{`{"max-concurrent-jobs":7}`, `{"placement-group":"eu-west"}`} {
-		wg.Add(1)
-		go func(i int, attrs string) {
-			defer wg.Done()
-			rec := platformAdminCall(t, r, http.MethodPatch, "/api/v2/agent-pools/"+hosted.ID.String(), browserAs(f.admin), patchBody(attrs, ""))
-			codes[i] = rec.Code
-		}(i, attrs)
-	}
-	waitForPoolLockWaiters(t, f, 2)
-	holder.Commit()
-	wg.Wait()
-	var got models.AgentPool
-	f.db.First(&got, "id = ?", hosted.ID)
-	if codes[0] != http.StatusOK || codes[1] != http.StatusOK || got.MaxConcurrentJobs == nil || *got.MaxConcurrentJobs != 7 || got.PlacementGroup != "eu-west" {
-		t.Fatalf("codes %v, cap %v, group %q: both edits must survive", codes, got.MaxConcurrentJobs, got.PlacementGroup)
 	}
 }
 

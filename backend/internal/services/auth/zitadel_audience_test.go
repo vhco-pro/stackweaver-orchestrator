@@ -12,10 +12,10 @@ package auth
 import "testing"
 
 func TestAudienceAccepted(t *testing.T) {
-	t.Run("no configured audiences preserves availability", func(t *testing.T) {
+	t.Run("no configured audiences", func(t *testing.T) {
 		v := &ZitadelVerifier{}
-		if !v.audienceAccepted([]string{"anything"}) {
-			t.Fatal("with no registered audiences, enforcement must be disabled (allow)")
+		if v.audienceAccepted([]string{"bff-client"}) {
+			t.Fatal("audience check requires a configured client")
 		}
 	})
 

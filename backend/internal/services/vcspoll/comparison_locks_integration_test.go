@@ -132,8 +132,14 @@ func TestWorkspaceComparisonTakesMutationGuardBeforeItsRow(t *testing.T) {
 
 func TestComparisonConnectionDeleteLockTrace(t *testing.T) {
 	db := testDB(t)
-	for _, uninstall := range []bool{false, true} {
+	for _, scenario := range []string{"delete", "uninstall", "generic-git"} {
+		uninstall := scenario == "uninstall"
 		f := newTenant(t, db, repoName())
+		if scenario == "generic-git" {
+			if err := db.Model(&f.conn).Update("provider", models.VCSProviderGit).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		now := time.Now()
 		target := models.VCSPollTarget{OrganizationID: f.org.ID, VCSConnectionID: f.conn.ID, Repository: f.repo, NextPollAt: now}
 		create(t, db, &target)
@@ -196,8 +202,15 @@ func TestComparisonConnectionDeleteLockTrace(t *testing.T) {
 			t.Fatalf("disconnected capture is %s, %v", work.Status, err)
 		}
 		var ws models.Workspace
-		if err := db.Take(&ws, "id = ?", f.workspace.ID).Error; err != nil || ws.VCSConnectionID != nil || ws.VCSRepository != "" {
-			t.Fatalf("deleted connection left repository %q on the workspace, %v", ws.VCSRepository, err)
+		if err := db.Take(&ws, "id = ?", f.workspace.ID).Error; err != nil || ws.VCSConnectionID != nil {
+			t.Fatalf("reading disconnected workspace: connection %v, %v", ws.VCSConnectionID, err)
+		}
+		if scenario == "generic-git" {
+			if ws.VCSRepository != "" {
+				t.Fatalf("removing Generic Git kept repository %q", ws.VCSRepository)
+			}
+		} else if ws.VCSRepository != f.repo || ws.VCSDetachedAccountName == nil || *ws.VCSDetachedAccountName != f.conn.AccountName {
+			t.Fatalf("removing GitHub lost the detached binding: repository %q, account %v", ws.VCSRepository, ws.VCSDetachedAccountName)
 		}
 	}
 }

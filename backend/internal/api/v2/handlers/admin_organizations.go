@@ -3,35 +3,45 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"reflect"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // AdminOrganizationsHandlerV2 serves the platform administrator's organization API. It lists
 // organizations across the deployment and edits the settings reserved for platform administrators.
 // TFE API docs: https://developer.hashicorp.com/terraform/enterprise/api-docs/admin/organizations
 type AdminOrganizationsHandlerV2 struct {
-	orgs   *repository.OrganizationRepository
-	admins *platformadmin.Service
+	db       *gorm.DB
+	orgs     *repository.OrganizationRepository
+	admins   *platformadmin.Service
+	recorder coreaudit.Recorder
 }
 
 // NewAdminOrganizationsHandlerV2 creates the handler.
-func NewAdminOrganizationsHandlerV2(orgs *repository.OrganizationRepository, admins *platformadmin.Service) *AdminOrganizationsHandlerV2 {
-	return &AdminOrganizationsHandlerV2{orgs: orgs, admins: admins}
+func NewAdminOrganizationsHandlerV2(db *gorm.DB, admins *platformadmin.Service) *AdminOrganizationsHandlerV2 {
+	return &AdminOrganizationsHandlerV2{db: db, orgs: repository.NewOrganizationRepository(db), admins: admins, recorder: audit.New(db)}
 }
 
 // AdminOrganizationAttributes is TFE's admin organization resource as far as Stackweaver has it,
-// with member-count and workspace-count as Stackweaver extensions.
+// with resource counts and organization settings as Stackweaver extensions.
 type AdminOrganizationAttributes struct {
 	Name                 string `json:"name"`
 	ExternalID           string `json:"external-id"`
@@ -41,6 +51,9 @@ type AdminOrganizationAttributes struct {
 	MemberCount          int64  `json:"member-count"`
 	WorkspaceCount       int64  `json:"workspace-count"`
 	RegistryStorageLimit int64  `json:"registry-storage-limit"`
+	CacheSizeLimit       int64  `json:"cache-size-limit"`
+	HostedMaxJobs        *int   `json:"hosted-max-concurrent-jobs"`
+	HostedPlacementGroup string `json:"hosted-placement-group"`
 }
 
 const adminOrgNotFound = "Organization not found, or client is not an administrator."
@@ -56,6 +69,12 @@ func (h *AdminOrganizationsHandlerV2) resources(c *gin.Context, orgs []models.Or
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "failed to list organizations")
 		return nil, false
 	}
+	pools, err := repository.NewAgentPoolRepository(h.db.WithContext(c.Request.Context())).ListHostedSettings(ids)
+	if err != nil {
+		logger.Errorf("listing hosted pools for administrator organizations: %v", err)
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return nil, false
+	}
 	out := make([]jsonapi.Resource[AdminOrganizationAttributes], 0, len(orgs))
 	for _, o := range orgs {
 		out = append(out, jsonapi.Resource[AdminOrganizationAttributes]{
@@ -69,6 +88,9 @@ func (h *AdminOrganizationsHandlerV2) resources(c *gin.Context, orgs []models.Or
 				MemberCount:          members[o.ID],
 				WorkspaceCount:       workspaces[o.ID],
 				RegistryStorageLimit: o.RegistryStorageLimit,
+				CacheSizeLimit:       o.CacheSizeLimit,
+				HostedMaxJobs:        pools[o.ID].MaxConcurrentJobs,
+				HostedPlacementGroup: cmp.Or(pools[o.ID].PlacementGroup, "default"),
 			},
 		})
 	}
@@ -124,6 +146,11 @@ func (h *AdminOrganizationsHandlerV2) Show(c *gin.Context) {
 
 const invalidRegistryStorageLimit = "registry-storage-limit must be zero (the deployment's) or a positive number of bytes"
 
+const (
+	invalidHostedMaxJobs        = "hosted-max-concurrent-jobs must be zero (unlimited) or more"
+	invalidHostedPlacementGroup = "hosted-placement-group must be a name of 1 to 100 characters"
+)
+
 // AdminOrganizationUpdateRequest is the set of fields the platform administrator may edit.
 type AdminOrganizationUpdateRequest struct {
 	Data *struct {
@@ -140,8 +167,18 @@ func (r *AdminOrganizationUpdateRequest) PrimaryType() (string, bool) {
 }
 
 type adminOrganizationUpdateAttributes struct {
-	RegistryStorageLimit *int64 `json:"registry-storage-limit" doc:"Storage limit in bytes. Zero uses the deployment default."`
+	RegistryStorageLimit *int64                  `json:"registry-storage-limit" doc:"Storage limit in bytes. Zero uses the deployment default."`
+	CacheSizeLimit       jsonapi.NotNull[int64]  `json:"cache-size-limit" doc:"Cache limit in bytes. Zero uses the deployment default."`
+	HostedMaxJobs        jsonapi.Nullable[int]   `json:"hosted-max-concurrent-jobs" doc:"Zero is unlimited. Null uses the deployment default."`
+	HostedPlacementGroup jsonapi.NotNull[string] `json:"hosted-placement-group" doc:"Hosted launcher placement group, 1 to 100 characters after trimming."`
 	unsupported          bool
+	invalid              string
+}
+
+// NullableElem exposes the attribute fields to the API reference without the custom decoder.
+func (adminOrganizationUpdateAttributes) NullableElem() reflect.Type {
+	type shape adminOrganizationUpdateAttributes
+	return reflect.TypeFor[shape]()
 }
 
 func (a *adminOrganizationUpdateAttributes) UnmarshalJSON(data []byte) error {
@@ -155,11 +192,55 @@ func (a *adminOrganizationUpdateAttributes) UnmarshalJSON(data []byte) error {
 		}
 		delete(attributes, "registry-storage-limit")
 	}
+	for _, field := range []struct {
+		name string
+		dst  any
+	}{
+		{"cache-size-limit", &a.CacheSizeLimit},
+		{"hosted-max-concurrent-jobs", &a.HostedMaxJobs},
+		{"hosted-placement-group", &a.HostedPlacementGroup},
+	} {
+		if raw, ok := attributes[field.name]; ok {
+			if err := json.Unmarshal(raw, field.dst); err != nil {
+				a.invalid = field.name
+			}
+			delete(attributes, field.name)
+		}
+	}
 	a.unsupported = len(attributes) > 0
 	return nil
 }
 
-// Update edits an organization's registry storage limit.
+func (a *adminOrganizationUpdateAttributes) valid(c *gin.Context) bool {
+	a.HostedPlacementGroup.Value = strings.TrimSpace(a.HostedPlacementGroup.Value)
+	var attribute, detail string
+	switch {
+	case a.unsupported:
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "This route accepts only registry-storage-limit, cache-size-limit, hosted-max-concurrent-jobs and hosted-placement-group")
+		return false
+	case a.RegistryStorageLimit != nil && *a.RegistryStorageLimit < 0:
+		attribute, detail = "registry-storage-limit", invalidRegistryStorageLimit
+	case a.invalid == "cache-size-limit" || a.CacheSizeLimit.Null || a.CacheSizeLimit.Value < 0:
+		attribute, detail = "cache-size-limit", invalidCacheSizeLimit
+	case a.invalid == "hosted-max-concurrent-jobs" || a.HostedMaxJobs.Value < 0:
+		attribute, detail = "hosted-max-concurrent-jobs", invalidHostedMaxJobs
+	case a.invalid == "hosted-placement-group" || a.HostedPlacementGroup.Present &&
+		(a.HostedPlacementGroup.Value == "" || utf8.RuneCountInString(a.HostedPlacementGroup.Value) > 100 ||
+			strings.ContainsRune(a.HostedPlacementGroup.Value, 0)):
+		attribute, detail = "hosted-placement-group", invalidHostedPlacementGroup
+	default:
+		return true
+	}
+	jsonapi.WriteAttributeError(c, "Invalid Attribute", attribute, detail)
+	return false
+}
+
+type adminOrganizationSettingChange struct {
+	Old any `json:"old"`
+	New any `json:"new"`
+}
+
+// Update edits the storage and hosted capacity settings of an organization.
 // PATCH /api/v2/admin/organizations/:name
 func (h *AdminOrganizationsHandlerV2) Update(c *gin.Context) {
 	if _, ok := h.admins.Require(c); !ok {
@@ -171,30 +252,65 @@ func (h *AdminOrganizationsHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", adminOrgNotFound)
 		return
 	}
+	if err != nil {
+		logger.Errorf("reading administrator organization %q: %v", c.Param("name"), err)
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
 	var req AdminOrganizationUpdateRequest
 	if !jsonapi.BindDocument(c, &req, organizationsType) {
 		return
 	}
 	attrs := req.Data.Attributes
-	if attrs.unsupported {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", "Only registry-storage-limit can be updated here")
-		return
-	}
-	if attrs.RegistryStorageLimit != nil && *attrs.RegistryStorageLimit < 0 {
-		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", invalidRegistryStorageLimit)
+	if !attrs.valid(c) {
 		return
 	}
 
-	if err == nil && attrs.RegistryStorageLimit != nil {
-		loaded := *org
-		err = orgs.UpdateSettings(&loaded, org, repository.OrganizationEdit{RegistryStorageLimit: attrs.RegistryStorageLimit})
-	}
+	ctx := c.Request.Context()
+	err = h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked models.Organization
+		if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Take(&locked, "id = ?", org.ID).Error; err != nil {
+			return fmt.Errorf("locking organization %q: %w", org.Name, err)
+		}
+		org = &locked
+		changes := map[string]any{}
+		columns := map[string]any{}
+		if attrs.RegistryStorageLimit != nil && *attrs.RegistryStorageLimit != org.RegistryStorageLimit {
+			changes["registry-storage-limit"] = adminOrganizationSettingChange{Old: org.RegistryStorageLimit, New: *attrs.RegistryStorageLimit}
+			org.RegistryStorageLimit = *attrs.RegistryStorageLimit
+			columns[repository.RegistryStorageLimitColumn] = org.RegistryStorageLimit
+		}
+		if attrs.CacheSizeLimit.Present && attrs.CacheSizeLimit.Value != org.CacheSizeLimit {
+			changes["cache-size-limit"] = adminOrganizationSettingChange{Old: org.CacheSizeLimit, New: attrs.CacheSizeLimit.Value}
+			org.CacheSizeLimit = attrs.CacheSizeLimit.Value
+			columns["cache_size_limit"] = org.CacheSizeLimit
+		}
+		if len(columns) != 0 {
+			if err := tx.Model(org).Updates(columns).Error; err != nil {
+				return fmt.Errorf("updating organization limits: %w", err)
+			}
+		}
+		if attrs.HostedMaxJobs.Present || attrs.HostedPlacementGroup.Present {
+			if err := updateAdminHostedPool(tx, org.ID, attrs, changes); err != nil {
+				return err
+			}
+		}
+		if len(changes) == 0 {
+			return nil
+		}
+		event := audit.ResourceEvent("update", "organization", org.ID.String(), org.Name, changes,
+			audit.Scope{OrganizationID: &org.ID}, audit.RequestMeta(c))
+		if err := h.recorder.WithTx(tx).Record(ctx, event); err != nil {
+			return fmt.Errorf("recording organization settings: %w", err)
+		}
+		return nil
+	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", adminOrgNotFound)
 		return
 	}
 	if err != nil {
-		logger.Errorf("updating the registry storage limit for organization %q: %v", c.Param("name"), err)
+		logger.Errorf("updating settings for administrator organization %q: %v", c.Param("name"), err)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
@@ -202,4 +318,37 @@ func (h *AdminOrganizationsHandlerV2) Update(c *gin.Context) {
 	if ok {
 		jsonapi.WriteDocument(c, http.StatusOK, data[0])
 	}
+}
+
+// updateAdminHostedPool acquires the pool lock after the caller has locked the organization.
+func updateAdminHostedPool(tx *gorm.DB, orgID uuid.UUID, attrs adminOrganizationUpdateAttributes, changes map[string]any) error {
+	if err := models.EnsureHostedPool(tx, orgID); err != nil {
+		return err
+	}
+	var pool models.AgentPool
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Take(&pool, "organization_id = ? AND kind = ?", orgID, models.AgentPoolKindHosted).Error; err != nil {
+		return fmt.Errorf("locking the hosted pool of organization %s: %w", orgID, err)
+	}
+	columns := map[string]any{}
+	switch {
+	case attrs.HostedMaxJobs.Null && pool.MaxConcurrentJobs != nil:
+		changes["hosted-max-concurrent-jobs"] = adminOrganizationSettingChange{Old: pool.MaxConcurrentJobs, New: nil}
+		columns["max_concurrent_jobs"] = nil
+	case attrs.HostedMaxJobs.Present && !attrs.HostedMaxJobs.Null &&
+		(pool.MaxConcurrentJobs == nil || *pool.MaxConcurrentJobs != attrs.HostedMaxJobs.Value):
+		changes["hosted-max-concurrent-jobs"] = adminOrganizationSettingChange{Old: pool.MaxConcurrentJobs, New: attrs.HostedMaxJobs.Value}
+		columns["max_concurrent_jobs"] = attrs.HostedMaxJobs.Value
+	}
+	if attrs.HostedPlacementGroup.Present && attrs.HostedPlacementGroup.Value != pool.PlacementGroup {
+		changes["hosted-placement-group"] = adminOrganizationSettingChange{Old: pool.PlacementGroup, New: attrs.HostedPlacementGroup.Value}
+		columns["placement_group"] = attrs.HostedPlacementGroup.Value
+	}
+	if len(columns) == 0 {
+		return nil
+	}
+	if err := tx.Model(&pool).Updates(columns).Error; err != nil {
+		return fmt.Errorf("updating the hosted pool of organization %s: %w", orgID, err)
+	}
+	return nil
 }

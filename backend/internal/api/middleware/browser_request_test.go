@@ -169,6 +169,30 @@ func TestCORSMiddleware_VaryAndCSRFHeader(t *testing.T) {
 	}
 }
 
+func TestCORSMiddleware_ExposesRetryAfterToTrustedOrigin(t *testing.T) {
+	router := gin.New()
+	router.Use(CORSMiddleware(NewOriginPolicy(false, "https://app.example.com")))
+	router.POST("/publish", func(c *gin.Context) {
+		c.Header("Retry-After", "5")
+		c.Status(http.StatusServiceUnavailable)
+	})
+	for _, origin := range []string{"https://app.example.com", "https://other.example.com"} {
+		t.Run(origin, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/publish", nil)
+			req.Header.Set("Origin", origin)
+			router.ServeHTTP(w, req)
+			want := ""
+			if origin == "https://app.example.com" {
+				want = "Retry-After"
+			}
+			if got := w.Header().Get("Access-Control-Expose-Headers"); got != want {
+				t.Errorf("Access-Control-Expose-Headers = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // Sign-out is a form POST, which cannot carry the CSRF header, so it must come from a trusted
 // origin: a page on another site, or on a sibling host of the same site, cannot sign anyone out,
 // and neither can a GET link.

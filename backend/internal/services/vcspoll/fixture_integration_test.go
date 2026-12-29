@@ -68,27 +68,30 @@ func sha(name string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(nam
 
 // remote is a provider's server that the test changes between ticks. It is GitHub unless azure is set.
 type remote struct {
-	azure       bool
-	mu          sync.Mutex
-	branches    map[string]string         // "owner/repo@branch" to commit
-	changes     map[string]map[string]any // "base...head" to a comparison
-	pulls       map[string][]map[string]any
-	omitPull    int // a pull request skipped by a list, but still open
-	closedPulls map[string]map[int]bool
-	tags        map[string][]string
-	defaults    map[string]string // "owner/repo" to its default branch
-	status      int               // answers everything with this status when set
-	headers     map[string]string // added to every answer
+	azure         bool
+	mu            sync.Mutex
+	branches      map[string]string         // "owner/repo@branch" to commit
+	changes       map[string]map[string]any // "base...head" to a comparison
+	pulls         map[string][]map[string]any
+	omitPull      int // a pull request skipped by a list, but still open
+	closedPulls   map[string]map[int]bool
+	tags          map[string][]string
+	defaults      map[string]string // "owner/repo" to its default branch
+	status        int               // answers everything with this status when set
+	headers       map[string]string // added to every answer
+	repositoryIDs map[string]string // Azure DevOps repository paths to IDs
 	// headersAt, when set, limits headers to the requests whose address holds it.
-	headersAt string
-	requests  []string
-	before    func(*http.Request) // when set, runs before a request is answered
+	headersAt    string
+	requests     []string
+	before       func(*http.Request) // when set, runs before a request is answered
+	githubStatus http.HandlerFunc
 }
 
 func newRemote() *remote {
 	return &remote{
 		branches: map[string]string{}, changes: map[string]map[string]any{},
 		pulls: map[string][]map[string]any{}, closedPulls: map[string]map[int]bool{}, tags: map[string][]string{}, defaults: map[string]string{}, headers: map[string]string{},
+		repositoryIDs: map[string]string{},
 	}
 }
 
@@ -241,6 +244,9 @@ func (r *remote) github(t *testing.T) *vcs.GitHubAppManager {
 		}
 		answer(w, req, refs)
 	})
+	if r.githubStatus != nil {
+		mux.HandleFunc("POST /repos/{owner}/{repo}/statuses/{commit}", r.githubStatus)
+	}
 	server := r.serve(t, mux)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -268,8 +274,31 @@ func (r *remote) azureDevOps(t *testing.T) *vcs.AzureDevOpsManager {
 		_ = json.NewEncoder(w).Encode(body)
 	}
 	mux := http.NewServeMux()
+	repository := func(path, id string) map[string]any {
+		project, name, _ := strings.Cut(path, "/")
+		return map[string]any{
+			"id": id, "name": name, "project": map[string]string{"name": project},
+			"defaultBranch": "refs/heads/" + r.defaults[path],
+		}
+	}
+	mux.HandleFunc("GET /{organization}/_apis/git/repositories", func(w http.ResponseWriter, _ *http.Request) {
+		list := []map[string]any{}
+		for path, id := range r.repositoryIDs {
+			list = append(list, repository(path, id))
+		}
+		answer(w, map[string]any{"value": list})
+	})
 	mux.HandleFunc(base, func(w http.ResponseWriter, req *http.Request) {
-		answer(w, map[string]any{"id": "1", "defaultBranch": "refs/heads/" + r.defaults[repoOf(req)]})
+		path := repoOf(req)
+		id := r.repositoryIDs[path]
+		if len(r.repositoryIDs) == 0 {
+			id = "1"
+		}
+		if id == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		answer(w, repository(path, id))
 	})
 	mux.HandleFunc(base+"/refs", func(w http.ResponseWriter, req *http.Request) {
 		refs := []map[string]any{}

@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
@@ -98,8 +100,8 @@ func (h *RegistryProviderHandler) authorizeArtifact(c *gin.Context, provider *mo
 
 // publishedVersion is the provider version's row as it is now, or nil when there is none. The row
 // that authorizes a fetch is the row whose files the fetch then streams.
-func (h *RegistryProviderHandler) publishedVersion(namespace, name, version string) *models.ProviderVersion {
-	pv, err := h.providerService.GetProviderVersion(namespace, name, version)
+func (h *RegistryProviderHandler) publishedVersion(ctx context.Context, providerID uuid.UUID, version string) *models.ProviderVersion {
+	pv, err := h.providerService.GetProviderVersion(ctx, providerID, version)
 	if err != nil {
 		return nil
 	}
@@ -205,7 +207,7 @@ func (h *RegistryProviderHandler) GetProviderVersions(c *gin.Context) {
 	namespace := c.Param("namespace")
 	name := c.Param("name")
 
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return
@@ -214,7 +216,7 @@ func (h *RegistryProviderHandler) GetProviderVersions(c *gin.Context) {
 		return
 	}
 
-	versions, err := h.providerService.GetProviderVersions(namespace, name)
+	versions, err := h.providerService.GetProviderVersions(c.Request.Context(), provider.ID)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider not found")
 		return
@@ -243,7 +245,7 @@ func (h *RegistryProviderHandler) GetProvider(c *gin.Context) {
 	namespace := c.Param("namespace")
 	name := c.Param("name")
 
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return
@@ -252,7 +254,7 @@ func (h *RegistryProviderHandler) GetProvider(c *gin.Context) {
 		return
 	}
 
-	latestVersion, err := h.providerService.GetLatestVersion(namespace, name)
+	latestVersion, err := h.providerService.GetLatestVersion(c.Request.Context(), provider.ID)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "No versions found for this provider")
 		return
@@ -268,7 +270,7 @@ func (h *RegistryProviderHandler) GetProviderVersion(c *gin.Context) {
 	name := c.Param("name")
 	version := c.Param("version")
 
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return
@@ -277,7 +279,7 @@ func (h *RegistryProviderHandler) GetProviderVersion(c *gin.Context) {
 		return
 	}
 
-	providerVersion, err := h.providerService.GetProviderVersion(namespace, name, version)
+	providerVersion, err := h.providerService.GetProviderVersion(c.Request.Context(), provider.ID, version)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider version not found")
 		return
@@ -302,7 +304,7 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 	osParam := c.Param("os")
 	arch := c.Param("arch")
 
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return
@@ -311,14 +313,14 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 		return
 	}
 	if version == "" {
-		latestVersion, err := h.providerService.GetLatestVersion(namespace, name)
+		latestVersion, err := h.providerService.GetLatestVersion(c.Request.Context(), provider.ID)
 		if err != nil {
 			jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider or version not found")
 			return
 		}
 		version = latestVersion.Version
 	}
-	providerVersion, err := h.providerService.GetProviderVersion(namespace, name, version)
+	providerVersion, err := h.providerService.GetProviderVersion(c.Request.Context(), provider.ID, version)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider version not found")
 		return
@@ -390,12 +392,12 @@ func (h *RegistryProviderHandler) DownloadBinary(c *gin.Context) {
 	osParam := c.Param("os")
 	arch := c.Param("arch")
 
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return
 	}
-	providerVersion := h.publishedVersion(namespace, name, version)
+	providerVersion := h.publishedVersion(c.Request.Context(), provider.ID, version)
 	if !h.authorizeArtifact(c, provider, namespace, name, version, providerVersion) {
 		return
 	}
@@ -433,12 +435,12 @@ func (h *RegistryProviderHandler) DownloadShasumsSig(c *gin.Context) {
 
 func (h *RegistryProviderHandler) versionForShasums(c *gin.Context) (*models.ProviderVersion, bool) {
 	namespace, name, version := c.Param("namespace"), c.Param("name"), c.Param("version")
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return nil, false
 	}
-	pv := h.publishedVersion(namespace, name, version)
+	pv := h.publishedVersion(c.Request.Context(), provider.ID, version)
 	if !h.authorizeArtifact(c, provider, namespace, name, version, pv) {
 		return nil, false
 	}
@@ -519,7 +521,7 @@ func (h *RegistryProviderHandler) GetProviderDownloadsSummary(c *gin.Context) {
 	namespace := c.Param("namespace")
 	name := c.Param("name")
 
-	provider, err := h.providerService.GetProvider(namespace, name)
+	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
 		return
@@ -528,7 +530,7 @@ func (h *RegistryProviderHandler) GetProviderDownloadsSummary(c *gin.Context) {
 		return
 	}
 
-	latestVersion, err := h.providerService.GetLatestVersion(namespace, name)
+	latestVersion, err := h.providerService.GetLatestVersion(c.Request.Context(), provider.ID)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "No versions found for this provider")
 		return

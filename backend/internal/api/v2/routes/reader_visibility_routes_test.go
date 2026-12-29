@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,81 +59,149 @@ func (f *scopedTokensFixture) body(t *testing.T, token, path string) string {
 	return rec.Body.String()
 }
 
+type visibilityCaller struct {
+	name     string
+	token    string
+	canWrite bool
+}
+
+func (f *scopedTokensFixture) visibilityCallers(t *testing.T) []visibilityCaller {
+	t.Helper()
+	scope := "org:" + f.org.ID.String() + ":"
+	return []visibilityCaller{
+		{"reader", f.memberToken(t, models.TeamOrganizationAccess{ReadAnsible: true}), false},
+		{"manager", f.memberToken(t, models.TeamOrganizationAccess{ManageAnsible: true}), true},
+		{"read-key", f.scopedKey(t, scope+"read"), false},
+		{"write-key", f.scopedKey(t, scope+"write"), true},
+		{"admin-key", f.scopedKey(t, scope+"admin"), true},
+	}
+}
+
+func visibilityAttributes(t *testing.T, body string, id uuid.UUID) map[string]any {
+	t.Helper()
+	var document struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &document); err != nil {
+		t.Fatal(err)
+	}
+	type resource struct {
+		ID         uuid.UUID      `json:"id"`
+		Attributes map[string]any `json:"attributes"`
+	}
+	var resources []resource
+	if len(document.Data) > 0 && document.Data[0] == '[' {
+		if err := json.Unmarshal(document.Data, &resources); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var item resource
+		if err := json.Unmarshal(document.Data, &item); err != nil {
+			t.Fatal(err)
+		}
+		resources = []resource{item}
+	}
+	for _, item := range resources {
+		if item.ID == id {
+			return item.Attributes
+		}
+	}
+	t.Fatalf("response has no resource %s", id)
+	return nil
+}
+
 func TestReaderVisibility_CallbackKey(t *testing.T) {
 	f := setupScopedTokens(t)
 	const key = "0123456789abcdef0123456789abcdef"
 	s := uuid.NewString()[:8]
 	playbook := models.AnsiblePlaybook{ID: uuid.New(), ProjectID: f.project.ID, Name: "reader-" + s, PlaybookPath: "site.yml"}
 	inventory := models.AnsibleInventory{ID: uuid.New(), OrganizationID: f.org.ID, ProjectID: &f.project.ID, Name: "reader-" + s, Type: "static"}
-	template := models.AnsibleJobTemplate{ID: uuid.New(), ProjectID: f.project.ID, PlaybookID: playbook.ID, InventoryID: inventory.ID, Name: "reader-" + s, AllowCallbacks: true, HostConfigKey: key}
-	for _, row := range []any{&playbook, &inventory, &template} {
+	keyed := models.AnsibleJobTemplate{ID: uuid.New(), ProjectID: f.project.ID, PlaybookID: playbook.ID, InventoryID: inventory.ID, Name: "reader-" + s, AllowCallbacks: true, HostConfigKey: key}
+	unkeyed := models.AnsibleJobTemplate{ID: uuid.New(), ProjectID: f.project.ID, PlaybookID: playbook.ID, InventoryID: inventory.ID, Name: "no-key-" + s}
+	for _, row := range []any{&playbook, &inventory, &keyed, &unkeyed} {
 		if err := f.h.db.Create(row).Error; err != nil {
-			t.Fatalf("seed %T: %v", row, err)
+			t.Fatalf("seeding %T: %v", row, err)
 		}
 	}
-	reader := f.memberToken(t, models.TeamOrganizationAccess{ReadAnsible: true})
-	manager := f.memberToken(t, models.TeamOrganizationAccess{ManageAnsible: true})
-	for _, path := range []string{
-		"/api/v2/ansible/job-templates/" + template.ID.String(),
-		"/api/v2/organizations/" + f.org.Name + "/ansible/job-templates?page[size]=100",
-	} {
-		read := f.body(t, reader, path)
-		if !strings.Contains(read, template.ID.String()) {
-			t.Fatalf("GET %s does not answer the reader with the template: %s", path, read)
-		}
-		if strings.Contains(read, key) {
-			t.Errorf("GET %s answers a reader with the callback key", path)
-		}
-		if !strings.Contains(f.body(t, manager, path), key) {
-			t.Errorf("GET %s keeps the callback key from a caller who may change the template", path)
-		}
-		// A token whose scope is read may not change the template, whoever created it.
-		if strings.Contains(f.body(t, f.scopedKey(t, "org:"+f.org.ID.String()+":read"), path), key) {
-			t.Errorf("GET %s answers a read-scoped token with the callback key", path)
-		}
-		if !strings.Contains(f.body(t, f.scopedKey(t, "org:"+f.org.ID.String()+":write"), path), key) {
-			t.Errorf("GET %s keeps the callback key from a write-scoped token", path)
-		}
+	for _, caller := range f.visibilityCallers(t) {
+		t.Run(caller.name, func(t *testing.T) {
+			for _, template := range []models.AnsibleJobTemplate{keyed, unkeyed} {
+				wantKey := ""
+				if caller.canWrite {
+					wantKey = template.HostConfigKey
+				}
+				for _, path := range []string{
+					"/api/v2/ansible/job-templates/" + template.ID.String(),
+					"/api/v2/organizations/" + f.org.Name + "/ansible/job-templates?page[size]=100",
+					"/api/v2/projects/" + f.project.ID.String() + "/ansible/job-templates",
+				} {
+					body := f.body(t, caller.token, path)
+					attrs := visibilityAttributes(t, body, template.ID)
+					if got, want := attrs["has-host-config-key"], template.HostConfigKey != ""; got != want {
+						t.Errorf("GET %s template %s has-host-config-key = %v, want %t", path, template.Name, got, want)
+					}
+					if attrs["host-config-key"] != wantKey || (!caller.canWrite && strings.Contains(body, key)) {
+						t.Errorf("GET %s template %s discloses the wrong callback key", path, template.Name)
+					}
+				}
+			}
+		})
 	}
 }
 
 func TestReaderVisibility_NotificationConfig(t *testing.T) {
 	f := setupScopedTokens(t)
-	config, _ := json.Marshal(map[string]any{
+	full := map[string]any{
 		"url": "https://hooks.example.test/services/path-token?sig=query-token", "method": "POST", "username": "robot",
-		"headers": map[string]string{"Authorization": "Bearer header-token"},
-	})
-	channel := models.AnsibleNotificationTemplate{ID: uuid.New(), OrganizationID: f.org.ID, Name: "reader-" + uuid.NewString()[:8], Type: models.NotificationTypeWebhook, Config: datatypes.JSON(config)}
-	if err := f.h.db.Create(&channel).Error; err != nil {
-		t.Fatalf("seed channel: %v", err)
+		"headers": map[string]any{"Authorization": "Bearer header-token"},
+	}
+	reduced := map[string]any{
+		"url": "https://hooks.example.test", "method": "POST", "username": "robot",
+		"headers": map[string]any{"Authorization": ""},
+	}
+	safe := map[string]any{"url": "https://hooks.example.test", "method": "POST"}
+	channels := []struct {
+		name          string
+		full, reduced map[string]any
+		id            uuid.UUID
+	}{
+		{"reduced", full, reduced, uuid.New()},
+		{"complete", safe, safe, uuid.New()},
+		{"empty", map[string]any{}, map[string]any{}, uuid.New()},
+	}
+	for _, tc := range channels {
+		config, err := json.Marshal(tc.full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		channel := models.AnsibleNotificationTemplate{ID: tc.id, OrganizationID: f.org.ID, Name: tc.name + "-" + uuid.NewString()[:8], Type: models.NotificationTypeWebhook, Config: datatypes.JSON(config)}
+		if err := f.h.db.Create(&channel).Error; err != nil {
+			t.Fatalf("seeding channel: %v", err)
+		}
 	}
 	path := "/api/v2/organizations/" + f.org.Name + "/ansible/notification-templates"
-	read := f.body(t, f.memberToken(t, models.TeamOrganizationAccess{ReadAnsible: true}), path)
-	for _, value := range []string{"header-token", "path-token", "query-token"} {
-		if strings.Contains(read, value) {
-			t.Errorf("a reader is answered with %s", value)
-		}
-	}
-	for _, shown := range []string{channel.ID.String(), "https://hooks.example.test", "Authorization", "robot"} {
-		if !strings.Contains(read, shown) {
-			t.Errorf("a reader is not answered with %q: %s", shown, read)
-		}
-	}
-	managed := f.body(t, f.memberToken(t, models.TeamOrganizationAccess{ManageAnsible: true}), path)
-	for _, value := range []string{"header-token", "path-token", "query-token"} {
-		if !strings.Contains(managed, value) {
-			t.Errorf("a caller who may change the channel is not answered with %s", value)
-		}
-	}
-	scopedRead := f.body(t, f.scopedKey(t, "org:"+f.org.ID.String()+":read"), path)
-	scopedWrite := f.body(t, f.scopedKey(t, "org:"+f.org.ID.String()+":write"), path)
-	for _, value := range []string{"header-token", "path-token", "query-token"} {
-		if strings.Contains(scopedRead, value) {
-			t.Errorf("a read-scoped token is answered with %s", value)
-		}
-		if !strings.Contains(scopedWrite, value) {
-			t.Errorf("a write-scoped token is not answered with %s", value)
-		}
+	for _, caller := range f.visibilityCallers(t) {
+		t.Run(caller.name, func(t *testing.T) {
+			body := f.body(t, caller.token, path)
+			for _, tc := range channels {
+				attrs := visibilityAttributes(t, body, tc.id)
+				wantConfig, wantWithheld := tc.full, false
+				if !caller.canWrite {
+					wantConfig, wantWithheld = tc.reduced, tc.name == "reduced"
+				}
+				if got := attrs["config-withheld"]; got != wantWithheld {
+					t.Errorf("%s channel config-withheld = %v, want %t", tc.name, got, wantWithheld)
+				}
+				if got := attrs["config"]; !reflect.DeepEqual(got, wantConfig) {
+					t.Errorf("%s channel config = %v, want %v", tc.name, got, wantConfig)
+				}
+			}
+			for _, value := range []string{"header-token", "path-token", "query-token"} {
+				if !caller.canWrite && strings.Contains(body, value) {
+					t.Errorf("response discloses %s", value)
+				}
+			}
+		})
 	}
 }
 

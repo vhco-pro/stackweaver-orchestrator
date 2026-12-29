@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -12,6 +13,7 @@ import (
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/lanes"
 	"github.com/michielvha/stackweaver/core/services/runtask"
@@ -91,6 +93,7 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 			} else if ok {
 				logger.Infof("run %s entered pre_plan task stage", awaiting[i].RunID)
 			}
+			progress.Report(ctx)
 		}
 	}
 
@@ -104,7 +107,7 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 
 	// A stage that finished without moving its run on: the process that finished it stopped, its
 	// second write failed, or a read of the continuation failed. Nothing else picks such a run up.
-	d.resumeUncontinued()
+	d.resumeUncontinued(ctx)
 
 	// 3+4. Finalize backstop and timeout sweep over running stages.
 	now := time.Now()
@@ -126,6 +129,7 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 			msg := fmt.Sprintf("timed out: no result within %s (progress) / %s (total)", d.progressTimeout, d.maxDuration)
 			if err := d.resultRepo.TimeoutNonTerminal(stage.ID, msg); err != nil {
 				logger.Warnf("task stages: timeout results of %s: %v", stage.ID, err)
+				progress.Report(ctx)
 				continue
 			}
 			// Reload so the engine folds the errored results.
@@ -138,6 +142,7 @@ func processTaskStages(ctx context.Context, d *taskStageDeps) {
 		if err := d.engine.FinalizeStage(stage); err != nil {
 			logger.Warnf("task stages: finalize %s: %v", stage.ID, err)
 		}
+		progress.Report(ctx)
 	}
 }
 
@@ -175,7 +180,7 @@ func (d *taskStageDeps) startStage(ctx context.Context, id string) {
 // resumeUncontinued resumes one page of runs waiting behind a finished stage. The next tick starts
 // after this page, and from the start again once a page comes back short, so a run the sweep
 // cannot move never holds back the runs behind it.
-func (d *taskStageDeps) resumeUncontinued() {
+func (d *taskStageDeps) resumeUncontinued(ctx context.Context) {
 	page := d.continuationPage
 	if page <= 0 {
 		page = 50
@@ -195,6 +200,7 @@ func (d *taskStageDeps) resumeUncontinued() {
 		if err := d.engine.ResumeRun(&uncontinued[i]); err != nil {
 			logger.Warnf("task stages: resume run %s after stage %s: %v", uncontinued[i].RunID, uncontinued[i].ID, err)
 		}
+		progress.Report(ctx)
 	}
 }
 
@@ -274,18 +280,15 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 			return
 		}
 		result := &stage.TaskResults[i]
-		token, approved := d.tokenForStage(ctx, stage, run, result)
-		if token == "" {
-			logger.Warnf("task stages: authorization unavailable for result %s", result.ID)
-			_, _ = d.resultRepo.SetStatus(result.ID, []string{models.TaskResultStatusPending}, models.TaskResultStatusUnreachable,
-				"Task authorization unavailable", "")
+		payload, approved, refusal := d.requestFor(ctx, base, stage, run, result)
+		if refusal != "" {
+			logger.Warnf("task stages: result %s: %s", result.ID, refusal)
+			if _, err := d.resultRepo.SetStatus(result.ID, []string{models.TaskResultStatusPending},
+				models.TaskResultStatusUnreachable, refusal, ""); err != nil {
+				logger.Warnf("recording unreachable task result %s: %v", result.ID, err)
+			}
 			continue
 		}
-		payload := base
-		if terraformHandlers.ProtectedPlanDeliveryEnabled() && stage.Stage != models.TaskStagePrePlan && result.PlanData == models.TaskPlanStructure {
-			payload.ConfigurationVersionDownloadURL = nil
-		}
-		payload.AccessToken = token
 		payload.TaskResultID = result.ID
 		payload.TaskResultEnforcementLevel = result.EnforcementLevel
 		payload.TaskResultCallbackURL = fmt.Sprintf("%s/api/v2/task-results/%s/callback", d.apiURL, result.ID)
@@ -313,29 +316,51 @@ func (d *taskStageDeps) fireStageWebhooks(ctx context.Context, stage *models.Tas
 	}
 }
 
-func (d *taskStageDeps) tokenForStage(ctx context.Context, stage *models.TaskStage, run *models.Run, result *models.TaskResult) (token, approved string) {
-	if !terraformHandlers.ProtectedPlanDeliveryEnabled() {
-		return terraformHandlers.MintTaskResultToken(result.ID, run.ID), ""
-	}
+// requestFor gives the task a token and download URLs for the data it may read.
+func (d *taskStageDeps) requestFor(ctx context.Context, payload runtask.Request, stage *models.TaskStage, run *models.Run, result *models.TaskResult) (request runtask.Request, approved, refusal string) {
+	const unavailable = "Task authorization unavailable"
 	claims := terraformHandlers.TaskPlanTokenClaims{ResultID: result.ID, StageID: stage.ID, RunID: run.ID, WorkspaceID: run.WorkspaceID}
 	if stage.Stage == models.TaskStagePrePlan {
 		claims.Purpose = "callback"
-		return terraformHandlers.MintTaskPlanToken(claims), ""
-	}
-	digest, err := runtask.PlanContentDigest(run)
-	if err != nil {
-		return "", ""
-	}
-	claims.PlanSHA256 = digest
-	claims.Purpose = result.PlanData
-	if claims.Purpose == models.TaskPlanStructure {
-		return terraformHandlers.MintTaskPlanToken(claims), ""
-	}
-	if claims.Purpose == models.TaskPlanFull {
-		if grant, err := runtask.PrivatePlanGrant(ctx, d.taskRepo, run, result); err == nil {
+	} else {
+		digest, err := runtask.PlanContentDigest(run)
+		if errors.Is(err, repository.ErrPrivatePlanUnavailable) {
+			return payload, "", "This run has no plan data to share with the task"
+		}
+		if err != nil {
+			return payload, "", unavailable
+		}
+		claims.PlanSHA256 = digest
+		claims.Purpose = runtask.EffectivePlanData(result.PlanData)
+		if claims.Purpose == models.TaskPlanStructure {
+			payload.ConfigurationVersionDownloadURL = nil
+		}
+		if claims.Purpose == models.TaskPlanFull {
+			grant, err := d.lookupPlanGrant(ctx, run, result)
+			if err != nil {
+				return payload, "", unavailable
+			}
 			claims.GrantRevision, claims.DestinationRevision = grant.Revision, grant.DestinationRevision
-			return terraformHandlers.MintTaskPlanToken(claims), grant.Destination
+			approved = grant.Destination
 		}
 	}
-	return "", ""
+	payload.AccessToken = terraformHandlers.MintTaskPlanToken(claims)
+	if payload.AccessToken == "" {
+		return payload, "", unavailable
+	}
+	return payload, approved, ""
+}
+
+// lookupPlanGrant retries temporary lookup failures within the delivery deadline.
+func (d *taskStageDeps) lookupPlanGrant(ctx context.Context, run *models.Run, result *models.TaskResult) (models.TaskPlanGrant, error) {
+	grant, err := runtask.PrivatePlanGrant(ctx, d.taskRepo, run, result)
+	for attempt := 1; attempt < 3 && err != nil && !errors.Is(err, repository.ErrPrivatePlanUnavailable); attempt++ {
+		select {
+		case <-ctx.Done():
+			return models.TaskPlanGrant{}, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		grant, err = runtask.PrivatePlanGrant(ctx, d.taskRepo, run, result)
+	}
+	return grant, err
 }

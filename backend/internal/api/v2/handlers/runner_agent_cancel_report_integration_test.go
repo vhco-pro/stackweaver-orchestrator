@@ -34,7 +34,7 @@ func (f *agentPrepFixture) seedApplyingRun(t *testing.T) *models.Run {
 	run := f.seedRun(t, f.runnerA1)
 	if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(map[string]any{
 		"status": models.RunStatusApplying, "operation": models.RunOperationPlanAndApply, "plan_completed_at": time.Now(),
-		"dispatched_at": time.Now(), "claimed_phase": "apply", "claimed_run_type": "apply", "phase_attempt": 1,
+		"dispatched_at": time.Now(), "claimed_phase": "apply", "claimed_run_type": "apply", "phase_attempt": 1, "holds_state": true, "apply_deadline": time.Now().Add(time.Hour),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func (f *agentPrepFixture) seedApplyingRun(t *testing.T) *models.Run {
 // cancelAsTheAPIDoes moves the run to canceled the way RunHandlerV2.Cancel does.
 func (f *agentPrepFixture) cancelAsTheAPIDoes(t *testing.T, runID string) {
 	t.Helper()
-	ok, err := repository.NewRunRepository(f.db).TransitionStatus(runID, []models.RunStatus{models.RunStatusApplying, models.RunStatusPlanning}, models.RunStatusCancelled, map[string]any{"completed_at": time.Now()})
+	ok, err := repository.NewRunRepository(f.db).Cancel(runID, []models.RunStatus{models.RunStatusApplying, models.RunStatusPlanning})
 	if err != nil || !ok {
 		t.Fatalf("cancel: %v, %v", ok, err)
 	}

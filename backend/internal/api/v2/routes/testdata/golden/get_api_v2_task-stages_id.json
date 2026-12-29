@@ -43,5 +43,84 @@
       },
       "type": "task-stages"
     }
-  }
+  },
+  "variants": [
+    {
+      "data": {
+        "attributes": {
+          "actions": {
+            "is-overridable": false
+          },
+          "created-at": "\u003ctimestamp\u003e",
+          "permissions": {
+            "can-override": true,
+            "can-override-policy": false,
+            "can-override-tasks": true
+          },
+          "stage": "post_plan",
+          "status": "passed",
+          "status-timestamps": {
+            "passed-at": "\u003ctimestamp\u003e"
+          },
+          "updated-at": "\u003ctimestamp\u003e"
+        },
+        "id": "\u003cid\u003e",
+        "relationships": {
+          "policy-evaluations": {
+            "data": []
+          },
+          "run": {
+            "data": {
+              "id": "\u003cid\u003e",
+              "type": "runs"
+            }
+          },
+          "task-results": {
+            "data": [
+              {
+                "id": "\u003cid\u003e",
+                "type": "task-results"
+              }
+            ]
+          }
+        },
+        "type": "task-stages"
+      },
+      "included": [
+        {
+          "attributes": {
+            "created-at": "\u003ctimestamp\u003e",
+            "message": "No drift detected.",
+            "status": "passed",
+            "status-timestamps": {
+              "passed-at": "\u003ctimestamp\u003e"
+            },
+            "task-id": "\u003cid\u003e",
+            "task-name": "",
+            "task-url": "",
+            "updated-at": "\u003ctimestamp\u003e",
+            "url": "",
+            "workspace-task-enforcement-level": "",
+            "workspace-task-id": ""
+          },
+          "id": "\u003cid\u003e",
+          "relationships": {
+            "task-stage": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "task-stages"
+              }
+            },
+            "task_stage": {
+              "data": {
+                "id": "\u003cid\u003e",
+                "type": "task-stages"
+              }
+            }
+          },
+          "type": "task-results"
+        }
+      ]
+    }
+  ]
 }

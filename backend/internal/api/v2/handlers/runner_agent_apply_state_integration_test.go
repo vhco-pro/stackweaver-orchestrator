@@ -48,6 +48,18 @@ func TestRunnerCompletion_CompletedApplyNeedsItsStoredState(t *testing.T) {
 	if code, _, body := f.doJobData(t, r, "job", complete("completed")); code != http.StatusConflict {
 		t.Fatalf("completed apply without a state: %d %s, want 409", code, body)
 	}
+	// A version that only names the run, as a push may, is not the state this attempt stored.
+	named := models.StateVersion{WorkspaceID: run.WorkspaceID, RunID: &run.ID, Version: 2}
+	if err := f.db.Create(&named).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", named.ID).Delete(&models.StateVersion{}) })
+	if code, _, body := f.doJobData(t, r, "job", complete("completed")); code != http.StatusConflict {
+		t.Fatalf("completed apply with only a version that names its run: %d %s, want 409", code, body)
+	}
+	if err := f.db.Where("id = ?", named.ID).Delete(&models.StateVersion{}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if got := status(); got != models.RunStatusApplying {
 		t.Fatalf("run is %s after the refusal, want it still applying so its state can be stored", got)
 	}

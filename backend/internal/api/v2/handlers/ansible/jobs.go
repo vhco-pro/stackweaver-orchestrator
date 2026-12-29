@@ -130,17 +130,17 @@ type LaunchJobRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name           string              `json:"name"`
-			JobType        string              `json:"job-type"`
-			ExtraVars      models.JobExtraVars `json:"extra-vars"`
-			Limit          string              `json:"limit"`
-			Tags           string              `json:"tags"`
-			SkipTags       string              `json:"skip-tags"`
-			Verbosity      int                 `json:"verbosity"`
-			Forks          *int                `json:"forks" doc:"Parallelism for this job. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 400 with a source.pointer to /data/attributes/forks."`
-			BecomeEnabled  bool                `json:"become-enabled"`
-			DiffMode       bool                `json:"diff-mode"`
-			AnsibleVersion string              `json:"ansible-version"`
+			Name           string                `json:"name"`
+			JobType        string                `json:"job-type"`
+			ExtraVars      models.ExtraVariables `json:"extra-vars"`
+			Limit          string                `json:"limit"`
+			Tags           string                `json:"tags"`
+			SkipTags       string                `json:"skip-tags"`
+			Verbosity      int                   `json:"verbosity"`
+			Forks          *int                  `json:"forks" doc:"Parallelism for this job. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 400 with a source.pointer to /data/attributes/forks."`
+			BecomeEnabled  bool                  `json:"become-enabled"`
+			DiffMode       bool                  `json:"diff-mode"`
+			AnsibleVersion string                `json:"ansible-version"`
 			// SourceMode is the playbook source mode of this one job, cached or fresh; absent or null keeps
 			// the playbook's own (#725).
 			SourceMode *string `json:"source-mode"`
@@ -207,10 +207,10 @@ type LaunchFromTemplateData struct {
 // The three strings are pointers because absent and empty mean different things: an absent
 // attribute keeps the template's value, an empty one replaces it with nothing.
 type LaunchFromTemplateAttributes struct {
-	ExtraVars models.JobExtraVars `json:"extra-vars"`
-	Limit     *string             `json:"limit"`
-	Tags      *string             `json:"tags"`
-	SkipTags  *string             `json:"skip-tags"`
+	ExtraVars models.ExtraVariables `json:"extra-vars"`
+	Limit     *string               `json:"limit"`
+	Tags      *string               `json:"tags"`
+	SkipTags  *string               `json:"skip-tags"`
 	// JobType and DiffMode replace the template's for this launch; a value other than the
 	// template's needs its ask-on-launch flag (#1376).
 	JobType  *string `json:"job-type"`
@@ -288,7 +288,7 @@ func decodeLaunchFromTemplateRequest(c *gin.Context) (ansible.TemplateLaunchOver
 
 	attrs := req.Data.Attributes
 	overrides := ansible.TemplateLaunchOverrides{
-		ExtraVars:  attrs.ExtraVars,
+		ExtraVars:  models.JobExtraVars(attrs.ExtraVars),
 		Limit:      attrs.Limit,
 		Tags:       attrs.Tags,
 		SkipTags:   attrs.SkipTags,
@@ -547,6 +547,10 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != ansibleJobsType {
+		jsonapi.WriteWrongType(c, ansibleJobsType, req.Data.Type)
+		return
+	}
 	jobType, err := launchJobType(req.Data.Attributes.JobType)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
@@ -630,7 +634,7 @@ func (h *JobHandler) LaunchByOrganization(c *gin.Context) {
 		InventoryID:    inventoryID,
 		Name:           req.Data.Attributes.Name,
 		JobType:        jobType,
-		ExtraVars:      req.Data.Attributes.ExtraVars,
+		ExtraVars:      models.JobExtraVars(req.Data.Attributes.ExtraVars),
 		Limit:          req.Data.Attributes.Limit,
 		Tags:           req.Data.Attributes.Tags,
 		SkipTags:       req.Data.Attributes.SkipTags,
