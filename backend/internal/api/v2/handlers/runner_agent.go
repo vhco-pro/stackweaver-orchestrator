@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/response"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
@@ -899,6 +900,19 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "output, phase_state or placement is required")
 		return
 	}
+	if p := req.Placement; p != nil && p.ImagePull != nil {
+		if _, ok := callingJob(c); !ok {
+			writeRunnerForbidden(c, "the image pull output requires the attempt's job token")
+			return
+		}
+		if !h.authorizeImagePullReport(c) {
+			return
+		}
+		if !placement.ValidImagePull(*p.ImagePull) {
+			jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid placement image pull report")
+			return
+		}
+	}
 	if isWorkItem(jobIDStr) {
 		h.jobOutputWorkItem(c, jobIDStr, req)
 		return
@@ -914,6 +928,10 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 			return
 		}
 		if !h.authorizeRunnerForRunReport(c, &run) {
+			return
+		}
+		if err := h.recordImagePull(c.Request.Context(), &models.Run{}, run.ID, run.RunnerID, run.Attempt, req.Placement, []string{"planning", "applying"}); err != nil {
+			writeRunnerJobReadError(c, err)
 			return
 		}
 		h.recordPlacement(models.JobTypeTofuRun, run.ID, req.Placement)
@@ -987,6 +1005,9 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 		return
 	}
 	answered, stored := h.inReportQueue(c, outputJob, func(reports *RunnerAgentHandler) error {
+		if err := reports.recordImagePull(c.Request.Context(), &models.AnsibleJob{}, jobIDStr, outputJob.RunnerID, outputJob.Attempt, req.Placement, []string{"running"}); err != nil {
+			return err
+		}
 		reports.recordPlacement(models.JobTypeAnsibleJob, jobIDStr, req.Placement)
 		if line == "" {
 			return nil
@@ -1003,6 +1024,10 @@ func (h *RunnerAgentHandler) JobOutput(c *gin.Context) {
 	// Any other failure to store a line of output does not stop the job.
 	if stored != nil {
 		logger.Warnf("storing the output of job %s: %v", jobID, stored)
+		if req.Placement != nil && req.Placement.ImagePull != nil {
+			writeRunnerJobReadError(c, stored)
+			return
+		}
 	}
 	response.Status(c, http.StatusOK, "received")
 }
@@ -1245,6 +1270,17 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 	if !h.bindCompletion(c, jobID, &req) {
 		return
 	}
+	if req.ImagePull != nil {
+		if !h.authorizeImagePullReport(c) {
+			return
+		}
+		if req.Status != "failed" || req.TimedOut || req.ImagePull.Reason == "" ||
+			req.ImagePull.Reason == "no pull progress" || req.ImagePull.Reason == "image not ready" || !placement.ValidImagePull(*req.ImagePull) {
+			jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid completion image pull report")
+			return
+		}
+		req.ErrorMessage = req.ImagePull.Message(true)
+	}
 	if _, jobToken := callingJob(c); !jobToken {
 		h.completeStartupFailure(c, jobID, req)
 		return
@@ -1272,6 +1308,7 @@ func (h *RunnerAgentHandler) JobComplete(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		logger.Errorf("storing the completion of job %s: %v", jobID, err)
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
@@ -1324,6 +1361,7 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 			stopped, stoppedTemplate, err = settleStoppedExecution(tx, jobID, runner.ID, req)
 			return err
 		}); err != nil {
+			logger.Errorf("settling the stopped job %s: %v", jobID, err)
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return
 		}
@@ -1629,7 +1667,7 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 		return nil, false
 	}
 	if h.registryHost == "" {
-		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run), nil)
+		return nil, h.finalizeHandout(c, orgID, h.lockActiveRun(c, run, "SHARE"), nil)
 	}
 	if h.apiKeyService == nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
@@ -1649,7 +1687,7 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 			return errHandoutRefused
 		}
 		var current models.Run
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Workspace.Project.Organization").First(&current, "id = ?", run.ID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Omit("PlanOutput").Preload("Workspace.Project.Organization").First(&current, "id = ?", run.ID).Error; err != nil {
 			writeRunnerJobReadError(c, err)
 			return err
 		}
@@ -1716,11 +1754,11 @@ func (h *RunnerAgentHandler) jobRegistryBlock(c *gin.Context, run *models.Run) (
 }
 
 // lockActiveRun is the run's job check inside a final authorization (#1262, D3): it locks the run
-// FOR SHARE and refuses unless the calling claim still holds it and it has not finished.
-func (h *RunnerAgentHandler) lockActiveRun(c *gin.Context, run *models.Run) func(tx *gorm.DB) bool {
+// and refuses unless the calling claim still holds it and it has not finished.
+func (h *RunnerAgentHandler) lockActiveRun(c *gin.Context, run *models.Run, strength string) func(tx *gorm.DB) bool {
 	return func(tx *gorm.DB) bool {
 		var current models.Run
-		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Preload("Workspace.Project.Organization").First(&current, "id = ?", run.ID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: strength}).Omit("PlanOutput").Preload("Workspace.Project.Organization").First(&current, "id = ?", run.ID).Error; err != nil {
 			writeRunnerJobReadError(c, err)
 			return false
 		}
@@ -1740,11 +1778,53 @@ func (h *RunnerAgentHandler) lockActiveRun(c *gin.Context, run *models.Run) func
 	}
 }
 
+// authorizeImagePullReport checks launcher provenance in addition to the job's attempt checks.
+func (h *RunnerAgentHandler) authorizeImagePullReport(c *gin.Context) bool {
+	runner, ok := callingRunner(c)
+	if ok && h.sentByLauncher(c, &runner.ID) {
+		return true
+	}
+	writeRunnerForbidden(c, "the image pull report requires the launcher's key")
+	return false
+}
+
+// recordImagePull writes the authenticated report only while its attempt is active. The
+// executor's first placement ID can also clear a wait if the launcher's clear did not arrive.
+func (h *RunnerAgentHandler) recordImagePull(ctx context.Context, table any, id string, runner *uuid.UUID, attempt int, report *runnercontract.Placement, active []string) error {
+	if report == nil || (report.ImagePull == nil && report.PlacementID == "") || runner == nil {
+		return nil
+	}
+	q := h.db.WithContext(ctx).Model(table).Where("id = ? AND runner_id = ? AND attempt = ? AND status IN ?", id, *runner, attempt, active)
+	var pull *models.PlacementImagePull
+	if report.ImagePull != nil && report.ImagePull.Reason != "" {
+		pull = &models.PlacementImagePull{ImagePull: *report.ImagePull}
+	} else if report.ImagePull == nil || report.ImageDigest == "" {
+		q = q.Where("placement_identity->'image_pull' IS NOT NULL")
+	}
+	fields := map[string]any{"placement_identity": repository.PlacementImagePullColumn(pull)}
+	if report.ImagePull != nil && report.ImageDigest != "" {
+		fields["placement_image_digest"] = report.ImageDigest
+	}
+	return q.UpdateColumns(fields).Error
+}
+
+// recordCompletedImagePull runs under the lock on the claim being completed.
+func (h *RunnerAgentHandler) recordCompletedImagePull(target any, current models.JobPlacement, report *models.ImagePull) error {
+	var pull *models.PlacementImagePull
+	if report != nil {
+		pull = &models.PlacementImagePull{ImagePull: *report, Failed: true}
+	} else if current.Identity == nil || current.Identity.ImagePull == nil {
+		return nil
+	}
+	return h.db.Model(target).UpdateColumn("placement_identity", repository.PlacementImagePullColumn(pull)).Error
+}
+
 // recordPlacement merges a launcher's or executor's placement report into the job's placement
 // record (#933, D4, AC77). A failure is logged: the record is informational and reconciliation
 // also lists the driver's own labelled placements.
 func (h *RunnerAgentHandler) recordPlacement(kind models.JobType, jobID string, report *runnercontract.Placement) {
-	if report == nil {
+	// A pull-only report has already been stored under its attempt fence.
+	if report == nil || report.ImagePull != nil {
 		return
 	}
 	var table any
@@ -2214,7 +2294,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		}
 		if h.credentialRepo != nil {
 			if err := h.openBuiltInCredentials(&response, credentials); err != nil {
-				refuseWithoutIdentity(c, jobIDStr, err)
+				refuseJobArtifacts(c, jobIDStr, err)
 				return
 			}
 		}
@@ -2318,7 +2398,7 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 		environment, minted, err := h.ansibleWorkloadIdentityEnv(job, response.EnvironmentVars)
 		identityMinted = minted
 		if err != nil {
-			refuseWithoutIdentity(c, jobIDStr, err)
+			refuseJobArtifacts(c, jobIDStr, err)
 			return
 		}
 		reserved := boundCloud(job.Placement, job.Attempt)
@@ -2426,34 +2506,78 @@ func (h *RunnerAgentHandler) runVariablesWithMeta(ctx context.Context, run *mode
 	return h.variableService.GetVariablesWithMetaForStoredRun(ctx, run)
 }
 
+// writeRunInputError reports an input failure and says whether it ran final authorization.
+func (h *RunnerAgentHandler) writeRunInputError(c *gin.Context, run *models.Run, err error) bool {
+	var unreadable *variable.UnreadableVariableError
+	var missing *state.MissingObjectError
+	switch {
+	case errors.As(err, &unreadable):
+		h.refuseUnreadableRunInput(c, run, fmt.Sprintf("Variable %q cannot be opened with this installation's encryption key. %s", unreadable.Name, apierror.CheckEncryptionKey))
+	case errors.Is(err, state.ErrUnreadableState):
+		h.refuseUnreadableRunInput(c, run, apierror.UnreadableStateDetail)
+	case errors.As(err, &missing):
+		h.refuseMissingRunInput(c, run, http.StatusConflict, "state object", missing.Key)
+	case errors.Is(err, errUnreadableSavedPlan):
+		h.refuseUnreadableRunInput(c, run, "The saved plan cannot be opened with this installation's encryption key. "+apierror.CheckEncryptionKey)
+	default:
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return false
+	}
+	return true
+}
+
+func (h *RunnerAgentHandler) refuseUnreadableRunInput(c *gin.Context, run *models.Run, detail string) {
+	if h.recordRunInputRefusal(c, run, detail) {
+		refuseJobArtifacts(c, run.ID, errors.New(detail))
+	}
+}
+
+func (h *RunnerAgentHandler) refuseMissingRunInput(c *gin.Context, run *models.Run, status int, kind, key string) {
+	logger.Warnf("Missing %s for run %s, workspace %s, key %q", kind, run.ID, run.WorkspaceID, key)
+	detail := "The " + kind + " is missing. " + apierror.RestoreObject
+	if h.recordRunInputRefusal(c, run, detail) {
+		jsonapi.WriteError(c, status, http.StatusText(status), detail)
+	}
+}
+
+// Record the server's own reason before refusing a claimed run's input. Completion can then
+// keep the executor's message private while the run resource displays the server's reason.
+func (h *RunnerAgentHandler) recordRunInputRefusal(c *gin.Context, run *models.Run, detail string) bool {
+	orgID := c.MustGet(runOrganizationKey).(uuid.UUID) //nolint:forcetypeassert // set by runner authorization
+	return h.finalizeHandout(c, orgID, h.lockActiveRun(c, run, "NO KEY UPDATE"), func(tx *gorm.DB) error {
+		return tx.Model(&models.Run{}).Scopes(repository.LiveScope("runs")).
+			Where("id = ? AND attempt = ? AND status = ? AND dispatched_at IS NOT NULL", run.ID, run.Attempt, run.Status).
+			UpdateColumn("status_detail", detail).Error
+	})
+}
+
 // getTerraformRunArtifacts returns artifacts needed for a self-hosted Terraform runner
 // to execute a run: configuration tarball, variables, environment variables, and workspace metadata.
 func (h *RunnerAgentHandler) getTerraformRunArtifacts(c *gin.Context, runID string) {
 	held := holdResponse(c)
 	run, finalized := h.prepareTerraformRunArtifacts(c, runID)
 	if run == nil || finalized {
-		// Nothing was loaded to authorize, or the registry block's transaction was the final
-		// authorization and has committed.
+		// Either no run was loaded or preparation already handled final authorization.
 		held.release()
 		return
 	}
 	// Preparation ended in an error before the final authorization: a deleted organization or an
 	// ended claim is refused instead of the error (#1262, D3).
 	held.discard()
-	if !h.finalizeHandout(c, run.Workspace.Project.OrganizationID, h.lockActiveRun(c, run), nil) {
+	if !h.finalizeHandout(c, run.Workspace.Project.OrganizationID, h.lockActiveRun(c, run, "SHARE"), nil) {
 		return
 	}
 	held.release()
 }
 
 // prepareTerraformRunArtifacts writes a run's artifacts, or the error that stopped them, to the held
-// response. It returns the loaded run, and whether the final authorization ran and committed.
+// response. It returns the loaded run and whether preparation handled final authorization.
 func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID string) (prepared *models.Run, finalized bool) {
 	scoped := *h
 	scoped.db = h.db.WithContext(c.Request.Context())
 	h = &scoped
 	var run models.Run
-	if err := h.db.Preload("Workspace.Project.Organization").First(&run, "id = ?", runID).Error; err != nil {
+	if err := h.db.Scopes(repository.LiveScope("runs")).Omit("PlanOutput").Preload("Workspace.Project.Organization").First(&run, "id = ?", runID).Error; err != nil {
 		writeRunnerJobReadError(c, err)
 		return
 	}
@@ -2470,6 +2594,22 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	if runFinished(&run) {
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the run has finished; its artifacts are no longer served")
 		return
+	}
+
+	applying := run.Status == models.RunStatusApplying
+	if applying {
+		var stored models.Run
+		err := h.db.Scopes(repository.LiveScope("runs")).Select("plan_output").
+			Take(&stored, "id = ? AND attempt = ?", run.ID, run.Attempt).Error
+		if errors.Is(err, models.ErrUnreadablePlanOutput) {
+			h.refuseUnreadableRunInput(c, &run, "The saved plan output cannot be opened with this installation's encryption key. "+apierror.CheckEncryptionKey)
+			return &run, true
+		}
+		if err != nil {
+			writeRunnerJobReadError(c, err)
+			return
+		}
+		run.PlanOutput = stored.PlanOutput
 	}
 
 	tfVersion, err := repository.NewRunRepository(h.db).EngineVersionForRun(c.Request.Context(), &run)
@@ -2499,7 +2639,6 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		ProviderLock:     assignment,
 		Mirror:           h.mirror,
 	}
-	applying := run.Status == models.RunStatusApplying
 	if !applying && (len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly) {
 		response.PlanOptions = &runnercontract.TofuPlanOptions{
 			TargetAddrs: run.TargetAddrs, ReplaceAddrs: run.ReplaceAddrs,
@@ -2510,7 +2649,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	if guardedApply {
 		c.Header("Cache-Control", "private, no-store")
 		if err := guardedBindingRefusal(&run); err != nil {
-			refuseWithoutIdentity(c, runID, err)
+			refuseJobArtifacts(c, runID, err)
 			return
 		}
 		if c.GetHeader(runnercontract.MutationPreparationHeader) != "1" {
@@ -2552,6 +2691,10 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			storageKey := configVersion.TarballKey()
 			ctx := c.Request.Context()
 			data, err := h.storageClient.Get(ctx, storageKey)
+			if errors.Is(err, storage.ErrNotFound) {
+				h.refuseMissingRunInput(c, &run, http.StatusConflict, "configuration archive", storageKey)
+				return &run, true
+			}
 			if err != nil {
 				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 				return
@@ -2577,8 +2720,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		ctx := c.Request.Context()
 		varsMeta, err := h.runVariablesWithMeta(ctx, &run)
 		if err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-			return
+			return &run, h.writeRunInputError(c, &run, err)
 		}
 		if len(varsMeta) > 0 {
 			vars := make(map[string]string, len(varsMeta))
@@ -2623,8 +2765,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			}
 			env, generated, err := h.variableService.GetEnvironmentVariablesForRun(ctx, &run)
 			if err != nil {
-				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-				return
+				return &run, h.writeRunInputError(c, &run, err)
 			}
 			if !guardedApply {
 				for key := range generated {
@@ -2644,7 +2785,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 	if !guardedApply {
 		environment, err := h.tofuWorkloadIdentityEnv(&run, response.EnvironmentVars, callerTokenExpiry(c))
 		if err != nil {
-			refuseWithoutIdentity(c, runID, err)
+			refuseJobArtifacts(c, runID, err)
 			return
 		}
 		if !ownAzureIdentity(environment) {
@@ -2676,8 +2817,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				return
 			}
 			if err != nil || len(stateData) == 0 {
-				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
-				return
+				return &run, h.writeRunInputError(c, &run, err)
 			}
 			digest := sha256.Sum256(stateData)
 			stateInput.StateVersionID, stateInput.StateDigest, stateInput.StateSizeBytes = &latestState.ID, digest[:], int64(len(stateData))
@@ -2711,7 +2851,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				stateErr = repository.NewRunRepository(h.db).VerifyRunnerPlanInput(c.Request.Context(), &stateInput)
 			}
 			if errors.Is(stateErr, repository.ErrStateGenerationMoved) {
-				lockClaim := h.lockActiveRun(c, &run)
+				lockClaim := h.lockActiveRun(c, &run, "SHARE")
 				finalized = true
 				if !h.finalizeHandout(c, run.Workspace.Project.OrganizationID, func(tx *gorm.DB) bool {
 					// Acquire the workspace lock before the run row, as admission and completion do.
@@ -2727,7 +2867,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 				}
 			}
 			if errors.Is(stateErr, repository.ErrClaimConflict) {
-				jsonapi.WriteError(c, http.StatusConflict, "Saved Plan State Changed", "The workspace state changed after planning. Start a new plan before applying.")
+				jsonapi.WriteError(c, http.StatusConflict, "Saved Plan State Changed", repository.StalePlanRefusal)
 				return
 			}
 			if stateErr != nil {

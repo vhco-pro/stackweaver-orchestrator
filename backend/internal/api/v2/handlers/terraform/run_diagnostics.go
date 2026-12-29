@@ -7,11 +7,14 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
 	"github.com/michielvha/stackweaver/core/services/runtask"
@@ -35,7 +38,7 @@ func publicPhaseLog(run *models.Run, phase string) []byte {
 		case run.PlanCompletedAt != nil:
 			body += "Plan completed.\n" + logbuffer.MarkerETX
 		case run.CompletedAt != nil:
-			body += publicPhaseResult(run.Status) + logbuffer.MarkerETX
+			body += publicPhaseResult(run) + logbuffer.MarkerETX
 		}
 		return []byte(body)
 	case "apply":
@@ -45,15 +48,33 @@ func publicPhaseLog(run *models.Run, phase string) []byte {
 		// Terraform and OpenTofu skip three lines before displaying the result.
 		body := logbuffer.MarkerSTX + "OpenTofu apply started.\nProtected plan delivery\n\n"
 		if run.CompletedAt != nil {
-			body += publicPhaseResult(run.Status) + logbuffer.MarkerETX
+			body += publicPhaseResult(run) + logbuffer.MarkerETX
 		}
 		return []byte(body)
 	}
 	return nil
 }
 
-func publicPhaseResult(status models.RunStatus) string {
+// serverRunError is the error the server itself wrote for run, or empty. It carries no private
+// diagnostics and says why the run stopped, so every reader of the run may see it.
+func serverRunError(run *models.Run) string {
+	if run.Status == models.RunStatusErrored &&
+		(strings.HasSuffix(run.StatusDetail, apierror.CheckEncryptionKey) || strings.HasSuffix(run.StatusDetail, apierror.RestoreObject)) {
+		return run.StatusDetail
+	}
+	switch run.ErrorMessage {
+	case models.RunErrorUnreadEmptyApplyPlan, models.RunErrorCaptureLinkChanged, repository.RunErrorNoMatchingEngineVersion:
+		return run.ErrorMessage
+	}
+	return ""
+}
+
+func publicPhaseResult(run *models.Run) string {
+	status := run.Status
 	if status == models.RunStatusErrored {
+		if reason := serverRunError(run); reason != "" {
+			return "Execution failed. " + reason + "\n"
+		}
 		return "Execution failed. Private diagnostics are available to authorized readers.\n"
 	}
 	if status == models.RunStatusCancelled || status == models.RunStatusForceCanceled || status == models.RunStatusDiscarded {
@@ -75,7 +96,7 @@ func writePublicPhaseLog(c *gin.Context, workspace *models.Workspace, run *model
 // stream. The ordinary plain-text log URLs remain usable by stock clients.
 func (h *RunHandlerV2) GetPrivateDiagnostics(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	run, ok := h.authorizeRunMetadata(c)
 	if !ok {
 		return
 	}

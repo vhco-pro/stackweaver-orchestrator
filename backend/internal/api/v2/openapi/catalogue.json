@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "54c55206a85c67d8249d592a7410ce2ce0f7a085e54c7491470fd46afb019fdb",
+  "fingerprint": "66064d7ac571680eadbcdadcab5eccb6cfac9af808a22895f54127ea8221d225",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -12170,6 +12170,10 @@
                       "image-level": {
                         "type": "string"
                       },
+                      "image-pull": {
+                        "type": "string",
+                        "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
+                      },
                       "node": {
                         "type": "string"
                       },
@@ -12596,6 +12600,10 @@
                     },
                     "image-level": {
                       "type": "string"
+                    },
+                    "image-pull": {
+                      "type": "string",
+                      "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                     },
                     "node": {
                       "type": "string"
@@ -13250,6 +13258,10 @@
                 },
                 "source-mode": {
                   "type": "string"
+                },
+                "sync-image-pull": {
+                  "type": "string",
+                  "description": "Image reference and reason while the playbook sync waits for its image."
                 },
                 "updated-at": {
                   "type": "string",
@@ -18398,6 +18410,10 @@
                   "hosts-discovered": {
                     "type": "integer"
                   },
+                  "image-pull": {
+                    "type": "string",
+                    "description": "Image reference and reason when this sync waits for its image or fails because it could not pull it."
+                  },
                   "lfs-pointer-count": {
                     "type": "integer"
                   },
@@ -18485,6 +18501,13 @@
         "meta": {
           "type": "object",
           "properties": {
+            "image-pull-waits": {
+              "type": "array",
+              "description": "Image pull notices for syncs waiting for another attempt.",
+              "items": {
+                "type": "string"
+              }
+            },
             "pagination": {
               "type": "object",
               "properties": {
@@ -18541,6 +18564,10 @@
                 },
                 "hosts-discovered": {
                   "type": "integer"
+                },
+                "image-pull": {
+                  "type": "string",
+                  "description": "Image reference and reason when this sync waits for its image or fails because it could not pull it."
                 },
                 "lfs-pointer-count": {
                   "type": "integer"
@@ -19557,6 +19584,10 @@
                 },
                 "image-level": {
                   "type": "string"
+                },
+                "image-pull": {
+                  "type": "string",
+                  "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                 },
                 "node": {
                   "type": "string"
@@ -26269,6 +26300,10 @@
                       "image-level": {
                         "type": "string"
                       },
+                      "image-pull": {
+                        "type": "string",
+                        "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
+                      },
                       "node": {
                         "type": "string"
                       },
@@ -26483,6 +26518,10 @@
                     },
                     "image-level": {
                       "type": "string"
+                    },
+                    "image-pull": {
+                      "type": "string",
+                      "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                     },
                     "node": {
                       "type": "string"

@@ -357,6 +357,12 @@ func TestVCSConnectionVisibility(t *testing.T) {
 			base + "/source/infra/yaml-files",
 			base + "/source/infra/inventory-files",
 			"/api/v2/organizations/" + f.org.Name + "/ansible/vcs-playbook-files?repository=source/infra&branch=main&vcs_connection_id=" + personal.ID.String(),
+			// With a repository ID the browse first confirms the repository, with the same token.
+			base + "/source/infra/branches?repository-id=42",
+			base + "/source/infra/contents/site.yml?repository-id=42",
+			base + "/source/infra/yaml-files?repository-id=42",
+			base + "/source/infra/inventory-files?repository-id=42",
+			"/api/v2/organizations/" + f.org.Name + "/ansible/vcs-playbook-files?repository=source/infra&repository-id=42&branch=main&vcs_connection_id=" + personal.ID.String(),
 		} {
 			rec := f.do(t, http.MethodGet, path, f.manager)
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "rejected the personal access token") || strings.Contains(rec.Body.String(), refusedToken) {

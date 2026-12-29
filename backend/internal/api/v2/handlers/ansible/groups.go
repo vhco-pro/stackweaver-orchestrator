@@ -94,6 +94,7 @@ type CreateGroupRequest struct {
 // UpdateGroupRequest represents the request to update a group
 type UpdateGroupRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name        *string                    `json:"name"`
@@ -228,6 +229,9 @@ func (h *GroupHandler) Update(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-groups" {
 		jsonapi.WriteWrongType(c, "ansible-groups", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, id) {
 		return
 	}
 

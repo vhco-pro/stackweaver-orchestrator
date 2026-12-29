@@ -206,7 +206,7 @@ func (h *RunnerAgentHandler) runCacheDescriptorFor(ctx context.Context, run *mod
 	}
 	var tarball []byte
 	if run.ConfigurationVersionID != nil && h.storageClient != nil {
-		if data, err := h.configTarball(ctx, run); err == nil {
+		if data, _, err := h.configTarball(ctx, run); err == nil {
 			tarball = data
 		}
 	}

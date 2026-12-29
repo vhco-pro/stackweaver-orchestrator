@@ -175,7 +175,8 @@ func workItemResource(item *models.WorkItem, withOutput bool) jsonapi.Resource[W
 		Kind: item.Kind, Status: item.Status, TriggeredBy: item.TriggeredBy, Image: item.Image, ImageLevel: item.ImageLevel,
 		TimeoutSeconds: item.TimeoutSeconds, Commit: item.Commit, ErrorMessage: item.ErrorMessage,
 		QueuedAt: jsonapi.FormatTimePtr(item.QueuedAt), StartedAt: jsonapi.FormatTimePtr(item.StartedAt), FinishedAt: jsonapi.FormatTimePtr(item.FinishedAt), CreatedAt: jsonapi.FormatTime(item.CreatedAt),
-		Placement: placement.FromModel(item.Attempt, item.Placement),
+		Placement: placement.WithImagePull(placement.FromModel(item.Attempt, item.Placement), item.Placement,
+			item.Status == models.WorkItemStatusPending || item.Status == models.WorkItemStatusRunning, item.Status == models.WorkItemStatusFailed),
 	}
 	if withOutput {
 		attrs.Output = item.Output

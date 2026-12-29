@@ -245,6 +245,10 @@ func (h *PlaybookHandler) GetPlaybookSnapshotFile(c *gin.Context) {
 	}
 	content, err := h.publishedFile(c.Request.Context(), playbook, upload)
 	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		logger.Warnf("Missing playbook snapshot for playbook %s, key %q", playbook.ID, ansible.PlaybookCaptureKey(playbook.ID, upload.ID))
+		jsonapi.WriteCodedError(c, http.StatusConflict, "playbook-snapshot-missing", "Conflict", "The playbook snapshot is missing. Sync the playbook.")
+		return
 	case errors.Is(err, errSnapshotFileTooLarge):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
 		return

@@ -26,10 +26,12 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -372,11 +374,30 @@ func TestPublishProviderPlatform(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("user_id", user.ID); c.Next() })
+	// Publishing is done by user. Every other request is signed in only as the user it names, since
+	// OpenTofu fetches the checksum files without a credential.
+	router.Use(func(c *gin.Context) {
+		if name := c.GetHeader("X-Test-User"); name != "" {
+			c.Set("user_id", uuid.MustParse(name))
+		} else if c.Request.Method == http.MethodPost {
+			c.Set("user_id", user.ID)
+		}
+		c.Next()
+	})
 	router.POST("/api/v2/organizations/:name/registry-providers", resource.CreateProvider)
 	router.POST("/api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms", handler.PublishProviderPlatform)
+	SetArtifactTokenSecret([]byte("provider-publish-test-secret"))
+	t.Cleanup(func() { SetArtifactTokenSecret(nil) })
 	router.GET("/v1/providers/:namespace/:name/versions", protocol.GetProviderVersions)
-	router.GET("/v1/providers/:namespace/:name/:version/download/:os/:arch", protocol.DownloadProvider)
+	var served atomic.Int64
+	router.GET("/v1/providers/:namespace/:name/:version/download/:os/:arch", func(c *gin.Context) {
+		protocol.DownloadProvider(c)
+		if c.Writer.Status() == http.StatusOK {
+			served.Add(1)
+		}
+	})
+	router.GET("/v1/providers/:namespace/:name/:version/sha256sums", protocol.DownloadShasums)
+	router.GET("/v1/providers/:namespace/:name/:version/sha256sums.sig", protocol.DownloadShasumsSig)
 
 	const providerName = "test-provider"
 	create := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/organizations/"+org.Name+"/registry-providers",
@@ -407,7 +428,7 @@ func TestPublishProviderPlatform(t *testing.T) {
 	binary := []byte("first provider binary")
 	shasum := fmt.Sprintf("%x", sha256.Sum256(binary))
 	shasums := fmt.Appendf(nil, "%s  %s\n", shasum, binaryName)
-	sig := sign(shasums, false)
+	sig := sign(shasums, true)
 	w := serve(makeRequest(t, "amd64", binaryName, keyID, "5.0", binary, shasums, sig))
 
 	if w.Code != http.StatusCreated {
@@ -461,6 +482,46 @@ func TestPublishProviderPlatform(t *testing.T) {
 	}
 	assertArtifacts(t, 3)
 
+	location := func(t *testing.T) ProviderDownloadResponse {
+		t.Helper()
+		path := fmt.Sprintf("/v1/providers/%s/%s/1.0.0/download/linux/amd64", org.Name, provider.Name)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("X-Test-User", user.ID.String())
+		w := serve(req)
+		var metadata ProviderDownloadResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &metadata); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("reading package metadata: status %d, body %s, error %v", w.Code, w.Body, err)
+		}
+		return metadata
+	}
+	fetch := func(t *testing.T, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		return serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+	}
+	t.Run("serves_armored_upload_as_binary_signature", func(t *testing.T) {
+		path := fmt.Sprintf("/v1/providers/%s/%s/1.0.0/sha256sums.sig", org.Name, provider.Name)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("X-Test-User", user.ID.String())
+		w := serve(req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("signature download returned %d: %s", w.Code, w.Body)
+		}
+		if bytes.HasPrefix(w.Body.Bytes(), []byte("-----BEGIN PGP SIGNATURE-----")) {
+			t.Fatal("download returned the ASCII armor instead of the binary signature")
+		}
+		var key models.GPGKey
+		if err := db.Take(&key, "organization_id = ? AND key_id = ?", org.ID, keyID).Error; err != nil {
+			t.Fatal(err)
+		}
+		keyring, err := openpgp.ReadArmoredKeyRing(strings.NewReader(key.ASCIIArmor))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := openpgp.CheckDetachedSignature(keyring, bytes.NewReader(shasums), w.Body, nil); err != nil {
+			t.Fatalf("checking the downloaded binary signature: %v", err)
+		}
+	})
+
 	t.Run("duplicate_leaves_publication_unchanged", func(t *testing.T) {
 		otherKeyID, otherSign := registerPublisher(t)
 		otherBinary := []byte("different binary for the same platform and version")
@@ -493,8 +554,63 @@ func TestPublishProviderPlatform(t *testing.T) {
 			t.Errorf("platform metadata changed after duplicate: got %+v, want %+v", storedPlatform, platform)
 		}
 	})
+	t.Run("replacement_checksums_must_cover_existing_platforms", func(t *testing.T) {
+		const filename = "terraform-provider-test_1.0.0_linux_arm64.zip"
+		content := []byte("arm64 provider binary")
+		newChecksum := fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(content), filename)
+		for _, tc := range []struct {
+			name, existing string
+		}{
+			{name: "missing"},
+			{name: "wrong_digest", existing: fmt.Sprintf("%x  %s\n", sha256.Sum256(content), binaryName)},
+			{name: "wrong_filename", existing: fmt.Sprintf("%s  other.zip\n", shasum)},
+			{name: "conflicting_rows", existing: fmt.Sprintf("%064x  %s\n%s", 0, binaryName, shasums)},
+			{name: "duplicate_rows", existing: string(shasums) + string(shasums)},
+			{name: "binary_marker", existing: fmt.Sprintf("%s *%s\n", shasum, binaryName)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				checksums := append(bytes.Clone(newChecksum), tc.existing...)
+				w := serve(makeRequest(t, "arm64", filename, keyID, "5.0", content, checksums, sign(checksums, false)))
+				if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), binaryName) {
+					t.Fatalf("want 422 identifying the existing archive, got %d: %s", w.Code, w.Body.String())
+				}
+				assertArtifacts(t, 3)
+				var current models.ProviderVersion
+				if err := db.First(&current, "id = ?", version.ID).Error; err != nil {
+					t.Fatalf("reload version after refusal: %v", err)
+				}
+				if !reflect.DeepEqual(current, version) {
+					t.Errorf("version metadata changed after refusal: got %+v, want %+v", current, version)
+				}
+			})
+		}
+	})
+	t.Run("validation_identifies_the_shared_input", func(t *testing.T) {
+		for _, tc := range []struct {
+			field, version, keyID string
+			signature             []byte
+		}{
+			{field: "version", version: "invalid", keyID: keyID, signature: sig},
+			{field: "key_id", version: "1.0.0", signature: sig},
+			{field: "key_id", version: "1.0.0", keyID: "unknown", signature: sig},
+			{field: "shasums_sig", version: "1.0.0", keyID: keyID, signature: sign(append(bytes.Clone(shasums), '\n'), false)},
+		} {
+			req := providerPlatformRequest(t, strings.Replace(url, "/versions/1.0.0/", "/versions/"+tc.version+"/", 1),
+				"amd64", binaryName, tc.keyID, "5.0", binary, shasums, tc.signature)
+			w := serve(req)
+			var body struct {
+				Meta struct {
+					Field string `json:"field"`
+				} `json:"meta"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusUnprocessableEntity || body.Meta.Field != tc.field {
+				t.Errorf("want 422 with field %q, got %d: %s", tc.field, w.Code, w.Body.String())
+			}
+		}
+	})
 	t.Run("failed_distinct_upload_can_be_retried_concurrently", func(t *testing.T) {
 		const filename = "terraform-provider-test_1.0.0_linux_arm64.zip"
+		replacementKeyID, replacementSign := registerPublisher(t)
 		type upload struct {
 			binary, shasums, signature []byte
 			req                        *http.Request
@@ -502,10 +618,10 @@ func TestPublishProviderPlatform(t *testing.T) {
 		newUpload := func(text string) upload {
 			content := []byte(text)
 			checksums := fmt.Appendf(bytes.Clone(shasums), "%x  %s\n", sha256.Sum256(content), filename)
-			signature := sign(checksums, false)
+			signature := replacementSign(checksums, false)
 			return upload{
 				binary: content, shasums: checksums, signature: signature,
-				req: makeRequest(t, "arm64", filename, keyID, "5.0", content, checksums, signature),
+				req: makeRequest(t, "arm64", filename, replacementKeyID, "5.0", content, checksums, signature),
 			}
 		}
 
@@ -525,6 +641,8 @@ func TestPublishProviderPlatform(t *testing.T) {
 			t.Errorf("version metadata changed after storage failure: got %+v, want %+v", afterFailure, version)
 		}
 
+		beforeMetadata := time.Now()
+		old := location(t)
 		uploads := []upload{newUpload("arm64 provider binary A"), newUpload("arm64 provider binary B")}
 		start := make(chan struct{})
 		responses := make([]chan *httptest.ResponseRecorder, len(uploads))
@@ -571,7 +689,7 @@ func TestPublishProviderPlatform(t *testing.T) {
 				}
 			case "arm64":
 				wantDigest := fmt.Sprintf("%x", sha256.Sum256(winner.binary))
-				if published.Filename != filename || published.Shasum != wantDigest || published.GPGKeyID != keyID ||
+				if published.Filename != filename || published.Shasum != wantDigest || published.GPGKeyID != replacementKeyID ||
 					published.BinarySize != int64(len(winner.binary)) {
 					t.Errorf("new platform metadata does not match the winning upload: %+v", published)
 				}
@@ -591,12 +709,104 @@ func TestPublishProviderPlatform(t *testing.T) {
 		if err != nil || !bytes.Equal(gotSig, winner.signature) {
 			t.Errorf("current signature does not match successful upload: %v", err)
 		}
+
+		t.Run("checksum_urls_keep_the_pair_from_package_metadata", func(t *testing.T) {
+			replacement := location(t)
+			for _, entry := range []struct {
+				metadata ProviderDownloadResponse
+				keyID    string
+			}{{old, keyID}, {replacement, replacementKeyID}} {
+				keys := entry.metadata.SigningKeys.GPGPublicKeys
+				if len(keys) != 1 || keys[0].KeyID != entry.keyID {
+					t.Errorf("metadata did not advertise signing key %s", entry.keyID)
+				}
+			}
+			for _, entry := range []struct {
+				target string
+				want   []byte
+			}{
+				{old.ShasumsURL, shasums},
+				{replacement.ShasumsURL, winner.shasums},
+				{replacement.ShasumsSignatureURL, winner.signature},
+			} {
+				w := fetch(t, entry.target)
+				if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), entry.want) {
+					t.Errorf("checksum download status %d, body length %d, want the original %d bytes", w.Code, w.Body.Len(), len(entry.want))
+				}
+			}
+			block, err := armor.Decode(bytes.NewReader(sig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldSignature, err := io.ReadAll(block.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w := fetch(t, old.ShasumsSignatureURL); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), oldSignature) {
+				t.Errorf("old signature URL returned status %d, want its original binary signature", w.Code)
+			}
+			u, err := neturl.Parse(old.ShasumsURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			query := u.Query()
+			query.Set("object", current.ShasumsPath)
+			u.RawQuery = query.Encode()
+			outsider := setupTestUserForProvider(t, db)
+			t.Cleanup(func() { db.Exec("DELETE FROM users WHERE id = ?", outsider.ID) })
+			absent := *u
+			absent.Path = strings.Replace(u.Path, "/"+provider.Name+"/", "/no-such-provider/", 1)
+			for _, caller := range []struct {
+				name, user string
+				status     int
+			}{
+				{"without a credential", "", http.StatusUnauthorized},
+				{"outside the organization", outsider.ID.String(), http.StatusNotFound},
+			} {
+				answer := func(target string) *httptest.ResponseRecorder {
+					req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+					if caller.user != "" {
+						req.Header.Set("X-Test-User", caller.user)
+					}
+					return serve(req)
+				}
+				got, missing := answer(u.String()), answer(absent.String())
+				if got.Code != caller.status || got.Code != missing.Code || got.Body.String() != missing.Body.String() {
+					t.Errorf("altered object selector %s returned %d %s, want %d and the answer for a missing provider, %d %s",
+						caller.name, got.Code, got.Body, caller.status, missing.Code, missing.Body)
+				}
+			}
+			member := httptest.NewRequestWithContext(t.Context(), http.MethodGet, u.String(), nil)
+			member.Header.Set("X-Test-User", user.ID.String())
+			if w := serve(member); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "Object not available") {
+				t.Errorf("altered object selector of a member returned %d %s, want 404 Object not available", w.Code, w.Body)
+			}
+			for _, key := range []string{version.ShasumsPath, version.ShasumsSigPath} {
+				var pending models.ObjectDisposal
+				if err := db.Take(&pending, "organization_id = ? AND target = ?", org.ID, key).Error; err != nil {
+					t.Fatal(err)
+				}
+				if pending.NextAttemptAt.Before(beforeMetadata.Add(artifactTokenTTL)) {
+					t.Errorf("disposal of %s is due before the checksum URL expires", key)
+				}
+				if err := repository.DisposeObject(t.Context(), db, store, pending.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.Get(t.Context(), key); err != nil {
+					t.Errorf("disposing %s before the URL expired: %v", key, err)
+				}
+			}
+		})
 	})
 
 	t.Run("lowercase_namespace", func(t *testing.T) {
 		base := "/v1/providers/" + strings.ToLower(org.Name) + "/" + providerName
+		asUser := func(req *http.Request) *httptest.ResponseRecorder {
+			req.Header.Set("X-Test-User", user.ID.String())
+			return serve(req)
+		}
 		t.Run("versions", func(t *testing.T) {
-			w := serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/versions", http.NoBody))
+			w := asUser(httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/versions", http.NoBody))
 			if w.Code != http.StatusOK {
 				t.Fatalf("listing versions = %d %s, want 200", w.Code, w.Body)
 			}
@@ -609,17 +819,17 @@ func TestPublishProviderPlatform(t *testing.T) {
 			}
 		})
 		t.Run("download", func(t *testing.T) {
-			w := serve(httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/1.0.0/download/linux/amd64", http.NoBody))
+			w := asUser(httptest.NewRequestWithContext(t.Context(), http.MethodGet, base+"/1.0.0/download/linux/amd64", http.NoBody))
 			if w.Code != http.StatusOK {
 				t.Fatalf("reading download metadata = %d %s, want 200", w.Code, w.Body)
 			}
-			// Let the handler's asynchronous download record finish before removing the fixture.
-			waitFor(t, "the download to be recorded", func() bool {
+			// Let the handler's asynchronous download records finish before removing the fixture.
+			waitFor(t, "every served download to be recorded", func() bool {
 				var downloaded models.ProviderVersion
 				if err := db.Select("downloads").Take(&downloaded, "id = ?", version.ID).Error; err != nil {
 					t.Fatalf("reading the download count: %v", err)
 				}
-				return downloaded.Downloads == 1
+				return int64(downloaded.Downloads) == served.Load()
 			})
 			var response ProviderDownloadResponse
 			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {

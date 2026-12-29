@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -99,7 +100,11 @@ func refuseUnavailableSnapshot(c *gin.Context, tx *gorm.DB, job *models.AnsibleJ
 func assignedSnapshotValidator(id uuid.UUID) string { return "\"" + id.String() + "\"" }
 
 func (h *RunnerAgentHandler) readAssignedPlaybookSnapshot(ctx context.Context, job *models.AnsibleJob, upload *models.PlaybookSnapshotUpload) ([]byte, error) {
-	data, readErr := storage.GetBounded(ctx, h.storageClient, ansible.PlaybookCaptureKey(upload.PlaybookID, upload.ID), maxPlaybookSnapshotBytes)
+	key := ansible.PlaybookCaptureKey(upload.PlaybookID, upload.ID)
+	data, readErr := storage.GetBounded(ctx, h.storageClient, key, maxPlaybookSnapshotBytes)
+	if errors.Is(readErr, storage.ErrNotFound) {
+		logger.Warnf("Missing playbook snapshot for playbook %s, job %s, key %q", upload.PlaybookID, job.ID, key)
+	}
 	if readErr == nil {
 		sum := sha256.Sum256(data)
 		if int64(len(data)) != upload.SizeBytes || hex.EncodeToString(sum[:]) != upload.SHA256 {
@@ -146,6 +151,8 @@ func writeAssignedSnapshotError(c *gin.Context, err error) {
 		jsonapi.WriteError(c, http.StatusPreconditionFailed, "Precondition Failed", runnercontract.PlaybookSnapshotRerun)
 	case errors.Is(err, errSnapshotClaimChanged):
 		writeRunnerForbidden(c, err.Error())
+	case errors.Is(err, storage.ErrNotFound):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The playbook snapshot is missing. Sync the playbook, then start a new job.")
 	case errors.Is(err, storage.ErrObjectTooLarge):
 		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", oversizedPlaybookSnapshot)
 	default:

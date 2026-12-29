@@ -57,17 +57,26 @@ func newIdentityBindingListMeta(page, size int, total int64) IdentityBindingList
 }
 
 type identityBindingRequest struct {
+	Data identityBindingData `json:"data"`
+}
+
+type identityBindingData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name                *string            `json:"name"`
+		Mechanism           *string            `json:"mechanism"`
+		ServiceAccount      *string            `json:"service-account"`
+		Annotations         *map[string]string `json:"annotations"`
+		PerJobSA            *bool              `json:"per-job-sa"`
+		Reference           *bool              `json:"reference"`
+		AzureSubscriptionID *string            `json:"azure-subscription-id" doc:"The Azure subscription, a UUID, that jobs running as the binding get unless they bring an Azure identity or a subscription of their own. Only for the mechanism azure-workload-identity. An empty string clears it. Omitted or null leaves it unset on a create and keeps it on an update."`
+	} `json:"attributes"`
+}
+
+type updateIdentityBindingRequest struct {
 	Data struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name                *string            `json:"name"`
-			Mechanism           *string            `json:"mechanism"`
-			ServiceAccount      *string            `json:"service-account"`
-			Annotations         *map[string]string `json:"annotations"`
-			PerJobSA            *bool              `json:"per-job-sa"`
-			Reference           *bool              `json:"reference"`
-			AzureSubscriptionID *string            `json:"azure-subscription-id" doc:"The Azure subscription, a UUID, that jobs running as the binding get unless they bring an Azure identity or a subscription of their own. Only for the mechanism azure-workload-identity. An empty string clears it. Omitted or null leaves it unset on a create and keeps it on an update."`
-		} `json:"attributes"`
+		identityBindingData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -509,9 +518,12 @@ func (h *IdentityBindingHandler) Update(c *gin.Context) {
 	if !ok || !h.access(c, b.OrganizationID, true, "Identity binding not found") {
 		return
 	}
-	var req identityBindingRequest
+	var req updateIdentityBindingRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, b.ID) {
 		return
 	}
 	a := req.Data.Attributes

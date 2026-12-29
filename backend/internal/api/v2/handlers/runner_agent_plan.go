@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -202,17 +203,24 @@ func (h *RunnerAgentHandler) writeRunnerPlan(ctx context.Context, artifact *mode
 	return nil
 }
 
+// errUnreadableSavedPlan reports a saved plan, or its modules, that the configured key cannot open.
+var errUnreadableSavedPlan = errors.New("saved plan cannot be opened")
+
 func (h *RunnerAgentHandler) readRunnerPlan(ctx context.Context, key string, artifact *models.RunnerPlanArtifact) ([]byte, error) {
 	data, err := h.storageClient.Get(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	if artifact == nil {
-		return h.atRest().DecryptAtRest(data, isUnsealedPlan)
+		plan, err := h.atRest().DecryptAtRest(data, isUnsealedPlan)
+		if err != nil {
+			return nil, fmt.Errorf("opening the saved plan: %w: %w", errUnreadableSavedPlan, err)
+		}
+		return plan, nil
 	}
 	plan, err := h.atRest().DecryptAtRest(data, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opening the saved plan: %w: %w", errUnreadableSavedPlan, err)
 	}
 	digest := sha256.Sum256(plan)
 	if int64(len(plan)) != artifact.SizeBytes || !bytes.Equal(digest[:], artifact.Digest) {
@@ -273,9 +281,9 @@ func (h *RunnerAgentHandler) DownloadPlan(c *gin.Context) {
 	plan, err := h.readRunnerPlan(ctx, key, binding)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "No saved plan for this run")
+			h.refuseMissingRunInput(c, run, http.StatusNotFound, "saved plan", key)
 		} else {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			h.writeRunInputError(c, run, err)
 		}
 		return
 	}

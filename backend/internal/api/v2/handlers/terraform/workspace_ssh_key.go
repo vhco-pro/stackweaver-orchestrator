@@ -16,6 +16,7 @@ import (
 // the key, and null unassigns it (go-tfe AssignSSHKey and UnassignSSHKey).
 type AssignSSHKeyRequest struct {
 	Data *struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			ID json.RawMessage `json:"id"`
@@ -64,6 +65,9 @@ func (h *WorkspaceHandlerV2) AssignSSHKey(c *gin.Context) {
 	}
 	var req AssignSSHKeyRequest
 	if !jsonapi.BindDocument(c, &req, "workspaces") {
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, workspace.ID, "resource") {
 		return
 	}
 	var keyID *string

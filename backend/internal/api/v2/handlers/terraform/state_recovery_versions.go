@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -87,7 +88,7 @@ func (h *StateVersionHandlerV2) serveRecoveryState(c *gin.Context, workspace *mo
 		}
 		return nil
 	})
-	if !c.Writer.Written() && ctx.Err() == nil {
+	if !c.Writer.Written() && ctx.Err() == nil && !apierror.StateMissing(c, err) {
 		writeStateRecoveryError(c, err)
 	}
 	return true

@@ -81,6 +81,18 @@
         "has_changes": {
           "type": "boolean"
         },
+        "image_pull": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "image": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          }
+        },
         "output": {
           "type": "string"
         },

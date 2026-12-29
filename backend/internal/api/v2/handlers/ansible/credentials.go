@@ -160,6 +160,7 @@ func (customInputs) NullableElem() reflect.Type { return reflect.TypeFor[map[str
 // UpdateCredentialRequest represents the request to update a credential
 type UpdateCredentialRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name                *string `json:"name"`
@@ -635,6 +636,9 @@ func (h *CredentialHandler) Update(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-credentials" {
 		jsonapi.WriteWrongType(c, "ansible-credentials", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, existingCredential.ID) {
 		return
 	}
 

@@ -228,6 +228,10 @@
                 }
               }
             },
+            "id": {
+              "type": "string",
+              "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+            },
             "relationships": {
               "type": "object",
               "nullable": true,
@@ -284,7 +288,7 @@
       }
     },
     "schema_source": "type",
-    "bound_type": "terraform.UpdateWorkspaceRequestV2"
+    "bound_type": "terraform.updateWorkspaceByIDRequest"
   },
   "status": 200,
   "response": {
@@ -344,7 +348,7 @@
         "speculative-enabled": true,
         "structured-run-output-enabled": true,
         "tag-names": [],
-        "terraform-version": "1.13.12",
+        "terraform-version": "1.13.14",
         "trigger-patterns": [
           "modules/**"
         ],

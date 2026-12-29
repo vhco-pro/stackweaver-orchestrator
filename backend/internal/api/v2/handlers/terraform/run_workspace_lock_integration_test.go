@@ -315,3 +315,42 @@ func TestForceExecute_NeedsTheRightToRemoveTheLock(t *testing.T) {
 
 func (f *runLockFixture) adminUser() *models.User  { return f.admin }
 func (f *runLockFixture) writerUser() *models.User { return f.writer }
+
+// The re-queue of a lost apply answers at once when its saved plan can no longer be applied, and
+// names a code the run page tells it by.
+func TestRunApply_RefusesALostApplyWhosePlanIsStale(t *testing.T) {
+	f := setupRunLockFixture(t)
+	run := f.seedRun(t, map[string]any{"status": models.RunStatusErrored, "error_message": repository.LostDuringApply, "attempt": 1})
+	var workspace models.Workspace
+	if err := f.db.Take(&workspace, "id = ?", f.workspace).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := models.RunnerPlanInput{RunID: run, Attempt: 1, WorkspaceID: f.workspace, Generation: workspace.StateGeneration}
+	if err := f.db.Create(&input).Error; err != nil {
+		t.Fatal(err)
+	}
+	artifact := models.RunnerPlanArtifact{ID: uuid.New(), RunID: run, Attempt: 1, InputID: input.ID, Digest: make([]byte, 32), SizeBytes: 1}
+	if err := f.db.Create(&artifact).Error; err != nil {
+		t.Fatal(err)
+	}
+	version := models.StateVersion{WorkspaceID: f.workspace, Version: 1}
+	if err := f.db.Create(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&version) })
+
+	rec := f.do(t, f.writer, http.MethodPost, "/runs/"+run+"/actions/apply", "")
+	var body struct {
+		Errors []struct{ Code, Detail string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict || len(body.Errors) != 1 || body.Errors[0].Code != "saved_plan_stale" ||
+		body.Errors[0].Detail != "The workspace state changed after planning. Start a new plan before applying." {
+		t.Fatalf("re-queue = %d %s, want 409 saved_plan_stale asking for a new plan", rec.Code, rec.Body.String())
+	}
+	if got := f.status(t, run); got != models.RunStatusErrored {
+		t.Errorf("the refused run is %s, want errored", got)
+	}
+}

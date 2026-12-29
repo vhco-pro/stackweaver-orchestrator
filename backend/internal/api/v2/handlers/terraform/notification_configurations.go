@@ -66,17 +66,26 @@ func ncError(c *gin.Context, status int, title, detail string) {
 
 // ncRequest is the JSON:API create/update body (type: notification-configurations).
 type ncRequest struct {
+	Data notificationConfigurationData `json:"data"`
+}
+
+type notificationConfigurationData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name            *string  `json:"name"`
+		DestinationType *string  `json:"destination-type"`
+		URL             *string  `json:"url"`
+		Token           *string  `json:"token"`
+		Enabled         *bool    `json:"enabled"`
+		Triggers        []string `json:"triggers"`
+		EmailAddresses  []string `json:"email-addresses"`
+	} `json:"attributes"`
+}
+
+type updateNotificationConfigurationRequest struct {
 	Data struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name            *string  `json:"name"`
-			DestinationType *string  `json:"destination-type"`
-			URL             *string  `json:"url"`
-			Token           *string  `json:"token"`
-			Enabled         *bool    `json:"enabled"`
-			Triggers        []string `json:"triggers"`
-			EmailAddresses  []string `json:"email-addresses"`
-		} `json:"attributes"`
+		notificationConfigurationData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -153,8 +162,8 @@ func (h *NotificationConfigurationHandlerV2) authWorkspace(c *gin.Context, works
 // leaves the rest as they are. On create that means an absent `enabled` stays false, which is the
 // default the TFE API documents for the attribute (go-tfe refuses to send a create without it, and
 // the tfe provider's own default is false).
-func (h *NotificationConfigurationHandlerV2) applyAttributes(nc *models.NotificationConfiguration, req *ncRequest) error {
-	a := req.Data.Attributes
+func (h *NotificationConfigurationHandlerV2) applyAttributes(nc *models.NotificationConfiguration, data *notificationConfigurationData) error {
+	a := data.Attributes
 	if a.Name != nil {
 		nc.Name = *a.Name
 	}
@@ -257,7 +266,7 @@ func (h *NotificationConfigurationHandlerV2) buildFromRequest(c *gin.Context) (*
 		return nil, false
 	}
 	nc := &models.NotificationConfiguration{}
-	if err := h.applyAttributes(nc, &req); err != nil {
+	if err := h.applyAttributes(nc, &req.Data); err != nil {
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to prepare notification configuration")
 		return nil, false
 	}
@@ -459,13 +468,16 @@ func (h *NotificationConfigurationHandlerV2) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req ncRequest
+	var req updateNotificationConfigurationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		ncError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, nc.ID, "resource") {
+		return
+	}
 	loaded := *nc
-	if err := h.applyAttributes(nc, &req); err != nil {
+	if err := h.applyAttributes(nc, &req.Data.notificationConfigurationData); err != nil {
 		ncError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to prepare notification configuration")
 		return
 	}

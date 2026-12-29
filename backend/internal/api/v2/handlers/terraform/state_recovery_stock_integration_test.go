@@ -5,6 +5,7 @@
 package terraform
 
 import (
+	"bytes"
 	"crypto/md5" //nolint:gosec // TFE requires the MD5 of the uploaded bytes
 	"crypto/sha256"
 	"encoding/base64"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -350,6 +352,39 @@ terraform {
 	rebound := authorize(fmt.Sprintf(`,"recovery_id":%q`, authz.RecoveryID), generation, profileName)
 	if err := f.db.Take(&op, "id = ?", rebound.RecoveryID).Error; err != nil || op.CredentialID == originalKey {
 		t.Fatalf("recovery credential was not rotated: %v", err)
+	}
+	if firstState && !interrupted && !switchProfile {
+		version, err := versions.GetLatest(f.workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := version.ObjectKey()
+		stored, err := f.store.Get(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.Delete(t.Context(), key); err != nil {
+			t.Fatal(err)
+		}
+		var logs bytes.Buffer
+		logger.InitWithOptions(logger.Options{Output: &logs})
+		defer logger.Init("")
+		body := call(rebound.Token, http.MethodPost, settle, "", http.StatusConflict)
+		_, detail := runnercontract.DecodeError(body)
+		if detail != "The state object is missing. Ask your administrator to restore it from the object storage backup." {
+			t.Fatalf("settling with missing state returned %q", detail)
+		}
+		if owner := "Missing state object for workspace " + f.workspace.ID; strings.Count(logs.String(), key) != 1 || !strings.Contains(logs.String(), owner) {
+			t.Errorf("settlement log: want one entry for %s with key %q, got %s", owner, key, logs.String())
+		}
+		call(operator, http.MethodGet, discovery, "", http.StatusConflict)
+		var pending models.RunnerMutationAttempt
+		if err := f.db.Take(&pending, "id = ?", hold.ID).Error; err != nil || pending.SettledAt != nil {
+			t.Fatalf("recovery hold must remain unsettled: settled at %v, error %v", pending.SettledAt, err)
+		}
+		if err := f.store.Put(t.Context(), key, stored); err != nil {
+			t.Fatal(err)
+		}
 	}
 	first := call(rebound.Token, http.MethodPost, settle, "", http.StatusOK)
 	second := call(rebound.Token, http.MethodPost, settle, "", http.StatusOK)

@@ -335,7 +335,10 @@ func (h *WorkspaceHandlerV2) moveWorkspace(c *gin.Context, tx *gorm.DB, routed *
 		return nil, false, err
 	}
 	if req.wsTagsPresent() {
-		bindings := req.Data.Relationships.TagBindings.bindings()
+		bindings := req.tagBindings()
+		if apierror.TagBindingsRefused(c, bindings, "/data/relationships/tag-bindings") {
+			return nil, false, errWorkspaceMoveAnswered
+		}
 		if err := repository.NewTagBindingRepository(tx).ReplaceForWorkspace(proposed.ID, bindings); err != nil {
 			return nil, false, fmt.Errorf("replacing the workspace's tag bindings: %w", err)
 		}

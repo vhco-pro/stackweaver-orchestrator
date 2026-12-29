@@ -137,11 +137,11 @@ func (f *registryStorageFixture) moduleRequest(t *testing.T, module *models.Modu
 	return publishFormRequest(t, path, map[string]string{"version": version}, map[string][]byte{"file": archive})
 }
 
-func (f *registryStorageFixture) providerRequest(t *testing.T, provider *models.Provider, arch string, binary []byte, armored bool) (*http.Request, int64) {
+func (f *registryStorageFixture) providerRequest(t *testing.T, provider *models.Provider, arch string, binary []byte, armored bool, previousChecksums ...string) (*http.Request, int64) {
 	t.Helper()
 	path := fmt.Sprintf("/api/v2/organizations/%s/registry-providers/%s/%s/%s/versions/1.0.0/platforms", f.org.Name, provider.RegistryName, provider.Namespace, provider.Name)
 	filename := "terraform-provider-" + provider.Name + "_1.0.0_linux_" + arch + ".zip"
-	shasums := fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(binary), filename)
+	shasums := fmt.Appendf([]byte(strings.Join(previousChecksums, "")), "%x  %s\n", sha256.Sum256(binary), filename)
 	sig := f.sign(shasums, armored)
 	return providerPlatformRequest(t, path, arch, filename, f.keyID, "5.0", binary, shasums, sig), int64(len(binary) + len(shasums) + len(sig))
 }
@@ -246,13 +246,16 @@ func TestRegistryStorageLimit_RefusesAPublishPastIt(t *testing.T) {
 					sizeFromArchive = limitForRebuiltArchive(t, f.db, f.org.ID, delta)
 				} else {
 					provider = f.provider(t, "boundary")
+					var previousChecksums string
 					if kind == "second platform" {
-						first, _ := f.providerRequest(t, provider, "amd64", []byte("first binary"), false)
+						firstBinary := []byte("first binary")
+						first, _ := f.providerRequest(t, provider, "amd64", firstBinary, false)
 						if rec := serveRegistryPublish(router, first); rec.Code != http.StatusCreated {
 							t.Fatalf("publishing the first platform returned %d %s", rec.Code, rec.Body.String())
 						}
+						previousChecksums = fmt.Sprintf("%x  terraform-provider-%s_1.0.0_linux_amd64.zip\n", sha256.Sum256(firstBinary), provider.Name)
 					}
-					req, size = f.providerRequest(t, provider, "arm64", []byte("second binary"), true)
+					req, size = f.providerRequest(t, provider, "arm64", []byte("second binary"), true, previousChecksums)
 				}
 				before, keysBefore := registryStorageState(t, f.db, f.org.ID, store)
 				var used int64

@@ -296,6 +296,7 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 
 type UpdateRegistryModuleRequest struct {
 	Data *struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
 			VCSConnectionID jsonapi.NotNull[uuid.UUID] `json:"vcs_connection_id,omitempty"`
@@ -325,6 +326,9 @@ func (h *RegistryPublishingHandler) UpdateModule(c *gin.Context) {
 	}
 	var req UpdateRegistryModuleRequest
 	if !jsonapi.BindDocument(c, &req, "registry-modules") {
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, module.ID) {
 		return
 	}
 	attrs := req.Data.Attributes

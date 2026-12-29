@@ -665,11 +665,10 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 		attributes.CompletedAt = jsonapi.FormatTime(*run.CompletedAt)
 	}
 	attributes.ErrorMessage = run.ErrorMessage
-	// Protected plan delivery hides an executor's error, which can carry private diagnostics. An
-	// error the server wrote itself carries none and says why the run stopped, so it stays readable.
-	if ProtectedPlanDeliveryEnabled() && run.ErrorMessage != models.RunErrorUnreadEmptyApplyPlan &&
-		run.ErrorMessage != models.RunErrorCaptureLinkChanged &&
-		run.ErrorMessage != repository.RunErrorNoMatchingEngineVersion {
+	// Protected plan delivery hides an executor's error, which can carry private diagnostics.
+	if reason := serverRunError(run); reason != "" {
+		attributes.ErrorMessage = reason
+	} else if ProtectedPlanDeliveryEnabled() {
 		attributes.ErrorMessage = ""
 		if run.Status == models.RunStatusErrored {
 			attributes.ErrorMessage = "Execution failed. Private diagnostics are available to authorized readers."
@@ -1198,6 +1197,31 @@ func (h *RunHandlerV2) authorizeRun(c *gin.Context, runID, level string) (*model
 // authorizeRunAs is authorizeRun for a route that names an object of the run: missing is what that route
 // answers for an ID that names nothing.
 func (h *RunHandlerV2) authorizeRunAs(c *gin.Context, runID, level, missing string) (*models.Run, bool) {
+	return h.authorizeRunUsing(c, runID, level, missing, h.runRepo.GetByID)
+}
+
+// authorizeRunMetadata is authorizeRun for a route that shows no plan content, so it also answers for a
+// run whose saved plan output cannot be opened.
+func (h *RunHandlerV2) authorizeRunMetadata(c *gin.Context) (*models.Run, bool) {
+	return h.authorizeRunUsing(c, c.Param("id"), "read", "Run not found", h.runRepo.WithContext(c.Request.Context()).GetLiveRunWithoutPlan)
+}
+
+// authorizeRunPhase is authorizeRun for a phase of the run, whose status and log URL do not need the
+// plan. planReadable is false for a run without its plan output, because it cannot be opened.
+func (h *RunHandlerV2) authorizeRunPhase(c *gin.Context) (run *models.Run, planReadable, ok bool) {
+	planReadable = true
+	run, ok = h.authorizeRunUsing(c, c.Param("id"), "read", "Run not found", func(id string) (*models.Run, error) {
+		run, err := h.runRepo.GetByID(id)
+		if errors.Is(err, models.ErrUnreadablePlanOutput) {
+			planReadable = false
+			return h.runRepo.WithContext(c.Request.Context()).GetLiveRunWithoutPlan(id)
+		}
+		return run, err
+	})
+	return run, planReadable, ok
+}
+
+func (h *RunHandlerV2) authorizeRunUsing(c *gin.Context, runID, level, missing string, load func(string) (*models.Run, error)) (*models.Run, bool) {
 	if runID == "" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid run ID")
 		return nil, false
@@ -1207,7 +1231,7 @@ func (h *RunHandlerV2) authorizeRunAs(c *gin.Context, runID, level, missing stri
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return nil, false
 	}
-	run, err := h.runRepo.GetByID(runID)
+	run, err := load(runID)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
 		return nil, false
@@ -1269,12 +1293,27 @@ func isCloudIntegration(header string) bool { return header == "cloud" }
 // Get returns a single run by ID (TFE-compatible)
 // GET /api/v2/runs/:id
 func (h *RunHandlerV2) Get(c *gin.Context) {
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	repo := h.runRepo.WithContext(c.Request.Context())
+	run, ok := h.authorizeRunUsing(c, c.Param("id"), "read", "Run not found", repo.GetLiveRunWithoutPlan)
 	if !ok {
 		return
 	}
 
-	keys, err := h.runRepo.WithContext(c.Request.Context()).RunVariableKeys(run.ID)
+	hasChanges := false
+	if runReportsChanges(run.Operation, run.Status) {
+		var err error
+		hasChanges, err = repo.LivePlanIndicatesChanges(run.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
+			return
+		}
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return
+		}
+	}
+
+	keys, err := repo.RunVariableKeys(run.ID)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
@@ -1305,6 +1344,7 @@ func (h *RunHandlerV2) Get(c *gin.Context) {
 		stageIDs = idsByRun[run.ID]
 	}
 	res := h.runResource(c, run, runTaskStageRelationship(stageIDs))
+	res.Attributes.HasChanges = hasChanges
 	res.Attributes.Variables = runVariableKeyList(keys)
 	if isCloudIntegration(c.GetHeader("X-Terraform-Integration")) {
 		waiting, err := stageRepo.AwaitsOverride(run.ID)
@@ -1330,7 +1370,7 @@ func (h *RunHandlerV2) GetOutputs(c *gin.Context) {
 		return
 	}
 
-	run, err := h.runRepo.GetByID(id)
+	run, err := h.runRepo.GetWorkspaceRun(c.Request.Context(), id)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Run not found")
 		return
@@ -1476,7 +1516,7 @@ func summarizePlan(output models.PlanOutput) planSummary {
 // GetPlan returns the plan output for a run (TFE-compatible)
 // GET /api/v2/runs/:id/plan
 func (h *RunHandlerV2) GetPlan(c *gin.Context) {
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	run, planReadable, ok := h.authorizeRunPhase(c)
 	if !ok {
 		return
 	}
@@ -1484,6 +1524,13 @@ func (h *RunHandlerV2) GetPlan(c *gin.Context) {
 	summary := summarizePlan(run.PlanOutput)
 	resourceAdditions, resourceChanges, resourceDestructions := summary.additions, summary.changes, summary.destructions
 	resourceImports, hasChanges := summary.imports, summary.hasChanges
+	if !planReadable {
+		var err error
+		if hasChanges, err = h.runRepo.WithContext(c.Request.Context()).LivePlanIndicatesChanges(run.ID); err != nil {
+			apierror.Internal(c, "Reading whether the plan has changes", err)
+			return
+		}
+	}
 
 	// The plan's own status: finished once the plan finished, whatever happened to the run after
 	// (planPhase). go-tfe's plan log reader stops streaming at finished, errored, canceled or
@@ -1585,7 +1632,7 @@ func runHasApplyPhase(op models.RunOperation) bool {
 // Apply ID = Run ID, for every run
 func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	// Apply ID = Run ID (same pattern as Plan ID = Run ID)
-	stored, ok := h.authorizeRun(c, c.Param("id"), "read")
+	stored, _, ok := h.authorizeRunPhase(c)
 	if !ok {
 		return
 	}
@@ -1807,7 +1854,7 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 	logger.Infof("[LOGS DEBUG] GetLogs called for run ID: %s", c.Param("id"))
 
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	run, ok := h.authorizeRunMetadata(c)
 	if !ok {
 		return
 	}
@@ -1936,7 +1983,7 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 	logger.Infof("[LOGS DEBUG] GetPlanLogs called for run ID: %s", c.Param("id"))
 
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	run, ok := h.authorizeRunMetadata(c)
 	if !ok {
 		return
 	}
@@ -2013,7 +2060,7 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 	logger.Infof("[LOGS DEBUG] GetApplyLogs called for run ID: %s", c.Param("id"))
 
-	run, ok := h.authorizeRun(c, c.Param("id"), "read")
+	run, ok := h.authorizeRunMetadata(c)
 	if !ok {
 		return
 	}
@@ -2122,7 +2169,7 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		confirmable := confirmableRunStatuses
 		// A run whose apply was lost with its launcher is re-queued here, by a person, and never on
 		// its own (#933, decision 16): it goes back to its apply phase, unclaimed, and its saved plan
-		// is applied as a new attempt. The executor refuses the plan if the state moved meanwhile.
+		// is applied as a new attempt, unless the state moved since the plan was made.
 		lostApply := planRun.Status == models.RunStatusErrored && planRun.ErrorMessage == repository.LostDuringApply
 		// No apply starts on a locked workspace, and the run keeps waiting for its confirmation. A lock
 		// taken after this check still holds the apply back when a launcher claims it.
@@ -2132,6 +2179,11 @@ func (h *RunHandlerV2) Apply(c *gin.Context) {
 		}
 		if lostApply {
 			ok, err := h.runRepo.WithContext(c.Request.Context()).RequeueLostApply(planRun.ID)
+			if errors.Is(err, repository.ErrStateGenerationMoved) {
+				// The run page reads the code to ask for a new plan instead of a re-queue.
+				jsonapi.WriteCodedError(c, http.StatusConflict, "saved_plan_stale", "Saved Plan State Changed", repository.StalePlanRefusal)
+				return
+			}
 			if err != nil {
 				if apierror.StateMutationConflict(c, err) {
 					return
@@ -2392,16 +2444,16 @@ func (h *RunHandlerV2) ForceCancel(c *gin.Context) {
 
 // mayRemoveLock reports whether the caller may remove workspace's lock: their own with the lock
 // permission, as Unlock allows, or anyone's with admin access, as ForceUnlock allows. holder is the
-// only user whose lock they may remove, nil for anyone's.
-func (h *RunHandlerV2) mayRemoveLock(c *gin.Context, workspace *models.Workspace) (allowed bool, holder *uuid.UUID, err error) {
+// only holder whose lock they may remove, nil for anyone's.
+func (h *RunHandlerV2) mayRemoveLock(c *gin.Context, workspace *models.Workspace) (allowed bool, holder *repository.LockHolder, err error) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		return false, nil, err
 	}
 	ctx := c.Request.Context()
-	if workspace.LockedBy != nil && *workspace.LockedBy == user.ID {
+	if caller := lockHolder(c, user); caller.Holds(workspace) {
 		allowed, err = h.rbacService.CheckWorkspaceLockingPermission(ctx, user.ID, workspace.ID, workspace.ProjectID)
-		return allowed, &user.ID, err
+		return allowed, &caller, err
 	}
 	allowed, err = h.rbacService.CheckWorkspaceAdminPermission(ctx, user.ID, workspace.ID, workspace.ProjectID)
 	return allowed, nil, err
@@ -2441,7 +2493,7 @@ func (h *RunHandlerV2) ForceExecute(c *gin.Context) {
 		return
 	}
 	if !mayUnlock {
-		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The workspace is locked by a different user. Force-executing this run removes that lock, which requires admin access to the workspace")
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "The workspace is locked by a different user or token. Force-executing this run removes that lock, which requires admin access to the workspace")
 		return
 	}
 	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, holder)

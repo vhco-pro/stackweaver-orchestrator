@@ -449,7 +449,7 @@ func (h *StateVersionHandlerV2) Download(c *gin.Context) {
 			release = done
 			raw, err = h.stateService.ReadBoundedAdmittedVersionObject(ctx, tx, version.ID, limit)
 		}
-		if apierror.StatePublication(c, err) {
+		if apierror.StatePublication(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
 			return
 		}
 		if err != nil {
@@ -773,11 +773,11 @@ func decryptOutput(output *models.StateVersionOutput, cryptoSvc *crypto.CryptoSe
 		return nil
 	}
 	if cryptoSvc == nil {
-		return errors.New("the output is encrypted and no encryption key is configured")
+		return fmt.Errorf("decrypting the state output without a configured key: %w", state.ErrUnreadableState)
 	}
 	plain, err := cryptoSvc.Decrypt(output.Value)
 	if err != nil {
-		return fmt.Errorf("decrypting the output value: %w", err)
+		return fmt.Errorf("decrypting the state output: %w: %w", state.ErrUnreadableState, err)
 	}
 	output.Value, output.ValueEncrypted = plain, false
 	return nil
@@ -822,8 +822,7 @@ func (h *StateVersionHandlerV2) GetOutput(c *gin.Context) {
 		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view this output", "State version output not found")
 		return
 	}
-	if err := decryptOutput(output, h.outputCrypto()); err != nil {
-		apierror.Internal(c, "Failed to read the state version output", err)
+	if apierror.StateUnreadable(c, decryptOutput(output, h.outputCrypto())) {
 		return
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, buildMaterializedOutputs([]models.StateVersionOutput{*output}, false, nil)[0])
@@ -1019,7 +1018,7 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		return err == nil, err
 	})
 	switch {
-	case apierror.StateMutationConflict(c, err):
+	case apierror.StateMutationConflict(c, err), apierror.StateUnreadable(c, compareErr):
 		return
 	case errors.Is(err, repository.ErrStateSerialRegression):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "incoming state serial is older than the current state version")
@@ -1151,7 +1150,7 @@ func (h *StateVersionHandlerV2) RemoveResource(c *gin.Context) {
 	}
 
 	if err := h.stateService.RemoveResourceFromState(c.Request.Context(), workspaceID, req.Address); err != nil {
-		if apierror.StateMutationConflict(c, err) {
+		if apierror.StateMutationConflict(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
 			return
 		}
 		// Check if it's a "not found" error
@@ -1306,11 +1305,13 @@ func ensureProcessed(c *gin.Context, svc *state.Service, v *models.StateVersion,
 	return nil
 }
 
-// answeredProcessing answers 503 for a version that could not be processed. It reports false, and
-// writes nothing, when err is nil.
+// answeredProcessing reports why a state version could not be processed. It writes nothing if err is nil.
 func answeredProcessing(c *gin.Context, v *models.StateVersion, err error) bool {
 	if err == nil {
 		return false
+	}
+	if apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
+		return true
 	}
 	logger.Warnf("Processing state version %s: %v", v.ID, err)
 	if errors.Is(err, state.ErrPublicationCapacity) {

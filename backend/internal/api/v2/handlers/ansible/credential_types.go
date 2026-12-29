@@ -73,14 +73,30 @@ type credentialTypeWrite struct {
 
 // CredentialTypeRequest is the document that creates or changes a credential type.
 type CredentialTypeRequest struct {
+	Data *credentialTypeData `json:"data" binding:"required"`
+}
+
+type credentialTypeData struct {
+	Type       string              `json:"type"`
+	Attributes credentialTypeWrite `json:"attributes"`
+}
+
+type updateCredentialTypeRequest struct {
 	Data *struct {
-		Type       string              `json:"type"`
-		Attributes credentialTypeWrite `json:"attributes"`
+		credentialTypeData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
 }
 
 // PrimaryType implements jsonapi.TypedDocument.
 func (r *CredentialTypeRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
+}
+
+func (r *updateCredentialTypeRequest) PrimaryType() (string, bool) {
 	if r.Data == nil {
 		return "", false
 	}
@@ -186,16 +202,17 @@ func (h *CredentialTypeHandler) writeError(c *gin.Context, err error) {
 
 // bind reads the document of a write and checks its name and description. It answers and returns false
 // on a refusal.
-func (h *CredentialTypeHandler) bind(c *gin.Context, req *CredentialTypeRequest) bool {
+func bindCredentialType(c *gin.Context, req jsonapi.TypedDocument) bool {
 	unknown, ok := jsonapi.ReadUnknownMembers(c, "name", "description", "inputs", "injectors")
-	if !ok || !jsonapi.BindDocument(c, req, credentialTypeResource) || unknown.Refuse(c) {
-		return false
-	}
+	return ok && jsonapi.BindDocument(c, req, credentialTypeResource) && !unknown.Refuse(c)
+}
+
+func (w credentialTypeWrite) validate(c *gin.Context) bool {
 	refuse := func(attribute, detail string) bool {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", attribute, detail)
 		return false
 	}
-	if name := req.Data.Attributes.Name; name != nil {
+	if name := w.Name; name != nil {
 		switch {
 		case strings.TrimSpace(*name) == "":
 			return refuse("name", "name must not be empty")
@@ -205,7 +222,7 @@ func (h *CredentialTypeHandler) bind(c *gin.Context, req *CredentialTypeRequest)
 			return refuse("name", "name must not contain a NUL character")
 		}
 	}
-	if description := req.Data.Attributes.Description; description != nil && strings.ContainsRune(*description, 0) {
+	if description := w.Description; description != nil && strings.ContainsRune(*description, 0) {
 		return refuse("description", "description must not contain a NUL character")
 	}
 	return true
@@ -248,7 +265,7 @@ func (h *CredentialTypeHandler) Create(c *gin.Context) {
 		return
 	}
 	var req CredentialTypeRequest
-	if !h.bind(c, &req) {
+	if !bindCredentialType(c, &req) || !req.Data.Attributes.validate(c) {
 		return
 	}
 	attributes := req.Data.Attributes
@@ -307,8 +324,11 @@ func (h *CredentialTypeHandler) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req CredentialTypeRequest
-	if !h.bind(c, &req) {
+	var req updateCredentialTypeRequest
+	if !bindCredentialType(c, &req) || !req.Data.Attributes.validate(c) {
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, credentialType.ID) {
 		return
 	}
 	updated, err := h.types.UpdateLocked(credentialType.ID, func(stored *models.AnsibleCredentialType) error {

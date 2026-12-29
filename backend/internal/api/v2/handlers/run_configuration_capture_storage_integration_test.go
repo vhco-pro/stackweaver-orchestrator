@@ -92,7 +92,7 @@ func TestConfigurationCapture_ALateWriteNeverReplacesTheAcceptedCapture(t *testi
 		if err := f.db.First(&reloaded, "id = ?", run.ID).Error; err != nil {
 			t.Fatal(err)
 		}
-		got, err := f.h.configTarball(t.Context(), &reloaded)
+		got, _, err := f.h.configTarball(t.Context(), &reloaded)
 		if err != nil {
 			t.Fatalf("reading the run's configuration: %v", err)
 		}

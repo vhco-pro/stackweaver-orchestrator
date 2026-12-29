@@ -114,6 +114,7 @@ type CreateHostRequest struct {
 // UpdateHostRequest represents the request to update a host
 type UpdateHostRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name        *string                    `json:"name"`
@@ -286,6 +287,9 @@ func (h *HostHandler) Update(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-hosts" {
 		jsonapi.WriteWrongType(c, "ansible-hosts", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, id) {
 		return
 	}
 	if !req.Data.Attributes.Port.accepted(c) {

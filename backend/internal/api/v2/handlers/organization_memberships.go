@@ -424,9 +424,7 @@ func (h *OrganizationMembershipHandlerV2) GetByID(c *gin.Context) {
 // Update updates an organization membership role by ID
 // PATCH /api/v2/organization-memberships/:id
 func (h *OrganizationMembershipHandlerV2) Update(c *gin.Context) {
-	memberIDStr := c.Param("id")
-
-	memberID, err := uuid.Parse(memberIDStr)
+	memberID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid membership ID format")
 		return
@@ -454,8 +452,8 @@ func (h *OrganizationMembershipHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	// Validate ID matches
-	if req.Data.ID != memberIDStr {
+	bodyID, err := uuid.Parse(req.Data.ID)
+	if err != nil || bodyID != memberID {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "ID in request body does not match URL parameter")
 		return
 	}

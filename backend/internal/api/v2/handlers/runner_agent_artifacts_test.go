@@ -420,7 +420,7 @@ func TestRunnerPlaybookSnapshot_Refusals(t *testing.T) {
 		{"API key that is not a runner token", "org", offered, http.StatusForbidden, "not a launcher token"},
 		{"no API key", "", offered, http.StatusUnauthorized, ""},
 		{"playbook never synced", "a1", f.seedJob(t, &neverSynced.ID, nil), http.StatusPreconditionFailed, "Start a new run"},
-		{"snapshot object missing from storage", "a1", f.seedSnapshotJob(t, objectGone, nil), http.StatusInternalServerError, ""},
+		{"snapshot object missing from storage", "a1", f.seedSnapshotJob(t, objectGone, nil), http.StatusConflict, "Sync the playbook"},
 		{"fresh playbook without an assignment", "a1", f.seedJob(t, &fresh.ID, nil), http.StatusPreconditionFailed, "Start a new run"},
 		{"playbook without a VCS connection", "a1", f.seedJob(t, &noVCS.ID, nil), http.StatusNotFound, ""},
 		{"job without a playbook", "a1", f.seedJob(t, nil, nil), http.StatusNotFound, ""},

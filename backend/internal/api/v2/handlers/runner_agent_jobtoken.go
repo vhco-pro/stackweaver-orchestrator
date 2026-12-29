@@ -402,10 +402,16 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return nil, false
 	}
+	var pull *models.ImagePull
+	if expected.Placed && placement.IdentityAttempt == attempt && placement.Identity != nil {
+		if saved := placement.Identity.ImagePull; saved != nil && !saved.Retrying && !saved.Failed {
+			pull = &saved.ImagePull
+		}
+	}
 	return &runnercontract.JobToken{
 		Token: raw, JobID: jobID, Attempt: attempt, Phase: phase, RunType: runType,
 		ExpiresAt: expiresAt.UTC(), ContractVersion: runnercontract.Version,
-		TimeoutSeconds: timeout, Pool: placementSettings, Identity: identity, Image: image,
+		TimeoutSeconds: timeout, Pool: placementSettings, Identity: identity, Image: image, ImagePull: pull,
 		RequiresIsolation: isolated,
 	}, true
 }

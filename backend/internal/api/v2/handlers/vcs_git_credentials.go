@@ -19,6 +19,7 @@ import (
 // GitConnectionUpdateRequest carries only the connection's mutable credential settings.
 type GitConnectionUpdateRequest struct {
 	Data *struct {
+		ID         string                        `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string                        `json:"type"`
 		Attributes GitConnectionUpdateAttributes `json:"attributes"`
 	} `json:"data" binding:"required"`
@@ -57,6 +58,9 @@ func (h *VCSConnectionHandlerV2) UpdateGenericGit(c *gin.Context) {
 	}
 	var body GitConnectionUpdateRequest
 	if !bindGitSecretDocument(c, &body) {
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, body.Data.ID, conn.ID) {
 		return
 	}
 	req := body.Data.Attributes

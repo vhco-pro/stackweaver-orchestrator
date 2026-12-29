@@ -92,6 +92,9 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 		if err != nil {
 			return "", false, err
 		}
+		if err := tx.Model(item).UpdateColumn("placement_identity", requeuedImagePull(req.ImagePull)).Error; err != nil {
+			return "", false, err
+		}
 		return models.JobTypeWorkItem, true, items.Requeue(item, req.ErrorMessage)
 	case strings.HasPrefix(id, "run-"):
 		var run models.Run
@@ -99,7 +102,7 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 			return "", false, err
 		}
 		if err := tx.Model(&models.Run{}).Where("id = ?", run.ID).
-			Updates(map[string]any{"status": models.RunStatusPending, "runner_id": nil, "dispatched_at": nil, "started_at": nil, "queued_at": time.Now()}).Error; err != nil {
+			Updates(map[string]any{"status": models.RunStatusPending, "runner_id": nil, "dispatched_at": nil, "started_at": nil, "queued_at": time.Now(), "placement_identity": requeuedImagePull(req.ImagePull)}).Error; err != nil {
 			return "", false, err
 		}
 		if err := repository.CloseUsageExecution(tx, []string{models.UsageKindPlan, models.UsageKindApply}, id, req.Attempt); err != nil {
@@ -127,11 +130,18 @@ func requeueUnplacedClaim(tx *gorm.DB, id string, req JobCompleteRequest) (model
 			return "", false, err
 		}
 		if err := tx.Model(&models.AnsibleJob{}).Where("id = ?", jobID).
-			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil}).Error; err != nil {
+			Updates(map[string]any{"status": models.AnsibleJobStatusPending, "runner_id": nil, "started_at": nil, "placement_identity": requeuedImagePull(req.ImagePull)}).Error; err != nil {
 			return "", false, err
 		}
 		return models.JobTypeAnsibleJob, true, repository.CloseUsageExecution(tx, []string{models.UsageKindAnsibleJob}, id, req.Attempt)
 	}
+}
+
+func requeuedImagePull(report *models.ImagePull) any {
+	if report == nil {
+		return repository.PlacementImagePullColumn(nil)
+	}
+	return repository.PlacementImagePullColumn(&models.PlacementImagePull{ImagePull: *report, Retrying: true})
 }
 
 // updateRunnerAfterClaim counts reservations as well as active work across all engines.

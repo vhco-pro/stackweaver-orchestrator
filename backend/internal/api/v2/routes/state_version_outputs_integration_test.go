@@ -145,8 +145,9 @@ func TestWorkspaceOutputsThroughTheWall(t *testing.T) {
 	}
 
 	// A value that cannot be decrypted is an error, never a null that reads as the output's value.
-	if rec := f.do(t, reader, http.MethodGet, "/api/v2/state-version-outputs/"+ids["sealed"], nil); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "canary") {
-		t.Errorf("an output that cannot be decrypted: %d %s, want 500 without the ciphertext", rec.Code, rec.Body.String())
+	if rec := f.do(t, reader, http.MethodGet, "/api/v2/state-version-outputs/"+ids["sealed"], nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "ENCRYPTION_KEY") || strings.Contains(rec.Body.String(), "canary") {
+		t.Errorf("an output that cannot be decrypted: %d %s, want 409 with key guidance and without the ciphertext", rec.Code, rec.Body.String())
 	}
 
 	// Without access to the outputs the read is refused, not answered as a workspace with none.

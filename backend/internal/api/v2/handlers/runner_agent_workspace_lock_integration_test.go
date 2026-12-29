@@ -103,7 +103,7 @@ func TestWorkspaceLock_RunsThatWriteStateDoNotStart(t *testing.T) {
 			if got.Status != tc.status || got.DispatchedAt != nil || got.RunnerID != nil {
 				t.Errorf("the refused start left the run %s, dispatched at %v, reserved by %v; want it waiting and unreserved", got.Status, got.DispatchedAt, got.RunnerID)
 			}
-			if ok, err := repository.NewWorkspaceRepository(f.db).Unlock(run.WorkspaceID, &by); err != nil || !ok {
+			if ok, err := repository.NewWorkspaceRepository(f.db).Unlock(run.WorkspaceID, &repository.LockHolder{UserID: by}); err != nil || !ok {
 				t.Fatalf("unlock: %v, %v", ok, err)
 			}
 			if code := start(); code != http.StatusOK {

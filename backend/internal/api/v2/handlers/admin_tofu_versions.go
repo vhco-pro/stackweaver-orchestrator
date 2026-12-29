@@ -255,6 +255,7 @@ func (h *AdminTofuVersionsHandler) Create(c *gin.Context) {
 
 type updateTerraformVersionRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Version          *string                `json:"version,omitempty"`
@@ -292,6 +293,9 @@ func (h *AdminTofuVersionsHandler) Update(c *gin.Context) {
 	var req updateTerraformVersionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid request", err.Error())
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, id, "resource") {
 		return
 	}
 

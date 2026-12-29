@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -320,6 +322,9 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 		}
 		version = latestVersion.Version
 	}
+	// A publish can replace the checksum pair as soon as we read it. Start the URL
+	// lifetime before the read so even a delayed metadata response cannot extend it.
+	issuedAt := time.Now()
 	providerVersion, err := h.providerService.GetProviderVersion(c.Request.Context(), provider.ID, version)
 	if err != nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider version not found")
@@ -358,7 +363,8 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 	// without registry credentials. Embed a short-TTL capability token (this request already
 	// passed the membership check above) so the stream endpoints authorize the install.
 	artifactQuery := ""
-	if tok := mintArtifactToken(artifactScope(namespace, name, version, providerVersion.ID)); tok != "" {
+	scope := artifactScope(namespace, name, version, providerVersion.ID)
+	if tok := mintArtifactToken(scope); tok != "" {
 		artifactQuery = "?token=" + tok
 	}
 
@@ -377,11 +383,19 @@ func (h *RegistryProviderHandler) DownloadProvider(c *gin.Context) {
 		Arch:                platform.Arch,
 		Filename:            platform.Filename,
 		DownloadURL:         fmt.Sprintf("%s/binary/%s/%s%s", base, osParam, arch, artifactQuery),
-		ShasumsURL:          base + "/sha256sums" + artifactQuery,
-		ShasumsSignatureURL: base + "/sha256sums.sig" + artifactQuery,
+		ShasumsURL:          providerChecksumURL(base, scope, "sha256sums", providerVersion.ShasumsPath, issuedAt),
+		ShasumsSignatureURL: providerChecksumURL(base, scope, "sha256sums.sig", providerVersion.ShasumsSigPath, issuedAt),
 		Shasum:              platform.Shasum,
 		SigningKeys:         SigningKeys{GPGPublicKeys: gpgKeys},
 	})
+}
+
+func providerChecksumURL(base, scope, artifact, object string, issuedAt time.Time) string {
+	target := base + "/" + artifact
+	if token := mintArtifactTokenAt(scope+"/"+artifact+"/"+object, issuedAt); object != "" && token != "" {
+		target += "?" + url.Values{"object": {object}, "token": {token}}.Encode()
+	}
+	return target
 }
 
 // DownloadBinary streams a provider zip: GET /v1/providers/:namespace/:name/:version/binary/:os/:arch.
@@ -417,42 +431,75 @@ func (h *RegistryProviderHandler) DownloadBinary(c *gin.Context) {
 
 // DownloadShasums streams the SHA256SUMS file: GET /v1/providers/:namespace/:name/:version/sha256sums.
 func (h *RegistryProviderHandler) DownloadShasums(c *gin.Context) {
-	pv, ok := h.versionForShasums(c)
+	key, ok := h.checksumObject(c, "sha256sums")
 	if !ok {
 		return
 	}
-	h.streamObject(c, pv.ShasumsPath, "text/plain", "SHA256SUMS")
+	h.streamObject(c, key, "text/plain", "SHA256SUMS")
 }
 
 // DownloadShasumsSig streams the detached signature: GET /v1/providers/:namespace/:name/:version/sha256sums.sig.
 func (h *RegistryProviderHandler) DownloadShasumsSig(c *gin.Context) {
-	pv, ok := h.versionForShasums(c)
+	key, ok := h.checksumObject(c, "sha256sums.sig")
 	if !ok {
 		return
 	}
-	h.streamObject(c, pv.ShasumsSigPath, "application/octet-stream", "SHA256SUMS.sig")
+	signature, err := h.storage.Get(c.Request.Context(), key)
+	if err != nil {
+		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Object not available")
+		return
+	}
+	binary, err := registry.BinaryDetachedSignature(signature)
+	if err != nil {
+		logger.Warnf("reading stored provider checksum signature: %v", err)
+		jsonapi.WriteRegistryError(c, http.StatusInternalServerError, "Reading the checksum signature failed")
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="SHA256SUMS.sig"`)
+	c.Data(http.StatusOK, "application/octet-stream", binary)
 }
 
-func (h *RegistryProviderHandler) versionForShasums(c *gin.Context) (*models.ProviderVersion, bool) {
+func (h *RegistryProviderHandler) checksumObject(c *gin.Context, artifact string) (string, bool) {
 	namespace, name, version := c.Param("namespace"), c.Param("name"), c.Param("version")
 	provider, err := h.providerService.GetProvider(c.Request.Context(), namespace, name)
 	if err != nil {
 		writeRegistryMissing(c, h.authService)
-		return nil, false
+		return "", false
 	}
 	pv := h.publishedVersion(c.Request.Context(), provider.ID, version)
+	if object, named := c.GetQuery("object"); named {
+		if pv != nil && object != "" &&
+			verifyArtifactToken(c.Query("token"), artifactScope(namespace, name, version, pv.ID)+"/"+artifact+"/"+object) {
+			return object, true
+		}
+		// The refusal of a private provider's object is the one for a provider that does not exist.
+		if !h.authorizeProviderRead(c, provider) {
+			return "", false
+		}
+		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Object not available")
+		return "", false
+	}
+
 	if !h.authorizeArtifact(c, provider, namespace, name, version, pv) {
-		return nil, false
+		return "", false
 	}
 	if pv == nil {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Provider version not found")
-		return nil, false
+		return "", false
 	}
 	if pv.ShasumsPath == "" {
 		jsonapi.WriteRegistryError(c, http.StatusNotFound, "SHA256SUMS not available for this version")
-		return nil, false
+		return "", false
 	}
-	return pv, true
+	key := pv.ShasumsPath
+	if artifact == "sha256sums.sig" {
+		key = pv.ShasumsSigPath
+	}
+	if key == "" {
+		jsonapi.WriteRegistryError(c, http.StatusNotFound, "Object not available")
+		return "", false
+	}
+	return key, true
 }
 
 // streamObject pipes an object-storage key to the response with the given content type and

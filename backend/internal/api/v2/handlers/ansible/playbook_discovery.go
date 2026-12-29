@@ -276,7 +276,9 @@ func (h *PlaybookHandler) ListPlaybookFiles(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
 			return
 		case err != nil:
-			jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+			if !apierror.WriteVCSRefusal(c, err) {
+				jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+			}
 			return
 		}
 	}

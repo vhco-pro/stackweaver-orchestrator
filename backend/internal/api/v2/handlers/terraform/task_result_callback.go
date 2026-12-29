@@ -34,6 +34,7 @@ const maxOutcomeBodyBytes = 1 << 20
 
 type taskCallbackDocument struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Status  string `json:"status"`
@@ -85,6 +86,9 @@ func (h *RunHandlerV2) TaskResultCallback(c *gin.Context) {
 	// TFE accepts both spellings of the type (its own SDKs disagree).
 	if t := doc.Data.Type; t != "task-results" && t != "task_results" && t != "" {
 		taskError(c, http.StatusUnprocessableEntity, "Invalid Type", "type must be task-results")
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, doc.Data.ID, tokenResultID, "resource") {
 		return
 	}
 	status := doc.Data.Attributes.Status

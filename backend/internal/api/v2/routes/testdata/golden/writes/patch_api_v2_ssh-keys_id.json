@@ -31,6 +31,10 @@
                 }
               }
             },
+            "id": {
+              "type": "string",
+              "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+            },
             "type": {
               "type": "string"
             }
@@ -42,7 +46,7 @@
       ]
     },
     "schema_source": "type",
-    "bound_type": "handlers.SSHKeyRequest"
+    "bound_type": "handlers.updateSSHKeyRequest"
   },
   "status": 200,
   "response": {

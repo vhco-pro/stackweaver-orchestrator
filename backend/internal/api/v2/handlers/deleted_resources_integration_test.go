@@ -193,7 +193,7 @@ func TestDeletedResources(t *testing.T) {
 	if err := f.db.Take(&restored, "id = ?", workspace.ID).Error; err != nil || restored.ProjectID != project.ID || !strings.Contains(restored.LockedReason, " by "+f.creator.Username) {
 		t.Fatalf("restored workspace = %+v, %v", restored, err)
 	}
-	if unlocked, err := workspaces.Unlock(workspace.ID, &f.creator.ID); !unlocked || err != nil {
+	if unlocked, err := workspaces.Unlock(workspace.ID, &repository.LockHolder{UserID: f.creator.ID}); !unlocked || err != nil {
 		t.Fatalf("unlocking restored workspace: %t, %v", unlocked, err)
 	}
 	if removed, err := projects.Tombstone(project.ID, f.creator.ID); !removed || err != nil {
@@ -221,7 +221,7 @@ func TestDeletedResources(t *testing.T) {
 	if err := f.db.Take(&restored, "id = ?", workspace.ID).Error; err != nil || restored.Name != "restored-app" || !restored.Locked {
 		t.Fatalf("restored workspace name = %q, locked = %t, %v", restored.Name, restored.Locked, err)
 	}
-	if unlocked, err := workspaces.Unlock(workspace.ID, &f.creator.ID); !unlocked || err != nil {
+	if unlocked, err := workspaces.Unlock(workspace.ID, &repository.LockHolder{UserID: f.creator.ID}); !unlocked || err != nil {
 		t.Fatalf("unlocking restored workspace: %t, %v", unlocked, err)
 	}
 	if removed, err := projects.Tombstone(project.ID, f.creator.ID); !removed || err != nil {
@@ -322,7 +322,7 @@ func TestDeletedResources(t *testing.T) {
 	}
 	call(http.MethodPost, orgRoot+"restore", f.creator.ID, "user", "", 200)
 	checkTokens(http.StatusUnauthorized)
-	if unlocked, err := workspaces.Unlock(retainedWorkspace.ID, &f.creator.ID); !unlocked || err != nil {
+	if unlocked, err := workspaces.Unlock(retainedWorkspace.ID, &repository.LockHolder{UserID: f.creator.ID}); !unlocked || err != nil {
 		t.Fatalf("unlocking restored workspace: %t, %v", unlocked, err)
 	}
 	if removed, err := orgs.Tombstone(org.ID, f.creator.ID); !removed || err != nil {

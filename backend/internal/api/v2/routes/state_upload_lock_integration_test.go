@@ -233,6 +233,187 @@ func TestStateUpload_NeedsTheCallersOwnLock(t *testing.T) {
 	}
 }
 
+// A lock is released by who took it, compared as the upload compares: the user, or the team or project a
+// token is judged as. Anyone else gets the conflict go-tfe recognises, and the lock stays.
+func TestWorkspaceUnlock_NeedsTheCallersOwnLock(t *testing.T) {
+	f := setupStateUpload(t)
+	writers := f.stateWriters(t)
+	asOwner := map[string]bool{"a user token": true, "an organization key": true}
+	for holder, holding := range writers {
+		for name, token := range writers {
+			t.Run("locked with "+holder+", unlocked with "+name, func(t *testing.T) {
+				if _, err := f.client(t, holding).Workspaces.Lock(t.Context(), f.wsInP.ID, tfe.WorkspaceLockOptions{Reason: tfe.String("freeze")}); err != nil {
+					t.Fatalf("lock: %v", err)
+				}
+				_, err := f.client(t, token).Workspaces.Unlock(t.Context(), f.wsInP.ID)
+				if name == holder || asOwner[name] && asOwner[holder] {
+					if err != nil || f.locked(t) {
+						t.Fatalf("the holder's unlock = %v, still locked %t", err, f.locked(t))
+					}
+					return
+				}
+				if !errors.Is(err, tfe.ErrWorkspaceLockedByUser) {
+					t.Errorf("unlock = %v, want ErrWorkspaceLockedByUser", err)
+				}
+				if !f.locked(t) {
+					t.Fatal("the lock is gone")
+				}
+				if _, err := f.client(t, holding).Workspaces.Unlock(t.Context(), f.wsInP.ID); err != nil {
+					t.Fatalf("the holder's unlock after the refusal: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// Force-executing a run removes the lock, so without admin access it takes the caller's own.
+func TestForceExecute_NeedsTheCallersOwnLockOrAdmin(t *testing.T) {
+	f := setupStateUpload(t)
+	writers := f.stateWriters(t)
+	user, team, scoped := writers["a user token"], writers["a team token with workspace write"], writers["a team-scoped key"]
+	for _, tc := range []struct {
+		name, holding, token string
+		want                 int
+	}{
+		{"a team token on its minter's lock", user, team, http.StatusForbidden},
+		{"a team-scoped key on another team's lock", team, scoped, http.StatusForbidden},
+		{"a team token on its own lock", team, team, http.StatusAccepted},
+		{"an administrator on a team's lock", team, user, http.StatusAccepted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := f.client(t, tc.holding).Workspaces.Lock(t.Context(), f.wsInP.ID, tfe.WorkspaceLockOptions{}); err != nil {
+				t.Fatalf("lock: %v", err)
+			}
+			run := models.Run{ID: "run-fx" + uuid.NewString()[:8] + "0000", WorkspaceID: f.wsInP.ID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply}
+			if err := f.h.db.Create(&run).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				f.h.db.Where("id = ?", run.ID).Delete(&models.Run{})
+				if _, err := repository.NewWorkspaceRepository(f.h.db).Unlock(f.wsInP.ID, nil); err != nil {
+					t.Error(err)
+				}
+			})
+			rec := f.do(t, tc.token, http.MethodPost, "/api/v2/runs/"+run.ID+"/actions/force-execute", nil)
+			if rec.Code != tc.want {
+				t.Errorf("force-execute = %d %s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+			if kept := tc.want != http.StatusAccepted; f.locked(t) != kept {
+				t.Errorf("locked = %t, want %t", !kept, kept)
+			}
+		})
+	}
+}
+
+// Both safe-delete routes refuse a workspace while a person or a run holds its lock, with the answer
+// go-tfe reads as ErrWorkspaceLockedCannotDelete, and delete it after the release. A force delete does not
+// read the lock.
+func TestSafeDelete_RefusesALockedWorkspace(t *testing.T) {
+	f := setupStateUpload(t)
+	owner, team := f.stateWriters(t)["a user token"], f.teamToken(t, "write")
+	client := f.client(t, owner)
+	workspaces, locks := repository.NewWorkspaceRepository(f.h.db), repository.NewStateLockRepository(f.h.db)
+	newWorkspace := func(t *testing.T) *models.Workspace {
+		t.Helper()
+		ws := &models.Workspace{ProjectID: f.project.ID, Name: "safe-delete-" + uuid.NewString()[:8]}
+		if err := f.h.db.Create(ws).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			f.h.db.Where("workspace_id = ?", ws.ID).Delete(&models.StateLock{})
+			if err := f.h.db.Unscoped().Where("id = ?", ws.ID).Delete(&models.Workspace{}).Error; err != nil {
+				t.Errorf("cleaning up workspace %s: %v", ws.ID, err)
+			}
+		})
+		return ws
+	}
+	lockByHand := func(t *testing.T, ws *models.Workspace) (release func()) {
+		t.Helper()
+		by := repository.LockHolder{UserID: f.owner.ID, Scope: "team:" + uuid.NewString()}
+		if ok, err := workspaces.Lock(ws.ID, by, "freeze", time.Now()); err != nil || !ok {
+			t.Fatalf("lock = %t, %v", ok, err)
+		}
+		return func() {
+			if ok, err := workspaces.Unlock(ws.ID, &by); err != nil || !ok {
+				t.Fatalf("unlock = %t, %v", ok, err)
+			}
+		}
+	}
+	holders := map[string]func(*testing.T, *models.Workspace) func(){
+		"a held workspace lock": lockByHand,
+		"a held state lock": func(t *testing.T, ws *models.Workspace) func() {
+			t.Helper()
+			lock := &models.StateLock{WorkspaceID: ws.ID, LockID: "held-" + uuid.NewString()[:8], Operation: "apply", ExpiresAt: time.Now().Add(time.Hour)}
+			if err := locks.AcquireLock(lock); err != nil {
+				t.Fatal(err)
+			}
+			return func() {
+				if err := locks.Delete(ws.ID, lock.LockID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		},
+	}
+	routes := map[string]func(ws *models.Workspace) error{
+		"by id": func(ws *models.Workspace) error { return client.Workspaces.SafeDeleteByID(t.Context(), ws.ID) },
+		"by name": func(ws *models.Workspace) error {
+			return client.Workspaces.SafeDelete(t.Context(), f.org.Name, ws.Name)
+		},
+	}
+	for holder, hold := range holders {
+		for route, remove := range routes {
+			t.Run(holder+", "+route, func(t *testing.T) {
+				ws := newWorkspace(t)
+				release := hold(t, ws)
+				if err := remove(ws); !errors.Is(err, tfe.ErrWorkspaceLockedCannotDelete) {
+					t.Errorf("safe delete = %v, want ErrWorkspaceLockedCannotDelete", err)
+				}
+				if _, err := workspaces.GetByID(ws.ID); err != nil {
+					t.Fatalf("the refused delete removed the workspace: %v", err)
+				}
+				release()
+				if err := remove(ws); err != nil {
+					t.Errorf("safe delete after the release = %v", err)
+				}
+			})
+		}
+	}
+	t.Run("the saved force-delete attribute does not skip the lock", func(t *testing.T) {
+		ws := newWorkspace(t)
+		if err := f.h.db.Model(ws).Update("force_delete", true).Error; err != nil {
+			t.Fatal(err)
+		}
+		lockByHand(t, ws)
+		if err := routes["by name"](ws); !errors.Is(err, tfe.ErrWorkspaceLockedCannotDelete) {
+			t.Errorf("safe delete = %v, want ErrWorkspaceLockedCannotDelete", err)
+		}
+	})
+	t.Run("a force delete", func(t *testing.T) {
+		ws := newWorkspace(t)
+		lockByHand(t, ws)
+		if err := client.Workspaces.DeleteByID(t.Context(), ws.ID); err != nil {
+			t.Errorf("force delete = %v", err)
+		}
+	})
+	t.Run("a caller who may not delete learns nothing of the lock", func(t *testing.T) {
+		ws := newWorkspace(t)
+		lockByHand(t, ws)
+		rec := f.do(t, team, http.MethodPost, "/api/v2/workspaces/"+ws.ID+"/actions/safe-delete", nil)
+		if rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "locked") {
+			t.Errorf("safe delete = %d %s, want a refusal that does not name the lock", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+func (f *stateUploadFixture) locked(t *testing.T) bool {
+	t.Helper()
+	workspace, err := repository.NewWorkspaceRepository(f.h.db).GetByID(f.wsInP.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workspace.Locked
+}
+
 // The state of a run that holds the workspace comes from its runner alone, on the runner's own route
 // (TestUploadState_TakesAStateFromAnApplyOnly). Nobody can lock the workspace meanwhile, so nobody can
 // push, with or without force, also once the state lock of a running apply has expired (#1450).

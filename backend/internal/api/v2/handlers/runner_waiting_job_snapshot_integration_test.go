@@ -845,21 +845,21 @@ func TestBoundSnapshot_UnreadableObject(t *testing.T) {
 	validator := f.source(t, token, job.ID).Validator
 	key := ansible.PlaybookCaptureKey(f.pb.ID, *job.PlaybookSnapshotUploadID)
 
-	wantStorageFailure := func(what string) {
+	wantStorageFailure := func(what string, status int, detail string) {
 		t.Helper()
 		rec := f.download(t, token, job.ID, validator)
-		if rec.Code != http.StatusInternalServerError || bytes.Contains(rec.Body.Bytes(), markedArchive(t, "s2")) {
-			t.Errorf("the download of a %s object returned %d %q, want 500", what, rec.Code, rec.Body.String())
+		if rec.Code != status || !strings.Contains(rec.Body.String(), detail) || bytes.Contains(rec.Body.Bytes(), markedArchive(t, "s2")) {
+			t.Errorf("the download of a %s object returned %d %q, want %d with detail %q", what, rec.Code, rec.Body.String(), status, detail)
 		}
 	}
 	if err := f.store.Delete(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
-	wantStorageFailure("missing")
+	wantStorageFailure("missing", http.StatusConflict, "Sync the playbook, then start a new job.")
 	if err := f.store.Put(t.Context(), key, markedArchive(t, "s2")); err != nil {
 		t.Fatal(err)
 	}
-	wantStorageFailure("replaced")
+	wantStorageFailure("replaced", http.StatusInternalServerError, "")
 	if source := f.source(t, token, job.ID); source.Commit != "s1" || source.Validator != validator {
 		t.Errorf("the job is now given %+v, want its own snapshot still named", source)
 	}

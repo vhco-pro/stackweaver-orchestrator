@@ -5,10 +5,14 @@ package vcsbinding
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -39,9 +43,20 @@ type repositoryLookup interface {
 	LookupRepository(context.Context, *models.VCSConnection, string, string) (vcs.Repository, error)
 }
 
+// errProviderUnanswered marks a lookup that says nothing about the submitted repository, because the
+// provider could not be asked about it.
+var errProviderUnanswered = errors.New("the VCS provider did not answer for the repository")
+
 // Resolve verifies a new binding before a handler takes its resource's write lock.
 func Resolve(c *gin.Context, providers ProviderSource, conn *models.VCSConnection, name string, supplied *string) (*vcs.RepositoryBinding, bool) {
 	binding, err := lookup(c.Request.Context(), providers, conn, name, supplied)
+	if errors.Is(err, errProviderUnanswered) {
+		if !apierror.WriteVCSRefusal(c, err) {
+			logger.Warnf("checking repository %q on VCS connection %s: %v", name, conn.ID, err)
+			jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+		}
+		return nil, false
+	}
 	if err != nil {
 		jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs-repository", err.Error())
 		return nil, false
@@ -80,12 +95,15 @@ func lookup(ctx context.Context, providers ProviderSource, conn *models.VCSConne
 		return nil, fmt.Errorf("repository %q must be named as owner/name", name)
 	}
 	found, err := resolver.LookupRepository(ctx, conn, owner, repo)
+	if err != nil && !vcs.RepositoryLookupAnswered(err) {
+		return nil, fmt.Errorf("%w: %w", errProviderUnanswered, err)
+	}
 	if err != nil || found.ID == "" || found.FullName == "" {
 		return nil, fmt.Errorf("the VCS connection could not resolve repository %q", name)
 	}
 	accountName, err := vcs.RepositoryAccountName(ctx, provider, conn)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errProviderUnanswered, err)
 	}
 	if !vcs.RepositoryInAccount(conn, accountName, found.FullName) {
 		return nil, fmt.Errorf("repository %q is outside the connected account", name)

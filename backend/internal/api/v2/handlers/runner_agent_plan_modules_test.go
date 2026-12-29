@@ -6,16 +6,22 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/executor"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
@@ -23,7 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 )
 
-func (f *agentPrepFixture) planModulesRouter(t *testing.T, store *snapshotStore) (*gin.Engine, *apikey.Service, *crypto.CryptoService) {
+func (f *agentPrepFixture) planModulesRouter(t *testing.T, store *requiredInputStore) (*gin.Engine, *apikey.Service, *crypto.CryptoService) {
 	t.Helper()
 	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
@@ -44,6 +50,7 @@ func (f *agentPrepFixture) planModulesRouter(t *testing.T, store *snapshotStore)
 		authed.POST("/jobs/:id/plan-modules", middleware.JobData(), h.UploadPlanModules)
 		authed.GET("/jobs/:id/plan-modules", middleware.JobData(), h.DownloadPlanModules)
 		authed.GET("/jobs/:id/artifacts", middleware.JobData(), h.GetJobArtifacts)
+		authed.POST("/jobs/:id/complete", middleware.JobData(), h.JobComplete)
 	}), svc, cs
 }
 
@@ -69,7 +76,7 @@ func digestOf(b []byte) string {
 // exactly it through the plan's checks.
 func TestPlanModules_FinalizeWithThePlan(t *testing.T) {
 	f := setupAgentPrepFixture(t)
-	store := newSnapshotStore()
+	store := &requiredInputStore{Client: newSnapshotStore()}
 	r, svc, cs := f.planModulesRouter(t, store)
 	run := f.seedRun(t, f.runnerA1)
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {
@@ -127,13 +134,61 @@ func TestPlanModules_FinalizeWithThePlan(t *testing.T) {
 	if late := rawPost(t, r, "apply-job", "/api/v2/runner/jobs/"+run.ID+"/plan-modules", modules); late.Code != http.StatusConflict {
 		t.Errorf("staging during apply: %d, want 409", late.Code)
 	}
+	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
+	if err := f.db.Model(run).Update("claim_recovery", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	var requests, reads atomic.Int32
+	store.read = func(ctx context.Context, objectKey string) ([]byte, error) {
+		if objectKey == key && reads.Add(1) == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return store.Client.Get(ctx, objectKey)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == ref.Path {
+			requests.Add(1)
+		}
+		req.Header.Set("X-Test-Key", "apply-job")
+		r.ServeHTTP(w, req)
+	}))
+	defer server.Close()
+	client := executor.NewClient(server.URL, "apply-job", f.runnerA1.ID.String())
+	validator := "\"" + ref.SHA256 + "\""
+	healthyCtx, stopHealthyRead := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stopHealthyRead()
+	if err := client.DownloadVerified(healthyCtx, *ref, validator, filepath.Join(t.TempDir(), "modules"), MaxPlanModulesBytes); err != nil || requests.Load() != 2 {
+		t.Fatalf("modules after outage: %d requests, error %v", requests.Load(), err)
+	}
+	if err := store.Delete(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	requests.Store(0)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	dest := filepath.Join(t.TempDir(), "missing-modules")
+	logs := captureStdout(t, func() {
+		err = client.DownloadVerified(ctx, *ref, validator, dest, MaxPlanModulesBytes)
+	})
+	assertMissingObjectLog(t, logs, "Missing saved plan modules archive for run "+run.ID, key)
+	const detail = "The saved plan modules archive is missing. Ask your administrator to restore it from the object storage backup."
+	var refusal *executor.StatusError
+	if requests.Load() != 1 || !errors.As(err, &refusal) || refusal.Code != http.StatusNotFound || refusal.Detail != detail {
+		t.Errorf("missing modules archive: %d requests, error %v, want one 404 with %q", requests.Load(), err, detail)
+	}
+	if err := client.Complete(ctx, run.ID, runnercontract.JobCompleteRequest{
+		Attempt: 2, Phase: "apply", Status: "failed", ExitCode: 1, ErrorMessage: "downloading the saved plan modules",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertPublicMissingInput(t, runnerDo(t, f.engineRunReader(t), "", http.MethodGet, "/api/v2/runs/"+run.ID, nil), detail)
 }
 
 // AC-11: a plan naming an archive that was never staged, or naming one that differs, finalizes
 // nothing; a plan naming none records no modules.
 func TestPlanModules_UnmatchedDigestFinalizesNothing(t *testing.T) {
 	f := setupAgentPrepFixture(t)
-	store := newSnapshotStore()
+	store := &requiredInputStore{Client: newSnapshotStore()}
 	r, svc, _ := f.planModulesRouter(t, store)
 	run := f.seedRun(t, f.runnerA1)
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {

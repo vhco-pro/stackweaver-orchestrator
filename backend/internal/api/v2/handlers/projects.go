@@ -221,7 +221,7 @@ type tagBindingsRel struct {
 	} `json:"tag-bindings,omitempty"`
 }
 
-// bindings extracts the tag bindings from the relationship (nil-safe).
+// bindings extracts the tag bindings from the relationship. It is nil when the request does not manage them.
 func (t *tagBindingsRel) bindings() []models.TagBinding {
 	if t == nil || t.TagBindings == nil {
 		return nil
@@ -253,40 +253,39 @@ type CreateProjectRequestV2 struct {
 
 // UpdateProjectRequestV2 uses JSON:API format (TFE-compatible)
 type UpdateProjectRequestV2 struct {
+	Data projectUpdateData `json:"data" binding:"required"`
+}
+
+type projectUpdateData struct {
+	Type       string `json:"type" binding:"required"` // Must be "projects"
+	Attributes struct {
+		Name        *string `json:"name,omitempty"`
+		Description *string `json:"description,omitempty"`
+		terraform.UnsupportedAutoDestroyOptions
+		// TFE tfe_project_settings: default workspace execution settings.
+		DefaultExecutionMode *string                  `json:"default-execution-mode,omitempty"`
+		DefaultAgentPoolID   jsonapi.Nullable[string] `json:"default-agent-pool-id,omitempty"`
+		// SettingOverwrites is computed by TFE; clearing a flag reverts to org defaults. Stackweaver
+		// has no org-default-settings yet, so `false` clears the project's own value (back to remote).
+		SettingOverwrites *projectSettingOverwritesReq `json:"setting-overwrites,omitempty"`
+		// Stackweaver extensions: the project's level of the level rule. Null, empty or zero inherits.
+		TofuVersion       *string                         `json:"tofu-version,omitempty"`
+		ProviderLockMode  terraform.ProviderLockModeInput `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
+		RunTimeout        *int                            `json:"run-timeout,omitempty"`
+		TofuRunImageID    jsonapi.Nullable[string]        `json:"tofu-run-image-id,omitempty"`
+		AnsibleRunImageID jsonapi.Nullable[string]        `json:"ansible-run-image-id,omitempty"`
+		IdentityBindingID jsonapi.Nullable[string]        `json:"identity-binding-id,omitempty"`
+		// The collections the project's jobs take from the job image.
+		AnsibleImageCollections *[]string `json:"ansible-image-collections,omitempty" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it."`
+	} `json:"attributes"`
+	Relationships *tagBindingsRel `json:"relationships,omitempty"`
+}
+
+type updateProjectByIDRequest struct {
 	Data struct {
-		Type       string `json:"type" binding:"required"` // Must be "projects"
-		Attributes struct {
-			Name        *string `json:"name,omitempty"`
-			Description *string `json:"description,omitempty"`
-			terraform.UnsupportedAutoDestroyOptions
-			// TFE tfe_project_settings: default workspace execution settings.
-			DefaultExecutionMode *string                  `json:"default-execution-mode,omitempty"`
-			DefaultAgentPoolID   jsonapi.Nullable[string] `json:"default-agent-pool-id,omitempty"`
-			// SettingOverwrites is computed by TFE; clearing a flag reverts to org defaults. Stackweaver
-			// has no org-default-settings yet, so `false` clears the project's own value (back to remote).
-			SettingOverwrites *projectSettingOverwritesReq `json:"setting-overwrites,omitempty"`
-			// Stackweaver extensions: the project's level of the level rule. Null, empty or zero inherits.
-			TofuVersion       *string                         `json:"tofu-version,omitempty"`
-			ProviderLockMode  terraform.ProviderLockModeInput `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
-			RunTimeout        *int                            `json:"run-timeout,omitempty"`
-			TofuRunImageID    jsonapi.Nullable[string]        `json:"tofu-run-image-id,omitempty"`
-			AnsibleRunImageID jsonapi.Nullable[string]        `json:"ansible-run-image-id,omitempty"`
-			IdentityBindingID jsonapi.Nullable[string]        `json:"identity-binding-id,omitempty"`
-			// The collections the project's jobs take from the job image.
-			AnsibleImageCollections *[]string `json:"ansible-image-collections,omitempty" doc:"Collections the project's Ansible jobs take from the job image instead of from the repository's requirements: at most 50 names, each namespace.name. Duplicates are removed and the list is stored sorted. The array replaces the stored list, and an empty array clears it. Omitted or null keeps it."`
-		} `json:"attributes"`
-		Relationships *tagBindingsRel `json:"relationships,omitempty"`
+		projectUpdateData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
-}
-
-// tagsPresent reports whether the request is managing tag bindings (the tag-bindings relationship is
-// present, or included tag-bindings were sent).
-func (r *CreateProjectRequestV2) tagsPresent() bool {
-	return r.Data.Relationships != nil && r.Data.Relationships.TagBindings != nil
-}
-
-func (r *UpdateProjectRequestV2) tagsPresent() bool {
-	return r.Data.Relationships != nil && r.Data.Relationships.TagBindings != nil
 }
 
 // formatProjectResponse formats a project in TFE-compatible JSON:API format
@@ -643,7 +642,11 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.WithContext(c.Request.Context()).Create(project); err != nil {
+	tags := req.Data.Relationships.bindings()
+	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+		return
+	}
+	if err := h.projectRepo.WithContext(c.Request.Context()).CreateWithTagBindings(project, tags); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
 			return
@@ -676,14 +679,6 @@ func (h *ProjectHandlerV2) Create(c *gin.Context) {
 				// This is a best-effort operation to ensure owners have access
 				_ = err // Explicitly ignore error - project creation should not fail if access grant fails
 			}
-		}
-	}
-
-	// TFE tag bindings: the provider sends the project's `tags` as a tag-bindings relation (key/value
-	// inline in the relationship data). Apply them if present.
-	if req.tagsPresent() {
-		if err := h.tagRepo.ReplaceForProject(project.ID, req.Data.Relationships.bindings()); err != nil {
-			_ = err // best-effort: don't fail project creation on a tag write
 		}
 	}
 
@@ -790,7 +785,11 @@ func (h *ProjectHandlerV2) Update(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.WithContext(c.Request.Context()).UpdateWithTagBindings(&loaded, project, req.Data.Relationships.bindings()); err != nil {
+	tags := req.Data.Relationships.bindings()
+	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+		return
+	}
+	if err := h.projectRepo.WithContext(c.Request.Context()).UpdateWithTagBindings(&loaded, project, tags); err != nil {
 		if repository.IsUniqueViolationOn(err, "idx_org_project") {
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Project with this name already exists in this organization")
 			return
@@ -928,15 +927,19 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	var req UpdateProjectRequestV2
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var patch updateProjectByIDRequest
+	if err := c.ShouldBindJSON(&patch); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	if req.Data.Type != "projects" {
+	if patch.Data.Type != "projects" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'projects'")
 		return
 	}
+	if !jsonapi.ValidatePatchUUID(c, patch.Data.ID, project.ID) {
+		return
+	}
+	req := UpdateProjectRequestV2{Data: patch.Data.projectUpdateData}
 
 	attrs := req.Data.Attributes
 	if attrs.RefuseAutoDestroy(c) {
@@ -975,7 +978,11 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	if err := h.projectRepo.WithContext(c.Request.Context()).Update(&loaded, project); err != nil {
+	tags := req.Data.Relationships.bindings()
+	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+		return
+	}
+	if err := h.projectRepo.WithContext(c.Request.Context()).UpdateWithTagBindings(&loaded, project, tags); err != nil {
 		if repository.IsUniqueViolationOn(err, "idx_org_project") {
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Project with this name already exists in this organization")
 			return
@@ -987,14 +994,7 @@ func (h *ProjectHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	// TFE tag bindings: replace the project's tags when the request manages them.
-	if req.tagsPresent() {
-		if err := h.tagRepo.ReplaceForProject(project.ID, req.Data.Relationships.bindings()); err != nil {
-			_ = err
-		}
-	}
-
-	// Record the committed row update, even when the tag replacement above failed.
+	// Record the committed update.
 	if h.recorder != nil {
 		ev := audit.ResourceEvent("update", "project", project.ID.String(), project.Name, map[string]interface{}{}, audit.Scope{OrganizationID: &org.ID, ProjectID: &project.ID}, audit.RequestMeta(c))
 		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {

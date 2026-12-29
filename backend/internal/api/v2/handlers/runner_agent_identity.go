@@ -60,10 +60,8 @@ func callerTokenExpiry(c *gin.Context) *time.Time {
 	return nil
 }
 
-// refuseWithoutIdentity answers an artifacts request whose job's configured identity cannot be
-// provided: the executor fails the job with err's sentence. A job left to run would act as whatever
-// identity its machine has.
-func refuseWithoutIdentity(c *gin.Context, jobID string, err error) {
+// refuseJobArtifacts tells the executor to fail the job with err's sentence.
+func refuseJobArtifacts(c *gin.Context, jobID string, err error) {
 	logger.Warnf("Job %s is not handed to its runner: %v", jobID, err)
 	jsonapi.WriteError(c, http.StatusConflict, "Conflict", err.Error())
 }
@@ -427,7 +425,7 @@ func refuseChangedTemplate(c *gin.Context, prepared, current *models.AnsibleJob)
 	if was == is || (was != nil && is != nil && *was == *is) {
 		return false
 	}
-	refuseWithoutIdentity(c, current.ID.String(), errors.New("the job's per-run identity could not be provided: its job template was deleted while the identity was prepared"))
+	refuseJobArtifacts(c, current.ID.String(), errors.New("the job's per-run identity could not be provided: its job template was deleted while the identity was prepared"))
 	return true
 }
 

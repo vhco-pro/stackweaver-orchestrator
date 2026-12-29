@@ -73,9 +73,18 @@ type runTaskAttributes struct {
 }
 
 type runTaskRequest struct {
+	Data runTaskData `json:"data"`
+}
+
+type runTaskData struct {
+	Type       string            `json:"type"`
+	Attributes runTaskAttributes `json:"attributes"`
+}
+
+type updateRunTaskRequest struct {
 	Data struct {
-		Type       string            `json:"type"`
-		Attributes runTaskAttributes `json:"attributes"`
+		runTaskData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -328,9 +337,12 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req runTaskRequest
+	var req updateRunTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		taskError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, t.ID, "resource") {
 		return
 	}
 	a := req.Data.Attributes

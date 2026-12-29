@@ -91,6 +91,8 @@ func setupSyncEntry(t *testing.T) *syncEntryFixture {
 	f.router.POST("/api/v2/organizations/:name/ansible/inventories", h.Create)
 	f.router.POST("/api/v2/ansible/inventories/:id/actions/sync", h.SyncInventory)
 	f.router.GET("/api/v2/ansible/inventories/:id", h.Get)
+	syncs := NewInventorySyncHandler(repository.NewAnsibleInventorySyncRepository(db), inventoryRepo, authService, rbacService)
+	f.router.GET("/api/v2/ansible/inventories/:id/syncs", syncs.List)
 	f.router.PATCH("/api/v2/ansible/inventories/:id", h.Update)
 	return f
 }
@@ -122,6 +124,44 @@ func (f *syncEntryFixture) state(t *testing.T, id uuid.UUID) (status, syncErr st
 func (f *syncEntryFixture) sync(t *testing.T, id uuid.UUID) (int, []byte) {
 	t.Helper()
 	return f.call(t, http.MethodPost, "/api/v2/ansible/inventories/"+id.String()+"/actions/sync", "")
+}
+
+func TestInventorySyncEntry_QueuedImagePullKeepsAttemptHistory(t *testing.T) {
+	f := setupSyncEntry(t)
+	inv := f.inventory(t, f.gitlab.ID, nil)
+	pull := &models.PlacementImagePull{
+		ImagePull: models.ImagePull{Image: "registry.example.test/platform/runner:1", Reason: "registry not reachable"},
+		Retrying:  true,
+	}
+	history := &models.AnsibleInventorySync{InventoryID: inv.ID, Status: models.InventorySyncStatusFailed, TriggeredBy: "manual", Error: pull.Message(true)}
+	item := &models.WorkItem{
+		OrganizationID: f.orgID, InventoryID: &inv.ID, Kind: models.WorkItemInventoryFileSync,
+		Status: models.WorkItemStatusPending, Attempt: 1,
+		Placement: models.JobPlacement{Identity: &models.PlacementIdentity{ImagePull: pull}},
+	}
+	for _, row := range []any{history, item} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.db.Delete(row).Error })
+	}
+	code, body := f.call(t, http.MethodGet, "/api/v2/ansible/inventories/"+inv.ID.String()+"/syncs", "")
+	var page struct {
+		Data []struct {
+			ID         string
+			Attributes InventorySyncAttributes
+		}
+		Meta InventorySyncListMeta
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &page) != nil {
+		t.Fatalf("inventory syncs returned HTTP %d: %s", code, body)
+	}
+	if len(page.Data) != 1 || page.Data[0].ID != history.ID.String() || page.Data[0].Attributes.Status != "failed" {
+		t.Errorf("sync attempt history = %+v, want the failed attempt", page.Data)
+	}
+	if waits := page.Meta.ImagePullWaits; len(waits) != 1 || waits[0] != pull.Message(false) {
+		t.Errorf("pending notices = %v, want %q", waits, pull.Message(false))
+	}
 }
 
 func TestInventorySyncEntry_ManualSyncRefusals(t *testing.T) {

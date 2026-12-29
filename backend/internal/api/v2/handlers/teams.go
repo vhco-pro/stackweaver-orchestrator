@@ -59,16 +59,25 @@ type CreateTeamRequestV2 struct {
 }
 
 type UpdateTeamRequestV2 struct {
+	Data teamUpdateData `json:"data" binding:"required"`
+}
+
+type teamUpdateData struct {
+	Type       string `json:"type" binding:"required"`
+	Attributes struct {
+		Name                       string                   `json:"name"`
+		Description                string                   `json:"description"`
+		Visibility                 string                   `json:"visibility"`
+		AllowMemberTokenManagement *bool                    `json:"allow-member-token-management"`
+		SSOTeamID                  jsonapi.Nullable[string] `json:"sso-team-id"`
+		OrganizationAccess         map[string]interface{}   `json:"organization-access"`
+	} `json:"attributes"`
+}
+
+type updateTeamByIDRequest struct {
 	Data struct {
-		Type       string `json:"type" binding:"required"`
-		Attributes struct {
-			Name                       string                   `json:"name"`
-			Description                string                   `json:"description"`
-			Visibility                 string                   `json:"visibility"`
-			AllowMemberTokenManagement *bool                    `json:"allow-member-token-management"`
-			SSOTeamID                  jsonapi.Nullable[string] `json:"sso-team-id"`
-			OrganizationAccess         map[string]interface{}   `json:"organization-access"`
-		} `json:"attributes"`
+		teamUpdateData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
 }
 
@@ -1067,7 +1076,7 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 		return
 	}
 
-	var req UpdateTeamRequestV2
+	var req updateTeamByIDRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
@@ -1076,6 +1085,9 @@ func (h *TeamHandlerV2) UpdateByID(c *gin.Context) {
 	// Validate JSON:API format
 	if req.Data.Type != "teams" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'teams'")
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, team.ID) {
 		return
 	}
 

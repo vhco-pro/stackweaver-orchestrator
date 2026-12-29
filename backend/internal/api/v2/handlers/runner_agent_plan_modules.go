@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -88,7 +89,7 @@ func (h *RunnerAgentHandler) readPlanModules(ctx context.Context, key string, di
 	}
 	archive, err := h.atRest().DecryptAtRest(data, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opening the saved plan's modules: %w: %w", errUnreadableSavedPlan, err)
 	}
 	sum := sha256.Sum256(archive)
 	if int64(len(archive)) != size || !bytes.Equal(sum[:], digest) {
@@ -179,9 +180,9 @@ func (h *RunnerAgentHandler) DownloadPlanModules(c *gin.Context) {
 	archive, err := h.readPlanModules(ctx, key, artifact.ModulesDigest, artifact.ModulesSizeBytes)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
-			jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "No modules archive for this run")
+			h.refuseMissingRunInput(c, run, http.StatusNotFound, "saved plan modules archive", key)
 		} else {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			h.writeRunInputError(c, run, err)
 		}
 		return
 	}

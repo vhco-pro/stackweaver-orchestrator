@@ -52,17 +52,26 @@ type workspaceTaskAttributes struct {
 }
 
 type workspaceTaskRequest struct {
+	Data workspaceTaskData `json:"data"`
+}
+
+type workspaceTaskData struct {
+	Type          string                  `json:"type"`
+	Attributes    workspaceTaskAttributes `json:"attributes"`
+	Relationships struct {
+		Task struct {
+			Data struct {
+				ID   string `json:"id"`
+				Type string `json:"type"`
+			} `json:"data"`
+		} `json:"task"`
+	} `json:"relationships"`
+}
+
+type updateWorkspaceTaskRequest struct {
 	Data struct {
-		Type          string                  `json:"type"`
-		Attributes    workspaceTaskAttributes `json:"attributes"`
-		Relationships struct {
-			Task struct {
-				Data struct {
-					ID   string `json:"id"`
-					Type string `json:"type"`
-				} `json:"data"`
-			} `json:"task"`
-		} `json:"relationships"`
+		workspaceTaskData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -240,9 +249,12 @@ func (h *WorkspaceRunTaskHandlerV2) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req workspaceTaskRequest
+	var req updateWorkspaceTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		taskError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, wt.ID, "resource") {
 		return
 	}
 	a := req.Data.Attributes

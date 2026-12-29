@@ -362,6 +362,7 @@ type CreateVariableSetRequestV2 struct {
 // Reference: https://developer.hashicorp.com/terraform/enterprise/api-docs/variable-sets#update-a-variable-set
 type UpdateVariableSetRequestV2 struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"Optional. A nonempty ID must match the variable set ID in the URL or the API returns HTTP 400."`
 		Type       string `json:"type" binding:"required"` // Must be "varsets"
 		Attributes struct {
 			Name        *string `json:"name,omitempty"`
@@ -1015,6 +1016,9 @@ func (h *VariableSetHandlerV2) UpdateVariableSet(c *gin.Context) {
 	// Validate JSON:API format
 	if req.Data.Type != "varsets" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'varsets'")
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, variableSet.ID, "variable") {
 		return
 	}
 
@@ -1775,9 +1779,7 @@ func (h *VariableSetHandlerV2) UpdateVariableSetVariable(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'vars'")
 		return
 	}
-
-	if req.Data.ID != "" && req.Data.ID != variableID {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.id must match the variable ID in the URL")
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, variableID, "variable") {
 		return
 	}
 

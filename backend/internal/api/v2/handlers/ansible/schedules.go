@@ -156,6 +156,7 @@ const schedulesType = "schedules"
 // left as it is.
 type UpdateScheduleRequest struct {
 	Data *struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name           *string                `json:"name"`
@@ -602,6 +603,9 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 
 	var req UpdateScheduleRequest
 	if !jsonapi.BindDocument(c, &req, schedulesType) {
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, existingSchedule.ID) {
 		return
 	}
 	attrs := req.Data.Attributes

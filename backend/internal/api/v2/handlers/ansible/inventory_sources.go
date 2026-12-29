@@ -177,6 +177,7 @@ type CreateInventorySourceRequest struct {
 // UpdateInventorySourceRequest represents the JSON:API request to update an inventory source
 type UpdateInventorySourceRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name               *string                       `json:"name"`
@@ -408,6 +409,9 @@ func (h *InventorySourceHandler) Update(c *gin.Context) {
 	}
 	if req.Data.Type != "inventory-sources" {
 		jsonapi.WriteWrongType(c, "inventory-sources", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, source.ID) {
 		return
 	}
 

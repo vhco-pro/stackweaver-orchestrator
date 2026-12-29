@@ -35,6 +35,7 @@ const imageCollectionsKey = "ansible-image-collections"
 
 type projectRoutesFixture struct {
 	router          *gin.Engine
+	db              *gorm.DB
 	org             *models.Organization
 	manager, reader *models.User
 }
@@ -54,6 +55,7 @@ func newProjectRoutesFixture(t *testing.T) *projectRoutesFixture {
 	}
 	sfx := uuid.NewString()[:8]
 	f := &projectRoutesFixture{
+		db:      db,
 		org:     &models.Organization{ID: uuid.New(), Name: "imgcol-" + sfx},
 		manager: &models.User{ID: uuid.New(), ZitadelSubject: "ic-mgr-" + sfx, Email: "ic-mgr-" + sfx + "@test.local"},
 		reader:  &models.User{ID: uuid.New(), ZitadelSubject: "ic-rd-" + sfx, Email: "ic-rd-" + sfx + "@test.local"},
@@ -78,6 +80,7 @@ func newProjectRoutesFixture(t *testing.T) *projectRoutesFixture {
 		db.Where("team_id IN ?", teams).Delete(&models.TeamOrganizationAccess{})
 		db.Where("team_id IN ?", teams).Delete(&models.TeamMember{})
 		db.Where("id IN ?", teams).Delete(&models.Team{})
+		db.Where("project_id IN (?)", db.Model(&models.Project{}).Select("id").Where("organization_id = ?", f.org.ID)).Delete(&models.TagBinding{})
 		db.Where("organization_id = ?", f.org.ID).Delete(&models.Project{})
 		db.Where("organization_id = ?", f.org.ID).Delete(&models.OrganizationMember{})
 		db.Where("id = ?", f.org.ID).Delete(&models.Organization{})

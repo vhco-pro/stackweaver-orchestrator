@@ -30,7 +30,7 @@ import (
 )
 
 func TestOutputsRead(t *testing.T) {
-	for _, mode := range []string{"missing", "capacity", "query", "success", "workspace-first", "restricted", "poll"} {
+	for _, mode := range []string{"missing", "capacity", "query", "success", "workspace-first", "restricted", "poll", "wrong key"} {
 		t.Run(mode, func(t *testing.T) {
 			f := setupStateVersionContract(t)
 			db := f.db
@@ -38,18 +38,24 @@ func TestOutputsRead(t *testing.T) {
 			workspaces := repository.NewWorkspaceRepository(db)
 			outputs := repository.NewStateVersionOutputRepository(db)
 			resources := repository.NewStateVersionResourceRepository(db)
-			svc := state.NewService(versions, nil, workspaces, f.store, state.NewMaterializer(outputs, resources, nil), nil)
+			var currentKey *crypto.CryptoService
+			if mode == "wrong key" {
+				var err error
+				currentKey, err = crypto.NewCryptoService([]byte(strings.Repeat("b", 32)))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc := state.NewService(versions, nil, workspaces, f.store, state.NewMaterializer(outputs, resources, currentKey), currentKey)
 			users := auth.NewService(repository.NewUserRepository(db))
 			projects := repository.NewProjectRepository(db)
 			orgs := repository.NewOrganizationRepository(db)
 			permissions := rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(db), projects)
-			h := NewStateVersionHandlerV2(versions, workspaces, projects, users, permissions, svc, f.store, outputs, resources)
 			runs := &RunHandlerV2{runRepo: repository.NewRunRepository(db), workspaceRepo: workspaces, authService: users, rbacService: permissions, stateVersionRepo: versions, stateOutputRepo: outputs}
 			runs.SetStateService(svc)
 			ws := &WorkspaceHandlerV2{db: db, workspaceRepo: workspaces, projectRepo: projects, orgRepo: orgs, authService: users, rbacService: permissions, runRepo: runs.runRepo, stateRecoveryService: svc}
 
 			f.router = stateVersionContractRouterWithService(db, f.store, svc)
-			f.router.GET("/state-versions/:id", h.Get)
 			f.router.GET("/runs/:id/outputs", runs.GetOutputs)
 			f.router.GET("/workspaces/:id", ws.GetByID)
 			f.router.GET("/organizations/:name/workspaces/:workspace_name", ws.GetByOrganizationAndName)
@@ -58,12 +64,32 @@ func TestOutputsRead(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode != "missing" && mode != "poll" {
-				if err := f.store.Put(t.Context(), v.ObjectKey(), []byte(`{"outputs":{"secret":{"type":"string","value":"hidden-value","sensitive":true}},"resources":[{"mode":"managed","type":"terraform_data","name":"one"}]}`)); err != nil {
+				raw := []byte(`{"outputs":{"secret":{"type":"string","value":"hidden-value","sensitive":true}},"resources":[{"mode":"managed","type":"terraform_data","name":"one"}]}`)
+				if mode == "wrong key" {
+					oldKey, err := crypto.NewCryptoService([]byte(strings.Repeat("a", 32)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					models.SetPlanOutputSealer(oldKey)
+					t.Cleanup(func() { models.SetPlanOutputSealer(nil) })
+					if err := db.Model(&models.Run{}).Where("id = ?", f.runID).
+						Update("plan_output", models.PlanOutput{"format_version": "1.0"}).Error; err != nil {
+						t.Fatal(err)
+					}
+					models.SetPlanOutputSealer(currentKey)
+					raw, err = oldKey.EncryptAtRest(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := f.store.Put(t.Context(), v.ObjectKey(), raw); err != nil {
 					t.Fatal(err)
 				}
 			}
 			want := http.StatusServiceUnavailable
 			switch mode {
+			case "wrong key", "missing":
+				want = http.StatusConflict
 			case "query":
 				want = http.StatusInternalServerError
 				if err := svc.EnsureProcessed(t.Context(), v.ID); err != nil {
@@ -122,8 +148,8 @@ func TestOutputsRead(t *testing.T) {
 				t.Fatal("unauthorized processing")
 			}
 			if mode == "poll" {
-				if code, _ := f.call(t, f.owner.ID, http.MethodGet, version, ""); code != http.StatusServiceUnavailable {
-					t.Fatalf("pending version returned %d", code)
+				if code, _ := f.call(t, f.owner.ID, http.MethodGet, version, ""); code != http.StatusConflict {
+					t.Fatalf("a version without its object returned %d", code)
 				}
 				if err := f.store.Put(t.Context(), v.ObjectKey(), []byte(`{"outputs":{"region":{"value":"west","type":"string"}},"resources":[]}`)); err != nil {
 					t.Fatal(err)
@@ -184,7 +210,9 @@ func TestOutputsRead(t *testing.T) {
 				req.Header.Set("X-Test-User", reader.String())
 				rec := httptest.NewRecorder()
 				f.router.ServeHTTP(rec, req)
-				if rec.Code != want || mode == "capacity" && rec.Header().Get("Retry-After") == "" {
+				if rec.Code != want || mode == "capacity" && rec.Header().Get("Retry-After") == "" ||
+					mode == "wrong key" && !strings.Contains(rec.Body.String(), "ENCRYPTION_KEY") ||
+					mode == "missing" && !strings.Contains(rec.Body.String(), "object storage backup") {
 					t.Errorf("%s: %d %s", path, rec.Code, rec.Body.String())
 				}
 				if want != http.StatusOK {
@@ -316,7 +344,7 @@ func TestStateVersionOutputsQueryFailure(t *testing.T) {
 }
 
 func TestStateWriterUnmarkedRecovery(t *testing.T) {
-	for _, path := range []string{"upload", "resume"} {
+	for _, path := range []string{"upload", "resume", "retry with wrong key"} {
 		t.Run(path, func(t *testing.T) {
 			f := setupStateVersionContract(t)
 			db := f.db
@@ -399,7 +427,31 @@ func TestStateWriterUnmarkedRecovery(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if path == "upload" {
+			if path != "upload" {
+				digest := sha256.Sum256(raw)
+				var publication models.StatePublication
+				if err := versions.WithStateRecovery(t.Context(), f.workspace.ID, op.ID, &key, func(tx *gorm.DB, op *models.StateRecovery, _ *models.RunnerMutationAttempt) error {
+					var err error
+					publication, _, err = repository.ReserveRecoveryPublication(tx, op, digest[:], int64(len(raw)))
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				writer := svc
+				if path == "retry with wrong key" {
+					oldKey, err := crypto.NewCryptoService([]byte(strings.Repeat("a", 32)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					writer = state.NewService(versions, nil, workspaces, f.store, nil, oldKey)
+				}
+				if err := writer.VerifyStatePublication(t.Context(), &publication, raw, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if path == "resume" {
+				authorize(fmt.Sprintf(`,"recovery_id":%q`, op.ID))
+			} else {
 				router := gin.New()
 				router.Use(func(c *gin.Context) {
 					c.Set("user_id", f.owner.ID)
@@ -412,23 +464,19 @@ func TestStateWriterUnmarkedRecovery(t *testing.T) {
 				req.Header.Set("Content-Type", "application/vnd.api+json")
 				rec := httptest.NewRecorder()
 				router.ServeHTTP(rec, req)
+				if path == "retry with wrong key" {
+					if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "ENCRYPTION_KEY") ||
+						strings.Contains(rec.Body.String(), "eu-west-1") {
+						t.Fatalf("recovery retry %d: %s", rec.Code, rec.Body.String())
+					}
+					if _, err := versions.GetLatest(f.workspace.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+						t.Fatalf("recovery retry made state visible: %v", err)
+					}
+					return
+				}
 				if rec.Code != http.StatusCreated {
 					t.Fatalf("upload %d: %s", rec.Code, rec.Body.String())
 				}
-			} else {
-				digest := sha256.Sum256(raw)
-				var publication models.StatePublication
-				if err := versions.WithStateRecovery(t.Context(), f.workspace.ID, op.ID, &key, func(tx *gorm.DB, op *models.StateRecovery, _ *models.RunnerMutationAttempt) error {
-					var err error
-					publication, _, err = repository.ReserveRecoveryPublication(tx, op, digest[:], int64(len(raw)))
-					return err
-				}); err != nil {
-					t.Fatal(err)
-				}
-				if err := svc.VerifyStatePublication(t.Context(), &publication, raw, true); err != nil {
-					t.Fatal(err)
-				}
-				authorize(fmt.Sprintf(`,"recovery_id":%q`, op.ID))
 			}
 			if !blocked {
 				t.Fatal("writer skipped processing")
