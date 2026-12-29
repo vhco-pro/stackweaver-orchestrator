@@ -15,8 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -65,7 +66,7 @@ func (f *errorEnvelopeFixture) tickUntil(t *testing.T, what string, done func() 
 // its waiting jobs do not make a timed occurrence skip.
 func TestScheduleRunNowSkips_NothingAndCausesNone(t *testing.T) {
 	// The scheduler acts on every organization of its database, so it gets one of the test's own.
-	f := setupErrorEnvelopeOn(t, dbtest.Throwaway(t, "runnow_", nil))
+	f := setupErrorEnvelopeOn(t, testschema.Throwaway(t, "runnow_", nil))
 	id := f.scheduleID
 	runNow := func(t *testing.T, want int) {
 		t.Helper()

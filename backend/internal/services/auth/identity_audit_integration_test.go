@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
+
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	svcaudit "github.com/michielvha/stackweaver/backend/internal/services/audit"
-	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -45,10 +45,7 @@ func newAuditRig(t *testing.T) *auditRig {
 	if os.Getenv("TEST_DATABASE_URL") == "" {
 		t.Fatal("TEST_DATABASE_URL is not set: these tests create a throwaway database on that server")
 	}
-	db := dbtest.Throwaway(t, "sw_idaudit_", &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
-	if err := schema.Migrate(t.Context(), db, schema.Options{}); err != nil {
-		t.Fatalf("migrating: %v", err)
-	}
+	db := schematest.Throwaway(t, "sw_idaudit_", &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	r := &auditRig{
 		db: db, repo: repository.NewUserIdentityRepository(db), zit: newFakeZitadel(), logs: &logLines{},
 		keys:     apikey.NewService(repository.NewAPIKeyRepository(db), repository.NewOrganizationRepository(db), repository.NewProjectRepository(db), repository.NewTeamRepository(db)),

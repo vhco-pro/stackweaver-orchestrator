@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"gorm.io/gorm"
@@ -21,10 +20,7 @@ import (
 // (AC-15). They claim as in production, which takes any due target, so the test has a database of its
 // own.
 func TestTwoPollersShareTheTargets(t *testing.T) {
-	db, remote := dbtest.Throwaway(t, "vcspoll_", &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}), newRemote()
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatalf("schema: %v", err)
-	}
+	db, remote := testschema.Throwaway(t, "vcspoll_", &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}), newRemote()
 	var tenants []*tenant
 	for range 20 {
 		f := newTenant(t, db, repoName())

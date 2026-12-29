@@ -46,9 +46,6 @@ type keyLevelRun struct {
 // the environment while the router is built.
 func openKeyLevelRun(t *testing.T, r *writeRecorder, label string, env map[string]string) *keyLevelRun {
 	t.Helper()
-	// No case reads object storage. Without this the router looks for storage credentials on a cloud
-	// metadata address and waits eight seconds for an answer nobody gives.
-	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	for name, value := range env {
 		t.Setenv(name, value)
 	}

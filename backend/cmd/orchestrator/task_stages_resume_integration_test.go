@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -21,10 +20,7 @@ import (
 // leaves it, is picked up by the next pass (R-01 in
 // docs/internal/analysis/lost-update-race-audit.md).
 func TestProcessTaskStages_ResumesARunItsFinishedStageLeftBehind(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_task_stage_resume_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_task_stage_resume_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "resume-task-stages"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	workspace := models.Workspace{ProjectID: project.ID, Name: "resume"}

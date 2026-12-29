@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -131,10 +130,7 @@ func newReadWorld(t *testing.T, db *gorm.DB, r *rand.Rand) *readWorld {
 // holds exactly the resources the caller could read one by one (CheckResourcePermission), and its
 // total counts them.
 func TestReadScopeAgreesWithSingleReads(t *testing.T) {
-	db := dbtest.Throwaway(t, "readscope_", &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "readscope_", &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	seed := uint64(time.Now().UnixNano())
 	t.Logf("seed %d", seed)
 	partial := 0

@@ -22,10 +22,7 @@ import (
 )
 
 func TestWorkspaceTaskPlanAccessRequiresBothPermissions(t *testing.T) {
-	db := dbtest.Throwaway(t, "sw_task_plan_grant_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_task_plan_grant_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "task-fixture"}
 	project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "Plan access"}
 	workspace := models.Workspace{ProjectID: project.ID, Name: "private-plan"}

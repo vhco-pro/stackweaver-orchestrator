@@ -28,7 +28,6 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/crypto"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -161,10 +160,7 @@ func (f *pullCredentialFixture) rows(t *testing.T, runID string) rowState {
 
 func TestPullCredential_TheAdmittedLauncherGetsTheRecordedImagesCredential(t *testing.T) {
 	// The no-write check counts whole tables, so give this test its own database.
-	db := dbtest.Throwaway(t, "sw_pull_counter_", nil)
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	db := testschema.Throwaway(t, "sw_pull_counter_", nil)
 	f := setupPullCredentialFixtureWith(t, setupAgentPrepFixtureWith(t, db))
 	img, _ := f.seedImage(t, true, "s3cret-registry-password")
 	run := f.imageRun(t, f.runnerA1, img)

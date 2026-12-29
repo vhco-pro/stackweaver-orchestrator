@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -56,10 +55,7 @@ func checkMandatoryTaskStageDelivery(t *testing.T) {
 		}
 	}))
 	t.Cleanup(receiver.Close)
-	db := dbtest.Throwaway(t, "sw_task_stage_delivery_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "sw_task_stage_delivery_", &gorm.Config{})
 	org := models.Organization{ID: uuid.New(), Name: "protected-task-stages"}
 	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
 	owner := models.User{ID: uuid.New(), ZitadelSubject: "fixture-owner", Email: "owner@example.test"}

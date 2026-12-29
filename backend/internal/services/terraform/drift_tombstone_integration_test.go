@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -17,10 +16,7 @@ import (
 )
 
 func TestDriftTickSkipsTombstonedWorkspace(t *testing.T) {
-	db := dbtest.Throwaway(t, "drift_tombstone_", &gorm.Config{})
-	if err := testschema.Ensure(db); err != nil {
-		t.Fatal(err)
-	}
+	db := testschema.Throwaway(t, "drift_tombstone_", &gorm.Config{})
 	org := models.Organization{Name: "drift"}
 	if err := db.Create(&org).Error; err != nil {
 		t.Fatal(err)

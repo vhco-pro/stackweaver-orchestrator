@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
+
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
-	"github.com/michielvha/stackweaver/backend/internal/services/schema"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -78,10 +78,7 @@ func watchdogFixture(t *testing.T, seed bool) string {
 	t.Helper()
 	watchdogFixtureSlots <- struct{}{}
 	t.Cleanup(func() { <-watchdogFixtureSlots })
-	db := dbtest.Throwaway(t, "orchestrator_watchdog_", nil)
-	if err := schema.Migrate(t.Context(), db, schema.Options{}); err != nil {
-		t.Fatalf("migrating watchdog fixture: %v", err)
-	}
+	db := schematest.Throwaway(t, "orchestrator_watchdog_", nil)
 	if seed {
 		org := models.Organization{ID: uuid.New(), Name: "watchdog"}
 		project := models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "watchdog"}

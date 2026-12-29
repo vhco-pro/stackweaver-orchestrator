@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -229,7 +228,7 @@ func TestMonitorRecovery_ReplicaStartupKeepsItsOwnGrace(t *testing.T) {
 
 func TestMonitorRecovery_ReplicasRecoverAtTheirOwnFirstHealthyObservation(t *testing.T) {
 	// Both replicas share the fixture, and settlement can sweep every eligible runner in it.
-	db := dbtest.Throwaway(t, "sw_monitor_replica_recovery_", &gorm.Config{})
+	db := testschema.Throwaway(t, "sw_monitor_replica_recovery_", &gorm.Config{})
 	f := seedMonitorRecoveryFixture(t, db)
 	f.monitor.healthySince = f.now.Add(-RecoveryGrace)
 	replica := NewMonitorService(repository.NewRunnerRepository(f.db))
@@ -292,7 +291,7 @@ func (p monitorBeginPool) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sq
 func TestMonitorRecovery_BlockedHealthObservationIsBounded(t *testing.T) {
 	// Settlement sweeps all eligible runners and reservations in its database.
 	// Keep other packages' rows outside the statement this proof times.
-	db := dbtest.Throwaway(t, "sw_monitor_budget_", &gorm.Config{})
+	db := testschema.Throwaway(t, "sw_monitor_budget_", &gorm.Config{})
 	f := seedMonitorRecoveryFixture(t, db)
 	f.monitor.healthySince = f.now.Add(-RecoveryGrace)
 	pool, err := f.db.DB()
