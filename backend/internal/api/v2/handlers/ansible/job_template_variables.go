@@ -168,7 +168,7 @@ type CreateVariableRequestV2 struct {
 // UpdateVariableRequestV2 uses JSON:API format (TFE-compatible)
 type UpdateVariableRequestV2 struct {
 	Data struct {
-		ID         string `json:"id"`   // Variable ID
+		ID         string `json:"id,omitempty" doc:"Optional. A nonempty ID must match the variable ID in the URL or the API returns HTTP 400."`
 		Type       string `json:"type"` // Must be "vars"
 		Attributes struct {
 			Key         string `json:"key,omitempty"`
@@ -346,6 +346,9 @@ func (h *JobTemplateVariableHandlerV2) Update(c *gin.Context) {
 
 	if req.Data.Type != "vars" {
 		jsonapi.WriteWrongType(c, "vars", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, variableID, "variable") {
 		return
 	}
 	attrs := req.Data.Attributes

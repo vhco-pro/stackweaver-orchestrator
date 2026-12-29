@@ -45,7 +45,8 @@
               }
             },
             "id": {
-              "type": "string"
+              "type": "string",
+              "description": "Optional. A nonempty ID must match the variable ID in the URL or the API returns HTTP 400."
             },
             "type": {
               "type": "string"

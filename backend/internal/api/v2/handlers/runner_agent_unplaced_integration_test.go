@@ -7,6 +7,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,15 +17,17 @@ import (
 )
 
 type unplacedRow struct {
-	Status   string
-	RunnerID *string
-	Attempt  int
+	Status            string
+	RunnerID          *string
+	Attempt           int
+	ErrorMessage      string
+	PlacementIdentity *models.PlacementIdentity `gorm:"serializer:json"`
 }
 
 func (f *claimRouteFixture) unplacedRow(t *testing.T, table, id string) unplacedRow {
 	t.Helper()
 	var row unplacedRow
-	if err := f.db.Table(table).Select("status", "runner_id", "attempt").Where("id::text = ?", id).Take(&row).Error; err != nil {
+	if err := f.db.Table(table).Select("status", "runner_id", "attempt", "error_message", "placement_identity").Where("id::text = ?", id).Take(&row).Error; err != nil {
 		t.Fatal(err)
 	}
 	return row
@@ -33,13 +36,15 @@ func (f *claimRouteFixture) unplacedRow(t *testing.T, table, id string) unplaced
 // A job its launcher could not place goes back to the pool, where it can be claimed again as the
 // next attempt, until its attempts are used up. An apply ends, as it always did.
 func TestUnplacedJobReturnsToItsPool(t *testing.T) {
+	const failure = "Pulling image registry.example.test/platform/job:1: registry not reachable"
+	pull := models.ImagePull{Image: "registry.example.test/platform/job:1", Reason: "registry not reachable"}
 	for _, cfg := range startRouteCases {
 		t.Run(cfg.name, func(t *testing.T) {
 			f := setupClaimRouteFixture(t)
 			id, table, token := f.startCompletion(t, cfg)
 			report := runnercontract.JobCompleteRequest{
 				RunnerID: f.runnerA1.ID.String(), Attempt: 1, Phase: cfg.phase, Status: "failed", ExitCode: 1,
-				ErrorMessage: "the job could not be placed: exceeded quota", Unplaced: true,
+				ImagePull: &pull, Unplaced: true,
 			}
 			// An apply is refused with the launcher's key; the launcher then reports it failed.
 			rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", report)
@@ -53,8 +58,8 @@ func TestUnplacedJobReturnsToItsPool(t *testing.T) {
 			if rec.Code != http.StatusOK {
 				t.Fatalf("complete = HTTP %d: %s", rec.Code, rec.Body)
 			}
-			if row.Status != "pending" || row.RunnerID != nil || row.Attempt != 1 {
-				t.Fatalf("after the report: %+v, want pending without a runner", row)
+			if row.Status != "pending" || row.RunnerID != nil || row.Attempt != 1 || row.ErrorMessage != "" || row.PlacementIdentity == nil || row.PlacementIdentity.ImagePull == nil || row.PlacementIdentity.ImagePull.ImagePull != pull || !row.PlacementIdentity.ImagePull.Retrying {
+				t.Fatalf("after the report: %+v, want pending without a runner and with a pull reason", row)
 			}
 			var locks int64
 			if err := f.db.Model(&models.StateLock{}).Where("locked_by = ?", id).Count(&locks).Error; err != nil || locks != 0 {
@@ -79,15 +84,62 @@ func TestUnplacedJobReturnsToItsPool(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &last); err != nil || last.Token == "" {
 				t.Fatalf("token of the last attempt = HTTP %d (%v)", rec.Code, err)
 			}
+			if row := f.unplacedRow(t, table, id); row.ErrorMessage != "" || row.PlacementIdentity == nil || row.PlacementIdentity.ImagePull == nil || row.PlacementIdentity.ImagePull.ImagePull != pull || !row.PlacementIdentity.ImagePull.Retrying {
+				t.Fatalf("while the new attempt places: %+v, want the prior pull reason", row)
+			}
+			clear := models.ImagePull{}
+			launcher := map[string]string{runnercontract.LauncherKeyHeader: f.token}
+			path := "/jobs/" + id + "/output"
+			out := runnercontract.JobOutputRequest{RunnerID: f.runnerA1.ID.String(), Placement: &runnercontract.Placement{ImagePull: &clear}}
+			if rec := f.do(t, last.Token, http.MethodPost, path, out, launcher); rec.Code != http.StatusOK {
+				t.Fatalf("clearing the image pull report = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			if row := f.unplacedRow(t, table, id); row.PlacementIdentity == nil || row.PlacementIdentity.ImagePull != nil {
+				t.Fatalf("after the pull succeeds: %q", row.ErrorMessage)
+			}
+			invalid := models.ImagePull{Image: pull.Image, Reason: "not found private-registry-response"}
+			out.Placement.ImagePull = &invalid
+			if rec := f.do(t, last.Token, http.MethodPost, path, out, launcher); rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "private-registry-response") {
+				t.Fatalf("reporting an invalid reason = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			out.Placement.ImagePull = &pull
+			if rec := f.do(t, last.Token, http.MethodPost, path, out); rec.Code != http.StatusForbidden {
+				t.Fatalf("report from a job token alone = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			if rec := f.do(t, last.Token, http.MethodPost, path, out, launcher); rec.Code != http.StatusOK {
+				t.Fatalf("reporting the new image pull problem = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			if row := f.unplacedRow(t, table, id); row.ErrorMessage != "" || row.PlacementIdentity == nil ||
+				row.PlacementIdentity.ImagePull == nil || row.PlacementIdentity.ImagePull.ImagePull != pull {
+				t.Fatalf("after the image pull report: %+v, want the new pull reason", row)
+			}
+			for _, placed := range []bool{false, true} {
+				recovered := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/token", runnercontract.JobTokenRequest{
+					Attempt: maxUnplacedAttempts, Phase: cfg.phase, RunType: cfg.runType, Placed: placed,
+				})
+				var response struct {
+					ImagePull *models.ImagePull `json:"image_pull"`
+				}
+				if err := json.Unmarshal(recovered.Body.Bytes(), &response); err != nil || recovered.Code != http.StatusOK {
+					t.Fatalf("recovering the claim = HTTP %d (%v)", recovered.Code, err)
+				}
+				if placed && (response.ImagePull == nil || *response.ImagePull != pull) || !placed && response.ImagePull != nil {
+					t.Errorf("token with placed=%t returned pull reason %+v, want %+v only on reattachment", placed, response.ImagePull, pull)
+				}
+			}
 			report.Attempt = maxUnplacedAttempts
 			if rec := f.do(t, f.token, http.MethodPost, "/jobs/"+id+"/complete", report); rec.Code != http.StatusConflict {
 				t.Fatalf("a last attempt reported unplaced = HTTP %d, want 409", rec.Code)
 			}
-			if rec := f.do(t, last.Token, http.MethodPost, "/jobs/"+id+"/complete", report); rec.Code != http.StatusOK {
+			if rec := f.do(t, last.Token, http.MethodPost, "/jobs/"+id+"/complete", report); rec.Code != http.StatusForbidden {
+				t.Fatalf("completion with a pull reason from a job token alone = HTTP %d: %s", rec.Code, rec.Body)
+			}
+			if rec := f.do(t, last.Token, http.MethodPost, "/jobs/"+id+"/complete", report, launcher); rec.Code != http.StatusOK {
 				t.Fatalf("completing the last attempt = HTTP %d: %s", rec.Code, rec.Body)
 			}
-			if row := f.unplacedRow(t, table, id); row.Status == "pending" || row.Status == "running" || row.Status == "planning" {
-				t.Fatalf("after the last attempt the job is %s, want it ended", row.Status)
+			if row := f.unplacedRow(t, table, id); (row.Status != "failed" && row.Status != "errored") || row.ErrorMessage != failure ||
+				row.PlacementIdentity == nil || row.PlacementIdentity.ImagePull == nil || !row.PlacementIdentity.ImagePull.Failed {
+				t.Fatalf("after the last attempt: %+v, want it failed with %q", row, failure)
 			}
 		})
 	}

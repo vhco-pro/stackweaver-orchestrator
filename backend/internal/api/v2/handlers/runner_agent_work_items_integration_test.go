@@ -25,6 +25,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
@@ -353,6 +354,75 @@ func TestWorkItemRunner_NoSnapshotIsStoredForADeletedPlaybook(t *testing.T) {
 	}
 	if allocations != 0 {
 		t.Errorf("allocated %d uploads for a deleted playbook", allocations)
+	}
+}
+
+// A playbook deleted after its capture stored the snapshot ends that capture on its first report. An error
+// would have the executor repeat the report for two minutes, in which the project cannot be deleted.
+func TestWorkItemRunner_CaptureOfADeletedPlaybookEnds(t *testing.T) {
+	for _, reported := range []string{"completed", "failed"} {
+		t.Run(reported, func(t *testing.T) {
+			f := setupWorkItemRunner(t)
+			pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeCached})
+			item, err := f.items.RequestPlaybookSnapshot(t.Context(), pb, "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.onPool(t, item)
+			f.offered(t, "a1")
+			f.claim(t, "a1", item.ID, "wi")
+			path := "/api/v2/runner/jobs/" + item.ID
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+"/snapshot", strings.NewReader("tarball"))
+			req.Header.Set("X-Test-Key", "wi")
+			req.Header.Set(runnercontract.HeaderSnapshotCommit, "0123456789abcdef")
+			up := httptest.NewRecorder()
+			f.r.ServeHTTP(up, req)
+			if up.Code != http.StatusOK {
+				t.Fatalf("snapshot upload: %d %s", up.Code, up.Body.String())
+			}
+
+			t.Cleanup(func() {
+				f.db.Where("target = ?", models.PlaybookStoragePrefix(pb.ID)).Delete(&models.ObjectDisposal{})
+			})
+			if err := repository.NewAnsiblePlaybookRepository(f.db).Delete(pb.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := JobCompleteRequest{
+				RunnerID: f.runnerA1.ID.String(), Status: reported,
+				WorkResult: &runnercontract.WorkResult{Commit: "0123456789abcdef"},
+			}
+			if rec := runnerDo(t, f.r, "wi", http.MethodPost, path+"/complete", done); rec.Code != http.StatusOK {
+				t.Fatalf("complete: %d %s", rec.Code, rec.Body.String())
+			}
+			got := f.reload(t, item.ID)
+			if got.Status != models.WorkItemStatusCanceled || got.ErrorMessage != repository.PlaybookDeletedReason || got.FinishedAt == nil {
+				t.Errorf("work item = %q with %q, finished at %v, want it canceled with %q",
+					got.Status, got.ErrorMessage, got.FinishedAt, repository.PlaybookDeletedReason)
+			}
+		})
+	}
+}
+
+// The answer to a failed completion report carries no cause, so the API log has to.
+func TestWorkItemRunner_FailedCompletionReportIsLogged(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeCached})
+	item, err := f.items.RequestPlaybookSnapshot(t.Context(), pb, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.onPool(t, item)
+	f.offered(t, "a1")
+	f.claim(t, "a1", item.ID, "wi")
+	var logged bytes.Buffer
+	logger.InitWithOptions(logger.Options{Level: "error", Output: &logged})
+	t.Cleanup(func() { logger.Init("") })
+	done := JobCompleteRequest{RunnerID: f.runnerA1.ID.String(), Status: "completed", WorkResult: &runnercontract.WorkResult{}}
+	if rec := runnerDo(t, f.r, "wi", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/complete", done); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("completion without an upload: %d, want 500", rec.Code)
+	}
+	if got := logged.String(); !strings.Contains(got, item.ID) || !strings.Contains(got, "no accepted snapshot upload") {
+		t.Errorf("logged %q, want the work item and the cause", got)
 	}
 }
 

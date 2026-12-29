@@ -171,23 +171,39 @@ const (
 // NotificationTemplateRequest is the create and update document of a notification template
 // (#858, D5), its attributes spelled as the resource spells them.
 type NotificationTemplateRequest struct {
+	Data *notificationTemplateData `json:"data" binding:"required"`
+}
+
+type notificationTemplateData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name string `json:"name"`
+		// Description is a pointer so an update that omits it leaves it as it is.
+		Description      *string                `json:"description"`
+		NotificationType string                 `json:"notification-type"`
+		Config           map[string]interface{} `json:"config"`
+		// Secret is the channel's sensitive value (webhook basic-auth password /
+		// SMTP password); stored encrypted, never returned.
+		Secret *string `json:"secret"`
+	} `json:"attributes"`
+}
+
+type updateNotificationTemplateRequest struct {
 	Data *struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name string `json:"name"`
-			// Description is a pointer so an update that omits it leaves it as it is.
-			Description      *string                `json:"description"`
-			NotificationType string                 `json:"notification-type"`
-			Config           map[string]interface{} `json:"config"`
-			// Secret is the channel's sensitive value (webhook basic-auth password /
-			// SMTP password); stored encrypted, never returned.
-			Secret *string `json:"secret"`
-		} `json:"attributes"`
+		notificationTemplateData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
 }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
 func (r *NotificationTemplateRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
+}
+
+func (r *updateNotificationTemplateRequest) PrimaryType() (string, bool) {
 	if r.Data == nil {
 		return "", false
 	}
@@ -301,8 +317,11 @@ func (h *NotificationHandler) Update(c *gin.Context) {
 	if template == nil {
 		return
 	}
-	var body NotificationTemplateRequest
+	var body updateNotificationTemplateRequest
 	if !jsonapi.BindDocument(c, &body, notificationTemplatesType) {
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, body.Data.ID, template.ID) {
 		return
 	}
 	req := body.Data.Attributes

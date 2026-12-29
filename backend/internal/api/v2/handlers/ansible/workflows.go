@@ -117,6 +117,7 @@ func (r *CreateWorkflowRequest) PrimaryType() (string, bool) {
 // touched, one it carries is stored, the empty string and false included.
 type UpdateWorkflowRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name                 *string `json:"name"`
@@ -187,6 +188,7 @@ func (r *CreateNodeRequest) PrimaryType() (string, bool) {
 // type, identifier, approval settings and relationships are set by CreateNodeRequest only.
 type UpdateNodeRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			PositionX              *float64 `json:"position-x"`
@@ -589,6 +591,9 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-workflows" {
 		jsonapi.WriteWrongType(c, "ansible-workflows", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, id) {
 		return
 	}
 
@@ -1033,6 +1038,9 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-workflow-nodes" {
 		jsonapi.WriteWrongType(c, "ansible-workflow-nodes", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, id) {
 		return
 	}
 

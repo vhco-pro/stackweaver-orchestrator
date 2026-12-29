@@ -97,6 +97,7 @@ type CreateTeamProjectAccessRequestV2 struct {
 
 type UpdateTeamProjectAccessRequestV2 struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
 			// Fixed access level (optional: "admin", "maintain", "write", "read", "custom")
@@ -841,6 +842,9 @@ func applyTeamProjectAccessPatch(c *gin.Context, permissions *rbac.Service, user
 	// Validate JSON:API format
 	if req.Data.Type != "team-projects" && req.Data.Type != "team-project-accesses" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'team-projects' or 'team-project-accesses'")
+		return false
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, access.ID) {
 		return false
 	}
 

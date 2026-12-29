@@ -143,7 +143,6 @@ type runPermissionsCaller struct {
 	wallRefusal       bool
 	organizationToken bool
 	custom            bool
-	person            uuid.UUID // whose session or personal token it is, when it is a person's
 }
 
 func (f *runPermissionsFixture) browser(t *testing.T, name string, user *models.User, apply, admin bool) runPermissionsCaller {
@@ -153,7 +152,7 @@ func (f *runPermissionsFixture) browser(t *testing.T, name string, user *models.
 		t.Fatal(err)
 	}
 	f.removeAfter(t, row)
-	return runPermissionsCaller{name: name, session: raw, person: user.ID, apply: apply, admin: admin, read: http.StatusOK}
+	return runPermissionsCaller{name: name, session: raw, apply: apply, admin: admin, read: http.StatusOK}
 }
 
 func (f *runPermissionsFixture) credential(t *testing.T, caller runPermissionsCaller, mint func() (*models.APIKey, string, error)) runPermissionsCaller {
@@ -223,7 +222,7 @@ func (f *runPermissionsFixture) callers(t *testing.T, o *runPermissionsOrg) []ru
 		{"Read", read, reader, false, false},
 	} {
 		callers = append(callers,
-			f.credential(t, runPermissionsCaller{name: tc.name + " personal token", person: tc.user.ID, read: http.StatusOK, plan: tc.name == "Plan", apply: tc.apply, admin: tc.admin}, func() (*models.APIKey, string, error) {
+			f.credential(t, runPermissionsCaller{name: tc.name + " personal token", read: http.StatusOK, plan: tc.name == "Plan", apply: tc.apply, admin: tc.admin}, func() (*models.APIKey, string, error) {
 				return f.keys.CreateUserToken(tc.user.ID, "run-rights", nil)
 			}),
 			f.credential(t, runPermissionsCaller{name: tc.name + " team token", read: http.StatusOK, plan: tc.name == "Plan", apply: tc.apply, admin: tc.admin}, func() (*models.APIKey, string, error) {
@@ -594,12 +593,12 @@ func (f *runPermissionsFixture) checkRunActions(t *testing.T, o *runPermissionsO
 				path = "/api/v2/task-stages/" + stage.ID
 			}
 			if action.name == "force-execute" {
-				// Force-execute removes the lock, so without admin access it takes holding the lock too.
-				holder := o.owner.ID
-				if action.allowed && !caller.admin && caller.person != uuid.Nil {
-					holder = caller.person
-				}
-				if locked, err := repository.NewWorkspaceRepository(f.db).Lock(o.workspace.ID, repository.LockHolder{UserID: holder}, "test lock", time.Now()); err != nil || !locked {
+				// Force-execute removes the lock, so without admin access it takes the caller's own lock.
+				if action.allowed && !caller.admin {
+					if locked := f.request(t, caller, http.MethodPost, "/api/v2/workspaces/"+o.workspace.ID+"/actions/lock"); locked.Code != http.StatusOK {
+						t.Fatalf("locking as the caller: %d %s", locked.Code, locked.Body)
+					}
+				} else if locked, err := repository.NewWorkspaceRepository(f.db).Lock(o.workspace.ID, repository.LockHolder{UserID: o.owner.ID}, "test lock", time.Now()); err != nil || !locked {
 					t.Fatalf("locking fixture workspace: %t, %v", locked, err)
 				}
 				t.Cleanup(func() {

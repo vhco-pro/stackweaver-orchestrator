@@ -294,10 +294,23 @@ func (s workspaceAutoApplySettings) apply(c *gin.Context, workspace *models.Work
 // that becomes active under the pool lock. loaded is the workspace as the request read it, of which
 // only what the edit changed is written, or nil to create it. writeAssignment false leaves
 // agent_pool_id and execution_mode as stored. vcsUpdate, when set, changes the repository settings in the
-// same transaction, which then records the update with changes in the audit log. It answers a refusal or
-// failure itself and reports whether it saved.
-func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, loaded, workspace *models.Workspace, writeAssignment, decidesVCS bool, check *uuid.UUID, vcsUpdate *repository.WorkspaceVCSUpdate, changes map[string]any) bool {
+// same transaction, which then records the update with changes in the audit log. tags, when not nil,
+// replaces the workspace's tag bindings in that transaction too, so a failure stores nothing. It answers
+// a refusal or failure itself and reports whether it saved.
+func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, loaded, workspace *models.Workspace, writeAssignment, decidesVCS bool, check *uuid.UUID, vcsUpdate *repository.WorkspaceVCSUpdate, changes map[string]any, tags []models.TagBinding) bool {
+	if apierror.TagBindingsRefused(c, tags, "/data/relationships/tag-bindings") {
+		return false
+	}
 	create := loaded == nil
+	replaceTags := func(tx *gorm.DB) error {
+		if tags == nil {
+			return nil
+		}
+		if err := repository.NewTagBindingRepository(tx).ReplaceForWorkspace(workspace.ID, tags); err != nil {
+			return fmt.Errorf("replacing the workspace's tag bindings: %w", err)
+		}
+		return nil
+	}
 	err := h.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		repo := repository.NewWorkspaceRepository(tx)
 		if !create {
@@ -321,16 +334,25 @@ func (h *WorkspaceHandlerV2) saveWorkspace(c *gin.Context, loaded, workspace *mo
 			if err := repository.CheckWorkspaceVCSLink(tx, workspace, true); err != nil {
 				return err
 			}
-			return repo.Create(workspace)
+			if err := repo.Create(workspace); err != nil {
+				return err
+			}
+			return replaceTags(tx)
 		}
 		if vcsUpdate == nil {
-			return repo.Update(loaded, workspace, writeAssignment, decidesVCS)
+			if err := repo.Update(loaded, workspace, writeAssignment, decidesVCS); err != nil {
+				return err
+			}
+			return replaceTags(tx)
 		}
 		vcsChanges, err := repo.UpdateWithVCSLink(c.Request.Context(), loaded, workspace, writeAssignment, decidesVCS, *vcsUpdate)
 		if err != nil {
 			return err
 		}
 		maps.Copy(changes, vcsChanges)
+		if err := replaceTags(tx); err != nil {
+			return err
+		}
 		current, err := repo.GetByID(workspace.ID)
 		if err != nil {
 			return fmt.Errorf("reading the updated workspace: %w", err)
@@ -878,11 +900,6 @@ func (h *WorkspaceHandlerV2) validateTofuVersionSetting(c *gin.Context, input st
 	return "", false
 }
 
-// wsTagsPresent reports whether a create request manages tag bindings.
-func (r *CreateWorkspaceRequestV2) wsTagsPresent() bool {
-	return r.Data.Relationships.TagBindings != nil
-}
-
 // wsEffectiveTagBindingsRequested reports whether the request asked to include effective tag bindings.
 // go-tfe sends the include value with underscores (`effective_tag_bindings`); accept the hyphenated
 // form too for robustness.
@@ -1061,48 +1078,57 @@ func (u *workspaceUpdate) linksRepository() bool {
 
 // UpdateWorkspaceRequestV2 uses JSON:API format (TFE-compatible)
 type UpdateWorkspaceRequestV2 struct {
+	Data workspaceUpdateData `json:"data"`
+}
+
+type workspaceUpdateData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name string `json:"name,omitempty"`
+		// Description and WorkingDirectory are pointers so an omitted attribute keeps the stored
+		// value and an explicit "" clears it, as TFE does (#1089); go-tfe sends both as optional
+		// pointers.
+		Description *string `json:"description,omitempty"`
+		WorkspaceVCSUpdateAttributes
+		// TerraformVersion: null clears the stored version back to inheriting; absent or "" keeps it
+		// (#1069, Q4). go-tfe never sends null, so the provider cannot clear a pin by accident.
+		TerraformVersion    jsonapi.Nullable[string] `json:"terraform-version,omitempty"`
+		WorkingDirectory    *string                  `json:"working-directory,omitempty"`
+		AutoQueueRuns       *bool                    `json:"auto-queue-runs,omitempty"`
+		AutoApply           *bool                    `json:"auto-apply,omitempty"`
+		AutoApplyRunTrigger *bool                    `json:"auto-apply-run-trigger,omitempty"`
+		UnsupportedAutoDestroyOptions
+		workspaceAutoApplySettings
+		AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
+		StatePublicationProfile    *string                            `json:"state-publication-profile,omitempty"`
+		ExecutionMode              string                             `json:"execution-mode,omitempty"`
+		AgentPoolID                jsonapi.Nullable[string]           `json:"agent-pool-id,omitempty"`
+		SettingOverwrites          *WorkspaceSettingOverwritesRequest `json:"setting-overwrites,omitempty"`
+		QueueAllRuns               *bool                              `json:"queue-all-runs,omitempty"`
+		SpeculativeEnabled         *bool                              `json:"speculative-enabled,omitempty"`
+		FileTriggersEnabled        *bool                              `json:"file-triggers-enabled,omitempty"`
+		TriggerPrefixes            *[]string                          `json:"trigger-prefixes,omitempty"`
+		TriggerPatterns            *[]string                          `json:"trigger-patterns,omitempty"`
+		GlobalRemoteState          *bool                              `json:"global-remote-state,omitempty"`
+		StructuredRunOutputEnabled *bool                              `json:"structured-run-output-enabled,omitempty"`
+		AssessmentsEnabled         *bool                              `json:"assessments-enabled,omitempty"`
+		TagNames                   []string                           `json:"tag-names,omitempty"`
+		ProviderLockMode           ProviderLockModeInput              `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
+		RunTimeout                 *int                               `json:"run-timeout,omitempty"`
+		RunImageID                 jsonapi.Nullable[string]           `json:"run-image-id,omitempty"`
+		IdentityBindingID          jsonapi.Nullable[string]           `json:"identity-binding-id,omitempty"`
+		ForceDelete                *bool                              `json:"force-delete,omitempty"`
+	} `json:"attributes"`
+	Relationships *struct {
+		TagBindings *wsTagBindingsRel          `json:"tag-bindings,omitempty"`
+		Project     jsonapi.RelationshipUpdate `json:"project,omitempty"`
+	} `json:"relationships,omitempty"`
+}
+
+type updateWorkspaceByIDRequest struct {
 	Data struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name string `json:"name,omitempty"`
-			// Description and WorkingDirectory are pointers so an omitted attribute keeps the stored
-			// value and an explicit "" clears it, as TFE does (#1089); go-tfe sends both as optional
-			// pointers.
-			Description *string `json:"description,omitempty"`
-			WorkspaceVCSUpdateAttributes
-			// TerraformVersion: null clears the stored version back to inheriting; absent or "" keeps it
-			// (#1069, Q4). go-tfe never sends null, so the provider cannot clear a pin by accident.
-			TerraformVersion    jsonapi.Nullable[string] `json:"terraform-version,omitempty"`
-			WorkingDirectory    *string                  `json:"working-directory,omitempty"`
-			AutoQueueRuns       *bool                    `json:"auto-queue-runs,omitempty"`
-			AutoApply           *bool                    `json:"auto-apply,omitempty"`
-			AutoApplyRunTrigger *bool                    `json:"auto-apply-run-trigger,omitempty"`
-			UnsupportedAutoDestroyOptions
-			workspaceAutoApplySettings
-			AllowDestroyPlan           *bool                              `json:"allow-destroy-plan,omitempty"`
-			StatePublicationProfile    *string                            `json:"state-publication-profile,omitempty"`
-			ExecutionMode              string                             `json:"execution-mode,omitempty"`
-			AgentPoolID                jsonapi.Nullable[string]           `json:"agent-pool-id,omitempty"`
-			SettingOverwrites          *WorkspaceSettingOverwritesRequest `json:"setting-overwrites,omitempty"`
-			QueueAllRuns               *bool                              `json:"queue-all-runs,omitempty"`
-			SpeculativeEnabled         *bool                              `json:"speculative-enabled,omitempty"`
-			FileTriggersEnabled        *bool                              `json:"file-triggers-enabled,omitempty"`
-			TriggerPrefixes            *[]string                          `json:"trigger-prefixes,omitempty"`
-			TriggerPatterns            *[]string                          `json:"trigger-patterns,omitempty"`
-			GlobalRemoteState          *bool                              `json:"global-remote-state,omitempty"`
-			StructuredRunOutputEnabled *bool                              `json:"structured-run-output-enabled,omitempty"`
-			AssessmentsEnabled         *bool                              `json:"assessments-enabled,omitempty"`
-			TagNames                   []string                           `json:"tag-names,omitempty"`
-			ProviderLockMode           ProviderLockModeInput              `json:"provider-lock-mode,omitempty" doc:"Use inherit or readonly."`
-			RunTimeout                 *int                               `json:"run-timeout,omitempty"`
-			RunImageID                 jsonapi.Nullable[string]           `json:"run-image-id,omitempty"`
-			IdentityBindingID          jsonapi.Nullable[string]           `json:"identity-binding-id,omitempty"`
-			ForceDelete                *bool                              `json:"force-delete,omitempty"`
-		} `json:"attributes"`
-		Relationships *struct {
-			TagBindings *wsTagBindingsRel          `json:"tag-bindings,omitempty"`
-			Project     jsonapi.RelationshipUpdate `json:"project,omitempty"`
-		} `json:"relationships,omitempty"`
+		workspaceUpdateData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -1125,6 +1151,14 @@ func versionWrite(v jsonapi.Nullable[string]) (string, bool) {
 // wsTagsPresent reports whether an update request manages tag bindings.
 func (r *UpdateWorkspaceRequestV2) wsTagsPresent() bool {
 	return r.Data.Relationships != nil && r.Data.Relationships.TagBindings != nil
+}
+
+// tagBindings is nil when the update request does not manage tag bindings.
+func (r *UpdateWorkspaceRequestV2) tagBindings() []models.TagBinding {
+	if !r.wsTagsPresent() {
+		return nil
+	}
+	return r.Data.Relationships.TagBindings.bindings()
 }
 
 // --- trigger-prefixes / trigger-patterns -----------------------------------------------------------
@@ -2156,7 +2190,7 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 	if !h.checkIdentityBindingOffered(c, workspace, nil) {
 		return
 	}
-	if !h.saveWorkspace(c, nil, workspace, true, false, checkPool, nil, nil) {
+	if !h.saveWorkspace(c, nil, workspace, true, false, checkPool, nil, nil, req.Data.Relationships.TagBindings.bindings()) {
 		return
 	}
 
@@ -2167,14 +2201,6 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		ev := audit.ResourceEvent("create", "workspace", wsID, workspace.Name, nil, audit.Scope{OrganizationID: &org.ID, ProjectID: &workspace.ProjectID, WorkspaceID: &wsID}, audit.RequestMeta(c))
 		if err := h.recorder.Record(c.Request.Context(), ev); err != nil {
 			audit.ReportWriteFailure(c.Request.Context(), "create workspace", err)
-		}
-	}
-
-	// TFE tag bindings: apply the workspace's `tags` (sent as a tag-bindings relation, values in
-	// `included`) if the request manages them.
-	if req.wsTagsPresent() {
-		if err := repository.NewTagBindingRepository(h.db).ReplaceForWorkspace(workspace.ID, req.Data.Relationships.TagBindings.bindings()); err != nil {
-			_ = err // best-effort
 		}
 	}
 
@@ -2242,7 +2268,7 @@ func (h *WorkspaceHandlerV2) Update(c *gin.Context) {
 	if !h.checkIdentityBindingOffered(c, workspace, &before) {
 		return
 	}
-	if !h.saveWorkspace(c, &loaded, workspace, update.writeAssignment, update.decidesVCS, update.checkPool, update.vcs, update.changes) {
+	if !h.saveWorkspace(c, &loaded, workspace, update.writeAssignment, update.decidesVCS, update.checkPool, update.vcs, update.changes, req.tagBindings()) {
 		return
 	}
 
@@ -2468,6 +2494,11 @@ func (h *WorkspaceHandlerV2) applyNamedWorkspaceUpdate(c *gin.Context, workspace
 // Delete deletes a workspace by organization name and workspace name (TFE-compatible)
 // DELETE /api/v2/organizations/:name/workspaces/:name
 func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
+	h.deleteByName(c, false)
+}
+
+// deleteByName serves the two delete routes that name a workspace; safe is the safe-delete route's.
+func (h *WorkspaceHandlerV2) deleteByName(c *gin.Context, safe bool) {
 	orgName := c.Param("name")
 	workspaceName := c.Param("workspace_name")
 
@@ -2498,9 +2529,10 @@ func (h *WorkspaceHandlerV2) Delete(c *gin.Context) {
 	// A workspace with an applied run that no destroy followed, or whose stored state still holds
 	// managed resources or cannot say, is kept (WorkspaceRepository.HasActiveInfrastructure).
 	// Skip this check if ?force=true query param OR workspace.ForceDelete attribute is set (TFE force_delete)
-	forceDelete := c.Query("force") == "true" || workspace.ForceDelete
-	if !h.deleteWorkspace(c, user.ID, org, workspace, forceDelete,
-		"Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.") {
+	if !h.deleteWorkspace(c, user.ID, org, workspace, workspaceDelete{
+		force: c.Query("force") == "true" || workspace.ForceDelete, refuseLocked: safe,
+		activeDetail: "Cannot delete workspace with active infrastructure. Please run a destroy operation first, or use force delete.",
+	}) {
 		return
 	}
 
@@ -2598,18 +2630,25 @@ func (h *WorkspaceHandlerV2) DeleteByID(c *gin.Context) {
 	}
 
 	// Force delete by ID (TFE behavior: DELETE /workspaces/:id is force delete)
-	if !h.deleteWorkspace(c, user.ID, &org, workspace, true, "") {
+	if !h.deleteWorkspace(c, user.ID, &org, workspace, workspaceDelete{force: true}) {
 		return
 	}
 
 	c.Status(http.StatusNoContent)
 }
 
+// workspaceDelete is how a route deletes a workspace: whether it asks for force, whether it refuses a
+// locked one as a safe delete does, and the refusal of one that manages infrastructure without force.
+type workspaceDelete struct {
+	force, refuseLocked bool
+	activeDetail        string
+}
+
 // deleteWorkspace is the delete every workspace delete route ends in, by name or by id, forced or
 // safe: it removes the workspace (removeWorkspace) and records the delete, once, when this request
 // is the one that removed it. It reports false when it has answered the request with a refusal.
-func (h *WorkspaceHandlerV2) deleteWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, force bool, activeDetail string) bool {
-	removed, ok := h.removeWorkspace(c, userID, org, workspace, force, activeDetail)
+func (h *WorkspaceHandlerV2) deleteWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, how workspaceDelete) bool {
+	removed, ok := h.removeWorkspace(c, userID, org, workspace, how)
 	if !ok {
 		return false
 	}
@@ -2627,26 +2666,29 @@ func (h *WorkspaceHandlerV2) deleteWorkspace(c *gin.Context, userID uuid.UUID, o
 // still manages infrastructure is deleted only by a force delete whose caller may force: anyone who
 // may delete the workspace when the organization allows it (tfe_organization
 // allow_force_delete_workspaces), otherwise an organization owner, with an admin key if with a key.
-// That is asked only once TombstoneUnmanaged has found resources, which it decides in the delete's own
-// transaction, so an ordinary delete is never logged as refused for its key. activeDetail explains
-// the refusal of a delete that did not ask for force. ok is false when it has answered the request.
-func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, force bool, activeDetail string) (removed, ok bool) {
+// That is asked only once the delete has found resources, which it decides in the delete's own
+// transaction, so an ordinary delete is never logged as refused for its key. ok is false when it has answered the request.
+func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, org *models.Organization, workspace *models.Workspace, how workspaceDelete) (removed, ok bool) {
 	workspaceID := workspace.ID
 	repo := h.workspaceRepo.WithContext(c.Request.Context())
 	var err error
 	var permissionErr error
-	if force {
-		removed, err = repo.TombstoneWithInfrastructureApproval(workspaceID, userID, func() (bool, error) {
+	approve := func() (bool, error) { return false, nil }
+	if how.force {
+		approve = func() (bool, error) {
 			if org.AllowForceDeleteWorkspaces {
 				return true, nil
 			}
 			var owner bool
 			owner, permissionErr = h.rbacService.IsOrgOwner(c.Request.Context(), userID, org.ID)
 			return owner, permissionErr
-		}, workspace.ProjectID)
-	} else {
-		removed, err = repo.TombstoneUnmanaged(workspaceID, userID, workspace.ProjectID)
+		}
 	}
+	tombstone := repo.TombstoneWithInfrastructureApproval
+	if how.refuseLocked {
+		tombstone = repo.TombstoneUnlocked
+	}
+	removed, err = tombstone(workspaceID, userID, approve, workspace.ProjectID)
 	if permissionErr != nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not check permissions")
 		return false, false
@@ -2658,7 +2700,7 @@ func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, o
 		return true, true
 	case err == nil:
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
-	case errors.Is(err, repository.ErrActiveInfrastructure) && force:
+	case errors.Is(err, repository.ErrActiveInfrastructure) && how.force:
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force-deleting a workspace with resources under management requires organization owner permissions, or enable allow-force-delete-workspaces on the organization")
 	case errors.As(err, &kept):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The apply of run "+kept.RunID+" left a state that did not become the workspace's current state. Recover it or delete it under Kept states on the workspace's States tab before deleting the workspace.")
@@ -2669,7 +2711,10 @@ func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, o
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is not safe to delete because the apply of run "+unknown.RunID+" ended without reporting what it changed. No later run settles that, not even a destroy. Check that nothing it created is left, then force delete the workspace. "+
 			"That takes an organization owner, or a workspace admin when the organization allows force delete.")
 	case errors.Is(err, repository.ErrActiveInfrastructure):
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", activeDetail)
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", how.activeDetail)
+	case errors.Is(err, repository.ErrWorkspaceLockedForDelete):
+		// go-tfe reads "locked" as ErrWorkspaceLockedCannotDelete.
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is currently locked. Workspace must be unlocked before it can be safely deleted")
 	case errors.Is(err, repository.ErrWorkspaceProjectChanged):
 		writeWorkspaceProjectChanged(c)
 	case apierror.TombstoneConflict(c, err):
@@ -2679,14 +2724,13 @@ func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, o
 	return false, false
 }
 
-// SafeDelete safely deletes a workspace by org+name (checks for active infrastructure)
+// SafeDelete safely deletes a workspace by org+name (checks for a lock and active infrastructure)
 // POST /api/v2/organizations/:name/workspaces/:workspace_name/actions/safe-delete
 func (h *WorkspaceHandlerV2) SafeDelete(c *gin.Context) {
-	// Reuse the Delete handler - it checks for active infrastructure by default
-	h.Delete(c)
+	h.deleteByName(c, true)
 }
 
-// SafeDeleteByID safely deletes a workspace by ID (checks for active infrastructure)
+// SafeDeleteByID safely deletes a workspace by ID (checks for a lock and active infrastructure)
 // POST /api/v2/workspaces/:id/actions/safe-delete
 func (h *WorkspaceHandlerV2) SafeDeleteByID(c *gin.Context) {
 	id := c.Param("id")
@@ -2705,8 +2749,10 @@ func (h *WorkspaceHandlerV2) SafeDeleteByID(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
 		return
 	}
-	if !h.deleteWorkspace(c, user.ID, &workspace.Project.Organization, workspace, false,
-		"Cannot delete workspace with active infrastructure. Please run a destroy operation first.") {
+	if !h.deleteWorkspace(c, user.ID, &workspace.Project.Organization, workspace, workspaceDelete{
+		refuseLocked: true,
+		activeDetail: "Cannot delete workspace with active infrastructure. Please run a destroy operation first.",
+	}) {
 		return
 	}
 
@@ -2839,13 +2885,14 @@ func (h *WorkspaceHandlerV2) Unlock(c *gin.Context) {
 
 	// Only the holder unlocks. go-tfe recognises "is locked by User" in this answer
 	// (ErrWorkspaceLockedByUser), and the web app offers force-unlock on "different user".
-	if workspace.Locked && (workspace.LockedBy == nil || *workspace.LockedBy != user.ID) {
+	holder := lockHolder(c, user)
+	if workspace.Locked && !holder.Holds(workspace) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict",
-			"Workspace is locked by a different user. The workspace is locked by User and only that user can unlock it; removing the lock is force-unlock, which needs admin access on the workspace.")
+			"Workspace is locked by a different user or token. The workspace is locked by User and only the user or token that locked it can unlock it; removing the lock is force-unlock, which needs admin access on the workspace.")
 		return
 	}
 
-	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, &user.ID)
+	unlocked, err := h.workspaceRepo.WithContext(c.Request.Context()).Unlock(workspace.ID, &holder)
 	if err == nil && !unlocked {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is not locked by you; it was unlocked or locked again meanwhile")
 		return
@@ -2971,15 +3018,19 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	if !h.knownToCaller(c, workspace) {
 		return
 	}
-	var req UpdateWorkspaceRequestV2
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var patch updateWorkspaceByIDRequest
+	if err := c.ShouldBindJSON(&patch); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	if req.Data.Type != "workspaces" {
-		jsonapi.WriteWrongType(c, "workspaces", req.Data.Type)
+	if patch.Data.Type != "workspaces" {
+		jsonapi.WriteWrongType(c, "workspaces", patch.Data.Type)
 		return
 	}
+	if !jsonapi.ValidatePatchID(c, patch.Data.ID, id, "resource") {
+		return
+	}
+	req := UpdateWorkspaceRequestV2{Data: patch.Data.workspaceUpdateData}
 
 	if h.maybeMoveWorkspace(c, workspace, &req, false) {
 		return
@@ -3006,15 +3057,8 @@ func (h *WorkspaceHandlerV2) UpdateByID(c *gin.Context) {
 	if req.Data.Attributes.AutoQueueRuns == nil && linksFirstRepository(workspace, update.vcs) {
 		changes["auto_queue_runs"] = true
 	}
-	if !h.saveWorkspace(c, &loaded, workspace, update.writeAssignment, update.decidesVCS, update.checkPool, update.vcs, changes) {
+	if !h.saveWorkspace(c, &loaded, workspace, update.writeAssignment, update.decidesVCS, update.checkPool, update.vcs, changes, req.tagBindings()) {
 		return
-	}
-
-	// TFE tag bindings: replace the workspace's tags when the request manages them.
-	if req.wsTagsPresent() {
-		if err := repository.NewTagBindingRepository(h.db).ReplaceForWorkspace(workspace.ID, req.Data.Relationships.TagBindings.bindings()); err != nil {
-			_ = err
-		}
 	}
 
 	if update.linksRepository() {

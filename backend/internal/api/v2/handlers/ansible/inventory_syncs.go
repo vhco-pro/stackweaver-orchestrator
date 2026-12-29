@@ -10,6 +10,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -94,11 +95,41 @@ func (h *InventorySyncHandler) List(c *gin.Context) {
 		return
 	}
 
+	ids := make([]uuid.UUID, 0, len(syncs))
+	for i := range syncs {
+		ids = append(ids, syncs[i].ID)
+	}
+	items, err := h.syncRepo.WithContext(c.Request.Context()).ImagePullItems(inventoryID, ids, true)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Could not read inventory sync placement")
+		return
+	}
+	meta := InventorySyncListMeta{PaginationMeta: jsonapi.NewPaginationMeta(page, perPage, total)}
+	notices := make(map[uuid.UUID]string, len(items))
+	for i := range items {
+		item := &items[i]
+		if notice := placement.WorkItemImagePull(item); notice != "" {
+			if item.SyncRunID != nil {
+				notices[*item.SyncRunID] = notice
+			} else {
+				meta.ImagePullWaits = append(meta.ImagePullWaits, notice)
+			}
+		}
+	}
+
 	data := make([]jsonapi.Resource[InventorySyncAttributes], 0, len(syncs))
 	for i := range syncs {
-		data = append(data, formatInventorySyncResponse(&syncs[i], false))
+		row := formatInventorySyncResponse(&syncs[i], false)
+		row.Attributes.ImagePull = notices[syncs[i].ID]
+		data = append(data, row)
 	}
-	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, perPage, total))
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, meta)
+}
+
+// InventorySyncListMeta adds the pending work to the attempt history's pagination.
+type InventorySyncListMeta struct {
+	jsonapi.PaginationMeta
+	ImagePullWaits []string `json:"image-pull-waits,omitempty" doc:"Image pull notices for syncs waiting for another attempt."`
 }
 
 // Get returns one sync run including its captured output.
@@ -119,7 +150,16 @@ func (h *InventorySyncHandler) Get(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, formatInventorySyncResponse(sync, true))
+	row := formatInventorySyncResponse(sync, true)
+	items, err := h.syncRepo.WithContext(c.Request.Context()).ImagePullItems(sync.InventoryID, []uuid.UUID{sync.ID}, false)
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Could not read inventory sync placement")
+		return
+	}
+	if len(items) != 0 {
+		row.Attributes.ImagePull = placement.WorkItemImagePull(&items[0])
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, row)
 }
 
 // formatInventorySyncResponse formats a sync run for JSON:API responses.

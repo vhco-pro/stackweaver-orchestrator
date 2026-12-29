@@ -727,7 +727,9 @@ func checkedRepositoryPath(c *gin.Context, provider vcs.ProviderService, conn *m
 	case errors.Is(err, vcs.ErrNoRepositoryLookup):
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
 	case err != nil:
-		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+		if !apierror.WriteVCSRefusal(c, err) {
+			jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The repository identity could not be confirmed.")
+		}
 	default:
 		return vcs.RepositoryParts(conn.Provider, name)
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 // TypedDocument is a request document that can report its primary data: the request structs
@@ -120,4 +121,30 @@ func RelationshipID(c *gin.Context, rel *Relationship, name, want string) (id st
 		return "", false
 	}
 	return rel.Data.ID, true
+}
+
+// ValidatePatchID accepts an omitted ID and refuses a nonempty ID that differs from
+// the identifier of the resource selected by the PATCH URL.
+func ValidatePatchID(c *gin.Context, bodyID, targetID, resource string) bool {
+	if bodyID == "" || bodyID == targetID {
+		return true
+	}
+	return refusePatchIDMismatch(c, resource)
+}
+
+// ValidatePatchUUID compares UUID values for routes that resolve a UUID target.
+func ValidatePatchUUID(c *gin.Context, bodyID string, targetID uuid.UUID) bool {
+	if bodyID == "" {
+		return true
+	}
+	id, err := uuid.Parse(bodyID)
+	if err != nil || id != targetID {
+		return refusePatchIDMismatch(c, "resource")
+	}
+	return true
+}
+
+func refusePatchIDMismatch(c *gin.Context, resource string) bool {
+	WriteError(c, http.StatusBadRequest, TitleBadRequest, "data.id must match the "+resource+" ID in the URL")
+	return false
 }

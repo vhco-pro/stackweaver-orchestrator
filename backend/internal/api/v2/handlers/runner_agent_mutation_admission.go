@@ -15,11 +15,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/variable"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
 )
@@ -140,14 +142,14 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	attempt.AdmissionKeyDigest = keyDigest[:]
 	environment, err := h.mutationEnvironment(ctx, run, reporter.ExpiresAt)
 	if err != nil {
-		refuseWithoutIdentity(c, run.ID, err)
+		h.writeMutationPreparationError(c, run, err)
 		return
 	}
 	receipt := runnercontract.MutationAdmissionReceipt{EnvironmentVars: environment}
 	if len(proof.EphemeralVariables) != 0 && h.variableService != nil {
 		values, err := h.runVariablesWithMeta(ctx, run)
 		if err != nil {
-			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			h.writeRunInputError(c, run, err)
 			return
 		}
 		receipt.Variables = make(map[string]string)
@@ -191,9 +193,27 @@ func (h *RunnerAgentHandler) AdmitMutation(c *gin.Context) {
 	}
 }
 
+// identityRefusal is why the identity configured for a run cannot be used, in words for its user.
+type identityRefusal struct{ error }
+
+// writeMutationPreparationError answers a mutation whose environment could not be prepared. The
+// executor reads a reason from a 409 only.
+func (h *RunnerAgentHandler) writeMutationPreparationError(c *gin.Context, run *models.Run, err error) {
+	var unreadable *variable.UnreadableVariableError
+	var refusal identityRefusal
+	switch {
+	case errors.As(err, &unreadable):
+		h.writeRunInputError(c, run, err)
+	case errors.As(err, &refusal):
+		refuseJobArtifacts(c, run.ID, refusal)
+	default:
+		apierror.Internal(c, "Preparing the mutation environment", err)
+	}
+}
+
 func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *models.Run, tokenExpires *time.Time) (map[string]string, error) {
 	if err := guardedBindingRefusal(run); err != nil {
-		return nil, err
+		return nil, identityRefusal{err}
 	}
 	var env map[string]string
 	if h.variableService != nil {
@@ -221,7 +241,11 @@ func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *model
 			return nil, err
 		}
 	}
-	return h.tofuWorkloadIdentityEnv(run, env, tokenExpires)
+	env, err := h.tofuWorkloadIdentityEnv(run, env, tokenExpires)
+	if err != nil {
+		return nil, identityRefusal{err}
+	}
+	return env, nil
 }
 
 func writeMutationAdmissionConflict(c *gin.Context) {

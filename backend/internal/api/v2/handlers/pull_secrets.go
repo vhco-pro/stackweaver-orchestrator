@@ -42,15 +42,24 @@ type PullSecretRelationships struct {
 }
 
 type pullSecretRequest struct {
+	Data pullSecretData `json:"data"`
+}
+
+type pullSecretData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name                 *string                  `json:"name"`
+		SecretName           *string                  `json:"secret-name"`
+		Registry             *string                  `json:"registry"`
+		RegistryCredentialID jsonapi.Nullable[string] `json:"registry-credential-id"`
+		Reference            *bool                    `json:"reference"`
+	} `json:"attributes"`
+}
+
+type updatePullSecretRequest struct {
 	Data struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name                 *string                  `json:"name"`
-			SecretName           *string                  `json:"secret-name"`
-			Registry             *string                  `json:"registry"`
-			RegistryCredentialID jsonapi.Nullable[string] `json:"registry-credential-id"`
-			Reference            *bool                    `json:"reference"`
-		} `json:"attributes"`
+		pullSecretData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -186,8 +195,8 @@ func (h *PullSecretHandler) clash(c *gin.Context, p *models.PullSecret) bool {
 }
 
 // apply copies the request's attributes onto p; an unparsable credential id is reported.
-func applyPullSecretAttributes(p *models.PullSecret, req *pullSecretRequest) string {
-	a := req.Data.Attributes
+func applyPullSecretAttributes(p *models.PullSecret, data *pullSecretData) string {
+	a := data.Attributes
 	if a.Name != nil {
 		p.Name = strings.TrimSpace(*a.Name)
 	}
@@ -228,7 +237,7 @@ func (h *PullSecretHandler) Create(c *gin.Context) {
 		return
 	}
 	p := &models.PullSecret{ID: uuid.New(), OrganizationID: pool.OrganizationID, AgentPoolID: pool.ID}
-	if detail := applyPullSecretAttributes(p, &req); detail != "" {
+	if detail := applyPullSecretAttributes(p, &req.Data); detail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}
@@ -293,13 +302,16 @@ func (h *PullSecretHandler) Update(c *gin.Context) {
 	if !ok || !h.access(c, p.OrganizationID, true, "Pull Secret not found") {
 		return
 	}
-	var req pullSecretRequest
+	var req updatePullSecretRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, p.ID) {
+		return
+	}
 	loaded := *p
-	if detail := applyPullSecretAttributes(p, &req); detail != "" {
+	if detail := applyPullSecretAttributes(p, &req.Data.pullSecretData); detail != "" {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", detail)
 		return
 	}

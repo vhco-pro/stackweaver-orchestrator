@@ -18,6 +18,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/ansible"
 )
 
 func TestPrivateRunDiagnosticsRequireCurrentFullStateRead(t *testing.T) {
@@ -68,7 +69,10 @@ func TestPrivateRunDiagnosticsRequireCurrentFullStateRead(t *testing.T) {
 		authService: auth.NewService(repository.NewUserRepository(f.db)),
 		rbacService: rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)),
 		orgRepo:     orgs, storageClient: f.store, cryptoSvc: cryptoSvc,
+		taskStageRepo: repository.NewTaskStageRepository(f.db),
 	}
+	f.router.GET("/runs/:id", h.Get)
+	f.router.GET("/runs/:id/placement", h.GetPlacement)
 	f.router.GET("/runs/:id/logs/apply", h.GetApplyLogs)
 	f.router.GET("/runs/:id/diagnostics/:phase", h.GetPrivateDiagnostics)
 	request := func(user *models.User, path string, status int, body string) {
@@ -114,4 +118,58 @@ func TestPrivateRunDiagnosticsRequireCurrentFullStateRead(t *testing.T) {
 	request(f.owner, "/diagnostics/plan?failure=true", http.StatusOK, "")
 	request(f.other, "/diagnostics/apply?failure=true", http.StatusForbidden, "")
 	request(f.other, "/logs/apply", http.StatusOK, "\x02OpenTofu apply started.\nProtected plan delivery\n\nExecution failed. Private diagnostics are available to authorized readers.\n\x03")
+	// Completion text that resembles a pull diagnostic still requires full-state access.
+	const privateImage = "private-completion-canary.example/team/image:1"
+	if err := f.db.Model(&models.Run{}).Where("id = ?", f.runID).
+		UpdateColumn("error_message", "Pulling image "+privateImage+": not found").Error; err != nil {
+		t.Fatal(err)
+	}
+	readRun := func(path string) string {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/runs/"+f.runID+path, nil)
+		req.Header.Set("X-Test-User", f.other.ID.String())
+		resp := httptest.NewRecorder()
+		f.router.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("run%s returned HTTP %d: %s", path, resp.Code, resp.Body)
+		}
+		return resp.Body.String()
+	}
+	for _, path := range []string{"", "/placement"} {
+		if body := readRun(path); strings.Contains(body, privateImage) || strings.Contains(body, `"image-pull"`) {
+			t.Errorf("run%s published private completion text: %s", path, body)
+		}
+	}
+
+	// A configuration capture publishes its own placement diagnostic without modifying the TFE response.
+	runRow := f.db.Model(&models.Run{}).Where("id = ?", f.runID)
+	if err := runRow.Updates(map[string]any{"status": models.RunStatusPending, "error_message": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	pull := &models.PlacementImagePull{ImagePull: models.ImagePull{Image: "registry.example.test/platform/runner:1", Reason: "not found"}}
+	capture := &models.WorkItem{
+		OrganizationID: project.OrganizationID, RunID: &f.runID, Kind: models.WorkItemConfigurationSnapshot,
+		Status:    models.WorkItemStatusPending,
+		Placement: models.JobPlacement{Identity: &models.PlacementIdentity{ImagePull: pull}},
+	}
+	if err := f.db.Create(capture).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.db.Delete(capture).Error })
+	if body := readRun("/placement"); !strings.Contains(body, pull.Message(false)) {
+		t.Fatalf("configuration capture wait is absent: %s", body)
+	}
+	pull.Failed = true
+	if err := f.db.Model(capture).UpdateColumn("placement_identity", repository.PlacementImagePullColumn(pull)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ansible.NewWorkItemRuntime(f.db, nil, nil).FinishedStatus(t.Context(), capture, models.WorkItemStatusFailed, pull.Message(true), nil); err != nil {
+		t.Fatal(err)
+	}
+	if body := readRun("/placement"); !strings.Contains(body, pull.Message(true)) {
+		t.Errorf("configuration capture failure is absent: %s", body)
+	}
+	if body := readRun(""); strings.Contains(body, pull.Image) || strings.Contains(body, `"image-pull"`) {
+		t.Errorf("TFE run published a placement diagnostic: %s", body)
+	}
 }

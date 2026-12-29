@@ -58,6 +58,7 @@ type CreateAzureOIDCConfigRequest struct {
 // UpdateAzureOIDCConfigRequest is the JSON:API request for updating an Azure OIDC configuration.
 type UpdateAzureOIDCConfigRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
 			ClientID       *string `json:"client-id,omitempty"`
@@ -239,6 +240,9 @@ func (h *AzureOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 
 	if req.Data.Type != azureOIDCConfigType {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'azure-oidc-configurations'")
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, configID, "resource") {
 		return
 	}
 

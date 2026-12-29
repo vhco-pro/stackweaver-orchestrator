@@ -230,7 +230,11 @@ func (h *TagBindingHandlerV2) PatchProjectTagBindings(c *gin.Context) {
 		tagErr(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	if err := h.tagRepo.ReplaceForProject(project.ID, req.toBindings()); err != nil {
+	tags := req.toBindings()
+	if apierror.TagBindingsRefused(c, tags, "/data") {
+		return
+	}
+	if err := h.tagRepo.ReplaceForProject(project.ID, tags); err != nil {
 		tagErr(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update tag bindings")
 		return
 	}
@@ -280,7 +284,11 @@ func (h *TagBindingHandlerV2) PatchWorkspaceTagBindings(c *gin.Context) {
 		tagErr(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	if err := h.tagRepo.ReplaceForWorkspace(ws.ID, req.toBindings()); err != nil {
+	tags := req.toBindings()
+	if apierror.TagBindingsRefused(c, tags, "/data") {
+		return
+	}
+	if err := h.tagRepo.ReplaceForWorkspace(ws.ID, tags); err != nil {
 		tagErr(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update tag bindings")
 		return
 	}

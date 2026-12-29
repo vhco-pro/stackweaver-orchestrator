@@ -3,12 +3,14 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -74,6 +76,7 @@ type CreateAgentPoolRequestV2 struct {
 // UpdateAgentPoolRequestV2 uses JSON:API format (TFE-compatible).
 type UpdateAgentPoolRequestV2 struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes *struct {
 			Name               *string `json:"name,omitempty"`
@@ -472,6 +475,9 @@ func (h *AgentPoolHandlerV2) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'agent-pools'")
 		return
 	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, id) {
+		return
+	}
 
 	pool, err := h.poolRepo.GetCustomerByID(id, true)
 	if err != nil {
@@ -575,7 +581,7 @@ func (h *AgentPoolHandlerV2) Delete(c *gin.Context) {
 			return
 		}
 		if repository.IsForeignKeyViolation(err, "fk_runners_agent_pool") {
-			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Agent pool still has launchers. Remove them before deleting the pool.")
+			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, h.poolLaunchersDetail(c.Request.Context(), id))
 			return
 		}
 		logger.Errorf("deleting agent pool %s: %v", id, err)
@@ -583,6 +589,30 @@ func (h *AgentPoolHandlerV2) Delete(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// poolLaunchersDetail refuses the delete of a pool with registered launchers. It names some of them, for a
+// caller who manages the pool and so may read them.
+func (h *AgentPoolHandlerV2) poolLaunchersDetail(ctx context.Context, poolID uuid.UUID) string {
+	const named = 5
+	which := ""
+	launchers, err := h.runnerRepo.WithContext(ctx).ListByAgentPool(poolID)
+	if err != nil {
+		logger.Errorf("listing the launchers of agent pool %s: %v", poolID, err)
+	}
+	if len(launchers) > 0 {
+		var names []string
+		for _, launcher := range launchers {
+			names = append(names, launcher.Name)
+		}
+		slices.Sort(names)
+		which = ": " + strings.Join(names[:min(named, len(names))], ", ")
+		if more := len(launchers) - named; more > 0 {
+			which += fmt.Sprintf(" and %d more", more)
+		}
+	}
+	return "Agent pool still has launchers" + which + ". An offline launcher counts until it is deleted. " +
+		"Stop them and delete them under Settings > Launchers, then delete the pool."
 }
 
 // ListAgents returns agents (runners) in a pool. TFE-compatible agent shape.

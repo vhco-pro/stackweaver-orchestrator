@@ -270,7 +270,7 @@ func (h *KeptStateHandler) Download(c *gin.Context) {
 	}
 	fail := func(err error) {
 		logger.Warnf("Download of kept state %s of workspace %s stopped: %v", row.ID, row.WorkspaceID, err)
-		if !started {
+		if !started && !apierror.StateUnreadable(c, err) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to load the kept state")
 		}
 		// Otherwise the answer ends short of its Content-Length, which closes the connection.
@@ -311,7 +311,7 @@ func (h *KeptStateHandler) readPart(ctx context.Context, row *models.KeptState, 
 	}
 	plain, err := h.crypto.DecryptAtRest(sealed, nil)
 	if err != nil {
-		return nil, fmt.Errorf("unsealing part %d: %w", part, err)
+		return nil, fmt.Errorf("unsealing state part %d: %w: %w", part, state.ErrUnreadableState, err)
 	}
 	if len(plain) == 0 {
 		return nil, fmt.Errorf("part %d is empty", part)

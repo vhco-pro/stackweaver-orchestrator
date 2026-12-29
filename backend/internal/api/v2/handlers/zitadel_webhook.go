@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -384,9 +385,9 @@ func getZitadelAddr() string {
 // This is needed because SSO users may land in a different org than the project org,
 // and the Management API requires the correct org context via x-zitadel-orgid header.
 func (h *ZitadelWebhookHandler) getUserResourceOwner(userID string) (string, error) {
-	url := fmt.Sprintf("http://%s/v2/users/%s", getZitadelAddr(), userID)
+	endpoint := fmt.Sprintf("http://%s/v2/users/%s", getZitadelAddr(), url.PathEscape(userID))
 
-	req, err := http.NewRequestWithContext(context.Background(), "GET", url, nil)
+	req, err := http.NewRequestWithContext(context.Background(), "GET", endpoint, nil)
 	if err != nil {
 		return "", fmt.Errorf("failed to create user lookup request: %w", err)
 	}
@@ -435,7 +436,7 @@ func (h *ZitadelWebhookHandler) setUserMetadata(userID, key string, value []byte
 		logger.Infof("Zitadel webhook: user %s belongs to org %s", userID, userOrg)
 	}
 
-	url := fmt.Sprintf("http://%s/management/v1/users/%s/metadata/%s", getZitadelAddr(), userID, key)
+	endpoint := fmt.Sprintf("http://%s/management/v1/users/%s/metadata/%s", getZitadelAddr(), url.PathEscape(userID), url.PathEscape(key))
 
 	reqBody, err := json.Marshal(map[string]string{
 		"value": base64.StdEncoding.EncodeToString(value),
@@ -444,7 +445,7 @@ func (h *ZitadelWebhookHandler) setUserMetadata(userID, key string, value []byte
 		return fmt.Errorf("failed to marshal metadata request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(context.Background(), "POST", url, strings.NewReader(string(reqBody)))
+	req, err := http.NewRequestWithContext(context.Background(), "POST", endpoint, strings.NewReader(string(reqBody)))
 	if err != nil {
 		return fmt.Errorf("failed to create metadata request: %w", err)
 	}

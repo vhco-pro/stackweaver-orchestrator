@@ -284,6 +284,7 @@ type orgRelationships struct {
 // CreateOrganizationRequestV2.
 type UpdateOrganizationRequestV2 struct {
 	Data *struct {
+		ID            string                 `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type          string                 `json:"type"`
 		Attributes    OrganizationAttributes `json:"attributes"`
 		Relationships *orgRelationships      `json:"relationships,omitempty"`
@@ -841,6 +842,9 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	}
 	if req.Data.Type != organizationsType {
 		jsonapi.WriteWrongType(c, organizationsType, req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, name, "resource") {
 		return
 	}
 

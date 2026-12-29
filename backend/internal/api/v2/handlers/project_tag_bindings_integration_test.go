@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/michielvha/stackweaver/core/models"
 )
 
 func TestProjectUpdateByNameReplacesTagBindings(t *testing.T) {
@@ -63,4 +65,50 @@ func TestProjectUpdateByNameReplacesTagBindings(t *testing.T) {
 	assertTags("new")
 	call(http.MethodPatch, path, `{"data":{"type":"projects","relationships":{"tag-bindings":{"data":[]}}}}`, http.StatusOK)
 	assertTags("")
+}
+
+// A project is written with its tags or not at all. PostgreSQL refuses a NUL in a text, which stands for
+// any failing tag write.
+func TestProjectWriteFailsWithItsTagBindings(t *testing.T) {
+	f := newProjectRoutesFixture(t)
+	collection := "/organizations/" + f.org.Name + "/projects"
+	call := func(method, path, attributes, value string, want int) []byte {
+		t.Helper()
+		body := `{"data":{"type":"projects","attributes":` + attributes + `,"relationships":{"tag-bindings":{"data":[{"type":"tag-bindings","attributes":{"key":"env","value":"` + value + `"}}]}}}}`
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		req.Header.Set("X-Test-User", f.manager.ID.String())
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("%s %s: got %d %s, want %d", method, path, rec.Code, rec.Body.String(), want)
+		}
+		return rec.Body.Bytes()
+	}
+	const unstorable = `\u0000`
+
+	call(http.MethodPost, collection, `{"name":"refused"}`, unstorable, http.StatusInternalServerError)
+	var left int64
+	if err := f.db.Model(&models.Project{}).Where("organization_id = ? AND name = ?", f.org.ID, "refused").Count(&left).Error; err != nil || left != 0 {
+		t.Errorf("a create that failed left %d project(s) (%v)", left, err)
+	}
+
+	var created struct{ Data struct{ ID string } }
+	if err := json.Unmarshal(call(http.MethodPost, collection, `{"name":"stored"}`, "prod", http.StatusCreated), &created); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{collection + "/stored", "/projects/" + created.Data.ID} {
+		call(http.MethodPatch, path, `{"description":"half stored"}`, unstorable, http.StatusInternalServerError)
+		var project models.Project
+		if err := f.db.Take(&project, "id = ?", created.Data.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var tags []models.TagBinding
+		if err := f.db.Find(&tags, "project_id = ?", created.Data.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if project.Description != "" || len(tags) != 1 || tags[0].Value != "prod" {
+			t.Errorf("after a refused PATCH %s: description %q, tags %+v", path, project.Description, tags)
+		}
+	}
 }

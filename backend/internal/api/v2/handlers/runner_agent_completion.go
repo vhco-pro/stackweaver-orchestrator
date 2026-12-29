@@ -473,7 +473,10 @@ func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apik
 			columns = append(columns, "artifacts", "secret_artifacts", "artifacts_dropped")
 		}
 	}
-	return h.ansibleJobRepo.UpdateColumns(&job, columns...)
+	if err := h.ansibleJobRepo.UpdateColumns(&job, columns...); err != nil {
+		return err
+	}
+	return h.recordCompletedImagePull(&job, job.Placement, req.ImagePull)
 }
 
 // keepRecap puts the totals of the recap a completion carries into the job, and stores its event when the
@@ -572,8 +575,14 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		}
 		return err
 	}
+	// A failure report without plan data can close the claim even if the existing plan is unreadable.
+	keepPlan := req.Status == "failed" && req.PlanJSON == "" && !req.HasChanges
+	query := h.db.Clauses(clause.Locking{Strength: "UPDATE"})
+	if keepPlan {
+		query = query.Omit("PlanOutput")
+	}
 	var run models.Run
-	if err := h.db.Clauses(clause.Locking{Strength: "UPDATE"}).First(&run, "id = ?", effect.id).Error; err != nil {
+	if err := query.First(&run, "id = ?", effect.id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return errCompletionDeleted
 		}
@@ -704,8 +713,14 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	if phase == "plan" && (run.Status == models.RunStatusApplying || run.Status == models.RunStatusPreApplyRunning) {
 		run.RunnerID, run.QueuedAt = nil, &now
 	}
-	if err := h.db.Model(&run).Omit(clause.Associations).
-		Select("status", "status_detail", "completed_at", "plan_completed_at", "plan_expires_at", "auto_apply_resolved", "plan_output", "plan_json_digest", "error_message", "dispatched_at", "runner_id", "queued_at").Updates(&run).Error; err != nil {
+	columns := []string{"status", "status_detail", "completed_at", "plan_completed_at", "plan_expires_at", "auto_apply_resolved", "plan_json_digest", "error_message", "dispatched_at", "runner_id", "queued_at"}
+	if !keepPlan {
+		columns = append(columns, "plan_output")
+	}
+	if err := h.db.Model(&run).Omit(clause.Associations).Select(columns).Updates(&run).Error; err != nil {
+		return err
+	}
+	if err := h.recordCompletedImagePull(&run, run.Placement, req.ImagePull); err != nil {
 		return err
 	}
 	if run.Status.IsFinal() {
@@ -953,6 +968,9 @@ func (h *RunnerAgentHandler) completeWorkItemClaim(c *gin.Context, principal api
 		status = models.WorkItemStatusCompleted
 	case "canceled":
 		status = models.WorkItemStatusCanceled
+	}
+	if err := h.recordCompletedImagePull(&item, item.Placement, req.ImagePull); err != nil {
+		return err
 	}
 	if item.Kind == models.WorkItemRepositoryComparison {
 		return h.completeComparison(c, &item, status, req)

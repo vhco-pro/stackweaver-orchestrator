@@ -18,9 +18,11 @@ const placementsType = "placements"
 // because the run resource is the TFE wire contract and does not change shape (#933, D13).
 func formatRunPlacement(run *models.Run) jsonapi.Resource[placement.Attributes] {
 	return jsonapi.Resource[placement.Attributes]{
-		ID:         run.ID,
-		Type:       placementsType,
-		Attributes: placement.FromModel(run.VisibleAttempt(), run.Placement),
+		ID:   run.ID,
+		Type: placementsType,
+		Attributes: placement.WithImagePull(placement.FromModel(run.VisibleAttempt(), run.Placement), run.Placement,
+			run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted ||
+				run.Status == models.RunStatusPlanning || run.Status == models.RunStatusApplying, run.Status == models.RunStatusErrored),
 	}
 }
 
@@ -35,6 +37,17 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 		return
 	}
 	doc := formatRunPlacement(run)
+	if doc.Attributes.ImagePull == "" && run.RunnerID == nil &&
+		(run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted) {
+		item, err := h.runRepo.WithContext(c.Request.Context()).ActiveConfigurationCapture(run.ID)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Could not read the configuration capture")
+			return
+		}
+		if item != nil {
+			doc.Attributes.ImagePull = placement.WorkItemImagePull(item)
+		}
+	}
 	waiting := run.RunnerID == nil && (run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted || run.Status == models.RunStatusApplying)
 	doc.Attributes = placement.WithQueue(h.runRepo.HostedQueueAt, doc.Attributes, run.AgentPoolID, run.CreatedAt, waiting)
 	if waiting && run.Workspace.Locked {

@@ -70,7 +70,7 @@ func TestAgentPoolDelete_LegacyRunnerConflicts(t *testing.T) {
 
 	path := "/api/v2/agent-pools/" + pool.ID.String()
 	recorder := platformAdminCall(t, router, http.MethodDelete, path, browserAs(f.owner), "")
-	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "Agent pool still has launchers") {
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "Agent pool still has launchers: "+runner.Name+".") {
 		t.Fatalf("delete pool with legacy runner = %d %s, want 409 naming the runners", recorder.Code, recorder.Body.String())
 	}
 	if err := f.db.Where("id = ?", runner.ID).Delete(&models.Runner{}).Error; err != nil {

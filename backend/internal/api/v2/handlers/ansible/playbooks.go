@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/placement"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/backend/internal/executor"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -270,8 +271,8 @@ func (r *CreatePlaybookRequest) PrimaryType() (string, bool) {
 // UpdatePlaybookRequest represents the request to update a playbook
 type UpdatePlaybookRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
-		ID         string `json:"id"`
 		Attributes struct {
 			Name            *string                 `json:"name,omitempty"`
 			Description     *string                 `json:"description,omitempty"`
@@ -375,8 +376,8 @@ func (r *CreateJobTemplateRequest) PrimaryType() (string, bool) {
 // UpdateJobTemplateRequest represents the request to update a job template
 type UpdateJobTemplateRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
-		ID         string `json:"id"`
 		Attributes struct {
 			Name          *string                `json:"name,omitempty"`
 			Description   *string                `json:"description,omitempty"`
@@ -551,7 +552,19 @@ func (h *PlaybookHandler) GetPlaybook(c *gin.Context) {
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusOK, h.playbookResponse(c.Request.Context(), playbook))
+	ctx := c.Request.Context()
+	res := h.playbookResponse(ctx, playbook)
+	if playbook.LastSyncStatus == "syncing" {
+		item, err := h.playbookRepo.ActiveSync(ctx, playbook)
+		if err != nil {
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Could not read playbook sync placement")
+			return
+		}
+		if item != nil && item.PlaybookSnapshotSource == playbook.SnapshotSource() {
+			res.Attributes.SyncImagePull = placement.WorkItemImagePull(item)
+		}
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, res)
 }
 
 // CreatePlaybookByOrganization creates a new playbook (org-scoped, TFE-compatible pattern)
@@ -745,6 +758,9 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 	}
 	if req.Data.Type != playbooksType {
 		jsonapi.WriteWrongType(c, playbooksType, req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, current.ID) {
 		return
 	}
 	attrs := req.Data.Attributes
@@ -1688,6 +1704,9 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-job-templates" {
 		jsonapi.WriteWrongType(c, "ansible-job-templates", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, current.ID) {
 		return
 	}
 

@@ -220,6 +220,7 @@ func (h *RunnerHandlerV2) Update(c *gin.Context) {
 
 	var req struct {
 		Data struct {
+			ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 			Attributes struct {
 				Description *string  `json:"description"`
 				Labels      []string `json:"labels"`
@@ -229,6 +230,9 @@ func (h *RunnerHandlerV2) Update(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, runner.ID) {
 		return
 	}
 

@@ -166,7 +166,7 @@ func (h *RunnerAgentHandler) jobCacheScope(c *gin.Context) (uuid.UUID, *uuid.UUI
 			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 			return uuid.Nil, nil, nil
 		}
-		return org, pool, h.lockActiveRun(c, run)
+		return org, pool, h.lockActiveRun(c, run, "SHARE")
 	}
 	jsonapi.WriteErrorNoDetail(c, http.StatusNotFound, "Job not found")
 	return uuid.Nil, nil, nil

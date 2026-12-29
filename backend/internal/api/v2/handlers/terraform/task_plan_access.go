@@ -37,6 +37,21 @@ func (r *taskPlanRequest[A]) PrimaryType() (string, bool) {
 	return r.Data.Type, true
 }
 
+type updateTaskPlanDataRequest struct {
+	Data *struct {
+		ID         string                 `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
+		Type       string                 `json:"type"`
+		Attributes taskPlanDataAttributes `json:"attributes"`
+	} `json:"data" binding:"required"`
+}
+
+func (r *updateTaskPlanDataRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
+}
+
 type taskPlanDataAttributes struct {
 	PlanData string `json:"plan-data"`
 }
@@ -48,8 +63,11 @@ func (h *RunTaskHandlerV2) PlanData(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == http.MethodPatch {
-		var request taskPlanRequest[taskPlanDataAttributes]
+		var request updateTaskPlanDataRequest
 		if !jsonapi.BindDocument(c, &request, taskPlanDataType) {
+			return
+		}
+		if !jsonapi.ValidatePatchID(c, request.Data.ID, task.ID, "resource") {
 			return
 		}
 		req := request.Data.Attributes.PlanData

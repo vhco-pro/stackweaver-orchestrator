@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/ansible/job-templates/:id/vars/:variable_id",
+  "case": "conflicting-body-id",
+  "summary": "The body ID identifies a different template variable.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.id must match the variable ID in the URL",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

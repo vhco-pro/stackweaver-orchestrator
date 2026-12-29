@@ -45,6 +45,7 @@ import (
 	tfe "github.com/hashicorp/go-tfe"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -146,6 +147,8 @@ func stateVersionContractRouterWithService(db *gorm.DB, store storage.Client, st
 	r.POST("/workspaces/:id/state-versions", h.Create)
 	r.POST("/workspaces/:id/state-versions/remove-resource", h.RemoveResource)
 	r.DELETE("/state-versions/:id", h.Delete)
+	r.GET("/state-versions/:id", h.Get)
+	r.GET("/state-version-outputs/:id", h.GetOutput)
 	r.GET("/state-versions/:id/download", h.Download)
 	r.GET("/state-versions/:id/outputs", h.GetOutputs)
 	r.GET("/workspaces/:id/current-state-version", h.CurrentStateVersion)
@@ -911,6 +914,90 @@ func TestStateVersionContract_OutputsOnlyGrantsKeepRawStatePrivate(t *testing.T)
 				t.Fatalf("full-state read returned %d instead of the exact state", code)
 			}
 		})
+	}
+}
+
+func TestStateVersionContract_WrongEncryptionKey(t *testing.T) {
+	f := setupStateVersionContract(t)
+	oldKey, err := crypto.NewCryptoService([]byte(strings.Repeat("a", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKey, err := crypto.NewCryptoService([]byte(strings.Repeat("b", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db),
+		repository.NewWorkspaceRepository(f.db), f.store, state.NewMaterializer(repository.NewStateVersionOutputRepository(f.db),
+			repository.NewStateVersionResourceRepository(f.db), newKey), newKey)
+	f.router = stateVersionContractRouterWithService(f.db, f.store, svc)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1, Serial: new(int), ResourcesProcessed: new(bool)}
+	*version.Serial = 1
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := oldKey.EncryptAtRest([]byte(`{"version":4,"resources":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Put(t.Context(), version.ObjectKey(), sealed); err != nil {
+		t.Fatal(err)
+	}
+	outputValue, err := oldKey.Encrypt(`"private output"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := &models.StateVersionOutput{StateVersionID: version.ID, Name: "secret_output", Sensitive: true, Value: outputValue, ValueEncrypted: true}
+	if err := f.db.Create(output).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	current := "/workspaces/" + f.workspace.ID + "/current-state-version"
+	byID := "/state-versions/" + version.ID
+	for _, path := range []string{
+		byID + "/download", byID, byID + "/outputs", current,
+		current + "?include=outputs", current + "-outputs", current + "-resources", "/state-version-outputs/" + output.ID,
+	} {
+		code, body := f.call(t, f.owner.ID, http.MethodGet, path, "")
+		if code != http.StatusConflict || !strings.Contains(string(body), "ENCRYPTION_KEY") ||
+			strings.Contains(string(body), outputValue) || strings.Contains(string(body), "private output") ||
+			strings.Contains(string(body), string(sealed)) {
+			t.Errorf("%s returned %d %s, want 409 with key guidance", path, code, body)
+		}
+	}
+	path := "/workspaces/" + f.workspace.ID + "/state-versions/remove-resource"
+	code, body := f.call(t, f.owner.ID, http.MethodPost, path, `{"data":{"type":"state-versions","attributes":{"address":"null_resource.a"}}}`)
+	if code != http.StatusConflict || !strings.Contains(string(body), "ENCRYPTION_KEY") {
+		t.Errorf("removing a resource returned %d %s, want 409 with key guidance", code, body)
+	}
+
+	f.lockBy(t, &f.owner.ID)
+	code, body = f.call(t, f.owner.ID, http.MethodPost, strings.TrimSuffix(path, "/remove-resource"), stateDocument(t, 1, "", ""))
+	if code != http.StatusConflict || !strings.Contains(string(body), "ENCRYPTION_KEY") {
+		t.Errorf("comparing a state upload returned %d %s, want 409 with key guidance", code, body)
+	}
+
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == byID+"/download" {
+			downloads.Add(1)
+		}
+		f.router.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	client, err := tfe.NewClient(&tfe.Config{
+		Address: server.URL, BasePath: "/", Token: "test",
+		HTTPClient: server.Client(), Headers: http.Header{"X-Test-User": {f.owner.ID.String()}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.RetryServerErrors(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := client.StateVersions.Download(ctx, server.URL+byID+"/download"); err == nil ||
+		!strings.Contains(err.Error(), "ENCRYPTION_KEY") || downloads.Load() != 1 {
+		t.Errorf("go-tfe download made %d attempts and returned %v, want one attempt with key guidance", downloads.Load(), err)
 	}
 }
 

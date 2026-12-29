@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -236,8 +237,8 @@ func snapshotArchive(t *testing.T, files map[string]string) []byte {
 }
 
 // TestPlaybookDetailSnapshotFile (AC-22): the snapshot-file route returns the playbook file from
-// the published snapshot through JSON:API meta, with 404, 422 and 500 for no snapshot, a file over
-// 1 MiB and a tampered archive, never calls the provider, and answers 404 to a stranger.
+// the published snapshot through JSON:API meta. The route distinguishes an unpublished snapshot
+// from a deleted object, refuses oversized files and tampered archives, and never calls the provider.
 func TestPlaybookDetailSnapshotFile(t *testing.T) {
 	f := setupPlaybookDetail(t)
 	store := storagetest.NewMemory()
@@ -250,7 +251,7 @@ func TestPlaybookDetailSnapshotFile(t *testing.T) {
 		t.Errorf("no published snapshot gave %d, want 404", code)
 	}
 
-	store1 := func(files map[string]string, tamper bool) {
+	store1 := func(files map[string]string, tamper bool) string {
 		t.Helper()
 		data := snapshotArchive(t, files)
 		upload := f.publish(t, "c0ffee", "", "")
@@ -260,9 +261,11 @@ func TestPlaybookDetailSnapshotFile(t *testing.T) {
 			data = append([]byte{}, data...)
 			data[len(data)/2] ^= 0xff
 		}
-		if err := store.Put(context.Background(), ansible.PlaybookCaptureKey(f.playbook.ID, upload.ID), data); err != nil {
+		key := ansible.PlaybookCaptureKey(f.playbook.ID, upload.ID)
+		if err := store.Put(t.Context(), key, data); err != nil {
 			t.Fatal(err)
 		}
+		return key
 	}
 
 	playbookYAML := "- hosts: all\n  tasks: []\n"
@@ -323,9 +326,27 @@ func TestPlaybookDetailSnapshotFile(t *testing.T) {
 		t.Errorf("a file over 1 MiB gave %d, want 422", code)
 	}
 
-	store1(map[string]string{"site.yml": playbookYAML}, true)
+	key := store1(map[string]string{"site.yml": playbookYAML}, true)
 	if code, _ := f.get(t, path); code != http.StatusInternalServerError {
 		t.Errorf("a tampered archive gave %d, want 500", code)
+	}
+	if err := store.Delete(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	logger.InitWithOptions(logger.Options{Output: &logs})
+	code, body = f.get(t, path)
+	logger.Init("")
+	require.Equal(t, http.StatusConflict, code, "deleted snapshot response: %v", body)
+	require.Equal(t, []any{map[string]any{
+		"status": "409",
+		"title":  "Conflict",
+		"code":   "playbook-snapshot-missing",
+		"detail": "The playbook snapshot is missing. Sync the playbook.",
+	}}, body["errors"])
+	owner := "Missing playbook snapshot for playbook " + f.playbook.ID.String()
+	if strings.Count(logs.String(), key) != 1 || !strings.Contains(logs.String(), owner) {
+		t.Errorf("deleted snapshot log: want one entry for %s with key %q, got %s", owner, key, logs.String())
 	}
 
 	if len(fake.calls) != 0 {

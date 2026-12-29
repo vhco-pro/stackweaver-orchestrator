@@ -40,6 +40,10 @@
                 }
               }
             },
+            "id": {
+              "type": "string",
+              "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+            },
             "relationships": {
               "type": "object",
               "properties": {
@@ -69,7 +73,7 @@
       }
     },
     "schema_source": "type",
-    "bound_type": "terraform.workspaceTaskRequest"
+    "bound_type": "terraform.updateWorkspaceTaskRequest"
   },
   "status": 200,
   "response": {

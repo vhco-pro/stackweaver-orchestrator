@@ -70,6 +70,9 @@ func (h *RunnerAgentHandler) attemptIdentity(runner *models.Runner, kind models.
 		decision, bindingID = bindingSnapshot(b), &b.ID
 	}
 	decision.Scope, decision.AzureCredential = scope, azureCredential
+	if placement.Identity != nil {
+		decision.ImagePull = placement.Identity.ImagePull
+	}
 	if image != nil {
 		id, err := uuid.Parse(image.ID)
 		if err != nil {

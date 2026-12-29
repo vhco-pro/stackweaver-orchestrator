@@ -154,6 +154,7 @@ const (
 // AdminOrganizationUpdateRequest is the set of fields the platform administrator may edit.
 type AdminOrganizationUpdateRequest struct {
 	Data *struct {
+		ID         string                            `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string                            `json:"type"`
 		Attributes adminOrganizationUpdateAttributes `json:"attributes"`
 	} `json:"data" binding:"required"`
@@ -259,6 +260,9 @@ func (h *AdminOrganizationsHandlerV2) Update(c *gin.Context) {
 	}
 	var req AdminOrganizationUpdateRequest
 	if !jsonapi.BindDocument(c, &req, organizationsType) {
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, c.Param("name"), "resource") {
 		return
 	}
 	attrs := req.Data.Attributes

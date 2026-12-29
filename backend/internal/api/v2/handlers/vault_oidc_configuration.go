@@ -62,6 +62,7 @@ type CreateVaultOIDCConfigRequest struct {
 // UpdateVaultOIDCConfigRequest is the JSON:API request for updating a Vault OIDC configuration.
 type UpdateVaultOIDCConfigRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
 			Address       *string `json:"address,omitempty"`
@@ -191,6 +192,9 @@ func (h *VaultOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 
 	if req.Data.Type != vaultOIDCConfigType {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be '"+vaultOIDCConfigType+"'")
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, c.Param("id"), "resource") {
 		return
 	}
 

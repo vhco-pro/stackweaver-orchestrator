@@ -5,9 +5,11 @@ package registry
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
 )
 
 // GPGService validates GPG public keys and verifies detached signatures for the
@@ -55,12 +57,31 @@ func (s *GPGService) VerifyDetachedSignature(publicKeyASCII string, signed, sign
 	if err != nil {
 		return fmt.Errorf("failed to parse signing public key: %w", err)
 	}
-	check := openpgp.CheckDetachedSignature
-	if bytes.Contains(signature, []byte("-----BEGIN PGP SIGNATURE-----")) {
-		check = openpgp.CheckArmoredDetachedSignature
+	signature, err = BinaryDetachedSignature(signature)
+	if err != nil {
+		return err
 	}
-	if _, err := check(keyring, bytes.NewReader(signed), bytes.NewReader(signature), nil); err != nil {
+	if _, err := openpgp.CheckDetachedSignature(keyring, bytes.NewReader(signed), bytes.NewReader(signature), nil); err != nil {
 		return fmt.Errorf("SHA256SUMS signature verification failed: %w", err)
 	}
 	return nil
+}
+
+// BinaryDetachedSignature unwraps ASCII armor for clients that read binary OpenPGP packets.
+func BinaryDetachedSignature(signature []byte) ([]byte, error) {
+	if !bytes.Contains(signature, []byte("-----BEGIN PGP SIGNATURE-----")) {
+		return signature, nil
+	}
+	block, err := armor.Decode(bytes.NewReader(signature))
+	if err != nil {
+		return nil, fmt.Errorf("decoding detached signature armor: %w", err)
+	}
+	if block.Type != openpgp.SignatureType {
+		return nil, fmt.Errorf("expected a detached signature, got %q", block.Type)
+	}
+	packet, err := io.ReadAll(block.Body)
+	if err != nil {
+		return nil, fmt.Errorf("reading detached signature armor: %w", err)
+	}
+	return packet, nil
 }

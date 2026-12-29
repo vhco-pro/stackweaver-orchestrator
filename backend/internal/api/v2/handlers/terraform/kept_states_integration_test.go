@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -647,6 +648,35 @@ func TestKeptStates_ADownloadIsTheKeptBytesOrBreaks(t *testing.T) {
 	rec := a.request(t, a.owner, http.MethodGet, path)
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), a.body) || rec.Header().Get("Content-Length") != strconv.Itoa(len(a.body)) {
 		t.Errorf("the download of the restored parts: %d with %d bytes, want 200 and the %d bytes that were kept", rec.Code, rec.Body.Len(), len(a.body))
+	}
+}
+
+func TestKeptStates_WrongEncryptionKey(t *testing.T) {
+	a := setupKeptStateAccess(t)
+	a.keep(t, a.organization(t))
+	oldKey, err := crypto.NewCryptoService([]byte(strings.Repeat("a", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.handler.crypto, err = crypto.NewCryptoService([]byte(strings.Repeat("b", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := models.KeptStatePartKey(a.workspace.ID, a.kept.ID, 0)
+	part, err := a.store.Get(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := oldKey.EncryptAtRest(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.store.Put(t.Context(), key, sealed); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.request(t, a.owner, http.MethodGet, "/kept-states/"+a.kept.ID.String()+"/download")
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "ENCRYPTION_KEY") {
+		t.Errorf("kept state returned %d %s, want 409 with key guidance", rec.Code, rec.Body.String())
 	}
 }
 

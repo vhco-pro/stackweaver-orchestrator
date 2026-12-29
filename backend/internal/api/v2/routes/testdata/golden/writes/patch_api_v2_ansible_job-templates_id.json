@@ -167,7 +167,8 @@
               }
             },
             "id": {
-              "type": "string"
+              "type": "string",
+              "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
             },
             "relationships": {
               "type": "object",

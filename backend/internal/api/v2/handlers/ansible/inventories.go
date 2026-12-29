@@ -358,6 +358,7 @@ type CreateInventoryRequest struct {
 // UpdateInventoryRequest represents the request to update an inventory
 type UpdateInventoryRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			Name            *string                    `json:"name"`
@@ -852,6 +853,9 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	}
 	if req.Data.Type != "ansible-inventories" {
 		jsonapi.WriteWrongType(c, "ansible-inventories", req.Data.Type)
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, rbacInventory.ID) {
 		return
 	}
 	identityID, identitySet, ok := h.identityBinding(c, rbacInventory.Type, rbacInventory.OrganizationID, req.Data.Attributes.IdentityBindingID)

@@ -190,3 +190,18 @@ func TestProvisionBrowserUser_SyncsGroupsOnlyWithOneLoginProvider(t *testing.T) 
 		})
 	}
 }
+
+// The ID token names the user and the access token brings the groups, so both must name one user.
+func TestProvisionBrowserUserRequiresMatchingSubjects(t *testing.T) {
+	for _, subject := range []string{"user-2", ""} {
+		rig := newSignInRig(t)
+		identity := verifiedIdentity
+		identity.Subject = subject
+		if _, err := rig.svc.ProvisionBrowserUser(t.Context(), identity, rig.accessToken(t, "bff-client", nil)); err == nil {
+			t.Errorf("signed in with ID token subject %q and another access token subject", subject)
+		}
+		if len(rig.made) != 0 {
+			t.Errorf("provisioned %d users for ID token subject %q, want none", len(rig.made), subject)
+		}
+	}
+}

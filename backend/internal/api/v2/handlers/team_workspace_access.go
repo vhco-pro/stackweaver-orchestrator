@@ -85,6 +85,7 @@ type CreateTeamWorkspaceAccessRequestV2 struct {
 
 type UpdateTeamWorkspaceAccessRequestV2 struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
 			// Fixed access level (optional: "admin", "read", "plan", "write", "custom")
@@ -714,6 +715,9 @@ func applyTeamWorkspaceAccessPatch(c *gin.Context, permissions *rbac.Service, us
 	// TFE uses "team-workspaces" as the type, but we also accept "team-workspace-accesses" for backward compatibility
 	if req.Data.Type != "team-workspaces" && req.Data.Type != "team-workspace-accesses" {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be 'team-workspaces' or 'team-workspace-accesses'")
+		return false
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, access.ID) {
 		return false
 	}
 

@@ -898,6 +898,9 @@ func (h *RunnerAgentHandler) jobOutputWorkItem(c *gin.Context, id string, req Jo
 		}
 		scoped := *h
 		scoped.db = tx
+		if err := scoped.recordImagePull(c.Request.Context(), &models.WorkItem{}, id, item.RunnerID, item.Attempt, req.Placement, []string{"running"}); err != nil {
+			return err
+		}
 		scoped.recordPlacement(models.JobTypeWorkItem, id, req.Placement)
 		if req.Output != "" {
 			return ansible.NewWorkItemRuntime(tx, nil, nil).AppendOutput(item, req.Output)

@@ -301,7 +301,7 @@ func TestRunTriggerRunWaitsForALockedTarget(t *testing.T) {
 	if got := reserve(); len(got) != 0 {
 		t.Fatalf("a launcher reserved %d runs of the locked target", len(got))
 	}
-	if ok, err := workspaces.Unlock(target.ID, &user.ID); err != nil || !ok {
+	if ok, err := workspaces.Unlock(target.ID, &repository.LockHolder{UserID: user.ID}); err != nil || !ok {
 		t.Fatalf("unlocking the target: %v, %v", ok, err)
 	}
 	if got := reserve(); len(got) != 1 || got[0].Run == nil || got[0].Run.ID != run.ID {

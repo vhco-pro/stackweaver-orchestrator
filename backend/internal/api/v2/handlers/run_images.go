@@ -39,16 +39,25 @@ type RunImageRelationships struct {
 }
 
 type runImageRequest struct {
+	Data runImageData `json:"data"`
+}
+
+type runImageData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name                 *string                  `json:"name"`
+		Kind                 *string                  `json:"kind"`
+		Image                *string                  `json:"image"`
+		Digest               *string                  `json:"digest"`
+		RegistryCredentialID jsonapi.Nullable[string] `json:"registry-credential-id"`
+		Description          *string                  `json:"description"`
+	} `json:"attributes"`
+}
+
+type updateRunImageRequest struct {
 	Data struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name                 *string                  `json:"name"`
-			Kind                 *string                  `json:"kind"`
-			Image                *string                  `json:"image"`
-			Digest               *string                  `json:"digest"`
-			RegistryCredentialID jsonapi.Nullable[string] `json:"registry-credential-id"`
-			Description          *string                  `json:"description"`
-		} `json:"attributes"`
+		runImageData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data"`
 }
 
@@ -158,8 +167,8 @@ func (h *RunImageHandler) validate(c *gin.Context, r *models.RunImage) bool {
 	return true
 }
 
-func applyRunImageAttributes(r *models.RunImage, req *runImageRequest) {
-	a := req.Data.Attributes
+func applyRunImageAttributes(r *models.RunImage, data *runImageData) {
+	a := data.Attributes
 	if a.Name != nil {
 		r.Name = strings.TrimSpace(*a.Name)
 	}
@@ -205,7 +214,7 @@ func (h *RunImageHandler) Create(c *gin.Context) {
 		return
 	}
 	r := &models.RunImage{ID: uuid.New(), OrganizationID: org.ID}
-	applyRunImageAttributes(r, &req)
+	applyRunImageAttributes(r, &req.Data)
 	if !h.validate(c, r) {
 		return
 	}
@@ -270,9 +279,12 @@ func (h *RunImageHandler) Update(c *gin.Context) {
 	if !ok || !h.access(c, r.OrganizationID, true, "Run image not found") {
 		return
 	}
-	var req runImageRequest
+	var req updateRunImageRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if !jsonapi.ValidatePatchUUID(c, req.Data.ID, r.ID) {
 		return
 	}
 	if req.Data.Attributes.Kind != nil && *req.Data.Attributes.Kind != r.Kind {
@@ -280,7 +292,7 @@ func (h *RunImageHandler) Update(c *gin.Context) {
 		return
 	}
 	loaded := *r
-	applyRunImageAttributes(r, &req)
+	applyRunImageAttributes(r, &req.Data.runImageData)
 	if !h.validate(c, r) {
 		return
 	}

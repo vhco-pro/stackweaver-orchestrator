@@ -34,6 +34,8 @@ type Attributes struct {
 	// QueuePosition is the item's place in the hosted pool's queue, 1 for the next to start; null
 	// off a hosted pool or once the item is not waiting.
 	QueuePosition *int `json:"queue-position"`
+	// ImagePull names a failing image and the reason while waiting or after failure.
+	ImagePull string `json:"image-pull,omitempty" doc:"Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."`
 }
 
 // QueueReasonWorkspaceLocked is the queue reason of a run that waits for its workspace's unlock.
@@ -71,4 +73,35 @@ func FromModel(attempt int, p models.JobPlacement) Attributes {
 		a.IdentityBindingID = &s
 	}
 	return a
+}
+
+// ValidImagePull accepts only references and the driver's public reason vocabulary.
+func ValidImagePull(p models.ImagePull) bool {
+	if p == (models.ImagePull{}) {
+		return true // explicit clear
+	}
+	if len(p.Image) > 1024 || (p.Image != "" && !settings.ValidImageReference(p.Image)) {
+		return false
+	}
+	switch p.Reason {
+	case "not found", "access refused", "registry not reachable", "pull failed", "no pull progress", "image not ready":
+		return true
+	}
+	return false
+}
+
+// WithImagePull projects the launcher report for the resource's current lifecycle state.
+func WithImagePull(a Attributes, p models.JobPlacement, active, failed bool) Attributes {
+	if p.Identity != nil {
+		pull := p.Identity.ImagePull
+		if pull != nil && ((active && !pull.Failed) || (failed && pull.Failed)) {
+			a.ImagePull = pull.Message(pull.Failed)
+		}
+	}
+	return a
+}
+
+// WorkItemImagePull is the pull notice of a sync or configuration capture.
+func WorkItemImagePull(item *models.WorkItem) string {
+	return WithImagePull(Attributes{}, item.Placement, !item.Finished(), item.Status == models.WorkItemStatusFailed).ImagePull
 }

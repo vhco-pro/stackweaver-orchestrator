@@ -78,29 +78,45 @@ type GitCredentialRelationships struct {
 
 // GitCredentialRequest is the create and update document of the native routes.
 type GitCredentialRequest struct {
+	Data *gitCredentialData `json:"data" binding:"required"`
+}
+
+type gitCredentialData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name       *string `json:"name"`
+		Kind       *string `json:"kind"`
+		Host       *string `json:"host"`
+		PathPrefix *string `json:"path-prefix"`
+		Username   *string `json:"username"`
+		Token      *string `json:"token"`
+		PrivateKey *string `json:"private-key"`
+		KnownHosts *string `json:"known-hosts"`
+		Global     *bool   `json:"global"`
+	} `json:"attributes"`
+	Relationships struct {
+		VCSConnection *jsonapi.Relationship     `json:"vcs-connection"`
+		Workspaces    *jsonapi.ManyRelationship `json:"workspaces"`
+		Projects      *jsonapi.ManyRelationship `json:"projects"`
+	} `json:"relationships"`
+}
+
+type updateGitCredentialRequest struct {
 	Data *struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name       *string `json:"name"`
-			Kind       *string `json:"kind"`
-			Host       *string `json:"host"`
-			PathPrefix *string `json:"path-prefix"`
-			Username   *string `json:"username"`
-			Token      *string `json:"token"`
-			PrivateKey *string `json:"private-key"`
-			KnownHosts *string `json:"known-hosts"`
-			Global     *bool   `json:"global"`
-		} `json:"attributes"`
-		Relationships struct {
-			VCSConnection *jsonapi.Relationship     `json:"vcs-connection"`
-			Workspaces    *jsonapi.ManyRelationship `json:"workspaces"`
-			Projects      *jsonapi.ManyRelationship `json:"projects"`
-		} `json:"relationships"`
+		gitCredentialData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
 }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
 func (r *GitCredentialRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
+}
+
+func (r *updateGitCredentialRequest) PrimaryType() (string, bool) {
 	if r.Data == nil {
 		return "", false
 	}
@@ -262,7 +278,7 @@ func (h *GitCredentialHandler) Create(c *gin.Context) {
 		return
 	}
 	cred.Kind = *a.Kind
-	if !h.apply(c, s, cred, &req, true) {
+	if !h.apply(c, s, cred, req.Data, true) {
 		return
 	}
 	workspaces, projects, ok := grantIDs(c, req.Data.Relationships.Workspaces, req.Data.Relationships.Projects)
@@ -288,8 +304,11 @@ func (h *GitCredentialHandler) Update(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req GitCredentialRequest
+	var req updateGitCredentialRequest
 	if !jsonapi.BindDocument(c, &req, GitCredentialTypeNative) {
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, cred.ID, "resource") {
 		return
 	}
 	if req.Data.Attributes.Kind != nil && *req.Data.Attributes.Kind != cred.Kind {
@@ -297,7 +316,7 @@ func (h *GitCredentialHandler) Update(c *gin.Context) {
 		return
 	}
 	loaded := *cred
-	if !h.apply(c, s, cred, &req, false) {
+	if !h.apply(c, s, cred, &req.Data.gitCredentialData, false) {
 		return
 	}
 	var decrypt func(string) (string, error)
@@ -446,8 +465,8 @@ func grantIDs(c *gin.Context, ws, projects *jsonapi.ManyRelationship) ([]string,
 
 // apply copies the request's attributes onto cred, validates them for the kind and encrypts a new
 // secret. On create a secret is required for the stored kinds. It writes the answer on failure.
-func (h *GitCredentialHandler) apply(c *gin.Context, s *gitCredentialScope, cred *models.GitCredential, req *GitCredentialRequest, create bool) bool {
-	a := req.Data.Attributes
+func (h *GitCredentialHandler) apply(c *gin.Context, s *gitCredentialScope, cred *models.GitCredential, data *gitCredentialData, create bool) bool {
+	a := data.Attributes
 	set := func(dst *string, v *string) {
 		if v != nil {
 			*dst = *v
@@ -461,7 +480,7 @@ func (h *GitCredentialHandler) apply(c *gin.Context, s *gitCredentialScope, cred
 	if a.Global != nil {
 		cred.Global = *a.Global
 	}
-	if rel := req.Data.Relationships.VCSConnection; rel != nil {
+	if rel := data.Relationships.VCSConnection; rel != nil {
 		id, ok := jsonapi.RelationshipID(c, rel, "vcs-connection", "vcs-connections")
 		if !ok {
 			return false

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -92,7 +93,20 @@ func NewRegistryProviderPublishingHandler(
 	}
 }
 
-var errProviderPlatformExists = errors.New("provider platform already exists")
+var (
+	errProviderPlatformExists      = errors.New("provider platform already exists")
+	errIncompleteProviderChecksums = errors.New("SHA256SUMS must list each published archive once, with its exact filename and recorded checksum")
+)
+
+// publishFieldMeta names the input of a publish request that an error is about.
+type publishFieldMeta struct {
+	Field string `json:"field"`
+}
+
+// Multipart and path inputs have no JSON document pointer. The field name lives in metadata.
+func providerPublishFieldError(c *gin.Context, status int, field, detail string) {
+	jsonapi.WriteErrorMeta(c, status, http.StatusText(status), detail, publishFieldMeta{Field: field})
+}
 
 // PublishProviderPlatform handles
 // POST /api/v2/organizations/:name/registry-providers/:registry_name/:namespace/:provider_name/versions/:version/platforms
@@ -133,7 +147,7 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 
 	version := registry.NormalizeVersion(c.Param("version"))
 	if err := registry.ValidateSemanticVersion(version); err != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", err.Error())
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "version", err.Error())
 		return
 	}
 
@@ -148,24 +162,22 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	}
 	platformOS := c.PostForm("os")
 	arch := c.PostForm("arch")
-	if platformOS == "" || arch == "" {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "os and arch are required")
-		return
-	}
 	// OS and architecture are path segments in the public download URL.
-	if !platformSegmentRE.MatchString(platformOS) || !platformSegmentRE.MatchString(arch) {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "os and arch must match [a-z0-9_]+")
-		return
+	for _, input := range []struct{ field, value string }{{"os", platformOS}, {"arch", arch}} {
+		if !platformSegmentRE.MatchString(input.value) {
+			providerPublishFieldError(c, http.StatusUnprocessableEntity, input.field, input.field+" is required and must match [a-z0-9_]+")
+			return
+		}
 	}
 
 	keyID := c.PostForm("key_id")
 	if keyID == "" {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "key_id is required (the GPG key that signed SHA256SUMS)")
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "key_id", "key_id is required (the GPG key that signed SHA256SUMS)")
 		return
 	}
 	gpgKey, err := h.gpgKeyRepo.GetByKeyID(org.ID, keyID)
 	if err != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf("GPG key %s not found in this organization", keyID))
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "key_id", fmt.Sprintf("GPG key %s not found in this organization", keyID))
 		return
 	}
 
@@ -177,29 +189,34 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 	// --- gather the three uploads --------------------------------------------
 	file, err := c.FormFile("file")
 	if err != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "file is required")
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "file", "file is required")
 		return
 	}
 	// The filename is advertised to clients and appears in the signed checksum file.
 	filename, ok := safeStorageFilename(file.Filename)
 	if !ok {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "invalid provider filename")
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "file", "invalid provider filename")
 		return
 	}
 	shasumsFile, err := c.FormFile("shasums")
 	if err != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "shasums (the SHA256SUMS file) is required")
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "shasums", "shasums (the SHA256SUMS file) is required")
 		return
 	}
 	sigFile, err := c.FormFile("shasums_sig")
 	if err != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "shasums_sig (the detached SHA256SUMS signature) is required")
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "shasums_sig", "shasums_sig (the detached SHA256SUMS signature) is required")
 		return
 	}
-	if max(shasumsFile.Size, sigFile.Size) > maxChecksumFileBytes {
-		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, http.StatusText(http.StatusRequestEntityTooLarge),
-			fmt.Sprintf("shasums and shasums_sig may hold at most %d bytes each", int64(maxChecksumFileBytes)))
-		return
+	for _, upload := range []struct {
+		field string
+		file  *multipart.FileHeader
+	}{{"shasums", shasumsFile}, {"shasums_sig", sigFile}} {
+		if upload.file.Size > maxChecksumFileBytes {
+			providerPublishFieldError(c, http.StatusRequestEntityTooLarge, upload.field,
+				fmt.Sprintf("%s may hold at most %d bytes", upload.field, maxChecksumFileBytes))
+			return
+		}
 	}
 
 	// --- AUD-106: verify the publisher's signature BEFORE storing anything ----
@@ -224,13 +241,13 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		return
 	}
 	if err := h.gpgService.VerifyDetachedSignature(gpgKey.ASCIIArmor, shasumsBytes, sigBytes); err != nil {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "shasums_sig",
 			fmt.Sprintf("SHA256SUMS signature does not verify against GPG key %s: %v", keyID, err))
 		return
 	}
 	if !shasumsListsBinary(shasumsBytes, shasum, filename) {
-		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
-			fmt.Sprintf("the uploaded binary's checksum (%s  %s) is not listed in the signed SHA256SUMS", shasum, filename))
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "file",
+			fmt.Sprintf("SHA256SUMS must list the uploaded archive once with its exact filename and checksum (%s  %s)", shasum, filename))
 		return
 	}
 
@@ -300,14 +317,18 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		if err != nil {
 			return err
 		}
+		for _, existing := range providerVersion.Platforms {
+			if !shasumsListsBinary(shasumsBytes, existing.Shasum, existing.Filename) {
+				return fmt.Errorf("%w: %s", errIncompleteProviderChecksums, existing.Filename)
+			}
+		}
+
 		newVersion := providerVersion.ID == uuid.Nil
 		txQuota := repository.NewRegistryStorageRepository(tx)
+		var replaced []repository.RegistryStorageFile
 		if !newVersion {
-			replaced, err := repository.RegistryChecksumFiles(*providerVersion)
+			replaced, err = repository.RegistryChecksumFiles(*providerVersion)
 			if err != nil {
-				return err
-			}
-			if err := txQuota.Enqueue(ctx, org.ID, replaced); err != nil {
 				return err
 			}
 		}
@@ -348,10 +369,15 @@ func (h *RegistryProviderPublishingHandler) PublishProviderPlatform(c *gin.Conte
 		if !released {
 			return repository.ErrRegistryReservationLost
 		}
-		return nil
+		// In-flight installs can still fetch the previous checksum pair with their URLs.
+		return txQuota.EnqueueAfter(ctx, org.ID, replaced, artifactTokenTTL+time.Second)
 	})
 	if errors.Is(err, errProviderPlatformExists) {
 		platformConflict()
+		return
+	}
+	if errors.Is(err, errIncompleteProviderChecksums) {
+		providerPublishFieldError(c, http.StatusUnprocessableEntity, "shasums", err.Error())
 		return
 	}
 	if err != nil {
@@ -425,21 +451,26 @@ func hashUpload(fh *multipart.FileHeader) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// shasumsListsBinary reports whether the signed SHA256SUMS contains a line pairing the
-// binary's hex digest with its filename. It tolerates both the `<sha>  <name>` (coreutils
-// text) and `<sha> *<name>` (binary-mode) layouts that gpg's sha256sum emits.
+// shasumsListsBinary requires exactly one row with the matching digest and filename.
+// The provider installer reads the filename from the second field, including any leading '*'.
 func shasumsListsBinary(shasums []byte, sha, filename string) bool {
-	for _, line := range strings.Split(string(shasums), "\n") {
+	found := false
+	for line := range strings.Lines(string(shasums)) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			continue
 		}
-		name := strings.TrimPrefix(fields[len(fields)-1], "*")
-		if strings.EqualFold(fields[0], sha) && name == filename {
-			return true
+		if fields[1] == "*"+filename {
+			return false
+		}
+		if fields[1] == filename {
+			if found || !strings.EqualFold(fields[0], sha) {
+				return false
+			}
+			found = true
 		}
 	}
-	return false
+	return found
 }
 
 func (h *RegistryProviderPublishingHandler) storeUpload(ctx context.Context, fh *multipart.FileHeader, key string, writeStarted *bool) error {

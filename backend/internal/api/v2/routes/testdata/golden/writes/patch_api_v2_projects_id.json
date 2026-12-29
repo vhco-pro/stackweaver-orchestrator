@@ -113,6 +113,10 @@
                 }
               }
             },
+            "id": {
+              "type": "string",
+              "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+            },
             "relationships": {
               "type": "object",
               "nullable": true,
@@ -158,7 +162,7 @@
       ]
     },
     "schema_source": "type",
-    "bound_type": "handlers.UpdateProjectRequestV2"
+    "bound_type": "handlers.updateProjectByIDRequest"
   },
   "status": 200,
   "response": {

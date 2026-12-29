@@ -58,6 +58,7 @@ type CreateAWSOIDCConfigRequest struct {
 // UpdateAWSOIDCConfigRequest is the JSON:API request for updating an AWS OIDC configuration.
 type UpdateAWSOIDCConfigRequest struct {
 	Data struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type" binding:"required"`
 		Attributes struct {
 			RoleARN *string `json:"role-arn,omitempty"`
@@ -171,6 +172,9 @@ func (h *AWSOIDCConfigurationHandlerV2) Update(c *gin.Context) {
 
 	if req.Data.Type != awsOIDCConfigType {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "data.type must be '"+awsOIDCConfigType+"'")
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, c.Param("id"), "resource") {
 		return
 	}
 

@@ -110,6 +110,18 @@
             "image_level": {
               "type": "string"
             },
+            "image_pull": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "image": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            },
             "node": {
               "type": "string"
             },

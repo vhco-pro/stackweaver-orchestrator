@@ -1,0 +1,35 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+package apierror
+
+import (
+	"fmt"
+	"net/http"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/core/models"
+)
+
+// maxTagLength is the length in characters of the key and value columns of models.TagBinding.
+const maxTagLength = 255
+
+// TagBindingsRefused answers 422 and returns true when a tag does not fit its columns. pointer names
+// the tag bindings in the request document.
+func TagBindingsRefused(c *gin.Context, bindings []models.TagBinding, pointer string) bool {
+	for _, b := range bindings {
+		detail := ""
+		switch {
+		case utf8.RuneCountInString(b.Key) > maxTagLength:
+			detail = fmt.Sprintf("A tag key can have at most %d characters.", maxTagLength)
+		case utf8.RuneCountInString(b.Value) > maxTagLength:
+			detail = fmt.Sprintf("The value of tag %q can have at most %d characters.", b.Key, maxTagLength)
+		default:
+			continue
+		}
+		jsonapi.WritePointedErrors(c, http.StatusUnprocessableEntity, "Invalid Tag", jsonapi.PointedDetail{Detail: detail, Pointer: pointer})
+		return true
+	}
+	return false
+}

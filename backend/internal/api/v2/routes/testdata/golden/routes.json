@@ -7009,6 +7009,7 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryProviderHandler).DownloadShasums-fm",
       "query": [
+        "object",
         "token"
       ]
     },
@@ -7018,6 +7019,7 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*RegistryProviderHandler).DownloadShasumsSig-fm",
       "query": [
+        "object",
         "token"
       ]
     },

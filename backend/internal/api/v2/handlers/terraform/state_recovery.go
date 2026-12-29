@@ -285,7 +285,7 @@ func writeStateRecoveryError(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	if apierror.StateMutationConflict(c, err) || apierror.StatePublication(c, err) {
+	if apierror.StateMutationConflict(c, err) || apierror.StatePublication(c, err) || apierror.StateUnreadable(c, err) || apierror.StateMissing(c, err) {
 		return true
 	}
 	c.Header("Cache-Control", "private, no-store")

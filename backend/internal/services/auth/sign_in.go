@@ -89,8 +89,8 @@ func (s *Service) oneLoginProvider(ctx context.Context, orgID string) error {
 
 // ProvisionBrowserUser turns a verified browser sign-in into the platform user. It refuses an
 // account whose email is not verified (ErrEmailNotVerified), verifies the access token received at
-// sign-in (signature, issuer, audience) so its sso_groups claim can be trusted, provisions the user,
-// and syncs SSO-driven team membership. The access token is used only here and never stored.
+// sign-in (signature, issuer, audience, and the same subject as the ID token) so its sso_groups claim
+// can be trusted, provisions the user, and syncs SSO-driven team membership. The access token is used only here and never stored.
 func (s *Service) ProvisionBrowserUser(ctx context.Context, id BrowserIdentity, accessToken string) (*models.User, error) {
 	if !id.EmailVerified {
 		return nil, ErrEmailNotVerified
@@ -98,9 +98,12 @@ func (s *Service) ProvisionBrowserUser(ctx context.Context, id BrowserIdentity, 
 	if s.verifier == nil {
 		return nil, errNoVerifier
 	}
-	_, claimsMap, err := s.verifier.VerifyToken(ctx, accessToken)
+	claims, claimsMap, err := s.verifier.VerifyToken(ctx, accessToken)
 	if err != nil {
 		return nil, failure.Wrap("verifying the sign-in access token", err)
+	}
+	if id.Subject == "" || claims.GetSubject() != id.Subject {
+		return nil, failure.New("the sign-in tokens must identify the same user")
 	}
 
 	name := id.Name

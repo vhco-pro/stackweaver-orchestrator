@@ -13581,7 +13581,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -13693,7 +13693,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -13786,7 +13786,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -13879,7 +13879,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -13972,7 +13972,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14065,7 +14065,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14325,7 +14325,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14437,7 +14437,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14530,7 +14530,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14623,7 +14623,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14716,7 +14716,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -14809,7 +14809,7 @@
             "speculative-enabled": true,
             "structured-run-output-enabled": true,
             "tag-names": [],
-            "terraform-version": "1.13.12",
+            "terraform-version": "1.13.14",
             "trigger-patterns": [],
             "trigger-prefixes": [],
             "updated-at": "\u003ctimestamp\u003e",
@@ -15072,7 +15072,7 @@
           "speculative-enabled": true,
           "structured-run-output-enabled": true,
           "tag-names": [],
-          "terraform-version": "1.13.12",
+          "terraform-version": "1.13.14",
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
@@ -15161,7 +15161,7 @@
           "speculative-enabled": true,
           "structured-run-output-enabled": true,
           "tag-names": [],
-          "terraform-version": "1.13.12",
+          "terraform-version": "1.13.14",
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
@@ -17716,6 +17716,102 @@
             "sha": "",
             "url": "",
             "usage": "\u003cinteger\u003e",
+            "version": "1.12.11"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.12.12"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.12.13"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.12.14"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.12.15"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.12.16"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
             "version": "1.12.2"
           },
           "id": "\u003cid\u003e",
@@ -17812,6 +17908,38 @@
             "sha": "",
             "url": "",
             "usage": "\u003cinteger\u003e",
+            "version": "1.12.8"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.12.9"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
             "version": "1.13.0"
           },
           "id": "\u003cid\u003e",
@@ -17877,6 +18005,38 @@
             "url": "",
             "usage": "\u003cinteger\u003e",
             "version": "1.13.12"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.13.13"
+          },
+          "id": "\u003cid\u003e",
+          "type": "terraform-versions"
+        },
+        {
+          "attributes": {
+            "archs": [],
+            "beta": false,
+            "created-at": "\u003ctimestamp\u003e",
+            "deprecated": false,
+            "enabled": true,
+            "official": true,
+            "sha": "",
+            "url": "",
+            "usage": "\u003cinteger\u003e",
+            "version": "1.13.14"
           },
           "id": "\u003cid\u003e",
           "type": "terraform-versions"
@@ -18443,7 +18603,7 @@
         }
       ],
       "meta": {
-        "installation-default-version": "1.13.12",
+        "installation-default-version": "1.13.14",
         "pagination": {
           "current-page": "\u003cinteger\u003e",
           "next-page": null,
@@ -18517,7 +18677,7 @@
           "speculative-enabled": true,
           "structured-run-output-enabled": true,
           "tag-names": [],
-          "terraform-version": "1.13.12",
+          "terraform-version": "1.13.14",
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
@@ -18606,7 +18766,7 @@
           "speculative-enabled": true,
           "structured-run-output-enabled": true,
           "tag-names": [],
-          "terraform-version": "1.13.12",
+          "terraform-version": "1.13.14",
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
@@ -19148,7 +19308,7 @@
           "speculative-enabled": true,
           "structured-run-output-enabled": true,
           "tag-names": [],
-          "terraform-version": "1.13.12",
+          "terraform-version": "1.13.14",
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
@@ -19237,7 +19397,7 @@
           "speculative-enabled": true,
           "structured-run-output-enabled": true,
           "tag-names": [],
-          "terraform-version": "1.13.12",
+          "terraform-version": "1.13.14",
           "trigger-patterns": [],
           "trigger-prefixes": [],
           "updated-at": "\u003ctimestamp\u003e",
@@ -19553,7 +19713,7 @@
           "tofu-version": {
             "level": "workspace",
             "setting": null,
-            "value": "1.13.12"
+            "value": "1.13.14"
           }
         },
         "id": "\u003cid\u003e",

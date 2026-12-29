@@ -3356,6 +3356,10 @@
                         "image-level": {
                           "type": "string"
                         },
+                        "image-pull": {
+                          "type": "string",
+                          "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
+                        },
                         "node": {
                           "type": "string"
                         },
@@ -3782,6 +3786,10 @@
                       },
                       "image-level": {
                         "type": "string"
+                      },
+                      "image-pull": {
+                        "type": "string",
+                        "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                       },
                       "node": {
                         "type": "string"
@@ -4575,6 +4583,10 @@
                   },
                   "source-mode": {
                     "type": "string"
+                  },
+                  "sync-image-pull": {
+                    "type": "string",
+                    "description": "Image reference and reason while the playbook sync waits for its image."
                   },
                   "updated-at": {
                     "type": "string",
@@ -10231,6 +10243,41 @@
           }
         }
       },
+      "get-api-v2-ansible-playbooks-id-snapshot-file-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "source": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "pointer": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-ansible-playbooks-id-snapshot-file-error-422": {
         "type": "object",
         "properties": {
@@ -10711,6 +10758,28 @@
         }
       },
       "get-api-v2-kept-states-id-download-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-kept-states-id-download-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -11529,6 +11598,28 @@
           }
         }
       },
+      "get-api-v2-organizations-name-workspaces-workspace_name-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-plans-id-error-404": {
         "type": "object",
         "properties": {
@@ -11878,7 +11969,51 @@
           }
         }
       },
+      "get-api-v2-runner-jobs-id-artifacts-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-runner-jobs-id-blob-name-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-runner-jobs-id-blob-name-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -11922,6 +12057,28 @@
           }
         }
       },
+      "get-api-v2-runner-jobs-id-plan-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-runner-jobs-id-plan-modules-error-403": {
         "type": "object",
         "properties": {
@@ -11944,7 +12101,51 @@
           }
         }
       },
+      "get-api-v2-runner-jobs-id-plan-modules-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-runner-jobs-id-playbook-snapshot-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-runner-jobs-id-playbook-snapshot-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -12096,6 +12297,28 @@
         }
       },
       "get-api-v2-runs-id-outputs-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-runs-id-outputs-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -12315,7 +12538,51 @@
           }
         }
       },
+      "get-api-v2-state-version-outputs-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-state-versions-id-download-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-state-versions-id-download-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -12359,7 +12626,51 @@
           }
         }
       },
+      "get-api-v2-state-versions-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-state-versions-id-outputs-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-state-versions-id-outputs-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -12955,6 +13266,28 @@
           }
         }
       },
+      "get-api-v2-workspaces-id-current-state-version-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-workspaces-id-current-state-version-outputs-error-404": {
         "type": "object",
         "properties": {
@@ -12977,7 +13310,51 @@
           }
         }
       },
+      "get-api-v2-workspaces-id-current-state-version-outputs-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "get-api-v2-workspaces-id-current-state-version-resources-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-workspaces-id-current-state-version-resources-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -13037,6 +13414,28 @@
                     "type": "integer",
                     "nullable": true
                   }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get-api-v2-workspaces-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
                 }
               }
             }
@@ -15864,6 +16263,10 @@
                     "hosts-discovered": {
                       "type": "integer"
                     },
+                    "image-pull": {
+                      "type": "string",
+                      "description": "Image reference and reason when this sync waits for its image or fails because it could not pull it."
+                    },
                     "lfs-pointer-count": {
                       "type": "integer"
                     },
@@ -15951,6 +16354,13 @@
           "meta": {
             "type": "object",
             "properties": {
+              "image-pull-waits": {
+                "type": "array",
+                "description": "Image pull notices for syncs waiting for another attempt.",
+                "items": {
+                  "type": "string"
+                }
+              },
               "pagination": {
                 "type": "object",
                 "properties": {
@@ -16007,6 +16417,10 @@
                   },
                   "hosts-discovered": {
                     "type": "integer"
+                  },
+                  "image-pull": {
+                    "type": "string",
+                    "description": "Image reference and reason when this sync waits for its image or fails because it could not pull it."
                   },
                   "lfs-pointer-count": {
                     "type": "integer"
@@ -17472,6 +17886,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -17481,6 +17899,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-admin-terraform-versions-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-admin-terraform-versions-id-error-404": {
         "type": "object",
@@ -17586,8 +18026,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-agent-pools-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -17662,6 +18128,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "relationships": {
                 "type": "object",
@@ -17741,6 +18211,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-ansible-credential-types-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-ansible-credential-types-id-error-404": {
         "type": "object",
@@ -17853,6 +18345,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -17862,6 +18358,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-ansible-credentials-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-ansible-credentials-id-error-404": {
         "type": "object",
@@ -18038,6 +18556,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "relationships": {
                 "type": "object",
                 "properties": {
@@ -18199,6 +18721,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "relationships": {
                 "type": "object",
                 "properties": {
@@ -18223,6 +18749,28 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-hosts-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -18332,6 +18880,10 @@
                     "additionalProperties": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -18728,6 +19280,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "relationships": {
                 "type": "object",
                 "properties": {
@@ -18914,8 +19470,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-job-templates-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -19103,7 +19685,8 @@
                 }
               },
               "id": {
-                "type": "string"
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "relationships": {
                 "type": "object",
@@ -19185,6 +19768,28 @@
           }
         }
       },
+      "patch-api-v2-ansible-job-templates-id-vars-variable_id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ansible-job-templates-id-vars-variable_id-error-404": {
         "type": "object",
         "properties": {
@@ -19261,7 +19866,8 @@
                 }
               },
               "id": {
-                "type": "string"
+                "type": "string",
+                "description": "Optional. A nonempty ID must match the variable ID in the URL or the API returns HTTP 400."
               },
               "type": {
                 "type": "string"
@@ -19388,6 +19994,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -19397,6 +20007,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-ansible-playbooks-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-ansible-playbooks-id-error-404": {
         "type": "object",
@@ -19459,7 +20091,8 @@
                 }
               },
               "id": {
-                "type": "string"
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "relationships": {
                 "type": "object",
@@ -19586,6 +20219,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -19722,6 +20359,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "relationships": {
                 "type": "object",
                 "properties": {
@@ -19744,6 +20385,28 @@
               },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-ansible-workflows-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -19848,8 +20511,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-git-credentials-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -19955,6 +20644,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "relationships": {
                 "type": "object",
                 "properties": {
@@ -20030,6 +20723,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-identity-bindings-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-identity-bindings-id-error-404": {
         "type": "object",
@@ -20124,8 +20839,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-notification-configurations-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -20196,8 +20937,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-oidc-configurations-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -20247,6 +21014,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -20313,6 +21084,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-organizations-name-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-organizations-name-error-404": {
         "type": "object",
@@ -20535,6 +21328,28 @@
           "data"
         ]
       },
+      "patch-api-v2-organizations-name-registry-modules-module_name-provider-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-organizations-name-registry-modules-module_name-provider-error-404": {
         "type": "object",
         "properties": {
@@ -20579,6 +21394,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -20698,6 +21517,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "relationships": {
                 "type": "object",
@@ -20821,6 +21644,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-organizations-name-varsets-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-organizations-name-varsets-id-error-404": {
         "type": "object",
@@ -20966,6 +21811,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "Optional. A nonempty ID must match the variable set ID in the URL or the API returns HTTP 400."
               },
               "relationships": {
                 "type": "object",
@@ -21715,6 +22564,28 @@
           }
         }
       },
+      "patch-api-v2-projects-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-projects-id-error-404": {
         "type": "object",
         "properties": {
@@ -21777,6 +22648,28 @@
                       "type": "string"
                     }
                   }
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-projects-id-relationships-team-access-access_id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
                 },
                 "status": {
                   "type": "string"
@@ -21884,6 +22777,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -21978,6 +22875,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "relationships": {
                 "type": "object",
                 "nullable": true,
@@ -22071,6 +22972,28 @@
           }
         }
       },
+      "patch-api-v2-pull-secrets-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-pull-secrets-id-error-404": {
         "type": "object",
         "properties": {
@@ -22124,8 +23047,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-run-images-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -22188,8 +23137,34 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-runners-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -22237,6 +23212,10 @@
                     }
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               }
             }
           }
@@ -22392,6 +23371,28 @@
           }
         }
       },
+      "patch-api-v2-ssh-keys-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-ssh-keys-id-error-404": {
         "type": "object",
         "properties": {
@@ -22464,6 +23465,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -22473,6 +23478,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-task-results-id-callback-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-task-results-id-callback-error-401": {
         "type": "object",
@@ -22515,6 +23542,10 @@
                     "type": "string"
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -22581,7 +23612,51 @@
           }
         }
       },
+      "patch-api-v2-tasks-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-tasks-id-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch-api-v2-tasks-id-plan-data-error-400": {
         "type": "object",
         "properties": {
           "errors": {
@@ -22639,6 +23714,10 @@
                     "type": "string"
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -22704,6 +23783,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -22806,6 +23889,28 @@
           }
         }
       },
+      "patch-api-v2-team-projects-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-team-projects-id-error-404": {
         "type": "object",
         "properties": {
@@ -22901,6 +24006,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -22913,6 +24022,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-team-workspaces-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-team-workspaces-id-error-404": {
         "type": "object",
@@ -22975,6 +24106,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -22987,6 +24122,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-teams-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-teams-id-error-404": {
         "type": "object",
@@ -23064,6 +24221,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -23076,6 +24237,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-varsets-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-varsets-id-error-404": {
         "type": "object",
@@ -23221,6 +24404,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "Optional. A nonempty ID must match the variable set ID in the URL or the API returns HTTP 400."
               },
               "relationships": {
                 "type": "object",
@@ -23433,6 +24620,28 @@
           }
         }
       },
+      "patch-api-v2-vcs-connections-id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-vcs-connections-id-error-404": {
         "type": "object",
         "properties": {
@@ -23640,6 +24849,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -23782,6 +24995,28 @@
           }
         }
       },
+      "patch-api-v2-workspaces-id-relationships-ssh-key-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-workspaces-id-relationships-ssh-key-error-404": {
         "type": "object",
         "properties": {
@@ -23819,6 +25054,10 @@
                   }
                 }
               },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+              },
               "type": {
                 "type": "string"
               }
@@ -23828,6 +25067,28 @@
         "required": [
           "data"
         ]
+      },
+      "patch-api-v2-workspaces-id-relationships-team-access-access_id-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "patch-api-v2-workspaces-id-relationships-team-access-access_id-error-404": {
         "type": "object",
@@ -23889,6 +25150,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "type": {
                 "type": "string"
@@ -24094,6 +25359,10 @@
                     "nullable": true
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "relationships": {
                 "type": "object",
@@ -24528,6 +25797,28 @@
           }
         }
       },
+      "patch-api-v2-workspaces-id-tasks-tid-error-400": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-workspaces-id-tasks-tid-error-404": {
         "type": "object",
         "properties": {
@@ -24596,6 +25887,10 @@
                     }
                   }
                 }
+              },
+              "id": {
+                "type": "string",
+                "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
               },
               "relationships": {
                 "type": "object",
@@ -24782,6 +26077,10 @@
                   },
                   "image-level": {
                     "type": "string"
+                  },
+                  "image-pull": {
+                    "type": "string",
+                    "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                   },
                   "node": {
                     "type": "string"
@@ -34446,6 +35745,18 @@
           "has_changes": {
             "type": "boolean"
           },
+          "image_pull": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "image": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          },
           "output": {
             "type": "string"
           },
@@ -34930,6 +36241,18 @@
               "image_level": {
                 "type": "string"
               },
+              "image_pull": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "image": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              },
               "node": {
                 "type": "string"
               },
@@ -35227,6 +36550,18 @@
               },
               "image_level": {
                 "type": "string"
+              },
+              "image_pull": {
+                "type": "object",
+                "nullable": true,
+                "properties": {
+                  "image": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
               },
               "node": {
                 "type": "string"
@@ -37427,6 +38762,28 @@
           }
         }
       },
+      "post-api-v2-workspaces-id-actions-authorize-state-recovery-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-workspaces-id-actions-force-unlock-error-404": {
         "type": "object",
         "properties": {
@@ -37524,6 +38881,28 @@
         }
       },
       "post-api-v2-workspaces-id-actions-settle-state-recovery-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-actions-settle-state-recovery-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -37942,7 +39321,51 @@
           }
         }
       },
+      "post-api-v2-workspaces-id-state-versions-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "post-api-v2-workspaces-id-state-versions-remove-resource-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-workspaces-id-state-versions-remove-resource-error-409": {
         "type": "object",
         "properties": {
           "errors": {
@@ -46756,6 +48179,10 @@
                         "image-level": {
                           "type": "string"
                         },
+                        "image-pull": {
+                          "type": "string",
+                          "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
+                        },
                         "node": {
                           "type": "string"
                         },
@@ -46970,6 +48397,10 @@
                       },
                       "image-level": {
                         "type": "string"
+                      },
+                      "image-pull": {
+                        "type": "string",
+                        "description": "Image reference and reason while the work waits for a pull or when it fails because of the pull. Omitted otherwise."
                       },
                       "node": {
                         "type": "string"
@@ -49720,7 +51151,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -49732,6 +51163,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-admin-terraform-versions-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -50087,7 +51542,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -50100,6 +51555,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-agent-pools-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -50788,6 +52267,30 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credential-types-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -50974,6 +52477,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-credentials-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -51186,7 +52713,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -51458,7 +52985,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -51470,6 +52997,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-hosts-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -53180,7 +54731,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -53531,6 +55082,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-job-templates-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -54490,7 +56065,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -54502,6 +56077,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different template variable.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-job-templates-id-vars-variable_id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -55032,7 +56631,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -55283,7 +56882,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -55295,6 +56894,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-playbooks-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -55402,6 +57025,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-ansible-playbooks-id-snapshot-file-error-409"
+                }
+              }
+            },
+            "description": "The published snapshot object is missing (playbook-snapshot-missing). Sync the playbook."
           },
           "422": {
             "content": {
@@ -55607,7 +57240,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -56280,7 +57913,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -56477,7 +58110,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -56489,6 +58122,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ansible-workflows-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -57871,7 +59528,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -57884,6 +59541,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-git-credentials-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -58367,6 +60048,30 @@
             },
             "description": "Success"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-identity-bindings-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -58498,6 +60203,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-kept-states-id-download-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state. Check ENCRYPTION_KEY before uploading state."
           }
         },
         "summary": "GET /api/v2/kept-states/:id/download",
@@ -58614,7 +60329,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -58626,6 +60341,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-notification-configurations-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -58873,7 +60612,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -58886,6 +60625,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-oidc-configurations-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -59272,6 +61035,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -64452,7 +66239,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -64465,6 +66252,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-registry-modules-module_name-provider-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -66033,7 +67844,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -66046,6 +67857,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different variable set.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-varsets-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -66471,6 +68306,18 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different variable.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  },
                   "id-mismatch": {
                     "summary": "The body names a different variable ID than the URL.",
                     "value": {
@@ -67619,6 +69466,16 @@
               }
             },
             "description": "Success"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-organizations-name-workspaces-workspace_name-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "security": [
@@ -67788,7 +69645,7 @@
     },
     "/api/v2/organizations/{name}/workspaces/{workspace_name}/actions/safe-delete": {
       "post": {
-        "description": "Takes no request body. Answers 409 when the workspace still manages infrastructure (an applied run with no later destroy, an unreported apply, or a latest state version with managed or unprocessed resources). Run a successful destroy first. Passing `force=true`, or calling this route on a workspace whose saved `force-delete` attribute is true, force-deletes the workspace instead. A workspace admin may force-delete a workspace that no longer manages infrastructure, also when the organization's `allow-force-delete-workspaces` is off. Force-deleting one that still does leaves the real infrastructure running, and requires workspace admin permissions when `allow-force-delete-workspaces` is on, or organization owner permissions when it is off. For the owner's permissions an API key needs the `admin` level: an owner's `write` key answers 403. A successful force delete retains the workspace's state and run history until purge.",
+        "description": "Takes no request body. Answers 409 while the workspace is locked, by a person, a token or a run. Answers 409 when the workspace still manages infrastructure (an applied run with no later destroy, an unreported apply, or a latest state version with managed or unprocessed resources). Run a successful destroy first. Passing `force=true`, or calling this route on a workspace whose saved `force-delete` attribute is true, force-deletes the workspace instead. A workspace admin may force-delete a workspace that no longer manages infrastructure, also when the organization's `allow-force-delete-workspaces` is off. Force-deleting one that still does leaves the real infrastructure running, and requires workspace admin permissions when `allow-force-delete-workspaces` is on, or organization owner permissions when it is off. For the owner's permissions an API key needs the `admin` level: an owner's `write` key answers 403. A successful force delete retains the workspace's state and run history until purge.",
         "operationId": "post-api-v2-organizations-name-workspaces-workspace_name-actions-safe-delete",
         "parameters": [
           {
@@ -68209,6 +70066,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-projects-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -69077,7 +70958,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -69090,6 +70971,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-projects-id-relationships-team-access-access_id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -69403,7 +71308,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -69415,6 +71320,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-pull-secrets-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -69607,7 +71536,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -69619,6 +71548,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-run-images-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -70130,6 +72083,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-artifacts-error-409"
+                }
+              }
+            },
+            "description": "The run cannot read a required input. Restore a missing configuration archive or state object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/runner/jobs/:id/artifacts",
@@ -70169,6 +72132,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-blob-name-error-409"
+                }
+              }
+            },
+            "description": "A required state or configuration object is missing or the server cannot open the stored state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/runner/jobs/:id/blob/*name",
@@ -70571,6 +72544,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-plan-error-404"
+                }
+              }
+            },
+            "description": "The saved plan could not be found. Restore its object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/runner/jobs/:id/plan",
@@ -70653,6 +72636,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-plan-modules-error-404"
+                }
+              }
+            },
+            "description": "The run does not have a modules archive, or the saved archive is missing from storage. Restore a missing archive from the object storage backup."
           }
         },
         "summary": "GET /api/v2/runner/jobs/:id/plan-modules",
@@ -70735,6 +72728,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runner-jobs-id-playbook-snapshot-error-409"
+                }
+              }
+            },
+            "description": "The playbook snapshot object is missing. Sync the playbook, then start a new job."
           }
         },
         "summary": "GET /api/v2/runner/jobs/:id/playbook-snapshot",
@@ -71409,7 +73412,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -71421,6 +73424,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-runners-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -72208,6 +74235,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-runs-id-outputs-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/runs/:id/outputs",
@@ -72938,7 +74975,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -72951,6 +74988,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-ssh-keys-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -73019,6 +75080,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-state-version-outputs-id-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the sensitive output. Check ENCRYPTION_KEY before uploading state."
           }
         },
         "summary": "GET /api/v2/state-version-outputs/:id",
@@ -73083,6 +75154,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-state-versions-id-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/state-versions/:id",
@@ -73122,6 +75203,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-state-versions-id-download-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/state-versions/:id/download",
@@ -73153,6 +75244,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-state-versions-id-outputs-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/state-versions/:id/outputs",
@@ -73303,7 +75404,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -73315,6 +75416,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-task-results-id-callback-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {
@@ -73623,7 +75748,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -73635,6 +75760,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-tasks-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -73720,7 +75869,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -73733,6 +75882,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-tasks-id-plan-data-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -73984,7 +76157,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -73997,6 +76170,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-team-projects-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -74238,7 +76435,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -74251,6 +76448,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-team-workspaces-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -74381,7 +76602,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -74394,6 +76615,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-teams-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -75207,7 +77452,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -75220,6 +77465,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different variable set.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-varsets-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -75589,6 +77858,18 @@
             "content": {
               "application/json": {
                 "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different variable.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the variable ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  },
                   "id-mismatch": {
                     "summary": "The body names a different variable ID than the URL.",
                     "value": {
@@ -75973,6 +78254,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-vcs-connections-id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -77270,6 +79575,16 @@
               }
             },
             "description": "Success"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "security": [
@@ -77465,6 +79780,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-actions-authorize-state-recovery-error-409"
+                }
+              }
+            },
+            "description": "The recovery request conflicts with the workspace's lock, state generation or recovery operation, or the installation's encryption key cannot open the stored state."
           }
         },
         "summary": "POST /api/v2/workspaces/:id/actions/authorize-state-recovery",
@@ -77571,7 +79896,7 @@
     },
     "/api/v2/workspaces/{id}/actions/safe-delete": {
       "post": {
-        "description": "Takes no request body. Answers 409 when the workspace still manages infrastructure (an applied run with no later destroy, an unreported apply, or a latest state version with managed or unprocessed resources). Run a successful destroy first. `DELETE /api/v2/workspaces/:id` force-deletes the workspace instead. A workspace admin may force-delete a workspace that no longer manages infrastructure, also when the organization's `allow-force-delete-workspaces` is off. Force-deleting one that still does leaves the real infrastructure running, and requires workspace admin permissions when `allow-force-delete-workspaces` is on, or organization owner permissions when it is off. For the owner's permissions an API key needs the `admin` level: an owner's `write` key answers 403. A successful force delete retains the workspace's state and run history until purge.",
+        "description": "Takes no request body. Answers 409 while the workspace is locked, by a person, a token or a run. Answers 409 when the workspace still manages infrastructure (an applied run with no later destroy, an unreported apply, or a latest state version with managed or unprocessed resources). Run a successful destroy first. `DELETE /api/v2/workspaces/:id` force-deletes the workspace instead. A workspace admin may force-delete a workspace that no longer manages infrastructure, also when the organization's `allow-force-delete-workspaces` is off. Force-deleting one that still does leaves the real infrastructure running, and requires workspace admin permissions when `allow-force-delete-workspaces` is on, or organization owner permissions when it is off. For the owner's permissions an API key needs the `admin` level: an owner's `write` key answers 403. A successful force delete retains the workspace's state and run history until purge.",
         "operationId": "post-api-v2-workspaces-id-actions-safe-delete",
         "parameters": [
           {
@@ -77652,6 +79977,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-actions-settle-state-recovery-error-409"
+                }
+              }
+            },
+            "description": "The recovery request conflicts with the workspace's lock, state generation or recovery operation, the installation's encryption key cannot open the stored state, or the state object is missing. Restore a missing object from the object storage backup before settling recovery."
           }
         },
         "summary": "POST /api/v2/workspaces/:id/actions/settle-state-recovery",
@@ -77973,6 +80308,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-current-state-version-error-409"
+                }
+              }
+            },
+            "description": "The workspace has an unfinished state mutation, the installation's encryption key cannot open the stored state, or the state object is missing. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/workspaces/:id/current-state-version",
@@ -78004,6 +80349,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-current-state-version-outputs-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/workspaces/:id/current-state-version-outputs",
@@ -78043,6 +80398,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/get-api-v2-workspaces-id-current-state-version-resources-error-409"
+                }
+              }
+            },
+            "description": "The installation's encryption key cannot open the stored state, or the state object is missing. Check ENCRYPTION_KEY for unreadable state. Restore a missing object from the object storage backup."
           }
         },
         "summary": "GET /api/v2/workspaces/:id/current-state-version-resources",
@@ -78447,7 +80812,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -78460,6 +80825,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-relationships-ssh-key-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -78731,7 +81120,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders.",
           "required": true
         },
         "responses": {
@@ -78744,6 +81133,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-relationships-team-access-access_id-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -79357,6 +81770,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-state-versions-error-409"
+                }
+              }
+            },
+            "description": "The workspace lock, state lineage, serial, content or recovery authorization conflicts with the upload, or the installation's encryption key cannot open the stored state."
           }
         },
         "summary": "POST /api/v2/workspaces/:id/state-versions",
@@ -79417,6 +81840,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-workspaces-id-state-versions-remove-resource-error-409"
+                }
+              }
+            },
+            "description": "The workspace has an unfinished state mutation, the installation's encryption key cannot open the stored state, or the state object is missing. Restore a missing object from the object storage backup."
           }
         },
         "summary": "POST /api/v2/workspaces/:id/state-versions/remove-resource",
@@ -79827,7 +82260,7 @@
               }
             }
           },
-          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is not shown. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
+          "description": "Described from the type the server decodes this body into: every member it accepts is listed, and a member is marked required where that type requires it. A rule the server enforces in code is shown only where the member's description states it. The example is a request the server accepted, with identifiers, timestamps and secrets replaced by placeholders."
         },
         "responses": {
           "200": {
@@ -79839,6 +82272,30 @@
               }
             },
             "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "conflicting-body-id": {
+                    "summary": "The body ID identifies a different resource.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.id must match the resource ID in the URL",
+                          "status": "400",
+                          "title": "Bad Request"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-tasks-tid-error-400"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "404": {
             "content": {
@@ -83137,6 +85594,14 @@
           },
           {
             "in": "query",
+            "name": "object",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "token",
             "required": false,
             "schema": {
@@ -83186,6 +85651,14 @@
             "in": "path",
             "name": "version",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "object",
+            "required": false,
             "schema": {
               "type": "string"
             }

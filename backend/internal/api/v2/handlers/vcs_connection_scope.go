@@ -24,6 +24,7 @@ import (
 // VCSConnectionScopeRequest sets either or both members of a connection's scope.
 type VCSConnectionScopeRequest struct {
 	Data *struct {
+		ID         string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 		Type       string `json:"type"`
 		Attributes struct {
 			OrganizationScoped *bool `json:"organization-scoped,omitempty"`
@@ -131,6 +132,9 @@ func (h *VCSConnectionHandlerV2) changeScope(c *gin.Context, replace bool) {
 	if replace {
 		var req VCSConnectionScopeRequest
 		if !jsonapi.BindDocument(c, &req, vcsConnectionsType) {
+			return
+		}
+		if c.Request.Method == http.MethodPatch && !jsonapi.ValidatePatchUUID(c, req.Data.ID, conn.ID) {
 			return
 		}
 		flag = req.Data.Attributes.OrganizationScoped

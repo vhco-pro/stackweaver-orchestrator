@@ -47,10 +47,14 @@ func artifactScope(namespace, name, version string, publication uuid.UUID) strin
 
 // mintArtifactToken returns a version-scoped, expiring capability token, or "" if signing is disabled.
 func mintArtifactToken(scope string) string {
+	return mintArtifactTokenAt(scope, time.Now())
+}
+
+func mintArtifactTokenAt(scope string, issuedAt time.Time) string {
 	if len(artifactTokenSecret) == 0 {
 		return ""
 	}
-	payload := fmt.Sprintf("%s:%d", scope, time.Now().Add(artifactTokenTTL).Unix())
+	payload := fmt.Sprintf("%s:%d", scope, issuedAt.Add(artifactTokenTTL).Unix())
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + signArtifactPayload(payload)
 }
 

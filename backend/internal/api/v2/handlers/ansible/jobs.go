@@ -710,7 +710,7 @@ func (h *JobHandler) Get(c *gin.Context) {
 		return
 	}
 
-	waits, err := h.jobService.WaitingFor(c.Request.Context(), job)
+	waits, capture, err := h.jobService.WaitingFor(c.Request.Context(), job)
 	if err != nil {
 		logger.Errorf("Reading job %s: %v", job.ID, err)
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read what the job waits for")
@@ -728,6 +728,9 @@ func (h *JobHandler) Get(c *gin.Context) {
 		doc.Attributes.Artifacts = models.JobArtifacts{}
 	}
 	doc.Attributes.WaitingFor = &waits
+	if capture != nil && doc.Attributes.Placement.ImagePull == "" {
+		doc.Attributes.Placement.ImagePull = placement.WorkItemImagePull(capture)
+	}
 	doc.Attributes.Placement = placement.WithQueue(h.jobService.HostedQueueAt, doc.Attributes.Placement, job.AgentPoolID, job.CreatedAt,
 		job.Status == models.AnsibleJobStatusPending && job.RunnerID == nil)
 	jsonapi.WriteDocument(c, http.StatusOK, doc)
@@ -1247,7 +1250,9 @@ func formatJobResponse(job *models.AnsibleJob, reads variableSetReads, timeoutLe
 		UpdatedAt:         jsonapi.FormatTime(job.UpdatedAt),
 
 		InventorySyncWarnings: formatInventorySyncWarnings(job.InventorySyncWarnings),
-		Placement:             placement.FromModel(job.Attempt, job.Placement),
+		Placement: placement.WithImagePull(placement.FromModel(job.Attempt, job.Placement), job.Placement,
+			job.Status == models.AnsibleJobStatusPending || job.Status == models.AnsibleJobStatusRunning,
+			job.Status == models.AnsibleJobStatusFailed || job.Status == models.AnsibleJobStatusError),
 	}
 
 	if job.JobType == models.AnsibleJobTypeAdHoc {

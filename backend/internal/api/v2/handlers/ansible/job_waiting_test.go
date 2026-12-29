@@ -177,9 +177,46 @@ func TestJobWaitingFor(t *testing.T) {
 		// A second job has its snapshot, behind a capture of the same playbook that is not its own.
 		upload := uuid.New()
 		other := f.seed(t, func(j *models.AnsibleJob) { j.PlaybookSnapshotUploadID = &upload })
+		pull := models.PlacementImagePull{ImagePull: models.ImagePull{Image: "registry.example.test/platform/ansible:1", Reason: "access refused"}}
+		var item models.WorkItem
+		if err := f.db.First(&item, "id = ?", job.PlaybookCaptureWorkItemID).Error; err != nil || !item.PlaybookSnapshotJobOnly {
+			t.Fatalf("reading the job-only capture: job-only = %v, %v", item.PlaybookSnapshotJobOnly, err)
+		}
+		capture := f.db.Model(&models.WorkItem{}).Where("id = ?", job.PlaybookCaptureWorkItemID)
+		if err := capture.UpdateColumn("placement_identity", repository.PlacementImagePullColumn(&pull)).Error; err != nil {
+			t.Fatal(err)
+		}
+		wantPull := func(job *models.AnsibleJob, want string) {
+			t.Helper()
+			code, body := storedAsSentCall(t, f.router, http.MethodGet, "/api/v2/ansible/jobs/"+job.ID.String(), f.member, "")
+			if code != http.StatusOK {
+				t.Fatalf("GET = %d (%s)", code, body)
+			}
+			attrs, _ := inventoryAttr(t, body, "placement").(map[string]any)
+			got, _ := attrs["image-pull"].(string)
+			if got != want {
+				t.Errorf("image-pull = %q, want %q", got, want)
+			}
+		}
+
 		before := state()
 		f.want(t, job, "playbook-capture")
+		wantPull(job, "Waiting for image registry.example.test/platform/ansible:1: access refused")
 		f.want(t, other)
+		wantPull(other, "")
+		// A mismatched scope cannot supply placement details for this job.
+		if err := capture.UpdateColumn("project_id", f.otherProject).Error; err != nil {
+			t.Fatal(err)
+		}
+		wantPull(job, "")
+		if err := capture.UpdateColumn("project_id", f.projectID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := capture.UpdateColumn("placement_identity", repository.PlacementImagePullColumn(nil)).Error; err != nil {
+			t.Fatal(err)
+		}
+		f.want(t, job, "playbook-capture")
+		wantPull(job, "")
 
 		// The capture ends in a state a release settles: the read reports nothing and leaves it to the release.
 		if err := f.db.Model(&models.WorkItem{}).Where("id = ?", job.PlaybookCaptureWorkItemID).

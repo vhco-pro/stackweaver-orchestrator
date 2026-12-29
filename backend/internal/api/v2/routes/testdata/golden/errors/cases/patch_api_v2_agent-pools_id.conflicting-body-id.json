@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/agent-pools/:id",
+  "case": "conflicting-body-id",
+  "summary": "The body ID identifies a different resource.",
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.id must match the resource ID in the URL",
+        "status": "400",
+        "title": "Bad Request"
+      }
+    ]
+  }
+}

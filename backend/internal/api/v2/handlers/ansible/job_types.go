@@ -299,6 +299,7 @@ type PlaybookAttributes struct {
 	LastSyncStatus string  `json:"last-sync-status"`
 	LastSyncCommit string  `json:"last-sync-commit"`
 	LastSyncError  string  `json:"last-sync-error"`
+	SyncImagePull  string  `json:"sync-image-pull,omitempty" doc:"Image reference and reason while the playbook sync waits for its image."`
 	CachedCommit   string  `json:"cached-commit"`
 	// CachedCommitSubject and CachedCommitAuthor describe the published snapshot's commit: its
 	// subject line and its author's name. Empty when the capture recorded neither.
@@ -748,6 +749,7 @@ type InventorySourceRelationships struct {
 // InventorySyncAttributes: source-name rides along when the relation was preloaded, and
 // output only on detail fetches - both omitempty, matching the conditional map members.
 type InventorySyncAttributes struct {
+	ImagePull        string  `json:"image-pull,omitempty" doc:"Image reference and reason when this sync waits for its image or fails because it could not pull it."`
 	Status           string  `json:"status"`
 	TriggeredBy      string  `json:"triggered-by"`
 	HostsDiscovered  int     `json:"hosts-discovered"`

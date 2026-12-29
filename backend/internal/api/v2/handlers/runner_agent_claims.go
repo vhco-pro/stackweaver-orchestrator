@@ -233,6 +233,9 @@ func writeRunnerClaimError(c *gin.Context, err error) {
 	case errors.Is(err, repository.ErrClaimConflict):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "the expected claim is no longer eligible")
 	default:
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.Errorf("claiming or ending job %q: %v", c.Param("id"), err)
+		}
 		writeRunnerJobReadError(c, err)
 	}
 }

@@ -20,17 +20,33 @@ type SSHKeyAttributes struct {
 
 // SSHKeyRequest is TFE's create and update document: name, and value on create.
 type SSHKeyRequest struct {
+	Data *sshKeyData `json:"data" binding:"required"`
+}
+
+type sshKeyData struct {
+	Type       string `json:"type"`
+	Attributes struct {
+		Name  *string `json:"name"`
+		Value *string `json:"value"`
+	} `json:"attributes"`
+}
+
+type updateSSHKeyRequest struct {
 	Data *struct {
-		Type       string `json:"type"`
-		Attributes struct {
-			Name  *string `json:"name"`
-			Value *string `json:"value"`
-		} `json:"attributes"`
+		sshKeyData
+		ID string `json:"id,omitempty" doc:"On PATCH, a nonempty ID must identify the resource selected by the URL."`
 	} `json:"data" binding:"required"`
 }
 
 // PrimaryType reports data.type and whether data was sent (jsonapi.TypedDocument).
 func (r *SSHKeyRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
+}
+
+func (r *updateSSHKeyRequest) PrimaryType() (string, bool) {
 	if r.Data == nil {
 		return "", false
 	}
@@ -116,8 +132,11 @@ func (h *GitCredentialHandler) UpdateSSHKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req SSHKeyRequest
+	var req updateSSHKeyRequest
 	if !jsonapi.BindDocument(c, &req, SSHKeyTypeTFE) {
+		return
+	}
+	if !jsonapi.ValidatePatchID(c, req.Data.ID, cred.ID, "resource") {
 		return
 	}
 	loaded := *cred

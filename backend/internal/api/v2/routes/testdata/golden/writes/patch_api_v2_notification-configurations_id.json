@@ -62,6 +62,10 @@
                 }
               }
             },
+            "id": {
+              "type": "string",
+              "description": "On PATCH, a nonempty ID must identify the resource selected by the URL."
+            },
             "type": {
               "type": "string"
             }
@@ -70,7 +74,7 @@
       }
     },
     "schema_source": "type",
-    "bound_type": "terraform.ncRequest"
+    "bound_type": "terraform.updateNotificationConfigurationRequest"
   },
   "status": 200,
   "response": {

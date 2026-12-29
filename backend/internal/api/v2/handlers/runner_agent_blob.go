@@ -20,6 +20,8 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
+	"github.com/michielvha/stackweaver/core/services/state"
+	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -56,18 +58,20 @@ func blobRef(runID, name string, data []byte) *runnercontract.BlobRef {
 	return &runnercontract.BlobRef{Path: "/api/v2/runner/jobs/" + runID + "/blob/" + name, SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
 }
 
-func (h *RunnerAgentHandler) configTarball(ctx context.Context, run *models.Run) ([]byte, error) {
+func (h *RunnerAgentHandler) configTarball(ctx context.Context, run *models.Run) ([]byte, string, error) {
 	if run.ConfigurationVersionID == nil {
-		return nil, fmt.Errorf("looking up configuration of run %s: %w", run.ID, gorm.ErrRecordNotFound)
+		return nil, "", fmt.Errorf("looking up configuration of run %s: %w", run.ID, gorm.ErrRecordNotFound)
 	}
 	if h.storageClient == nil {
-		return nil, errors.New("object storage is not configured")
+		return nil, "", errors.New("object storage is not configured")
 	}
 	cv, err := h.runConfigurationVersion(run)
 	if err != nil {
-		return nil, fmt.Errorf("looking up the configuration version of run %s: %w", run.ID, err)
+		return nil, "", fmt.Errorf("looking up the configuration version of run %s: %w", run.ID, err)
 	}
-	return h.storageClient.Get(ctx, cv.TarballKey())
+	key := cv.TarballKey()
+	data, err := h.storageClient.Get(ctx, key)
+	return data, key, err
 }
 
 func (h *RunnerAgentHandler) latestState(ctx context.Context, workspaceID string) ([]byte, func(), error) {
@@ -155,7 +159,12 @@ func (h *RunnerAgentHandler) GetJobBlob(c *gin.Context) {
 	var err error
 	switch name {
 	case blobConfigTarball:
-		data, err = h.configTarball(c.Request.Context(), run)
+		var key string
+		data, key, err = h.configTarball(c.Request.Context(), run)
+		if errors.Is(err, storage.ErrNotFound) {
+			h.refuseMissingRunInput(c, run, http.StatusConflict, "configuration archive", key)
+			return
+		}
 	case blobState:
 		var release func()
 		data, release, err = h.latestState(c.Request.Context(), run.WorkspaceID)
@@ -167,6 +176,11 @@ func (h *RunnerAgentHandler) GetJobBlob(c *gin.Context) {
 		return
 	}
 	if apierror.StatePublication(c, err) {
+		return
+	}
+	var missing *state.MissingObjectError
+	if errors.Is(err, state.ErrUnreadableState) || errors.As(err, &missing) {
+		h.writeRunInputError(c, run, err)
 		return
 	}
 	if err != nil {

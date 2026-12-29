@@ -64,7 +64,7 @@ func TestWorkspaceProjectMoveRejectsStaleDeletion(t *testing.T) {
 		t.Fatalf("move = %d: %s", result.Code, result.Body)
 	}
 
-	if f.handler.deleteWorkspace(deletion, f.users["project-admin"], f.org, source, true, "") || res.Code != http.StatusConflict {
+	if f.handler.deleteWorkspace(deletion, f.users["project-admin"], f.org, source, workspaceDelete{force: true}) || res.Code != http.StatusConflict {
 		t.Errorf("the source project administrator's stale delete was not refused with 409: %d", res.Code)
 	}
 	stored, err := f.handler.workspaceRepo.GetByID(source.ID)

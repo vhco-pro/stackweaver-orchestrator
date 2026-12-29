@@ -15,7 +15,7 @@
           "sha": "",
           "url": "",
           "usage": 0,
-          "version": "1.11.11"
+          "version": "1.12.11"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -31,7 +31,7 @@
           "sha": "",
           "url": "",
           "usage": 0,
-          "version": "1.11.12"
+          "version": "1.12.12"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -47,7 +47,7 @@
           "sha": "",
           "url": "",
           "usage": 0,
-          "version": "1.11.13"
+          "version": "1.12.13"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -63,7 +63,7 @@
           "sha": "",
           "url": "",
           "usage": 0,
-          "version": "1.11.14"
+          "version": "1.12.14"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -79,7 +79,7 @@
           "sha": "",
           "url": "",
           "usage": 0,
-          "version": "1.12.0"
+          "version": "1.12.15"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -95,71 +95,7 @@
           "sha": "",
           "url": "",
           "usage": 0,
-          "version": "1.12.1"
-        },
-        "id": "\u003cid\u003e",
-        "type": "terraform-versions"
-      },
-      {
-        "attributes": {
-          "archs": [],
-          "beta": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "deprecated": false,
-          "enabled": true,
-          "official": true,
-          "sha": "",
-          "url": "",
-          "usage": 0,
-          "version": "1.12.2"
-        },
-        "id": "\u003cid\u003e",
-        "type": "terraform-versions"
-      },
-      {
-        "attributes": {
-          "archs": [],
-          "beta": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "deprecated": false,
-          "enabled": true,
-          "official": true,
-          "sha": "",
-          "url": "",
-          "usage": 0,
-          "version": "1.12.3"
-        },
-        "id": "\u003cid\u003e",
-        "type": "terraform-versions"
-      },
-      {
-        "attributes": {
-          "archs": [],
-          "beta": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "deprecated": false,
-          "enabled": true,
-          "official": true,
-          "sha": "",
-          "url": "",
-          "usage": 0,
-          "version": "1.12.4"
-        },
-        "id": "\u003cid\u003e",
-        "type": "terraform-versions"
-      },
-      {
-        "attributes": {
-          "archs": [],
-          "beta": false,
-          "created-at": "\u003ctimestamp\u003e",
-          "deprecated": false,
-          "enabled": true,
-          "official": true,
-          "sha": "",
-          "url": "",
-          "usage": 0,
-          "version": "1.12.5"
+          "version": "1.12.16"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -192,6 +128,38 @@
           "url": "",
           "usage": 0,
           "version": "1.12.7"
+        },
+        "id": "\u003cid\u003e",
+        "type": "terraform-versions"
+      },
+      {
+        "attributes": {
+          "archs": [],
+          "beta": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "deprecated": false,
+          "enabled": true,
+          "official": true,
+          "sha": "",
+          "url": "",
+          "usage": 0,
+          "version": "1.12.8"
+        },
+        "id": "\u003cid\u003e",
+        "type": "terraform-versions"
+      },
+      {
+        "attributes": {
+          "archs": [],
+          "beta": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "deprecated": false,
+          "enabled": true,
+          "official": true,
+          "sha": "",
+          "url": "",
+          "usage": 0,
+          "version": "1.12.9"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
@@ -271,6 +239,38 @@
           "sha": "",
           "url": "",
           "usage": 0,
+          "version": "1.13.12"
+        },
+        "id": "\u003cid\u003e",
+        "type": "terraform-versions"
+      },
+      {
+        "attributes": {
+          "archs": [],
+          "beta": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "deprecated": false,
+          "enabled": true,
+          "official": true,
+          "sha": "",
+          "url": "",
+          "usage": 0,
+          "version": "1.13.13"
+        },
+        "id": "\u003cid\u003e",
+        "type": "terraform-versions"
+      },
+      {
+        "attributes": {
+          "archs": [],
+          "beta": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "deprecated": false,
+          "enabled": true,
+          "official": true,
+          "sha": "",
+          "url": "",
+          "usage": 0,
           "version": "1.13.2"
         },
         "id": "\u003cid\u003e",
@@ -319,21 +319,21 @@
           "sha": "",
           "url": "",
           "usage": 6,
-          "version": "1.13.12"
+          "version": "1.13.14"
         },
         "id": "\u003cid\u003e",
         "type": "terraform-versions"
       }
     ],
     "meta": {
-      "installation-default-version": "1.13.12",
+      "installation-default-version": "1.13.14",
       "pagination": {
         "current-page": 1,
         "next-page": 2,
         "page-size": 20,
         "prev-page": null,
-        "total-count": 74,
-        "total-pages": 4
+        "total-count": 84,
+        "total-pages": 5
       }
     }
   }
