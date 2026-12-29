@@ -147,6 +147,7 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/admin/audit-events/actions/verify": handlerScopedRoute(),
 	"/api/v2/admin/audit-protection":            handlerScopedRoute(),
 	"/api/v2/platform/settings":                 handlerScopedRoute(),
+	"/api/v2/admin/welcome-results":             handlerScopedRoute(),
 	"/api/v2/activities":                        agnostic(),
 	"/api/v2/activities/recent":                 agnostic(),
 	// The dashboard is cross-organization by construction: it answers for every membership the
@@ -171,6 +172,9 @@ var wallRegistry = map[string]routeEntry{
 	"/api/v2/account/organization-invitations":                     agnostic(),
 	"/api/v2/account/organization-invitations/:id/actions/accept":  agnostic(),
 	"/api/v2/account/organization-invitations/:id/actions/decline": agnostic(),
+	// The signed-in person's welcome page; both routes carry InteractiveOnly like the ones above.
+	"/api/v2/account/welcome":                 agnostic(),
+	"/api/v2/account/organization-name-check": agnostic(),
 
 	// --- organizations ---
 	// List + create carry no single target org (create has no parent).

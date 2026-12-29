@@ -1,0 +1,42 @@
+{
+  "method": "GET",
+  "path": "/api/v2/admin/welcome-results",
+  "status": 200,
+  "body": {
+    "data": {
+      "attributes": {
+        "variants": [
+          {
+            "connected-git": 0,
+            "created-organization": 0,
+            "finished": 0,
+            "invited": 0,
+            "median-seconds-to-organization": null,
+            "started": 0,
+            "variant": "combined"
+          },
+          {
+            "connected-git": 0,
+            "created-organization": 0,
+            "finished": 0,
+            "invited": 0,
+            "median-seconds-to-organization": null,
+            "started": 0,
+            "variant": "one-at-a-time"
+          },
+          {
+            "connected-git": 0,
+            "created-organization": 0,
+            "finished": 0,
+            "invited": 0,
+            "median-seconds-to-organization": null,
+            "started": 0,
+            "variant": "takes-shape"
+          }
+        ]
+      },
+      "id": "platform",
+      "type": "welcome-results"
+    }
+  }
+}

@@ -33,6 +33,7 @@ var decidedReferences = map[string]string{ //nolint:gosec // G101: names of requ
 	"updateWorkspaceByIDRequest relationships.tag-bindings":          "tags are values, not objects; a null removes them all",
 	"UpdateVariableSetRequestV2 relationships.vars":                  "an update never changes variables; they have routes of their own",
 	"updateWorkspaceTaskRequest relationships.task":                  "an update never changes the task",
+	"UpdateAccountWelcomeRequest relationships.organization":         "it says which organization a step is about and changes nothing; a null is refused like a missing one",
 	"AssignSSHKeyRequest attributes.id":                              "a null unassigns the key: the member is read as raw JSON",
 	"UpdateWorkspaceRequestV2 vcs-repo.oauth-token-id":               "a null member names no connection, while a null vcs-repo disconnects",
 	"updateWorkspaceByIDRequest vcs-repo.oauth-token-id":             "a null member names no connection, while a null vcs-repo disconnects",

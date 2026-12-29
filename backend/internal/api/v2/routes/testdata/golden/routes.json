@@ -81,10 +81,37 @@
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountInvitationsHandler).Decline-fm"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/account/organization-name-check",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*OrganizationHandlerV2).CheckName-fm",
+      "query": [
+        "name"
+      ]
+    },
+    {
       "method": "PATCH",
       "path": "/api/v2/account/update",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountHandlerV2).Update-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/account/welcome",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountWelcomeHandler).Show-fm"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/account/welcome",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountWelcomeHandler).Update-fm"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/account/welcome",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountWelcomeHandler).Start-fm"
     },
     {
       "method": "GET",
@@ -271,6 +298,35 @@
       "path": "/api/v2/admin/users/:id/actions/revoke_admin",
       "mutating": true,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AdminUsersHandlerV2).RevokeAdmin-fm"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/admin/welcome-results",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*AccountWelcomeHandler).Results-fm",
+      "response_null_types": [
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "attributes": {
+                  "properties": {
+                    "variants": {
+                      "items": {
+                        "properties": {
+                          "median-seconds-to-organization": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "method": "DELETE",

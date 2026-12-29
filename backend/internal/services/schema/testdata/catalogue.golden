@@ -1,7 +1,18 @@
-version: 67
-inputs: c93697309007b529550ac4ceb0a6b8a26cc654875f14ec44db8d72121d4b6540
+version: 69
+inputs: 87b345fd24c0389decccb2ff169d7c4be6040fb6ba3fb6a75068b8b1746c1e81
 baseline: core/v0.634.0
 == fresh
+column account_welcomes.compared boolean nullable=NO
+column account_welcomes.connected_git boolean nullable=NO
+column account_welcomes.first_finished_at timestamp with time zone nullable=YES
+column account_welcomes.first_organization_at timestamp with time zone nullable=YES
+column account_welcomes.invited boolean nullable=NO
+column account_welcomes.organization_id uuid nullable=YES
+column account_welcomes.started_at timestamp with time zone nullable=NO
+column account_welcomes.step character varying(10) nullable=NO
+column account_welcomes.tools character varying(40) nullable=NO
+column account_welcomes.user_id uuid nullable=NO
+column account_welcomes.variant character varying(20) nullable=NO
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_workspaces.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -1779,6 +1790,8 @@ column workspaces.vcs_repository_status text nullable=YES
 column workspaces.vcs_tags_regex character varying(500) nullable=YES
 column workspaces.vcs_webhook_secret character varying(255) nullable=YES
 column workspaces.working_directory character varying(500) nullable=YES
+index CREATE UNIQUE INDEX account_welcomes_pkey ON public.account_welcomes USING btree (user_id)
+index CREATE INDEX idx_account_welcomes_organization_id ON public.account_welcomes USING btree (organization_id)
 index CREATE UNIQUE INDEX agent_pool_allowed_projects_pkey ON public.agent_pool_allowed_projects USING btree (agent_pool_id, project_id)
 index CREATE INDEX idx_agent_pool_allowed_projects_project_id ON public.agent_pool_allowed_projects USING btree (project_id)
 index CREATE UNIQUE INDEX agent_pool_allowed_workspaces_pkey ON public.agent_pool_allowed_workspaces USING btree (agent_pool_id, workspace_id)
@@ -2234,6 +2247,9 @@ index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (p
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
 index CREATE INDEX idx_workspaces_vcs_connection_id ON public.workspaces USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX workspaces_pkey ON public.workspaces USING btree (id)
+constraint account_welcomes account_welcomes_pkey PRIMARY KEY (user_id)
+constraint account_welcomes fk_account_welcomes_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL
+constraint account_welcomes fk_account_welcomes_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 constraint agent_pool_allowed_projects agent_pool_allowed_projects_pkey PRIMARY KEY (agent_pool_id, project_id)
 constraint agent_pool_allowed_projects fk_agent_pool_allowed_projects_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
 constraint agent_pool_allowed_projects fk_agent_pool_allowed_projects_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -2624,6 +2640,17 @@ step work_items_without_parent
 step workspace_vcs_default_branch
 step workspace_latest_resource_count
 == upgraded
+column account_welcomes.compared boolean nullable=NO
+column account_welcomes.connected_git boolean nullable=NO
+column account_welcomes.first_finished_at timestamp with time zone nullable=YES
+column account_welcomes.first_organization_at timestamp with time zone nullable=YES
+column account_welcomes.invited boolean nullable=NO
+column account_welcomes.organization_id uuid nullable=YES
+column account_welcomes.started_at timestamp with time zone nullable=NO
+column account_welcomes.step character varying(10) nullable=NO
+column account_welcomes.tools character varying(40) nullable=NO
+column account_welcomes.user_id uuid nullable=NO
+column account_welcomes.variant character varying(20) nullable=NO
 column agent_pool_allowed_projects.agent_pool_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_projects.project_id uuid nullable=NO default uuid_generate_v4()
 column agent_pool_allowed_workspaces.agent_pool_id uuid nullable=NO default uuid_generate_v4()
@@ -4414,6 +4441,8 @@ column workspaces.vcs_repository_status text nullable=YES
 column workspaces.vcs_tags_regex character varying(500) nullable=YES
 column workspaces.vcs_webhook_secret character varying(255) nullable=YES
 column workspaces.working_directory character varying(500) nullable=YES
+index CREATE UNIQUE INDEX account_welcomes_pkey ON public.account_welcomes USING btree (user_id)
+index CREATE INDEX idx_account_welcomes_organization_id ON public.account_welcomes USING btree (organization_id)
 index CREATE UNIQUE INDEX agent_pool_allowed_projects_pkey ON public.agent_pool_allowed_projects USING btree (agent_pool_id, project_id)
 index CREATE INDEX idx_agent_pool_allowed_projects_project_id ON public.agent_pool_allowed_projects USING btree (project_id)
 index CREATE UNIQUE INDEX agent_pool_allowed_workspaces_pkey ON public.agent_pool_allowed_workspaces USING btree (agent_pool_id, workspace_id)
@@ -4874,6 +4903,9 @@ index CREATE INDEX idx_workspaces_project_id ON public.workspaces USING btree (p
 index CREATE INDEX idx_workspaces_ssh_key_id ON public.workspaces USING btree (ssh_key_id)
 index CREATE INDEX idx_workspaces_vcs_connection_id ON public.workspaces USING btree (vcs_connection_id)
 index CREATE UNIQUE INDEX workspaces_pkey ON public.workspaces USING btree (id)
+constraint account_welcomes account_welcomes_pkey PRIMARY KEY (user_id)
+constraint account_welcomes fk_account_welcomes_organization FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL
+constraint account_welcomes fk_account_welcomes_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 constraint agent_pool_allowed_projects agent_pool_allowed_projects_pkey PRIMARY KEY (agent_pool_id, project_id)
 constraint agent_pool_allowed_projects fk_agent_pool_allowed_projects_agent_pool FOREIGN KEY (agent_pool_id) REFERENCES agent_pools(id) ON DELETE CASCADE
 constraint agent_pool_allowed_projects fk_agent_pool_allowed_projects_project FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE

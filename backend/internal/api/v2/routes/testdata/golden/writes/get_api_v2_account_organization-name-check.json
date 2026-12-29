@@ -1,0 +1,17 @@
+{
+  "method": "GET",
+  "path": "/api/v2/account/organization-name-check",
+  "request": {
+    "takes_none": true
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "available": true
+      },
+      "id": "golden-free-name",
+      "type": "organization-name-checks"
+    }
+  }
+}

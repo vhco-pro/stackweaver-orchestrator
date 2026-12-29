@@ -29,6 +29,8 @@ func NewPlatformSettingsHandlerV2(admins *platformadmin.Service, authService *au
 // PlatformSettingsAttributes is the platform-settings resource.
 type PlatformSettingsAttributes struct {
 	OrganizationCreation string `json:"organization-creation"`
+	// WelcomeVariant is the presentation of the welcome page new people get, or rotate.
+	WelcomeVariant string `json:"welcome-variant"`
 	// Deployment is the deployment's runner settings (#933, D15).
 	Deployment DeploymentSettingsAttributes `json:"deployment"`
 }
@@ -45,6 +47,7 @@ func (h *PlatformSettingsHandlerV2) Show(c *gin.Context) {
 		Type: "platform-settings",
 		Attributes: PlatformSettingsAttributes{
 			OrganizationCreation: string(h.admins.OrganizationCreation()),
+			WelcomeVariant:       string(h.admins.WelcomeVariant()),
 			Deployment:           deploymentSettings(os.Getenv, os.ReadFile),
 		},
 	})

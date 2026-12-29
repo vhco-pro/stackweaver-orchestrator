@@ -28,7 +28,8 @@
           "submodule-public-hosts": [],
           "sync-timeout": 3600
         },
-        "organization-creation": "everyone"
+        "organization-creation": "everyone",
+        "welcome-variant": "rotate"
       },
       "id": "platform",
       "type": "platform-settings"

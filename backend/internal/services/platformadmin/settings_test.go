@@ -2,7 +2,10 @@
 
 package platformadmin
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // AC19: organization creation is everyone (the default) or platform-admins; anything else is an
 // error, so the API refuses to start on a typo rather than opening or closing creation silently.
@@ -42,6 +45,22 @@ func TestCanCreateOrganizations(t *testing.T) {
 	} {
 		if got := tt.svc.canCreate(tt.isAdmin); got != tt.want {
 			t.Errorf("%s: canCreate = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestParseWelcomeVariant(t *testing.T) {
+	for in, want := range map[string]WelcomeVariant{
+		"": WelcomeVariantRotate, "rotate": WelcomeVariantRotate,
+		"one-at-a-time": "one-at-a-time", "takes-shape": "takes-shape", " combined ": "combined", //nolint:gocritic // the spaces are what this case is about
+	} {
+		if got, err := ParseWelcomeVariant(in); err != nil || got != want {
+			t.Errorf("ParseWelcomeVariant(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"one-sentence", "Combined", "random"} {
+		if got, err := ParseWelcomeVariant(in); err == nil || !strings.Contains(err.Error(), "STACKWEAVER_WELCOME_VARIANT") {
+			t.Errorf("ParseWelcomeVariant(%q) = %q, %v; want an error that names the setting", in, got, err)
 		}
 	}
 }

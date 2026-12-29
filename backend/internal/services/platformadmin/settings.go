@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/michielvha/stackweaver/core/models"
@@ -35,13 +36,18 @@ func ParseOrganizationCreation(v string) (OrganizationCreation, error) {
 }
 
 // ConfigFromEnv reads the deployment's platform administration settings:
-// STACKWEAVER_PLATFORM_ADMINS (see DeclaredFromEnv) and STACKWEAVER_ORGANIZATION_CREATION.
+// STACKWEAVER_PLATFORM_ADMINS (see DeclaredFromEnv), STACKWEAVER_ORGANIZATION_CREATION and
+// STACKWEAVER_WELCOME_VARIANT.
 func ConfigFromEnv() (Config, error) {
 	creation, err := ParseOrganizationCreation(os.Getenv("STACKWEAVER_ORGANIZATION_CREATION"))
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Declared: DeclaredFromEnv(), OrganizationCreation: creation}, nil
+	welcome, err := ParseWelcomeVariant(os.Getenv("STACKWEAVER_WELCOME_VARIANT"))
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{Declared: DeclaredFromEnv(), OrganizationCreation: creation, WelcomeVariant: welcome}, nil
 }
 
 // OrganizationCreation reports the installation's organization-creation setting.
@@ -50,6 +56,34 @@ func (s *Service) OrganizationCreation() OrganizationCreation {
 		return OrganizationCreationEveryone
 	}
 	return s.cfg.OrganizationCreation
+}
+
+// WelcomeVariant is the presentation of the welcome page new people get (#1685, D6): one of
+// models.WelcomeVariants, or WelcomeVariantRotate.
+type WelcomeVariant string
+
+// WelcomeVariantRotate spreads new people over the presentations by chance (the default).
+const WelcomeVariantRotate WelcomeVariant = "rotate"
+
+// ParseWelcomeVariant reads a STACKWEAVER_WELCOME_VARIANT value. Empty means the default, rotate; a
+// value that names no presentation is an error.
+func ParseWelcomeVariant(v string) (WelcomeVariant, error) {
+	v = strings.TrimSpace(v)
+	if v == "" || v == string(WelcomeVariantRotate) {
+		return WelcomeVariantRotate, nil
+	}
+	if !slices.Contains(models.WelcomeVariants(), v) {
+		return "", fmt.Errorf("STACKWEAVER_WELCOME_VARIANT must be %q or one of %q, got %q", WelcomeVariantRotate, models.WelcomeVariants(), v)
+	}
+	return WelcomeVariant(v), nil
+}
+
+// WelcomeVariant reports the installation's setting for the welcome page.
+func (s *Service) WelcomeVariant() WelcomeVariant {
+	if s.cfg.WelcomeVariant == "" {
+		return WelcomeVariantRotate
+	}
+	return s.cfg.WelcomeVariant
 }
 
 // CanCreateOrganizations reports whether the user may create an organization under the
