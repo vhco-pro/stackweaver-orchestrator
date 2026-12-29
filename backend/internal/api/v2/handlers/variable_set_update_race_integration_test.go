@@ -37,6 +37,7 @@ func TestVarsetVariableUpdateRace(t *testing.T) {
 		rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo), vars)
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("user_id", f.owner.ID) })
+	router.POST("/varsets/:id/relationships/vars", h.CreateVariableSetVariable)
 	router.PATCH("/varsets/:id/relationships/vars/:variable_id", h.UpdateVariableSetVariable)
 
 	seed := func(t *testing.T) *models.VariableSetVariable {
@@ -103,6 +104,40 @@ func TestVarsetVariableUpdateRace(t *testing.T) {
 			t.Fatalf("PATCH = %d (%s)", code, body)
 		}
 		want(t, v.ID, "old-value")
+	})
+
+	t.Run("editing a sensitive variable requires encryption", func(t *testing.T) {
+		v := seed(t)
+		h.variableService = nil
+		t.Cleanup(func() { h.variableService = vars })
+		code, body := patch(v.ID, `{"sensitive":true}`)
+		if code != http.StatusInternalServerError || !strings.Contains(body, "encryption is not configured") {
+			t.Errorf("update = %d %s, want an encryption configuration error", code, body)
+		}
+		row, err := varRepo.GetByID(v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.Value != v.Value || row.Sensitive || row.Encrypted {
+			t.Error("the refused update changed the stored value or its protection")
+		}
+	})
+
+	t.Run("creating a sensitive variable requires encryption", func(t *testing.T) {
+		h.variableService = nil
+		t.Cleanup(func() { h.variableService = vars })
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/varsets/"+f.orgVarset+"/relationships/vars",
+			strings.NewReader(`{"data":{"type":"vars","attributes":{"key":"encrypted_create","value":"sample","sensitive":true}}}`))
+		req.Header.Set("Content-Type", "application/vnd.api+json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "encryption is not configured") {
+			t.Errorf("create = %d %s, want an encryption configuration error", rec.Code, rec.Body.String())
+		}
+		var count int64
+		if err := db.Model(&models.VariableSetVariable{}).Where("variable_set_id = ? AND key = ?", f.orgVarset, "encrypted_create").Count(&count).Error; err != nil || count != 0 {
+			t.Errorf("variable count = %d, error %v, want zero variables", count, err)
+		}
 	})
 }
 

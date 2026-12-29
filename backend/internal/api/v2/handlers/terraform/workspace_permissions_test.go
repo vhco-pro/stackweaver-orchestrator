@@ -37,7 +37,7 @@ import (
 )
 
 var permissionFlags = []string{
-	"can-queue-run", "can-queue-destroy", "can-update-variable", "can-read-settings",
+	"can-queue-run", "can-queue-apply", "can-queue-destroy", "can-update-variable", "can-read-settings",
 	"can-update", "can-destroy", "can-lock", "can-unlock", "can-force-unlock", "can-force-delete",
 }
 
@@ -82,15 +82,14 @@ func (f *forceUnlockFixture) actionChecks(t *testing.T, userID uuid.UUID, ws *mo
 		}
 		return ok
 	}
-	resource := func(p rbac.Permission) bool {
-		return must(f.rbac.CheckResourcePermission(ctx, userID, rbac.ResourceTypeTerraformWorkspace, ws.ID, p, &ws.ProjectID))
-	}
-	queueRun := resource(rbac.PermissionRuns) && resource(rbac.PermissionWorkspaceWrite)
+	queueRun := must(f.rbac.CheckRunPermission(ctx, userID, ws.ID, ws.ProjectID, "plan"))
+	queueApply := must(f.rbac.CheckRunPermission(ctx, userID, ws.ID, ws.ProjectID, "apply"))
 	admin := must(f.rbac.CheckWorkspaceAdminPermission(ctx, userID, ws.ID, ws.ProjectID))
 	lock := must(f.rbac.CheckWorkspaceLockingPermission(ctx, userID, ws.ID, ws.ProjectID))
 	return map[string]bool{
 		"can-queue-run":       queueRun,
-		"can-queue-destroy":   queueRun && ws.AllowDestroyPlan,
+		"can-queue-apply":     queueApply,
+		"can-queue-destroy":   queueApply && ws.AllowDestroyPlan,
 		"can-update-variable": must(f.rbac.CheckVariablePermission(ctx, userID, ws.ID, ws.ProjectID, "write")),
 		"can-read-settings":   must(f.orgRepo.UserInOrg(userID, f.org.ID)),
 		"can-update":          admin,

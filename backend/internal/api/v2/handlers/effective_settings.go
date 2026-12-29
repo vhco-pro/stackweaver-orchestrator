@@ -37,16 +37,24 @@ type EffectiveTofuVersionSetting struct {
 	Setting *string `json:"setting"`
 }
 
+// EffectiveAgentPoolSetting reports the agent pool and, for a job template, the pool's name.
+type EffectiveAgentPoolSetting struct {
+	Value *string `json:"value"`
+	Level *string `json:"level"`
+	// Name names the job template's effective pool even after the project loses access to it.
+	Name string `json:"name,omitempty"`
+}
+
 // EffectiveSettingsAttributes are the multi-level settings of one launching object, each resolved by
-// the level rule (core/settings). A setting that does not apply to the object's kind is omitted.
+// the level rule (core/settings). A setting that does not apply to the object's kind is omitted. Every
+// attribute is an object with a value and a level, because the provider decodes them all alike;
+// anything more about a setting is a further member of its object.
 type EffectiveSettingsAttributes struct {
 	ExecutionMode    *EffectiveSetting[string]    `json:"execution-mode,omitempty"`
-	AgentPoolID      *EffectiveSetting[*string]   `json:"agent-pool-id,omitempty"`
+	AgentPoolID      *EffectiveAgentPoolSetting   `json:"agent-pool-id,omitempty"`
 	TofuVersion      *EffectiveTofuVersionSetting `json:"tofu-version,omitempty"`
 	ProviderLockMode *EffectiveSetting[string]    `json:"provider-lock-mode,omitempty"`
 	RunTimeout       *EffectiveSetting[int]       `json:"run-timeout,omitempty"`
-	// AgentPoolName names the job template's effective pool even after the project loses access to it.
-	AgentPoolName string `json:"agent-pool-name,omitempty"`
 	// RunImageID is the run image the object's jobs run in, null at deployment level for the
 	// platform image (#933, D6); IdentityBindingID the identity binding, null for the platform
 	// identity (D8).
@@ -87,7 +95,7 @@ func workspaceEffectiveSettings(ws *models.Workspace, limits settings.TimeoutLim
 	mode := settings.EffectiveProviderLockMode(deployment, ws.Project.Organization.ProviderLockMode, ws.Project.ProviderLockMode, ws.ProviderLockMode)
 	return EffectiveSettingsAttributes{
 		ExecutionMode:     &EffectiveSetting[string]{Value: exec.Value.Mode, Level: levelOf(exec.Level)},
-		AgentPoolID:       &EffectiveSetting[*string]{Value: poolString(exec.Value.PoolID), Level: levelOf(exec.Level)},
+		AgentPoolID:       &EffectiveAgentPoolSetting{Value: poolString(exec.Value.PoolID), Level: levelOf(exec.Level)},
 		TofuVersion:       version,
 		ProviderLockMode:  &EffectiveSetting[string]{Value: mode.Value, Level: levelOf(mode.Level)},
 		RunTimeout:        &EffectiveSetting[int]{Value: timeout.Value, Level: levelOf(timeout.Level)},
@@ -102,7 +110,7 @@ func jobTemplateEffectiveSettings(tpl *models.AnsibleJobTemplate, project *model
 	pool := settings.EffectiveJobPool(tpl, project)
 	timeout := settings.EffectiveRunTimeout(settings.LevelJobTemplate, tpl.TimeoutSeconds, project.RunTimeout, project.Organization.RunTimeout, limits)
 	return EffectiveSettingsAttributes{
-		AgentPoolID:       &EffectiveSetting[*string]{Value: poolString(pool.Value), Level: levelOf(pool.Level)},
+		AgentPoolID:       &EffectiveAgentPoolSetting{Value: poolString(pool.Value), Level: levelOf(pool.Level)},
 		RunTimeout:        &EffectiveSetting[int]{Value: timeout.Value, Level: levelOf(timeout.Level)},
 		RunImageID:        idSetting(settings.EffectiveTemplateRunImage(tpl, project, &project.Organization)),
 		IdentityBindingID: idSetting(settings.EffectiveTemplateIdentity(tpl, project, &project.Organization)),
@@ -260,7 +268,7 @@ func (h *EffectiveSettingsHandlerV2) GetJobTemplate(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not read the job template's agent pool")
 			return
 		}
-		attrs.AgentPoolName = pool.Name
+		attrs.AgentPoolID.Name = pool.Name
 	}
 	jsonapi.WriteDocument(c, http.StatusOK, effectiveSettingsResource(tpl.ID.String(), attrs))
 }

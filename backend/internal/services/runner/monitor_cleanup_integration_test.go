@@ -7,6 +7,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -216,5 +217,70 @@ func TestMonitorRecovery_SettlementFailureRollsBackAllSQL(t *testing.T) {
 				t.Error("interrupted cleanup released state or revoked credentials")
 			}
 		})
+	}
+}
+
+// A canceled apply keeps its workspace's state lock until it reports, which a lost launcher never does.
+func TestMonitorRecovery_ReleasesTheLockOfALostCanceledApply(t *testing.T) {
+	f := newMonitorCleanupFixture(t)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", f.run.ID).Updates(map[string]any{
+		"status": models.RunStatusCancelled, "claimed_phase": "apply", "dispatched_at": f.now, "runner_id": f.oldRunner.ID, "holds_state": true,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	holder := f.run.ID
+	locks := repository.NewStateLockRepository(f.db)
+	if err := locks.AcquireLock(&models.StateLock{WorkspaceID: f.run.WorkspaceID, LockID: repository.RunStateLockID(holder), Operation: "plan-and-apply", LockedBy: &holder, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&models.StateLock{}, "workspace_id = ?", f.run.WorkspaceID) })
+	waiting := &models.Run{WorkspaceID: f.run.WorkspaceID, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply, AgentPoolID: f.newRunner.AgentPoolID}
+	if err := f.db.Create(waiting).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(&models.Run{}, "id = ?", waiting.ID) })
+	var woken []uuid.UUID
+	repository.SetRunWaker(func(pool uuid.UUID, _ bool) { woken = append(woken, pool) })
+	t.Cleanup(func() { repository.SetRunWaker(nil) })
+	f.monitor.markStaleRunners(t.Context())
+	if _, err := locks.GetByWorkspace(f.run.WorkspaceID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("the lost launcher's canceled apply still holds the state lock (%v)", err)
+	}
+	if !slices.Contains(woken, *waiting.AgentPoolID) {
+		t.Errorf("woke %v, want the pool %s of the run that waited", woken, waiting.AgentPoolID)
+	}
+}
+
+// After an outage of the API every launcher's last heartbeat is old. The runs queued before it wait for
+// the launchers to return: they are ended only once heartbeats could have arrived for the whole window.
+func TestMonitorRecovery_AnOutageDoesNotEndQueuedRuns(t *testing.T) {
+	f := newMonitorCleanupFixture(t)
+	f.monitor.onlyRuns = []string{f.run.ID}
+	before := f.now.Add(-2 * time.Hour)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", f.run.ID).UpdateColumns(map[string]any{
+		"status": models.RunStatusPending, "created_at": before, "queued_at": nil, "dispatched_at": nil, "runner_id": nil, "claimed_phase": "",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Model(&models.Runner{}).Where("id IN ?", []uuid.UUID{f.oldRunner.ID, f.newRunner.ID}).Update("last_heartbeat_at", before).Error; err != nil {
+		t.Fatal(err)
+	}
+	status := func() models.RunStatus {
+		t.Helper()
+		f.monitor.lastHealthy = f.now
+		f.monitor.markStaleRunners(t.Context())
+		var got models.Run
+		if err := f.db.First(&got, "id = ?", f.run.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		return got.Status
+	}
+	f.monitor.healthySince = f.now.Add(-AbandonedAfter + time.Minute)
+	if got := status(); got != models.RunStatusPending {
+		t.Fatalf("a queued run became %s %s after the API came back", got, AbandonedAfter-time.Minute)
+	}
+	f.monitor.healthySince = f.now.Add(-AbandonedAfter)
+	if got := status(); got != models.RunStatusErrored {
+		t.Errorf("a run no launcher came back for is %s, want errored", got)
 	}
 }

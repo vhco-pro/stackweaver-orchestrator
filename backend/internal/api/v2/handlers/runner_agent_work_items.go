@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -184,6 +185,21 @@ func (h *RunnerAgentHandler) getWorkItemArtifacts(c *gin.Context, id string) {
 				refusal = err.Error()
 			}
 		}
+		if refusal == "" && prepErr == nil && gate.trackedClone != nil {
+			link := gate.trackedClone
+			var binding struct{ ID uuid.UUID }
+			query := tx.Model(link.resource).Select("id").Clauses(clause.Locking{Strength: "SHARE"}).
+				Where("id = ? AND vcs_connection_id = ? AND vcs_repository_id IS NOT DISTINCT FROM ?", link.id, gate.trackedConnection, link.repositoryID)
+			if item.HasModuleCaptureRepositoryName() {
+				query = query.Where("vcs_repository = ?", link.configuredName)
+			}
+			err := query.Take(&binding).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				refusal = workItemRepositoryChanged
+			} else if err != nil {
+				return fmt.Errorf("checking the repository of work item %s: %w", item.ID, err)
+			}
+		}
 		if refusal == "" && prepErr == nil && gate.comparison != nil {
 			current, err := repository.NewVCSPollRepository(tx).Comparisons().LoadComparisonCapture(ctx, item, true)
 			if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && *current != *gate.comparison) {
@@ -262,6 +278,9 @@ type handoutGate struct {
 	fileSyncSource *models.AnsibleInventory
 	// captureVersion is the version that supplied the clone's commit and repository.
 	captureVersion *models.ConfigurationVersion
+	// The module or playbook binding that must still hold when clone inputs leave the API.
+	trackedClone      *cloneRepositoryBinding
+	trackedConnection uuid.UUID
 	// submoduleSource is what WorkItem.SubmoduleSource must be for this handout, or becomes with the
 	// attempt's first one. It is empty for a kind that never clones submodules.
 	submoduleSource string
@@ -297,8 +316,8 @@ func sourceStillCurrent(tx *gorm.DB, inv *models.AnsibleInventory) error {
 	var n int64
 	err := tx.Model(&models.AnsibleInventory{}).
 		Joins("JOIN vcs_connections ON vcs_connections.id = ansible_inventories.vcs_connection_id").
-		Where("ansible_inventories.id = ? AND ansible_inventories.vcs_connection_id = ? AND ansible_inventories.vcs_repository = ? AND ansible_inventories.vcs_branch = ? AND ansible_inventories.inventory_path = ? AND ansible_inventories.credential_id IS NOT DISTINCT FROM ? AND ansible_inventories.credential_repository_id = ?",
-			inv.ID, *inv.VCSConnectionID, inv.VCSRepository, inv.VCSBranch, inv.InventoryPath, inv.CredentialID, inv.CredentialRepositoryID).
+		Where("ansible_inventories.id = ? AND ansible_inventories.vcs_connection_id = ? AND ansible_inventories.vcs_repository = ? AND ansible_inventories.vcs_repository_id IS NOT DISTINCT FROM ? AND ansible_inventories.vcs_branch = ? AND ansible_inventories.inventory_path = ? AND ansible_inventories.credential_id IS NOT DISTINCT FROM ? AND ansible_inventories.credential_repository_id = ?",
+			inv.ID, *inv.VCSConnectionID, inv.VCSRepository, inv.VCSRepositoryID, inv.VCSBranch, inv.InventoryPath, inv.CredentialID, inv.CredentialRepositoryID).
 		Count(&n).Error
 	if err != nil {
 		return fmt.Errorf("reading the source of inventory %s: %w", inv.ID, err)
@@ -357,7 +376,9 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			return nil, fmt.Errorf("the playbook source changed after the capture was requested: %w", ansible.ErrInvalidInput)
 		}
 		source := playbookSource(playbook)
-		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch)
+		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch, &cloneRepositoryBinding{
+			resource: &models.AnsiblePlaybook{}, id: playbook.ID, repositoryID: playbook.VCSRepositoryID, current: playbook.VCSRepositoryCurrent,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("preparing the clone of the playbook's repository: %w", err)
 		}
@@ -378,7 +399,7 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 			if err := heldBy(&current, item); err != nil {
 				return err
 			}
-			if err := tx.Select("id", "organization_id", "project_id", "vcs_connection_id", "vcs_repository", "vcs_branch", "inventory_path", "credential_id", "credential_repository_id").
+			if err := tx.Select("id", "organization_id", "project_id", "vcs_connection_id", "vcs_repository", "vcs_repository_id", "vcs_repository_current", "vcs_branch", "inventory_path", "credential_id", "credential_repository_id").
 				First(&inventory, "id = ?", *item.InventoryID).Error; err != nil {
 				return fmt.Errorf("loading inventory: %w", err)
 			}
@@ -442,7 +463,9 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		}
 		gate.captureVersion = cv
 		source := workspaceSource(&ws)
-		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch)
+		clone, err := h.cloneSourceFor(ctx, item, gate, source.connection, source.repository, source.branch, &cloneRepositoryBinding{
+			resource: &models.Workspace{}, id: ws.ID, repositoryID: ws.VCSRepositoryID, current: ws.VCSRepositoryCurrent,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("preparing the clone of the workspace's repository: %w", err)
 		}
@@ -466,7 +489,9 @@ func (h *RunnerAgentHandler) workItemArtifacts(ctx context.Context, item *models
 		// The module's own connection, resolved within its organization, at the tag (#938).
 		clone, err := h.cloneSourceFor(ctx, item, gate, func(scope *repository.OrganizationScope) (*models.VCSConnection, error) {
 			return scope.VCSConnection(*module.VCSConnectionID, module.OrganizationID)
-		}, module.VCSRepository, item.RequestedRef)
+		}, module.VCSRepository, item.RequestedRef, &cloneRepositoryBinding{
+			resource: &models.Module{}, id: module.ID, repositoryID: module.VCSRepositoryID, current: module.VCSRepositoryCurrent,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -525,7 +550,13 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	if err != nil {
 		return nil, err
 	}
-	clone, err := h.cloneSource(ctx, item, gate, conn, inv.VCSRepository, inv.VCSBranch)
+	repo, err := h.confirmCloneRepository(ctx, item, conn, inv.VCSRepository, &cloneRepositoryBinding{
+		resource: &models.AnsibleInventory{}, id: inv.ID, repositoryID: inv.VCSRepositoryID, current: inv.VCSRepositoryCurrent,
+	})
+	if err != nil {
+		return nil, err
+	}
+	clone, err := h.cloneSource(ctx, item, gate, conn, repo, inv.VCSBranch)
 	if inv.CredentialID == nil {
 		return clone, err
 	}
@@ -538,7 +569,7 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	case err != nil:
 		return nil, err
 	}
-	if clone.Commit, err = h.approvedCommit(ctx, conn, inv, clone.Branch); err != nil {
+	if clone.Commit, err = h.approvedCommit(ctx, conn, inv, repo, clone.Branch); err != nil {
 		return nil, err
 	}
 	// A lookup may have refreshed a token that the clone inputs were built before, so the clone gets the
@@ -581,12 +612,12 @@ const providerUnanswered = "The VCS provider did not answer when the sync checke
 // A definitive answer, that the repository or the branch cannot be read or is another one, is
 // ansible.ErrInvalidInput and ends the sync. Any other failure is errProviderUnanswered and leaves the
 // sync for a retry.
-func (h *RunnerAgentHandler) approvedCommit(ctx context.Context, conn *models.VCSConnection, inv *models.AnsibleInventory, branch string) (string, error) {
+func (h *RunnerAgentHandler) approvedCommit(ctx context.Context, conn *models.VCSConnection, inv *models.AnsibleInventory, repo, branch string) (string, error) {
 	var lookup RepositoryIdentifier = h.vcsRegistry
 	if h.repositoryIDs != nil {
 		lookup = h.repositoryIDs
 	}
-	id, err := lookup.RepositoryID(ctx, conn, inv.VCSRepository)
+	id, err := lookup.RepositoryID(ctx, conn, repo)
 	switch {
 	case errors.Is(err, vcs.ErrSignInRefused):
 		return "", reconnectRequired(conn, err)
@@ -623,9 +654,42 @@ func definitive(err error) bool {
 	return errors.Is(err, vcs.ErrRepositoryUnreadable) || errors.Is(err, vcs.ErrNoRepositoryLookup)
 }
 
+type cloneRepositoryBinding struct {
+	resource, id          any
+	repositoryID, current *string
+	configuredName        string
+}
+
+const workItemRepositoryChanged = "The repository changed after this work item was requested."
+
+func workItemRepositoryMatches(item *models.WorkItem, repositoryID *string) bool {
+	return item.VCSRepositoryID == nil || *item.VCSRepositoryID == "" ||
+		repositoryID != nil && *item.VCSRepositoryID == *repositoryID
+}
+
+func (h *RunnerAgentHandler) confirmCloneRepository(ctx context.Context, item *models.WorkItem, conn *models.VCSConnection, repo string, link *cloneRepositoryBinding) (string, error) {
+	if link == nil {
+		return repo, nil
+	}
+	matches := workItemRepositoryMatches(item, link.repositoryID)
+	if item.HasModuleCaptureRepositoryName() {
+		matches = *item.VCSRepositoryID == models.ModuleCaptureRepositoryName(conn.ID, repo)
+	}
+	if !matches {
+		return "", userRefusal{text: workItemRepositoryChanged, cause: ansible.ErrInvalidInput}
+	}
+	name, err := h.vcsRegistry.CheckRepositoryIdentity(ctx, h.db, conn, link.resource, link.id, vcs.RepositoryBinding{
+		ID: link.repositoryID, ConfiguredName: repo, CurrentName: link.current,
+	})
+	if errors.Is(err, vcs.ErrRepositoryIdentityNotFound) {
+		return "", userRefusal{text: err.Error(), cause: ansible.ErrInvalidInput}
+	}
+	return name, err
+}
+
 // cloneSourceFor resolves a capture's clone through the connection lookup names, within the
 // target's organization: a target naming another organization's connection resolves to nothing.
-func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.WorkItem, gate *handoutGate, lookup func(*repository.OrganizationScope) (*models.VCSConnection, error), repo, branch string) (*runnercontract.CloneSource, error) {
+func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.WorkItem, gate *handoutGate, lookup func(*repository.OrganizationScope) (*models.VCSConnection, error), repo, branch string, link *cloneRepositoryBinding) (*runnercontract.CloneSource, error) {
 	if h.vcsRegistry == nil {
 		return nil, fmt.Errorf("VCS providers are not configured: %w", ansible.ErrInvalidInput)
 	}
@@ -633,7 +697,16 @@ func (h *RunnerAgentHandler) cloneSourceFor(ctx context.Context, item *models.Wo
 	if err != nil {
 		return nil, err
 	}
-	return h.cloneSource(ctx, item, gate, conn, repo, branch)
+	name, err := h.confirmCloneRepository(ctx, item, conn, repo, link)
+	if err != nil {
+		return nil, err
+	}
+	if link != nil && item.VCSRepositoryID != nil && *item.VCSRepositoryID != "" &&
+		(item.Kind == models.WorkItemModuleTagSnapshot || item.Kind == models.WorkItemPlaybookSnapshot) {
+		link.configuredName = repo
+		gate.trackedClone, gate.trackedConnection = link, conn.ID
+	}
+	return h.cloneSource(ctx, item, gate, conn, name, branch)
 }
 
 func (h *RunnerAgentHandler) resolveCloneConnection(ctx context.Context, gate *handoutGate, lookup func(*repository.OrganizationScope) (*models.VCSConnection, error)) (*models.VCSConnection, error) {
@@ -852,9 +925,8 @@ func (h *RunnerAgentHandler) workItemStatus(c *gin.Context, id string) {
 // maxSnapshotBytes bounds one snapshot upload.
 const maxSnapshotBytes = runnercontract.MaxSnapshotBytes
 
-// UploadSnapshot stores the snapshot a playbook_snapshot work item captured (#933, D2, decision
-// 18): the body is the tarball, the commit it was captured at is in HeaderSnapshotCommit, and the
-// object is sealed at rest by the storage client.
+// UploadSnapshot stores the tarball a work item captured. HeaderSnapshotCommit carries its commit
+// and HeaderSnapshotBranch carries the branch for a configuration captured at branch head.
 // POST /api/v2/runner/jobs/:id/snapshot
 func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	id := c.Param("id")
@@ -948,8 +1020,8 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 	}
 	data = data[:archiveSize]
 	if snapshotOfRun {
-		// The commit is recorded with the accepted upload, never by a refused one.
-		h.storeRunConfiguration(c, item, commit, manifest, data)
+		branch := c.GetHeader(runnercontract.HeaderSnapshotBranch)
+		h.storeRunConfiguration(c, item, commit, branch, manifest, data)
 		return
 	}
 	if err := h.storePlaybookSnapshot(c.Request.Context(), item, commit, manifest, data); err != nil {
@@ -1152,7 +1224,7 @@ func heldConflict(locked, authorized *models.WorkItem) string {
 // that still has none, a new version created and attached here. An uploaded version never changes
 // again, and a capture canceled or reclaimed meanwhile changes nothing. The run's pool is woken
 // once its configuration is uploaded.
-func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.WorkItem, commit string, manifest datatypes.JSON, data []byte) {
+func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.WorkItem, commit, branch string, manifest datatypes.JSON, data []byte) {
 	var run models.Run
 	conflict, notFound := "", false
 	// The transaction, its row-lock waits included, follows the request: an upload whose request
@@ -1226,6 +1298,10 @@ func (h *RunnerAgentHandler) storeRunConfiguration(c *gin.Context, item *models.
 		updates := map[string]any{"status": models.ConfigurationVersionStatusUploaded, "archive_key": key, "capture_manifest": manifest}
 		if cv.CommitHash == "" && commit != "" {
 			updates["commit_hash"] = commit
+			if cv.FetchRef == "" && cv.SourceBranch == "" && branch != "" &&
+				utf8.ValidString(branch) && utf8.RuneCountInString(branch) <= 255 {
+				updates["source_branch"] = branch
+			}
 		}
 		res := tx.Model(&models.ConfigurationVersion{}).Where("id = ? AND status = ?", cv.ID, models.ConfigurationVersionStatusFetching).Updates(updates)
 		if res.Error != nil {

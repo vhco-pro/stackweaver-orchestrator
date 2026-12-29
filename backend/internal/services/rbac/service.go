@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
 )
@@ -225,13 +226,15 @@ func (s *Service) ListTeamsWithWorkspaceAccess(ctx context.Context, orgID, proje
 		return nil, fmt.Errorf("team repository not available")
 	}
 	teams, err := s.teamRepo.WithContext(ctx).ListWithAnyAccess(orgID, projectID, workspaceID)
+	progress.Report(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list teams: %w", err)
+		return nil, fmt.Errorf("listing teams: %w", err)
 	}
 	out := make([]TeamWithWorkspaceAccess, 0, len(teams))
 	for i := range teams {
 		team := &teams[i]
 		reaches, err := s.teamReachesWorkspace(ctx, team, projectID, workspaceID)
+		progress.Report(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -269,6 +272,7 @@ func (s *Service) teamReachesWorkspace(ctx context.Context, team *models.Team, p
 	}
 
 	// 4. a direct grant on the workspace.
+	progress.Report(ctx)
 	workspaceAccess, err := workspaceGrant(ctx, s.teamRepo, team.ID, workspaceID)
 	if err != nil {
 		return false, err
@@ -606,17 +610,7 @@ func (s *Service) getPermissionsFromProjectAccess(projectAccess *models.TeamProj
 	// Add custom permissions if access is "custom" or custom fields are set
 	if projectAccess.Access != nil && *projectAccess.Access == "custom" {
 		if projectAccess.WorkspaceRuns != nil {
-			level := *projectAccess.WorkspaceRuns
-			// WorkspaceRuns granular permission levels:
-			// "read" = can view runs (PermissionRunRead)
-			// "plan" = can plan runs (PermissionRuns)
-			// "apply" = can apply runs (PermissionRuns + PermissionWorkspaceWrite)
-			switch level {
-			case "read":
-				perms[PermissionRunRead] = true
-			case "plan", "apply":
-				perms[PermissionRuns] = true
-			}
+			grantCustomRunPermissions(perms, *projectAccess.WorkspaceRuns)
 		}
 		if projectAccess.WorkspaceVariables != nil {
 			level := *projectAccess.WorkspaceVariables
@@ -716,18 +710,8 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 	}
 
 	// Add custom permissions if custom fields are set
-	if workspaceAccess.Runs != nil {
-		level := *workspaceAccess.Runs
-		// Runs granular permission levels:
-		// "read" = can view runs (PermissionRunRead)
-		// "plan" = can plan runs (PermissionRuns)
-		// "apply" = can apply runs (PermissionRuns + PermissionWorkspaceWrite)
-		switch level {
-		case "read":
-			perms[PermissionRunRead] = true
-		case "plan", "apply":
-			perms[PermissionRuns] = true
-		}
+	if workspaceAccess.Runs != nil && (workspaceAccess.Access == nil || *workspaceAccess.Access == "custom") {
+		grantCustomRunPermissions(perms, *workspaceAccess.Runs)
 	}
 	if workspaceAccess.Variables != nil {
 		level := *workspaceAccess.Variables
@@ -765,6 +749,20 @@ func (s *Service) getPermissionsFromWorkspaceAccess(workspaceAccess *models.Team
 	}
 
 	return perms
+}
+
+func grantCustomRunPermissions(perms map[Permission]bool, level string) {
+	switch level {
+	case "read":
+		perms[PermissionRunRead] = true
+	case "plan":
+		perms[PermissionRunRead] = true
+		perms[PermissionRuns] = true
+	case "apply":
+		perms[PermissionRunRead] = true
+		perms[PermissionRuns] = true
+		perms[PermissionRunWrite] = true
+	}
 }
 
 // CheckWorkspacePermission is a convenience method for checking workspace permissions
@@ -888,20 +886,17 @@ func (s *Service) CheckRunPermission(
 	projectID uuid.UUID,
 	level string, // "read", "plan", "apply"
 ) (bool, error) {
+	if (level == "plan" || level == "apply") && IsOrganizationToken(ctx) {
+		return false, nil
+	}
 	switch level {
 	case "read":
 		// Read level: Can view runs, but NOT create/plan them
 		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionRunRead, projectID)
 	case "plan":
-		// Plan level: Requires PermissionRuns (can create/plan runs)
 		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionRuns, projectID)
 	case "apply":
-		// Apply level: Requires both PermissionRuns (can plan) and PermissionWorkspaceWrite (can apply)
-		hasRuns, err := s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionRuns, projectID)
-		if err != nil || !hasRuns {
-			return false, err
-		}
-		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionWorkspaceWrite, projectID)
+		return s.CheckWorkspacePermission(ctx, userID, workspaceID, PermissionRunWrite, projectID)
 	default:
 		return false, fmt.Errorf("invalid run permission level: %s", level)
 	}

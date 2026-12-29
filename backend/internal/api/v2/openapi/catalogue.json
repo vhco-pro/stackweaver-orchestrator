@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "821d575cffc5ff6c934b087a96e07843807448588f91dc983f73d4a517fbf445",
+  "fingerprint": "54c55206a85c67d8249d592a7410ce2ce0f7a085e54c7491470fd46afb019fdb",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -175,7 +175,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/organizations-collection"
+          "$ref": "#/schemas/admin-organizations-collection"
         }
       },
       "pagination": [
@@ -203,7 +203,33 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/organizations-response"
+          "$ref": "#/schemas/admin-organizations-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-admin-organizations-name-hosted-capacity",
+      "method": "GET",
+      "path": "/api/v2/admin/organizations/{name}/hosted-capacity",
+      "summary": "GET /api/v2/admin/organizations/:name/hosted-capacity",
+      "inputs": [
+        {
+          "name": "name",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/hosted-capacities-response"
         }
       },
       "pagination": [],
@@ -2574,7 +2600,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-organizations-name-ansible-notification-templates-9820ac"
+          "$ref": "#/schemas/ansible-notification-templates-collection"
         }
       },
       "pagination": [],
@@ -4047,6 +4073,13 @@
           "in": "query",
           "type": "string",
           "required": false
+        },
+        {
+          "name": "include-resource-count",
+          "in": "query",
+          "type": "boolean",
+          "required": false,
+          "description": "Include the number of attached resources per connection. Requires permission to manage VCS settings."
         }
       ],
       "response": {
@@ -4566,7 +4599,7 @@
         "status": 200,
         "media-type": "application/json",
         "schema": {
-          "$ref": "#/schemas/get-api-v2-projects-id-ansible-job-templates-cbfd6b"
+          "$ref": "#/schemas/ansible-job-templates-collection"
         }
       },
       "pagination": [
@@ -5040,6 +5073,13 @@
           "in": "path",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "include",
+          "in": "query",
+          "type": "string",
+          "required": false,
+          "description": "A comma-separated list. Use task_stages to include the stages named in the run's task-stages relationship."
         }
       ],
       "response": {
@@ -5480,7 +5520,8 @@
           "name": "include",
           "in": "query",
           "type": "string",
-          "required": false
+          "required": false,
+          "description": "A comma-separated list. Use task_results or task-results to include the stage's task results. policy_evaluations is accepted and adds no resources."
         }
       ],
       "response": {
@@ -6196,6 +6237,32 @@
         "media-type": "application/json",
         "schema": {
           "$ref": "#/schemas/effective-team-access-collection"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
+      "key": "get-api-v2-workspaces-id-kept-states",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/kept-states",
+      "summary": "GET /api/v2/workspaces/:id/kept-states",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/get-api-v2-workspaces-id-kept-states-b50b5e"
         }
       },
       "pagination": [],
@@ -7207,6 +7274,21 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v2/kept-states/{id}",
+      "reason": "not a read"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/kept-states/{id}",
+      "reason": "no recorded success"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/kept-states/{id}/download",
+      "reason": "no recorded success"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v2/notification-configurations/{id}",
       "reason": "not a read"
     },
@@ -7462,6 +7544,11 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v2/organizations/{name}/registry/modules/{module_name}/{provider}",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v2/organizations/{name}/registry/modules/{module_name}/{provider}",
       "reason": "not a read"
     },
@@ -7763,6 +7850,11 @@
     {
       "method": "POST",
       "path": "/api/v2/runner/jobs/{id}/git-credential",
+      "reason": "not a read"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/runner/jobs/{id}/kept-state",
       "reason": "not a read"
     },
     {
@@ -8855,6 +8947,155 @@
             "id": {
               "type": "string",
               "format": "uuid"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "admin-organizations-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "cache-size-limit": {
+                    "type": "integer"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "external-id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "hosted-max-concurrent-jobs": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "hosted-placement-group": {
+                    "type": "string"
+                  },
+                  "is-disabled": {
+                    "type": "boolean"
+                  },
+                  "member-count": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "notification-email": {
+                    "type": "string"
+                  },
+                  "registry-storage-limit": {
+                    "type": "integer"
+                  },
+                  "workspace-count": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "admin-organizations-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "cache-size-limit": {
+                  "type": "integer"
+                },
+                "created-at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "external-id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "hosted-max-concurrent-jobs": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "hosted-placement-group": {
+                  "type": "string"
+                },
+                "is-disabled": {
+                  "type": "boolean"
+                },
+                "member-count": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "notification-email": {
+                  "type": "string"
+                },
+                "registry-storage-limit": {
+                  "type": "integer"
+                },
+                "workspace-count": {
+                  "type": "integer"
+                }
+              }
+            },
+            "id": {
+              "type": "string"
             },
             "type": {
               "type": "string"
@@ -10362,11 +10603,19 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "synced-variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "updated-at": {
                     "type": "string",
                     "format": "date-time"
                   },
                   "variables": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "variables-display": {
                     "type": "object",
                     "additionalProperties": true
                   }
@@ -10485,6 +10734,10 @@
                   "type": "object",
                   "additionalProperties": true
                 },
+                "synced-variables-display": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
                 "updated-at": {
                   "type": "string",
                   "format": "date-time"
@@ -10497,6 +10750,20 @@
                     },
                     "max_clients": {
                       "type": "integer"
+                    },
+                    "region": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "variables-display": {
+                  "type": "object",
+                  "properties": {
+                    "http_port": {
+                      "type": "string"
+                    },
+                    "max_clients": {
+                      "type": "string"
                     },
                     "region": {
                       "type": "string"
@@ -10614,6 +10881,10 @@
                     "format": "date-time"
                   },
                   "variables": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "variables-display": {
                     "type": "object",
                     "additionalProperties": true
                   }
@@ -10756,6 +11027,17 @@
                       "type": "integer"
                     }
                   }
+                },
+                "variables-display": {
+                  "type": "object",
+                  "properties": {
+                    "ansible_user": {
+                      "type": "string"
+                    },
+                    "http_port": {
+                      "type": "string"
+                    }
+                  }
                 }
               }
             },
@@ -10893,6 +11175,10 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "synced-variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "update-cache-timeout": {
                     "type": "integer"
                   },
@@ -10907,10 +11193,20 @@
                     "type": "object",
                     "additionalProperties": true
                   },
+                  "variables-display": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
                   "vcs-branch": {
                     "type": "string"
                   },
                   "vcs-repository": {
+                    "type": "string"
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
                     "type": "string"
                   }
                 }
@@ -11086,6 +11382,10 @@
                   "type": "object",
                   "additionalProperties": true
                 },
+                "synced-variables-display": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
                 "update-cache-timeout": {
                   "type": "integer"
                 },
@@ -11100,10 +11400,20 @@
                   "type": "object",
                   "additionalProperties": true
                 },
+                "variables-display": {
+                  "type": "object",
+                  "additionalProperties": true
+                },
                 "vcs-branch": {
                   "type": "string"
                 },
                 "vcs-repository": {
+                  "type": "string"
+                },
+                "vcs-repository-current": {
+                  "type": "string"
+                },
+                "vcs-status": {
                   "type": "string"
                 }
               }
@@ -11236,6 +11546,10 @@
                   },
                   "forks": {
                     "type": "integer"
+                  },
+                  "has-host-config-key": {
+                    "type": "boolean",
+                    "description": "Whether a host config key is stored, including when the caller cannot see its value."
                   },
                   "host-config-key": {
                     "type": "string"
@@ -11502,6 +11816,10 @@
                 },
                 "forks": {
                   "type": "integer"
+                },
+                "has-host-config-key": {
+                  "type": "boolean",
+                  "description": "Whether a host config key is stored, including when the caller cannot see its value."
                 },
                 "host-config-key": {
                   "type": "string"
@@ -12606,6 +12924,91 @@
         }
       }
     },
+    "ansible-notification-templates-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "config": {
+                    "type": "object",
+                    "properties": {
+                      "url": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "config-withheld": {
+                    "type": "boolean",
+                    "description": "True when access restrictions withhold any part of the stored config from this response."
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "has-secret": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "notification-type": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "ansible-playbooks-collection": {
       "type": "object",
       "properties": {
@@ -12679,6 +13082,15 @@
                     "type": "string"
                   },
                   "vcs-repository": {
+                    "type": "string"
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-repository-id": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
                     "type": "string"
                   }
                 }
@@ -12853,6 +13265,15 @@
                   "type": "string"
                 },
                 "vcs-repository": {
+                  "type": "string"
+                },
+                "vcs-repository-current": {
+                  "type": "string"
+                },
+                "vcs-repository-id": {
+                  "type": "string"
+                },
+                "vcs-status": {
                   "type": "string"
                 }
               }
@@ -15566,50 +15987,6 @@
         }
       }
     },
-    "get-api-v2-organizations-name-ansible-notification-templates-9820ac": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "get-api-v2-organizations-name-ansible-schedules-preview-meta": {
       "type": "object",
       "properties": {
@@ -15919,52 +16296,223 @@
           "type": "array",
           "items": {
             "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "meta": {
-          "type": "object",
-          "properties": {
-            "pagination": {
-              "type": "object",
-              "properties": {
-                "current-page": {
-                  "type": "integer"
-                },
-                "next-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "page-size": {
-                  "type": "integer"
-                },
-                "prev-page": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-count": {
-                  "type": "integer",
-                  "nullable": true
-                },
-                "total-pages": {
-                  "type": "integer",
-                  "nullable": true
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "actions": {
+                    "type": "object",
+                    "properties": {
+                      "is-cancelable": {
+                        "type": "boolean"
+                      },
+                      "is-confirmable": {
+                        "type": "boolean"
+                      },
+                      "is-discardable": {
+                        "type": "boolean"
+                      },
+                      "is-force-cancelable": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "allow-empty-apply": {
+                    "type": "boolean"
+                  },
+                  "auto-apply": {
+                    "type": "boolean"
+                  },
+                  "canceled-at": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "completed-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "engine-version": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "has-changes": {
+                    "type": "boolean"
+                  },
+                  "is-destroy": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-apply": {
+                        "type": "boolean"
+                      },
+                      "can-cancel": {
+                        "type": "boolean"
+                      },
+                      "can-discard": {
+                        "type": "boolean"
+                      },
+                      "can-force-cancel": {
+                        "type": "boolean"
+                      },
+                      "can-force-execute": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "plan-expires-at": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "plan-only": {
+                    "type": "boolean"
+                  },
+                  "position-in-queue": {
+                    "type": "integer"
+                  },
+                  "refresh": {
+                    "type": "boolean"
+                  },
+                  "refresh-only": {
+                    "type": "boolean"
+                  },
+                  "replace-addrs": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "started-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "status-detail": {
+                    "type": "string"
+                  },
+                  "status-timestamps": {
+                    "type": "object",
+                    "properties": {
+                      "plan-queueable-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "planning-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  },
+                  "target-addrs": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
                 }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "apply": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "plan": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "task-stages": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "workspace": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
               }
             }
           }
-        }
-      }
-    },
-    "get-api-v2-projects-id-ansible-job-templates-cbfd6b": {
-      "type": "object",
-      "properties": {
-        "data": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
         },
         "meta": {
           "type": "object",
@@ -15994,12 +16542,6 @@
                   "type": "integer",
                   "nullable": true
                 }
-              }
-            },
-            "supports": {
-              "type": "array",
-              "items": {
-                "type": "string"
               }
             }
           }
@@ -16491,6 +17033,50 @@
       }
     },
     "get-api-v2-workspaces-id-effective-tag-bindings-9c10a3": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "get-api-v2-workspaces-id-kept-states-b50b5e": {
       "type": "object",
       "properties": {
         "data": {
@@ -18451,19 +19037,10 @@
                     "format": "uuid",
                     "nullable": true
                   },
-                  "is-disabled": {
-                    "type": "boolean"
-                  },
                   "max-ttl-enabled": {
                     "type": "boolean"
                   },
-                  "member-count": {
-                    "type": "integer"
-                  },
                   "name": {
-                    "type": "string"
-                  },
-                  "notification-email": {
                     "type": "string"
                   },
                   "owners-team-saml-role-id": {
@@ -18613,9 +19190,6 @@
                   },
                   "user-tokens-enabled": {
                     "type": "boolean"
-                  },
-                  "workspace-count": {
-                    "type": "integer"
                   }
                 }
               },
@@ -18743,19 +19317,10 @@
                   "format": "uuid",
                   "nullable": true
                 },
-                "is-disabled": {
-                  "type": "boolean"
-                },
                 "max-ttl-enabled": {
                   "type": "boolean"
                 },
-                "member-count": {
-                  "type": "integer"
-                },
                 "name": {
-                  "type": "string"
-                },
-                "notification-email": {
                   "type": "string"
                 },
                 "owners-team-saml-role-id": {
@@ -18905,9 +19470,6 @@
                 },
                 "user-tokens-enabled": {
                   "type": "boolean"
-                },
-                "workspace-count": {
-                  "type": "integer"
                 }
               }
             },
@@ -20078,6 +20640,22 @@
                   "type": "string"
                 },
                 "provider": {
+                  "type": "string"
+                },
+                "vcs-repository-current": {
+                  "type": "string"
+                },
+                "vcs-status": {
+                  "type": "string"
+                },
+                "vcs_account_name": {
+                  "type": "string"
+                },
+                "vcs_connection_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "vcs_provider": {
                   "type": "string"
                 },
                 "vcs_repository": {
@@ -21259,6 +21837,25 @@
                       }
                     }
                   },
+                  "task-stages": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
                   "workspace": {
                     "type": "object",
                     "properties": {
@@ -21456,6 +22053,10 @@
                 "status-timestamps": {
                   "type": "object",
                   "properties": {
+                    "applied-at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
                     "applying-at": {
                       "type": "string",
                       "format": "date-time"
@@ -21556,6 +22157,25 @@
                     }
                   }
                 },
+                "task-stages": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
                 "workspace": {
                   "type": "object",
                   "properties": {
@@ -21576,6 +22196,122 @@
             },
             "type": {
               "type": "string"
+            }
+          }
+        },
+        "included": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "actions": {
+                    "type": "object",
+                    "properties": {
+                      "is-overridable": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "properties": {
+                      "can-override": {
+                        "type": "boolean"
+                      },
+                      "can-override-policy": {
+                        "type": "boolean"
+                      },
+                      "can-override-tasks": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "stage": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "status-timestamps": {
+                    "type": "object",
+                    "properties": {
+                      "passed-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "policy-evaluations": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  },
+                  "run": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "task-results": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
             }
           }
         }
@@ -22686,6 +23422,103 @@
             },
             "type": {
               "type": "string"
+            }
+          }
+        },
+        "included": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "created-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string"
+                  },
+                  "status-timestamps": {
+                    "type": "object",
+                    "properties": {
+                      "passed-at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  },
+                  "task-id": {
+                    "type": "string"
+                  },
+                  "task-name": {
+                    "type": "string"
+                  },
+                  "task-url": {
+                    "type": "string"
+                  },
+                  "updated-at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "workspace-task-enforcement-level": {
+                    "type": "string"
+                  },
+                  "workspace-task-id": {
+                    "type": "string"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "relationships": {
+                "type": "object",
+                "properties": {
+                  "task-stage": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "task_stage": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
             }
           }
         }
@@ -24873,6 +25706,10 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "account_id": {
+                    "type": "string",
+                    "nullable": true
+                  },
                   "account_name": {
                     "type": "string"
                   },
@@ -24895,11 +25732,32 @@
                   "installation_id": {
                     "type": "string"
                   },
+                  "last-reattach": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "counts": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  },
                   "organization-scoped": {
                     "type": "boolean"
                   },
                   "provider": {
                     "type": "string"
+                  },
+                  "reattach-pending": {
+                    "type": "boolean"
+                  },
+                  "resource-count": {
+                    "type": "integer",
+                    "nullable": true
                   },
                   "token_expires_at": {
                     "type": "string",
@@ -25012,6 +25870,10 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "account_id": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "account_name": {
                   "type": "string"
                 },
@@ -25034,11 +25896,28 @@
                 "installation_id": {
                   "type": "string"
                 },
+                "last-reattach": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                },
                 "organization-scoped": {
                   "type": "boolean"
                 },
                 "provider": {
                   "type": "string"
+                },
+                "reattach-pending": {
+                  "type": "boolean"
                 },
                 "token_expires_at": {
                   "type": "string",
@@ -26167,6 +27046,9 @@
                       "can-move": {
                         "type": "boolean"
                       },
+                      "can-queue-apply": {
+                        "type": "boolean"
+                      },
                       "can-queue-destroy": {
                         "type": "boolean"
                       },
@@ -26299,6 +27181,12 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "vcs-repository-current": {
+                    "type": "string"
+                  },
+                  "vcs-status": {
+                    "type": "string"
                   },
                   "working-directory": {
                     "type": "string"
@@ -26653,6 +27541,9 @@
                       "type": "boolean"
                     },
                     "can-move": {
+                      "type": "boolean"
+                    },
+                    "can-queue-apply": {
                       "type": "boolean"
                     },
                     "can-queue-destroy": {

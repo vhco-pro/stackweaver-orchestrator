@@ -107,6 +107,17 @@ func configPointer(field string) string {
 	return attributePointer("config/" + strings.ReplaceAll(field, "-", "_"))
 }
 
+func writeScheduleExtraVarsNotStorable(c *gin.Context, err error) bool {
+	if !errors.Is(err, models.ErrVariablesNotStorable) {
+		return false
+	}
+	jsonapi.WritePointedErrors(c, http.StatusUnprocessableEntity, "Unprocessable Entity", jsonapi.PointedDetail{
+		Pointer: configPointer("extra_vars"),
+		Detail:  "data.attributes.config.extra_vars holds a number outside the range the database can store",
+	})
+	return true
+}
+
 // CreateScheduleRequest represents the request to create a schedule (JSON:API format)
 type CreateScheduleRequest struct {
 	Data struct {
@@ -391,10 +402,9 @@ func (h *ScheduleHandler) Create(c *gin.Context) {
 		Config: config, CreatedBy: createdBy, StartDateTime: startDateTime, EndDateTime: endDateTime,
 		Status: status, MisfireGraceSeconds: grace,
 	})
-	// The service validates the caller's input (cron expression, timezone, the referent) in the
-	// same call that writes the row. Input errors keep their sentence and answer 400; anything
-	// else is logged and answered with an operator-authored message (AUD-063).
-	if answeredRefusedFields(c, err, configPointer) {
+	// The service validates input before writing. Report extra vars outside the database range
+	// at their field and preserve the existing 400 responses for other invalid input.
+	if writeScheduleExtraVarsNotStorable(c, err) || answeredRefusedFields(c, err, configPointer) {
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {
@@ -614,7 +624,7 @@ func (h *ScheduleHandler) Update(c *gin.Context) {
 		Name: attrs.Name, Description: attrs.Description, CronExpression: attrs.CronExpression, Timezone: attrs.Timezone,
 		Config: attrs.Config, StartDateTime: start, EndDateTime: end, MisfireGraceSeconds: grace,
 	})
-	if answeredRefusedFields(c, err, configPointer) {
+	if writeScheduleExtraVarsNotStorable(c, err) || answeredRefusedFields(c, err, configPointer) {
 		return
 	}
 	if errors.Is(err, ansible.ErrInvalidInput) {

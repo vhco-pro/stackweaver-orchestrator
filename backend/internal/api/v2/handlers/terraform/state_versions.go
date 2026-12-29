@@ -4,11 +4,13 @@ package terraform
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5" //nolint:gosec // TFE's integrity check of a pushed state is an MD5, not a security boundary
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +31,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/state"
+	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/storage"
 	"gorm.io/gorm"
 )
@@ -129,9 +132,9 @@ func (r *RemoveResourceRequest) PrimaryType() (string, bool) {
 
 const stateVersionsType = "state-versions"
 
-// stateVersionResourceWithRows projects the TFE attributes, committer and relationships.
-// A nil rows slice means the outputs query did not succeed.
-func (h *StateVersionHandlerV2) stateVersionResourceWithRows(c *gin.Context, v *models.StateVersion, rows []jsonapi.Resource[StateVersionOutputAttributes]) jsonapi.Resource[StateVersionAttributes] {
+// stateVersionResourceWithOutputIDs projects the TFE attributes, committer and relationships.
+// A nil slice omits the output relationship.
+func (h *StateVersionHandlerV2) stateVersionResourceWithOutputIDs(c *gin.Context, v *models.StateVersion, outputIDs []string) jsonapi.Resource[StateVersionAttributes] {
 	status := v.Status
 	if status == "" {
 		status = "finalized"
@@ -141,10 +144,10 @@ func (h *StateVersionHandlerV2) stateVersionResourceWithRows(c *gin.Context, v *
 		r := jsonapi.ToOne(*v.RunID, "runs")
 		rels.Run = &r
 	}
-	if rows != nil {
-		linkage := make([]jsonapi.ResourceID, 0, len(rows))
-		for _, o := range rows {
-			linkage = append(linkage, jsonapi.ResourceID{ID: o.ID, Type: o.Type})
+	if outputIDs != nil {
+		linkage := make([]jsonapi.ResourceID, 0, len(outputIDs))
+		for _, id := range outputIDs {
+			linkage = append(linkage, jsonapi.ResourceID{ID: id, Type: "state-version-outputs"})
 		}
 		rels.Outputs = &jsonapi.ManyRelationship{Data: linkage}
 	}
@@ -257,12 +260,12 @@ func (h *StateVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 	data := make([]jsonapi.Resource[StateVersionAttributes], 0, len(versions))
 	for i := range versions {
 		version := &versions[i]
-		rows, err := materializedOutputs(h.stateOutputRepo, version, false)
+		outputIDs, err := h.stateOutputRepo.ListIDsByStateVersion(version.ID)
 		if err != nil {
 			apierror.Internal(c, "Reading state outputs", err)
 			return
 		}
-		data = append(data, h.stateVersionResourceWithRows(c, version, rows))
+		data = append(data, h.stateVersionResourceWithOutputIDs(c, version, outputIDs))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, perPage, total))
 }
@@ -295,6 +298,10 @@ func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
 	}
 
 	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, workspaceID, rbac.PermissionFullStateRead, workspace.ProjectID)
+	if err == nil && !ok && h.queuesRemoteRuns(c.Request.Context(), user.ID, workspace) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "The workspace has no current state version, or you do not have permission to read it")
+		return
+	}
 	if err != nil || !ok {
 		apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "Insufficient permissions to view state version", "Workspace not found")
 		return
@@ -316,6 +323,18 @@ func (h *StateVersionHandlerV2) CurrentStateVersion(c *gin.Context) {
 		}
 		h.writeCurrentVersion(c, version, outputs, tx)
 	})
+}
+
+// queuesRemoteRuns reports whether the caller may queue plans that Stackweaver runs. The Terraform CLI
+// reads the current state at init and before a remote plan, and goes on without it only after a 404,
+// which is what TFE answers a caller who may not read it. A local workspace is left out: the CLI would
+// plan there from an empty state and create everything again.
+func (h *StateVersionHandlerV2) queuesRemoteRuns(ctx context.Context, userID uuid.UUID, workspace *models.Workspace) bool {
+	if workspace.ExecutionMode == settings.ExecutionModeLocal {
+		return false
+	}
+	mayPlan, err := h.rbacService.CheckRunPermission(ctx, userID, workspace.ID, workspace.ProjectID, "plan")
+	return err == nil && mayPlan
 }
 
 // Get returns a single state version by ID (TFE-compatible)
@@ -504,13 +523,7 @@ func (h *StateVersionHandlerV2) GetOutputs(c *gin.Context) {
 	if !processVersion(c, h.stateService, version, nil) {
 		return
 	}
-	outputs, err := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
-	if err != nil {
-		apierror.Internal(c, "Reading state outputs", err)
-		return
-	}
-
-	jsonapi.WriteDocument(c, http.StatusOK, outputs)
+	writeMaterializedOutputs(c, h.stateService, h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
 }
 
 // CurrentStateVersionOutputs serves the outputs of a workspace's current (latest) state
@@ -550,12 +563,7 @@ func (h *StateVersionHandlerV2) CurrentStateVersionOutputs(c *gin.Context) {
 	if !processVersion(c, h.stateService, version, nil) {
 		return
 	}
-	outputs, err := materializedOutputs(h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
-	if err != nil {
-		apierror.Internal(c, "Reading state outputs", err)
-		return
-	}
-	jsonapi.WriteDocument(c, http.StatusOK, outputs)
+	writeMaterializedOutputs(c, h.stateService, h.stateOutputRepo, version, canReadFullState(c, h.rbacService, user.ID, workspace))
 }
 
 // CurrentStateVersionResources serves the resources of a workspace's current (latest) state
@@ -629,66 +637,97 @@ func buildMaterializedResources(rows []models.StateVersionResource) []jsonapi.Re
 	return result
 }
 
-// materializedOutputs returns TFE-compatible outputs for a state version, read from the
-// materialized state_version_outputs table (State Storage Rework - the single source of truth).
-// Sensitive values are null; fullState says whether the caller may read the state, and so the full
-// type of a sensitive output.
-func materializedOutputs(repo *repository.StateVersionOutputRepository, version *models.StateVersion, fullState bool) ([]jsonapi.Resource[StateVersionOutputAttributes], error) {
+// writeMaterializedOutputs holds the output allowance until the response is encoded.
+func writeMaterializedOutputs(c *gin.Context, service *state.Service, repo *repository.StateVersionOutputRepository, version *models.StateVersion, fullState bool) {
 	if repo == nil || version == nil {
-		return nil, errors.New("state outputs unavailable")
+		apierror.Internal(c, "Reading state outputs", errors.New("state outputs unavailable"))
+		return
 	}
-	outs, err := repo.ListByStateVersion(version.ID)
+	ctx := c.Request.Context()
+	footprint, err := repo.Footprint(ctx, version.ID, fullState)
+	if errors.Is(err, repository.ErrOutputFootprintBusy) {
+		apierror.StatePublication(c, state.ErrPublicationCapacity)
+		return
+	}
 	if err != nil {
-		return nil, err
+		apierror.Internal(c, "Measuring state outputs", err)
+		return
 	}
-	// Masked, so the encryption key a sensitive value needs is not passed.
-	outputs := buildMaterializedOutputs(outs, true, nil)
+	var capacity *state.PublicationCapacity
+	if service != nil {
+		capacity = service.PublicationCapacity()
+	}
+	release, err := capacity.AcquireOutputRead(footprint.Rows, footprint.ColumnBytes)
+	if errors.Is(err, state.ErrOutputReadSize) {
+		advice := "Ask someone with permission to read the state to retrieve the outputs."
+		if fullState {
+			advice = "Download the state to read its outputs."
+		}
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "State output list too large", err.Error()+". "+advice)
+		return
+	}
+	if apierror.StatePublication(c, err) {
+		return
+	}
+	defer release()
+	outputs := make([]jsonapi.Resource[StateVersionOutputAttributes], 0, footprint.Rows)
+	err = repo.EachMaskedOutput(ctx, version.ID, fullState, footprint, func(row models.StateVersionOutput) {
+		outputs = append(outputs, materializedOutput(row, true, nil))
+	})
+	if errors.Is(err, repository.ErrProjectionGrew) || errors.Is(err, repository.ErrOutputFootprintBusy) {
+		err = state.ErrPublicationCapacity
+	}
+	if apierror.StatePublication(c, err) {
+		return
+	}
+	if err != nil {
+		apierror.Internal(c, "Reading state outputs", err)
+		return
+	}
 	if !fullState {
 		withholdSensitiveTypes(outputs)
 	}
-	return outputs, nil
+	jsonapi.WriteDocument(c, http.StatusOK, outputs)
 }
 
-// buildMaterializedOutputs renders TFE state-version-outputs JSON:API objects from the
-// materialized rows. Value/Type are stored JSON-encoded, so they are decoded back into
-// real JSON values for the response. Values encrypted at rest (#95, sensitive outputs)
-// are decrypted with cryptoSvc first; if a value is encrypted and cannot be decrypted
-// (no key) it is nulled so ciphertext never leaks. Sensitive values are nulled when
-// maskSensitive.
+// buildMaterializedOutputs renders TFE state-version-outputs from materialized rows.
+// It passes stored JSON values through to the response encoder and opens encrypted values
+// only when the response includes them.
 func buildMaterializedOutputs(outs []models.StateVersionOutput, maskSensitive bool, cryptoSvc *crypto.CryptoService) []jsonapi.Resource[StateVersionOutputAttributes] {
-	result := []jsonapi.Resource[StateVersionOutputAttributes]{}
+	result := make([]jsonapi.Resource[StateVersionOutputAttributes], 0, len(outs))
 	for _, o := range outs {
-		raw := o.Value
-		if o.ValueEncrypted {
-			if cryptoSvc == nil {
-				raw = ""
-			} else if dec, err := cryptoSvc.Decrypt(o.Value); err == nil {
-				raw = dec
-			} else {
-				raw = "" // never emit ciphertext
-			}
-		}
-		var value any
-		if raw != "" {
-			_ = json.Unmarshal([]byte(raw), &value)
-		}
-		if maskSensitive && o.Sensitive {
-			value = nil
-		}
-		attrs := StateVersionOutputAttributes{Name: o.Name, Value: value, Sensitive: o.Sensitive}
-		if o.Type != "" {
-			var t any
-			if err := json.Unmarshal([]byte(o.Type), &t); err == nil {
-				attrs.Type, attrs.DetailedType = outputShortType(t), t
-			}
-		}
-		result = append(result, jsonapi.Resource[StateVersionOutputAttributes]{
-			ID:         o.ID,
-			Type:       "state-version-outputs",
-			Attributes: attrs,
-		})
+		result = append(result, materializedOutput(o, maskSensitive, cryptoSvc))
 	}
 	return result
+}
+
+func materializedOutput(o models.StateVersionOutput, maskSensitive bool, cryptoSvc *crypto.CryptoService) jsonapi.Resource[StateVersionOutputAttributes] {
+	attrs := StateVersionOutputAttributes{Name: o.Name, Sensitive: o.Sensitive}
+	if !maskSensitive || !o.Sensitive {
+		raw := o.Value
+		if o.ValueEncrypted {
+			raw = ""
+			if cryptoSvc != nil {
+				if plain, err := cryptoSvc.Decrypt(o.Value); err == nil {
+					raw = plain
+				}
+			}
+		}
+		if value := json.RawMessage(raw); json.Valid(value) {
+			attrs.Value = value
+		}
+	}
+	if o.Type != "" {
+		var t any
+		if err := json.Unmarshal([]byte(o.Type), &t); err == nil {
+			attrs.Type, attrs.DetailedType = outputShortType(t), t
+		}
+	}
+	return jsonapi.Resource[StateVersionOutputAttributes]{
+		ID:         o.ID,
+		Type:       "state-version-outputs",
+		Attributes: attrs,
+	}
 }
 
 // outputShortType is the name TFE gives an output's type, from the type a state file records: a
@@ -875,15 +914,13 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "md5 does not match the state")
 		return
 	}
-	var stateData map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber() // Compare serials as integers without rounding through float64.
-	if err := decoder.Decode(&stateData); err != nil {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state is not a JSON state document: "+err.Error())
+	stateData, err := readStatePushMetadata(raw)
+	if errors.Is(err, errExtraStateJSON) {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state must contain one JSON state document")
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "state is not a JSON state document: "+err.Error())
 		return
 	}
 
@@ -930,51 +967,56 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		}
 	}
 	ctx := c.Request.Context()
+	if h.stateService == nil {
+		apierror.Internal(c, "Failed to create state version", errors.New("state storage unavailable"))
+		return
+	}
+	// The object is written first, under a key of its own: a failed write then leaves no version row
+	// and does not raise the workspace's state generation.
+	staged, err := h.stateService.StageState(ctx, workspaceID, raw)
+	if err != nil {
+		apierror.Internal(c, "Failed to create state version", err)
+		return
+	}
 	holder := lockHolder(c, user)
 	var lockConflict string
-	var compareErr, storeErr error
-	err = h.stateVersionRepo.WithOrdinaryStateWrite(ctx, workspaceID, func(tx *gorm.DB) error {
+	var compareErr error
+	err = h.stateService.PublishStaged(ctx, staged, func(tx *gorm.DB) (bool, error) {
 		fresh, err := repository.NewWorkspaceRepository(tx).GetByID(workspaceID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		lock, err := repository.NewStateLockRepository(tx).GetByWorkspace(workspaceID)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
+			return false, err
 		}
 		switch {
 		case lock != nil:
 			lockConflict = fmt.Sprintf("The state is locked by run %s; until it ends, only its runner stores a state", derefString(lock.LockedBy))
-			return nil
+			return false, nil
 		case !holder.Holds(fresh):
 			lockConflict = "Creating a state version requires the workspace to be locked by you, with the same user, team or project token. Lock the workspace first."
-			return nil
+			return false, nil
 		}
-		versions := repository.NewStateVersionRepository(tx)
+		if err := repository.RefuseRunHoldingState(tx, workspaceID); err != nil {
+			if errors.Is(err, repository.ErrWorkspaceLockedByRun) {
+				lockConflict = "The state is locked by a run in progress; a state version can be created once it has finished."
+				return false, nil
+			}
+			return false, err
+		}
 		matchesCurrent := func(current *models.StateVersion) (bool, error) {
 			if len(current.ObjectDigest) != 0 {
 				digest := sha256.Sum256(raw)
 				return bytes.Equal(digest[:], current.ObjectDigest), nil
 			}
-			if h.stateService == nil {
-				compareErr = errors.New("state storage unavailable")
-				return false, compareErr
-			}
 			stored, err := h.stateService.ReadAdmittedVersionObject(ctx, tx, current.ID)
 			compareErr = err
 			return bytes.Equal(stored, raw), err
 		}
-		next, err := versions.CreateNextVersionWithForce(stateVersion, attrs.Force != nil && *attrs.Force, matchesCurrent)
-		if err != nil {
-			return err
-		}
-		if h.stateService != nil {
-			storeErr = h.stateService.PutStateObject(ctx, workspaceID, next, raw)
-			if storeErr != nil {
-				return versions.Delete(stateVersion.ID)
-			}
-		}
-		return nil
+		staged.Bind(stateVersion)
+		_, err = repository.NewStateVersionRepository(tx).CreateNextVersionWithForce(stateVersion, attrs.Force != nil && *attrs.Force, matchesCurrent)
+		return err == nil, err
 	})
 	switch {
 	case apierror.StateMutationConflict(c, err):
@@ -985,8 +1027,8 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 	case compareErr != nil:
 		apierror.Internal(c, "Could not read the current state for comparison. Use force only to replace it intentionally.", err)
 		return
-	case err != nil || storeErr != nil:
-		apierror.Internal(c, "Failed to create state version", errors.Join(err, storeErr))
+	case err != nil:
+		apierror.Internal(c, "Failed to create state version", err)
 		return
 	case lockConflict != "":
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", lockConflict)
@@ -998,6 +1040,60 @@ func (h *StateVersionHandlerV2) Create(c *gin.Context) {
 		stored = stateVersion
 	}
 	h.writeCreatedVersion(c, stored)
+}
+
+var errExtraStateJSON = errors.New("state must contain one JSON state document")
+
+// readStatePushMetadata validates the document while reading just the fields the push checks.
+func readStatePushMetadata(raw []byte) (map[string]any, error) {
+	decoder := jsontext.NewDecoder(bytes.NewBuffer(raw), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	object, err := decoder.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+	metadata := make(map[string]any, 2)
+	switch byte(object.Kind()) {
+	case '{':
+		for decoder.PeekKind() != '}' {
+			key, err := decoder.ReadToken()
+			if err != nil {
+				return nil, err
+			}
+			name := key.String()
+			value, err := decoder.ReadValue()
+			if err != nil {
+				return nil, err
+			}
+			if name != "lineage" && name != "serial" {
+				continue
+			}
+			switch byte(value.Kind()) {
+			case 'n':
+				metadata[name] = nil
+			case '0':
+				metadata[name] = json.Number(string(value))
+			case '"':
+				var text string
+				if err := json.Unmarshal(value, &text); err != nil {
+					return nil, err
+				}
+				metadata[name] = text
+			default:
+				metadata[name] = false // A present value of another type.
+			}
+		}
+		if _, err := decoder.ReadToken(); err != nil {
+			return nil, err
+		}
+	case 'n':
+		// Null has no metadata, as when decoded into a map.
+	default:
+		return nil, errors.New("expected a JSON object")
+	}
+	if _, err := decoder.ReadToken(); !errors.Is(err, io.EOF) {
+		return nil, errExtraStateJSON
+	}
+	return metadata, nil
 }
 
 // derefString reads an optional identifier for a message.
@@ -1150,20 +1246,21 @@ func (h *StateVersionHandlerV2) Delete(c *gin.Context) {
 }
 
 func (h *StateVersionHandlerV2) writeVersion(c *gin.Context, v *models.StateVersion, repo *repository.StateVersionOutputRepository) {
-	rows, err := materializedOutputs(repo, v, false)
+	outputIDs, err := repo.ListIDsByStateVersion(v.ID)
 	if err != nil {
 		apierror.Internal(c, "Reading state outputs", err)
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithRows(c, v, rows))
+	jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithOutputIDs(c, v, outputIDs))
 }
 
 func (h *StateVersionHandlerV2) writeCreatedVersion(c *gin.Context, v *models.StateVersion) {
-	rows, err := materializedOutputs(h.stateOutputRepo, v, false)
+	outputIDs, err := h.stateOutputRepo.ListIDsByStateVersion(v.ID)
 	if err != nil {
 		logger.Warnf("Reading outputs for stored state version %s: %v", v.ID, err)
+		outputIDs = nil
 	}
-	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResourceWithRows(c, v, rows))
+	jsonapi.WriteDocument(c, http.StatusCreated, h.stateVersionResourceWithOutputIDs(c, v, outputIDs))
 }
 
 // writeCurrentVersion answers the read an OpenTofu client starts from to find the state. A state that
@@ -1175,7 +1272,7 @@ func (h *StateVersionHandlerV2) writeCurrentVersion(c *gin.Context, v *models.St
 	unindexed := errors.Is(err, state.ErrNotIndexable) || errors.Is(err, state.ErrPublicationSize)
 	if unindexed && !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {
 		logger.Warnf("Serving state version %s without its outputs: %v", v.ID, err)
-		jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithRows(c, v, nil))
+		jsonapi.WriteDocument(c, http.StatusOK, h.stateVersionResourceWithOutputIDs(c, v, nil))
 		return
 	}
 	if !answeredProcessing(c, v, err) {

@@ -1,0 +1,317 @@
+// Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
+
+// What the run and workspace endpoints answer on a locked workspace (#1450).
+//
+// Gated behind `integration`; skips unless $TEST_DATABASE_URL is set. Cleanup is row-scoped.
+
+//go:build integration
+
+package terraform
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/dbtest"
+	"github.com/michielvha/stackweaver/core/dbtest/testschema"
+	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
+)
+
+type runLockFixture struct {
+	db            *gorm.DB
+	router        *gin.Engine
+	workspace     string
+	admin, writer *models.User // writer may run and lock, and is no workspace admin
+}
+
+func setupRunLockFixture(t *testing.T) *runLockFixture {
+	t.Helper()
+	dbURL := os.Getenv("TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TEST_DATABASE_URL not set - skipping integration test")
+	}
+	db, err := dbtest.Open(t, dbURL, &gorm.Config{})
+	if err != nil {
+		t.Fatalf("connect test db: %v", err)
+	}
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	sfx := uuid.NewString()[:8]
+	org := &models.Organization{ID: uuid.New(), Name: "runlock-" + sfx}
+	user := func(name string) *models.User {
+		return &models.User{ID: uuid.New(), ZitadelSubject: name + sfx, Email: name + sfx + "@test.local"}
+	}
+	admin, writer := user("runlock-admin-"), user("runlock-writer-")
+	adminTeam := &models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: "admins-" + sfx}
+	writeTeam := &models.Team{ID: uuid.New(), OrganizationID: org.ID, Name: "writers-" + sfx}
+	proj := &models.Project{ID: uuid.New(), OrganizationID: org.ID, Name: "runlock-" + sfx}
+	ws := &models.Workspace{ID: "ws-" + sfx + "lock0000", ProjectID: proj.ID, Name: "runlock-" + sfx, AllowDestroyPlan: true}
+	adminAccess, writeAccess := "admin", "write"
+	for _, obj := range []any{
+		org, admin, writer, adminTeam, writeTeam, proj, ws,
+		&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: admin.ID},
+		&models.OrganizationMember{ID: uuid.New(), OrganizationID: org.ID, UserID: writer.ID},
+		&models.TeamMember{ID: uuid.New(), TeamID: adminTeam.ID, UserID: admin.ID},
+		&models.TeamMember{ID: uuid.New(), TeamID: writeTeam.ID, UserID: writer.ID},
+		&models.TeamProjectAccess{ID: uuid.New(), TeamID: adminTeam.ID, ProjectID: proj.ID, Access: &adminAccess},
+		&models.TeamProjectAccess{ID: uuid.New(), TeamID: writeTeam.ID, ProjectID: proj.ID, Access: &writeAccess},
+	} {
+		if err := db.Create(obj).Error; err != nil {
+			t.Fatalf("seed %T: %v", obj, err)
+		}
+	}
+	t.Cleanup(func() {
+		teams := []uuid.UUID{adminTeam.ID, writeTeam.ID}
+		db.Where("workspace_id = ?", ws.ID).Delete(&models.StateLock{})
+		db.Where("workspace_id = ?", ws.ID).Delete(&models.Run{})
+		db.Where("workspace_id = ?", ws.ID).Delete(&models.ConfigurationVersion{})
+		db.Where("id = ?", ws.ID).Delete(&models.Workspace{})
+		db.Where("team_id IN ?", teams).Delete(&models.TeamProjectAccess{})
+		db.Where("team_id IN ?", teams).Delete(&models.TeamMember{})
+		db.Where("id IN ?", teams).Delete(&models.Team{})
+		db.Where("id = ?", proj.ID).Delete(&models.Project{})
+		db.Where("organization_id = ?", org.ID).Delete(&models.OrganizationMember{})
+		db.Where("organization_id = ?", org.ID).Delete(&models.AgentPool{})
+		db.Where("id = ?", org.ID).Delete(&models.Organization{})
+		db.Where("id IN ?", []uuid.UUID{admin.ID, writer.ID}).Delete(&models.User{})
+	})
+
+	orgRepo, workspaceRepo := repository.NewOrganizationRepository(db), repository.NewWorkspaceRepository(db)
+	authService := auth.NewService(repository.NewUserRepository(db))
+	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db))
+	h := NewRunHandlerV2(
+		repository.NewRunRepository(db), workspaceRepo, orgRepo, authService,
+		nil, repository.NewConfigurationVersionRepository(db), nil, nil, nil, nil, rbacService, nil, nil, nil,
+		repository.NewTaskStageRepository(db), nil, middleware.NewDBOrgResolver(db),
+	)
+	w := &WorkspaceHandlerV2{workspaceRepo: workspaceRepo, authService: authService, rbacService: rbacService}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		if id, err := uuid.Parse(c.GetHeader("X-Test-User")); err == nil {
+			c.Set("user_id", id)
+		}
+		c.Next()
+	})
+	router.POST("/runs", h.Create)
+	router.GET("/runs/:id/placement", h.GetPlacement)
+	router.POST("/runs/:id/actions/apply", h.Apply)
+	router.POST("/runs/:id/actions/cancel", h.Cancel)
+	router.POST("/runs/:id/actions/force-cancel", h.ForceCancel)
+	router.POST("/runs/:id/actions/force-execute", h.ForceExecute)
+	router.POST("/workspaces/:id/actions/lock", w.Lock)
+	return &runLockFixture{db: db, router: router, workspace: ws.ID, admin: admin, writer: writer}
+}
+
+func (f *runLockFixture) do(t *testing.T, as *models.User, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("X-Test-User", as.ID.String())
+	req.Header.Set("Content-Type", "application/vnd.api+json")
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	return rec
+}
+
+func (f *runLockFixture) lockBy(t *testing.T, by *models.User) {
+	t.Helper()
+	if ok, err := repository.NewWorkspaceRepository(f.db).Lock(f.workspace, repository.LockHolder{UserID: by.ID}, "freeze", time.Now()); err != nil || !ok {
+		t.Fatalf("lock: %v, %v", ok, err)
+	}
+}
+
+func (f *runLockFixture) seedRun(t *testing.T, columns map[string]any) string {
+	t.Helper()
+	run := &models.Run{WorkspaceID: f.workspace, Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply}
+	if err := f.db.Create(run).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) > 0 {
+		if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Updates(columns).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return run.ID
+}
+
+func (f *runLockFixture) status(t *testing.T, run string) models.RunStatus {
+	t.Helper()
+	var got models.Run
+	if err := f.db.First(&got, "id = ?", run).Error; err != nil {
+		t.Fatal(err)
+	}
+	return got.Status
+}
+
+func (f *runLockFixture) locked(t *testing.T) bool {
+	t.Helper()
+	ws, err := repository.NewWorkspaceRepository(f.db).GetByID(f.workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws.Locked
+}
+
+func TestRunCreate_QueuesOnALockedWorkspace(t *testing.T) {
+	for name, attrs := range map[string]string{"plan-and-apply": `{}`, "destroy": `{"is-destroy":true}`, "plan-only": `{"plan-only":true}`} {
+		t.Run(name, func(t *testing.T) {
+			f := setupRunLockFixture(t)
+			// A run needs a configuration version it can use.
+			if err := f.db.Create(&models.ConfigurationVersion{WorkspaceID: f.workspace, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-api"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			f.lockBy(t, f.admin)
+			rec := f.do(t, f.writer, http.MethodPost, "/runs", `{"data":{"type":"runs","attributes":`+attrs+`,"relationships":{"workspace":{"data":{"type":"workspaces","id":"`+f.workspace+`"}}}}}`)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("create on a locked workspace: %d %s, want 201", rec.Code, rec.Body.String())
+			}
+			var doc struct {
+				Data struct {
+					ID         string `json:"id"`
+					Attributes struct {
+						Status string `json:"status"`
+					} `json:"attributes"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			if doc.Data.Attributes.Status != "pending" {
+				t.Errorf("status = %q, want pending", doc.Data.Attributes.Status)
+			}
+			reason := f.do(t, f.writer, http.MethodGet, "/runs/"+doc.Data.ID+"/placement", "").Body.String()
+			if waits := strings.Contains(reason, `"queue-reason":"workspace_locked"`); waits != (name != "plan-only") {
+				t.Errorf("queue reason names the lock = %t (%s)", waits, reason)
+			}
+		})
+	}
+}
+
+func TestRunApply_RefusedOnALockedWorkspace(t *testing.T) {
+	for name, columns := range map[string]map[string]any{
+		"a plan that waits for its confirmation": {"status": models.RunStatusPlanned},
+		"an apply lost with its launcher":        {"status": models.RunStatusErrored, "error_message": repository.LostDuringApply},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setupRunLockFixture(t)
+			run := f.seedRun(t, columns)
+			f.lockBy(t, f.admin)
+			apply := func() *httptest.ResponseRecorder {
+				return f.do(t, f.writer, http.MethodPost, "/runs/"+run+"/actions/apply", "")
+			}
+			if rec := apply(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "locked") {
+				t.Fatalf("apply on a locked workspace: %d %s, want 409 naming the lock", rec.Code, rec.Body.String())
+			}
+			if got := f.status(t, run); got != columns["status"] {
+				t.Errorf("the refused run is %s, want it still %s", got, columns["status"])
+			}
+			if ok, err := repository.NewWorkspaceRepository(f.db).Unlock(f.workspace, nil); err != nil || !ok {
+				t.Fatalf("unlock: %v, %v", ok, err)
+			}
+			if rec := apply(); rec.Code != http.StatusAccepted || f.status(t, run) != models.RunStatusApplying {
+				t.Errorf("apply after the unlock: %d %s, run %s; want it queued to apply", rec.Code, rec.Body.String(), f.status(t, run))
+			}
+		})
+	}
+}
+
+func TestWorkspaceLock_RefusedWhileARunApplies(t *testing.T) {
+	f := setupRunLockFixture(t)
+	runner := &models.Runner{ID: uuid.New(), Name: "runlock-" + uuid.NewString()[:8], Status: models.RunnerStatusOnline}
+	if err := f.db.Create(runner).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Where("id = ?", runner.ID).Delete(&models.Runner{}) })
+	applying := map[string]any{"status": models.RunStatusApplying, "claimed_phase": "apply", "dispatched_at": time.Now(), "runner_id": runner.ID, "holds_state": true, "apply_deadline": time.Now().Add(time.Hour)}
+	hold := func(run string) {
+		t.Helper()
+		if err := repository.NewStateLockRepository(f.db).AcquireLock(&models.StateLock{
+			WorkspaceID: f.workspace, LockID: repository.RunStateLockID(run), Operation: "plan-and-apply", LockedBy: &run, ExpiresAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock := func() *httptest.ResponseRecorder {
+		return f.do(t, f.admin, http.MethodPost, "/workspaces/"+f.workspace+"/actions/lock", `{}`)
+	}
+
+	run := f.seedRun(t, applying)
+	hold(run)
+	if rec := lock(); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already locked by a run") {
+		t.Fatalf("lock during an apply: %d %s, want 409 naming the run", rec.Code, rec.Body.String())
+	}
+	// Cancelling interrupts the apply; its state is still to come, so the lock stays refused.
+	if rec := f.do(t, f.writer, http.MethodPost, "/runs/"+run+"/actions/cancel", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := lock(); rec.Code != http.StatusConflict {
+		t.Fatalf("lock before the canceled apply reported: %d, want 409", rec.Code)
+	}
+	// The cancel can be forced, which gives the state up.
+	if rec := f.do(t, f.admin, http.MethodPost, "/runs/"+run+"/actions/force-cancel", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("force-cancel of the canceled apply: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := repository.NewStateLockRepository(f.db).GetByWorkspace(f.workspace); err == nil {
+		t.Fatal("the canceled run still holds the state lock after its force-cancel")
+	}
+	if rec := f.do(t, f.admin, http.MethodPost, "/runs/"+run+"/actions/force-cancel", ""); rec.Code != http.StatusConflict {
+		t.Errorf("a second force-cancel: %d, want 409", rec.Code)
+	}
+
+	// Force-cancel gives the run up and frees the workspace at once.
+	run = f.seedRun(t, applying)
+	hold(run)
+	if rec := f.do(t, f.admin, http.MethodPost, "/runs/"+run+"/actions/force-cancel", ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("force-cancel: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := repository.NewStateLockRepository(f.db).GetByWorkspace(f.workspace); err == nil {
+		t.Error("the force-canceled run still holds the state lock")
+	}
+	var holding int64
+	if err := f.db.Model(&models.Run{}).Where("workspace_id = ? AND holds_state", f.workspace).Count(&holding).Error; err != nil || holding != 0 {
+		t.Errorf("%d force-canceled runs still hold the state (%v)", holding, err)
+	}
+}
+
+func TestForceExecute_NeedsTheRightToRemoveTheLock(t *testing.T) {
+	cases := []struct {
+		name string
+		by   func(*runLockFixture) *models.User // who holds the lock
+		as   func(*runLockFixture) *models.User // who force-executes
+		want int
+	}{
+		{"another user's lock without admin access", (*runLockFixture).adminUser, (*runLockFixture).writerUser, http.StatusForbidden},
+		{"the caller's own lock", (*runLockFixture).writerUser, (*runLockFixture).writerUser, http.StatusAccepted},
+		{"another user's lock with admin access", (*runLockFixture).writerUser, (*runLockFixture).adminUser, http.StatusAccepted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupRunLockFixture(t)
+			run := f.seedRun(t, nil)
+			f.lockBy(t, tc.by(f))
+			if rec := f.do(t, tc.as(f), http.MethodPost, "/runs/"+run+"/actions/force-execute", ""); rec.Code != tc.want {
+				t.Errorf("force-execute: %d %s, want %d", rec.Code, rec.Body.String(), tc.want)
+			}
+			if locked := f.locked(t); locked != (tc.want == http.StatusForbidden) {
+				t.Errorf("workspace locked afterwards = %t", locked)
+			}
+		})
+	}
+}
+
+func (f *runLockFixture) adminUser() *models.User  { return f.admin }
+func (f *runLockFixture) writerUser() *models.User { return f.writer }

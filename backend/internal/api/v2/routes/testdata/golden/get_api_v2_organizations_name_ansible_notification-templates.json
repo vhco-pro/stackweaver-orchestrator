@@ -3,14 +3,30 @@
   "path": "/api/v2/organizations/:name/ansible/notification-templates",
   "status": 200,
   "body": {
-    "data": [],
+    "data": [
+      {
+        "attributes": {
+          "config": {
+            "url": "https://hooks.example.test/deploys"
+          },
+          "config-withheld": false,
+          "created-at": "\u003ctimestamp\u003e",
+          "description": "",
+          "has-secret": false,
+          "name": "Recording webhook",
+          "notification-type": "webhook"
+        },
+        "id": "\u003cuuid\u003e",
+        "type": "ansible-notification-templates"
+      }
+    ],
     "meta": {
       "pagination": {
         "current-page": 1,
         "next-page": null,
         "page-size": 1,
         "prev-page": null,
-        "total-count": 0,
+        "total-count": 1,
         "total-pages": 1
       }
     }

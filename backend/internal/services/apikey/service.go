@@ -3,6 +3,7 @@
 package apikey
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -594,8 +595,10 @@ const (
 
 // CreateJITToken mints a just-in-time registration token for one pool: an agent token that
 // registers one launcher once (IsJITToken) and expires after ttl, clamped to MaxJITTokenTTL.
-// It returns the stored key and the plaintext, shown once.
-func (s *Service) CreateJITToken(userID, poolID, orgID uuid.UUID, ttl time.Duration) (*models.APIKey, string, error) {
+// mintedWith records what minted it (models.JITMintedWithPersonal for a personal key or a browser
+// session, models.JITMintedWithAgentToken for an agent token), in the token's own transaction
+// (#1128, D1). It returns the stored key and the plaintext, shown once.
+func (s *Service) CreateJITToken(ctx context.Context, userID, poolID, orgID uuid.UUID, ttl time.Duration, mintedWith string) (*models.APIKey, string, error) {
 	if ttl <= 0 {
 		ttl = DefaultJITTokenTTL
 	}
@@ -606,8 +609,8 @@ func (s *Service) CreateJITToken(userID, poolID, orgID uuid.UUID, ttl time.Durat
 	}
 	expires := time.Now().UTC().Add(ttl)
 	apiKey.IsJITToken, apiKey.ExpiresAt = true, &expires
-	if err := s.apiKeyRepo.Create(apiKey); err != nil {
-		return nil, "", fmt.Errorf("storing the just-in-time token: %w", err)
+	if err := s.apiKeyRepo.CreateWithJITOrigin(ctx, apiKey, mintedWith); err != nil {
+		return nil, "", err
 	}
 	return apiKey, key, nil
 }

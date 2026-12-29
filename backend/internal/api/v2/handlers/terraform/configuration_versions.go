@@ -144,7 +144,7 @@ func (h *ConfigurationVersionHandlerV2) Create(c *gin.Context) {
 
 // authorizeWorkspaceRuns writes the JSON:API error and returns false unless the caller may create
 // runs in the workspace. A new configuration version is what a run without one plans, so creating
-// one takes the same permissions as creating a run: runs and workspace write (RunHandlerV2.Create).
+// one takes the same Plan permission as RunHandlerV2.Create.
 func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRuns(c *gin.Context, ws *models.Workspace) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -152,23 +152,21 @@ func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRuns(c *gin.Context, w
 		return false
 	}
 	ctx := c.Request.Context()
-	for _, permission := range []rbac.Permission{rbac.PermissionRuns, rbac.PermissionWorkspaceWrite} {
-		allowed, err := h.rbacService.CheckResourcePermission(ctx, user.ID, rbac.ResourceTypeTerraformWorkspace, ws.ID, permission, &ws.ProjectID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
-			return false
-		}
-		if !allowed {
-			apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to create configuration versions in this workspace", "Workspace not found")
-			return false
-		}
+	allowed, err := h.rbacService.CheckRunPermission(ctx, user.ID, ws.ID, ws.ProjectID, "plan")
+	if err != nil {
+		apierror.Internal(c, "Checking permission to queue plans", err)
+		return false
+	}
+	if !allowed {
+		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, runPermissionRefusal(ctx, queuePlanRefusal), "Workspace not found")
+		return false
 	}
 	return true
 }
 
-// authorizeWorkspaceRead writes the JSON:API error and returns false unless the caller may read the
-// workspace a configuration version belongs to, as the download of one requires.
-func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspaceID, missing string) bool {
+// authorizeWorkspaceRead checks workspace read access. An individual version lookup also
+// accepts Plan so the CLI can read the configuration version it uploaded.
+func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspaceID, missing string, allowPlan bool) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
@@ -179,7 +177,11 @@ func (h *ConfigurationVersionHandlerV2) authorizeWorkspaceRead(c *gin.Context, w
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 		return false
 	}
-	allowed, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, rbac.PermissionWorkspaceRead, ws.ProjectID)
+	ctx := c.Request.Context()
+	allowed, err := h.rbacService.CheckWorkspacePermission(ctx, user.ID, ws.ID, rbac.PermissionWorkspaceRead, ws.ProjectID)
+	if err == nil && !allowed && allowPlan {
+		allowed, err = h.rbacService.CheckRunPermission(ctx, user.ID, ws.ID, ws.ProjectID, "plan")
+	}
 	if err != nil || !allowed {
 		apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to read this workspace", missing)
 		return false
@@ -201,7 +203,7 @@ func (h *ConfigurationVersionHandlerV2) Get(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Configuration version not found")
 		return
 	}
-	if !h.authorizeWorkspaceRead(c, configVersion.WorkspaceID, "Configuration version not found") {
+	if !h.authorizeWorkspaceRead(c, configVersion.WorkspaceID, "Configuration version not found", true) {
 		return
 	}
 
@@ -340,7 +342,7 @@ func (h *ConfigurationVersionHandlerV2) ListByWorkspace(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Invalid workspace ID")
 		return
 	}
-	if !h.authorizeWorkspaceRead(c, workspaceID, "Workspace not found") {
+	if !h.authorizeWorkspaceRead(c, workspaceID, "Workspace not found", false) {
 		return
 	}
 

@@ -31,21 +31,21 @@ func ComparisonCandidates(ctx context.Context, tx *gorm.DB, conn *models.VCSConn
 		found.Effects = append(found.Effects, models.VCSComparisonEffect{ResourceType: kind, ResourceID: id})
 		found.NeedsFileList = found.NeedsFileList || NeedsFileList(resource)
 	}
-	workspaces, err := d.PushedWorkspaces(conn.Provider, repo, branch, false)
+	workspaces, err := d.Workspaces.MatchRepositoryDelivery(ctx, conn.Provider, repo, "", branch, []uuid.UUID{conn.ID}, false, false)
 	if err != nil {
 		return found, err
 	}
-	for _, ws := range d.KeepWorkspaces(workspaces, conns) {
+	for _, ws := range d.KeepWorkspacesWithContext(ctx, workspaces, conns) {
 		add(comparisonWorkspace, ws.ID, &ws)
 	}
-	inventories, err := d.pushedInventories(conn.Provider, repo, branch)
+	inventories, err := d.Inventories.MatchRepositoryDelivery(ctx, conn.Provider, repo, "", []uuid.UUID{conn.ID}, branch)
 	if err != nil {
 		return found, err
 	}
 	for _, inv := range d.KeepInventories(ctx, inventories, conns) {
 		add(comparisonInventory, inv.ID.String(), &inv)
 	}
-	playbooks, err := d.pushedPlaybooks(conn.Provider, repo, branch)
+	playbooks, err := d.Playbooks.MatchRepositoryDelivery(ctx, conn.Provider, repo, "", []uuid.UUID{conn.ID}, branch)
 	if err != nil {
 		return found, err
 	}

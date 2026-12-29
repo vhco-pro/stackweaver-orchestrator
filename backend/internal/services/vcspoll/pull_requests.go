@@ -40,6 +40,9 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 	if err != nil {
 		return err
 	}
+	if current == nil {
+		return nil
+	}
 	if list.Truncated {
 		// A pull request the list left out may still be open.
 		maps.Copy(heads, current)
@@ -52,7 +55,8 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 	tracked := map[string]bool{} // by base branch
 	for _, pr := range list.PullRequests {
 		previous := known[pr.Number]
-		heads[pr.Number] = models.PullHeadRevision(pr.HeadCommit, pr.BaseBranch)
+		revision := models.PullHeadRevision(pr.HeadCommit, pr.BaseBranch)
+		heads[pr.Number] = revision
 		if latest := current[pr.Number]; latest != previous {
 			if latest == "" {
 				delete(heads, pr.Number)
@@ -62,28 +66,45 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 			etag = ""
 			continue
 		}
+		if previous == revision {
+			continue
+		}
 		// A checkpoint written before base branches were recorded establishes the head.
 		// Learn its base from this list without replaying the baseline.
-		if previous == heads[pr.Number] || previous == pr.HeadCommit {
-			continue
-		}
-		_, previousBase, haveBase := strings.Cut(previous, ":")
-		retargeted := previous != models.ClosedPullHead && haveBase && previousBase != pr.BaseBranch
-		if _, looked := tracked[pr.BaseBranch]; !looked {
-			if tracked[pr.BaseBranch], err = p.tracksBranch(r, pr.BaseBranch); err != nil {
-				return err
+		if previous != pr.HeadCommit {
+			_, previousBase, haveBase := strings.Cut(previous, ":")
+			retargeted := previous != models.ClosedPullHead && haveBase && previousBase != pr.BaseBranch
+			if _, looked := tracked[pr.BaseBranch]; !looked {
+				if tracked[pr.BaseBranch], err = p.tracksBranch(ctx, r, pr.BaseBranch); err != nil {
+					return err
+				}
+			}
+			if tracked[pr.BaseBranch] || retargeted {
+				if err := p.dispatchPullRequest(ctx, r, pr, previous, retargeted); err != nil {
+					logger.Warnf("VCS poll of %s: dispatching pull request #%d: %v", r.target.Repository, pr.Number, err)
+					// Left as it was, and listed again, so the next poll repeats it.
+					etag = ""
+					delete(heads, pr.Number)
+					if head, ok := known[pr.Number]; ok {
+						heads[pr.Number] = head
+					}
+					continue
+				}
 			}
 		}
-		if !tracked[pr.BaseBranch] && !retargeted {
-			continue
+		saved, err := p.polls.SavePullHead(ctx, r.target.ID, pr.Number, previous, revision)
+		if err != nil {
+			return err
 		}
-		if err := p.dispatchPullRequest(ctx, r, pr, previous, retargeted); err != nil {
-			logger.Warnf("VCS poll of %s: dispatching pull request #%d: %v", r.target.Repository, pr.Number, err)
-			// Left as it was, and listed again, so the next poll repeats it.
+		if saved {
+			current[pr.Number] = revision
+		} else {
+			// The final compare will protect a revision that overtook this poll.
 			etag = ""
-			delete(heads, pr.Number)
-			if head, ok := known[pr.Number]; ok {
-				heads[pr.Number] = head
+			if previous == "" {
+				delete(heads, pr.Number)
+			} else {
+				heads[pr.Number] = previous
 			}
 		}
 	}
@@ -118,7 +139,7 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 			}
 			if err := p.dispatcher.CancelPullRequestPlans(ctx, vcsdispatch.PullRequestChange{
 				Targets: []vcsdispatch.Target{{Connection: *r.conn}}, Provider: r.conn.Provider,
-				Repository: r.target.Repository, Number: number, Source: models.VCSChangeSourcePoll,
+				Repository: r.target.Repository, RepositoryID: repositoryID(r.target), Number: number, Source: models.VCSChangeSourcePoll,
 				CloseAlreadyRecorded: revision == models.ClosedPullHead,
 			}); err != nil {
 				logger.Warnf("VCS poll of %s: closing pull request #%d: %v", r.target.Repository, number, err)
@@ -126,19 +147,19 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 			}
 		}
 	}
-	// When a webhook recorded a head meanwhile nothing is saved: the next poll lists again, and a
-	// head that already has its plan gets no second one.
+	// Publish the list ETag and remove closed heads only if the stored map still matches.
 	_, err = p.polls.SavePullHeads(ctx, r.target.ID, current, heads, etag)
 	return err
 }
 
 // tracksBranch reports whether a workspace on the connection plans the pull requests into the branch.
-func (p *Poller) tracksBranch(r *repo, branch string) (bool, error) {
-	workspaces, err := p.dispatcher.PullRequestWorkspaces(r.conn.Provider, r.target.Repository, branch, branch == r.target.DefaultBranch)
+func (p *Poller) tracksBranch(ctx context.Context, r *repo, branch string) (bool, error) {
+	workspaces, err := p.dispatcher.Workspaces.MatchRepositoryDelivery(ctx, r.conn.Provider, r.target.Repository,
+		repositoryID(r.target), branch, []uuid.UUID{r.conn.ID}, branch == r.target.DefaultBranch, true)
 	if err != nil {
 		return false, err
 	}
-	return len(p.dispatcher.KeepWorkspaces(workspaces, map[uuid.UUID]bool{r.conn.ID: true})) > 0, nil
+	return len(p.dispatcher.KeepWorkspacesWithContext(ctx, workspaces, map[uuid.UUID]bool{r.conn.ID: true})) > 0, nil
 }
 
 func (p *Poller) dispatchPullRequest(ctx context.Context, r *repo, pr vcs.PullRequest, previous string, retargeted bool) error {
@@ -162,7 +183,8 @@ func (p *Poller) dispatchPullRequest(ctx context.Context, r *repo, pr vcs.PullRe
 	}
 	_, _, err = p.dispatcher.PullRequest(ctx, vcsdispatch.PullRequestChange{
 		Targets: []vcsdispatch.Target{{Connection: *r.conn}}, Provider: r.conn.Provider, Repository: r.target.Repository,
-		BaseBranch: pr.BaseBranch, DefaultBranch: r.target.DefaultBranch, HeadBranch: pr.HeadBranch, HeadCommit: pr.HeadCommit,
+		RepositoryID: repositoryID(r.target),
+		BaseBranch:   pr.BaseBranch, DefaultBranch: r.target.DefaultBranch, HeadBranch: pr.HeadBranch, HeadCommit: pr.HeadCommit,
 		Number: pr.Number, FetchRef: pr.FetchRef, Author: pr.Author,
 		CancelPreviousBase: retargeted,
 		Files:              func(context.Context) vcsdispatch.Files { return files },

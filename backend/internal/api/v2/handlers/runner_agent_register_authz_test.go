@@ -261,7 +261,7 @@ func TestRegisterAuthz_PoolTokenKeepsToItsPoolsLaunchers(t *testing.T) {
 		t.Errorf("registering the name of another pool's launcher = %d, want 409", code)
 	}
 	// A refused registration leaves a just-in-time token unused.
-	jit, _, err := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil).CreateJITToken(owner.ID, other.ID, f.orgA, time.Hour)
+	jit, _, err := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil).CreateJITToken(t.Context(), owner.ID, other.ID, f.orgA, time.Hour, models.JITMintedWithPersonal)
 	if err != nil {
 		t.Fatal(err)
 	}

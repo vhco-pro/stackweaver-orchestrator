@@ -55,6 +55,9 @@ func checkMutationAdmissionRefusal(t *testing.T, f *agentPrepFixture, router *gi
 	if first && (stored.Status != models.RunStatusDiscarded || stored.CompletedAt == nil || stored.StatusDetail != "Discarded: the workspace state changed after this plan was made.") {
 		t.Errorf("stale first apply = %s, %q, completed %v", stored.Status, stored.StatusDetail, stored.CompletedAt)
 	}
+	if first {
+		wantApplyNeverStarted(t, f.db, run.ID, prepared.Attempt)
+	}
 	completion := runnercontract.JobCompleteRequest{
 		RunnerID: f.runnerA1.ID.String(), Status: "failed", Attempt: prepared.Attempt, Phase: "apply", ErrorMessage: "admission refused",
 	}

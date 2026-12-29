@@ -5,9 +5,11 @@
 package terraform
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/crypto"
@@ -48,6 +51,7 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 	if err := json.Unmarshal([]byte(original), &normalized); err != nil {
 		t.Fatal(err)
 	}
+	normalized[models.PlanOutputGeneratedTFCEnvironmentKey] = map[string]any{"TF_VAR_fixture": "apply-environment-canary"}
 	sum := sha256.Sum256([]byte(original))
 	run := models.Run{
 		WorkspaceID: workspace.ID, Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPreApplyRunning,
@@ -100,11 +104,11 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 		c.Next()
 	})
 	router.GET("/api/v2/plans/:id", h.GetPlan)
-	router.GET("/api/v2/plans/:id/json-output", TaskTokenGate(func(c *gin.Context, _, id string) bool { return id == c.Param("id") }, h.GetPlanJSONOutput), h.GetPlanJSONOutput)
+	router.GET("/api/v2/plans/:id/json-output", TaskTokenGate(MatchTaskPlan, h.GetPlanJSONOutput), h.GetPlanJSONOutput)
 	router.PATCH("/api/v2/task-results/:id/callback", h.TaskResultCallback)
-	request := func(user models.User, method, path, tok, payload string, code int) *httptest.ResponseRecorder {
+	request := func(t *testing.T, user models.User, method, path, tok, payload string, code int) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(payload))
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/vnd.api+json")
 		req.Header.Set("X-Fixture-User", user.ID.String())
 		if tok != "" {
@@ -119,32 +123,53 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 	}
 	plan := "/api/v2/plans/" + run.ID
 	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "false")
-	legacy := request(full, http.MethodGet, plan, "", "", http.StatusOK)
+	legacy := request(t, full, http.MethodGet, plan, "", "", http.StatusOK)
 	if strings.Contains(legacy.Body.String(), "stackweaver-protected-plan-v1") || !strings.Contains(legacy.Body.String(), "secret-value-canary") {
 		t.Fatal("the plan with its values changed for a full-state reader")
 	}
-	if raw := request(full, http.MethodGet, plan+"/json-output", "", "", http.StatusOK); !strings.Contains(raw.Body.String(), "secret-value-canary") {
+	if strings.Contains(legacy.Body.String(), models.PlanOutputGeneratedTFCEnvironmentKey) {
+		t.Fatal("the plan response exposed the generated apply environment")
+	}
+	if raw := request(t, full, http.MethodGet, plan+"/json-output", "", "", http.StatusOK); !strings.Contains(raw.Body.String(), "secret-value-canary") {
 		t.Fatal("a full-state reader did not receive the plan JSON")
 	}
 	// Plan values need full-state read whether protected delivery is on or off. A run reader
 	// without it gets the plan's structure, marked as the protected delivery marks it, so the
 	// browser renders it the same way.
-	runReader := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
+	runReader := request(t, ordinary, http.MethodGet, plan, "", "", http.StatusOK)
 	if body := runReader.Body.String(); strings.Contains(body, "canary") || !strings.Contains(body, "terraform_data.fixture[…]") ||
 		!strings.Contains(body, "stackweaver-protected-plan-v1") || !strings.Contains(body, `"can-read-full-plan":false`) {
 		t.Fatalf("a run reader's plan: %s", body)
 	}
-	request(ordinary, http.MethodGet, plan+"/json-output", "", "", http.StatusForbidden)
+	request(t, ordinary, http.MethodGet, plan+"/json-output", "", "", http.StatusForbidden)
 	t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", "true")
-	public := request(ordinary, http.MethodGet, plan, "", "", http.StatusOK)
+	public := request(t, ordinary, http.MethodGet, plan, "", "", http.StatusOK)
 	if strings.Contains(public.Body.String(), "canary") || !strings.Contains(public.Body.String(), "terraform_data.fixture[…]") ||
 		!strings.Contains(public.Body.String(), "stackweaver-protected-plan-v1") || public.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("wrong structural plan response: %s", public.Body.String())
 	}
-	request(ordinary, http.MethodGet, plan+"/json-output", "", "", http.StatusForbidden)
-	if raw := request(full, http.MethodGet, plan+"/json-output", "", "", http.StatusOK); raw.Body.String() != original {
+	request(t, ordinary, http.MethodGet, plan+"/json-output", "", "", http.StatusForbidden)
+	if raw := request(t, full, http.MethodGet, plan+"/json-output", "", "", http.StatusOK); raw.Body.String() != original {
 		t.Fatal("the full-state reader did not receive the exact original bytes")
 	}
+	// What a run task may read follows its own setting and approval, with protected delivery on or off.
+	configuration := models.ConfigurationVersion{WorkspaceID: workspace.ID, Status: models.ConfigurationVersionStatusUploaded}
+	if err := db.Create(&configuration).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&run).Update("configuration_version_id", configuration.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	configRepo := repository.NewConfigurationVersionRepository(db)
+	configHandler := &ConfigurationVersionHandlerV2{configVersionRepo: configRepo, storageClient: store}
+	archivePath := "/api/v2/configuration-versions/" + configuration.ID + "/download"
+	const archive = "configuration fixture"
+	if err := store.Put(t.Context(), configuration.TarballKey(), []byte(archive)); err != nil {
+		t.Fatal(err)
+	}
+	router.GET("/api/v2/configuration-versions/:id/download",
+		TaskTokenGate(h.MatchTaskConfigurationVersion(h.runRepo, configRepo), configHandler.DownloadConfigurationVersion))
+
 	stage := models.TaskStage{RunID: run.ID, Stage: models.TaskStagePreApply, Status: models.TaskStageStatusRunning}
 	if err := db.Create(&stage).Error; err != nil {
 		t.Fatal(err)
@@ -152,10 +177,10 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 	oldSecret := taskTokenSecret
 	SetTaskTokenSecret([]byte("fixture-only-task-signature-key"))
 	t.Cleanup(func() { SetTaskTokenSecret(oldSecret) })
-	makeResult := func(requirement, endpoint string) (models.TaskResult, TaskPlanTokenClaims) {
+	makeResult := func(t *testing.T, requirement, endpoint string) (models.TaskResult, TaskPlanTokenClaims) {
 		t.Helper()
 		task := models.RunTask{
-			OrganizationID: org.ID, Name: requirement + "-fixture", URL: endpoint, Enabled: true,
+			OrganizationID: org.ID, Name: requirement + "-" + uuid.NewString()[:8], URL: endpoint, Enabled: true,
 			GlobalEnabled: true, GlobalStages: models.StringArray{models.TaskStagePreApply}, GlobalEnforcementLevel: models.TaskEnforcementMandatory,
 		}
 		if err := tasks.Create(&task); err != nil {
@@ -182,22 +207,160 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 		}
 		return result, claims
 	}
-	_, structure := makeResult(models.TaskPlanStructure, "https://structures.example/plan")
-	if projection := request(models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(structure), "", http.StatusOK); strings.Contains(projection.Body.String(), "canary") {
-		t.Fatal("the structural task token returned private values")
-	}
-	result, private := makeResult(models.TaskPlanFull, "https://approved.example/plan")
-	if raw := request(models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(private), "", http.StatusOK); raw.Body.String() != original {
-		t.Fatal("the task's active grant did not return the exact private artifact")
-	}
-	if _, err := tasks.SetPlanAccess(t.Context(), workspace.ID, *result.TaskID, org.ID, full.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	request(models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(private), "", http.StatusForbidden)
-	request(models.User{}, http.MethodPatch, "/api/v2/task-results/"+result.ID+"/callback", MintTaskPlanToken(private),
-		`{"data":{"type":"task-results","attributes":{"status":"passed","message":"callback-canary"}}}`, http.StatusForbidden)
-	stored, err := h.taskResultRepo.GetByID(result.ID)
-	if err != nil || stored.Status != models.TaskResultStatusUnreachable || strings.Contains(stored.Message, "canary") {
-		t.Fatalf("a revoked private grant changed the mandatory result: %+v, %v", stored, err)
+	for _, protected := range []string{"false", "true"} {
+		t.Run("protected delivery "+protected, func(t *testing.T) {
+			t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", protected)
+			// The previous round's refused task settled the stage. Both results exist before either
+			// answers, so the first answer does not settle it again.
+			if err := db.Where("task_stage_id = ?", stage.ID).Delete(&models.TaskResult{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&stage).Update("status", models.TaskStageStatusRunning).Error; err != nil {
+				t.Fatal(err)
+			}
+			structured, structure := makeResult(t, models.TaskPlanStructure, "https://structures.example/plan")
+			result, private := makeResult(t, models.TaskPlanFull, "https://approved.example/plan")
+			if projection := request(t, models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(structure), "", http.StatusOK); strings.Contains(projection.Body.String(), "canary") || !strings.Contains(projection.Body.String(), "terraform_data.fixture") {
+				t.Error("expected the plan structure")
+			}
+			request(t, models.User{}, http.MethodGet, archivePath, MintTaskPlanToken(structure), "", http.StatusUnauthorized)
+			if raw := request(t, models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(private), "", http.StatusOK); raw.Body.String() != original {
+				t.Error("expected the exact plan for approved full access")
+			}
+			if raw := request(t, models.User{}, http.MethodGet, archivePath, MintTaskPlanToken(private), "", http.StatusOK); raw.Body.String() != archive {
+				t.Error("expected the configuration archive for approved full access")
+			}
+			for _, download := range []struct {
+				name string
+				path string
+				read int
+			}{
+				{"plan approval", plan + "/json-output", 1},
+				{"exact plan approval", plan + "/json-output", 2},
+				{"archive approval", archivePath, 1},
+			} {
+				t.Run(download.name, func(t *testing.T) {
+					reads := 0
+					if err := db.Callback().Query().After("gorm:query").Register("fixture:download", func(tx *gorm.DB) {
+						if tx.Statement.Table == "task_plan_grants" {
+							if reads++; reads == download.read {
+								_ = tx.AddError(errors.New("connection lost"))
+							}
+						}
+					}); err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() {
+						if err := db.Callback().Query().Remove("fixture:download"); err != nil {
+							t.Error(err)
+						}
+					})
+					token := MintTaskPlanToken(private)
+					request(t, models.User{}, http.MethodGet, download.path, token, "", http.StatusServiceUnavailable)
+					request(t, models.User{}, http.MethodGet, download.path, token, "", http.StatusOK)
+				})
+			}
+			t.Run("task result lookup retry", func(t *testing.T) {
+				missing := structure
+				missing.ResultID = "taskrs-" + uuid.NewString()
+				const update = `{"data":{"type":"task-results","attributes":{"status":"running"}}}`
+				request(t, models.User{}, http.MethodPatch, "/api/v2/task-results/"+missing.ResultID+"/callback",
+					MintTaskPlanToken(missing), update, http.StatusNotFound)
+
+				interrupt := true
+				if err := db.Callback().Query().Before("gorm:query").Register("fixture:result-lookup", func(tx *gorm.DB) {
+					if tx.Statement.Table == "task_results" && interrupt {
+						interrupt = false
+						_ = tx.AddError(errors.New("task result lookup unavailable"))
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := db.Callback().Query().Remove("fixture:result-lookup"); err != nil {
+						t.Error(err)
+					}
+				})
+
+				path := "/api/v2/task-results/" + structured.ID + "/callback"
+				token := MintTaskPlanToken(structure)
+				request(t, models.User{}, http.MethodPatch, path, token, update, http.StatusServiceUnavailable)
+				if stored, err := h.taskResultRepo.GetByID(structured.ID); err != nil || stored.Status != models.TaskResultStatusPending {
+					t.Fatalf("task result after a temporary error: %+v, want pending (%v)", stored, err)
+				}
+				request(t, models.User{}, http.MethodPatch, path, token, update, http.StatusOK)
+				if stored, err := h.taskResultRepo.GetByID(structured.ID); err != nil || stored.Status != models.TaskResultStatusRunning {
+					t.Fatalf("task result after retry: %+v, want running (%v)", stored, err)
+				}
+			})
+			t.Run("approval lookup retry", func(t *testing.T) {
+				// The callback can be retried after a temporary error reading the approval.
+				faults := 0
+				if err := db.Callback().Query().After("gorm:query").Register("fixture:fault", func(tx *gorm.DB) {
+					if tx.Statement.Table == "task_plan_grants" {
+						if faults++; faults == 2 { // the first read locks the approval, the second checks it
+							_ = tx.AddError(errors.New("connection lost"))
+						}
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := db.Callback().Query().Remove("fixture:fault"); err != nil {
+						t.Error(err)
+					}
+				})
+				path := "/api/v2/task-results/" + result.ID + "/callback"
+				token := MintTaskPlanToken(private)
+				const update = `{"data":{"type":"task-results","attributes":{"status":"running"}}}`
+				request(t, models.User{}, http.MethodPatch, path, token, update, http.StatusServiceUnavailable)
+				if stored, err := h.taskResultRepo.GetByID(result.ID); err != nil || stored.Status != models.TaskResultStatusPending {
+					t.Fatalf("task result after a temporary error: %+v, want pending (%v)", stored, err)
+				}
+				request(t, models.User{}, http.MethodPatch, path, token, update, http.StatusOK)
+			})
+			t.Run("default structure", func(t *testing.T) {
+				if err := db.Model(&structured).Update("plan_data", "").Error; err != nil {
+					t.Fatal(err)
+				}
+				projection := request(t, models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(structure), "", http.StatusOK)
+				if strings.Contains(projection.Body.String(), "canary") {
+					t.Error("the default setting should return the plan structure")
+				}
+				request(t, models.User{}, http.MethodPatch, "/api/v2/task-results/"+structured.ID+"/callback", MintTaskPlanToken(structure),
+					`{"data":{"type":"task-results","attributes":{"status":"passed"}}}`, http.StatusOK)
+			})
+			if _, err := tasks.SetPlanAccess(t.Context(), workspace.ID, *result.TaskID, org.ID, full.ID, false); err != nil {
+				t.Fatal(err)
+			}
+			request(t, models.User{}, http.MethodGet, plan+"/json-output", MintTaskPlanToken(private), "", http.StatusForbidden)
+			request(t, models.User{}, http.MethodGet, archivePath, MintTaskPlanToken(private), "", http.StatusUnauthorized)
+			t.Run("callback logs stage finalization errors", func(t *testing.T) {
+				var logs bytes.Buffer
+				logger.InitWithOptions(logger.Options{Output: &logs})
+				t.Cleanup(func() { logger.Init("") })
+				if err := db.Callback().Update().Before("gorm:update").Register("fixture:finalization", func(tx *gorm.DB) {
+					if tx.Statement.Table == "task_stages" {
+						_ = tx.AddError(errors.New("stage write unavailable"))
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := db.Callback().Update().Remove("fixture:finalization"); err != nil {
+						t.Error(err)
+					}
+				})
+				request(t, models.User{}, http.MethodPatch, "/api/v2/task-results/"+result.ID+"/callback", MintTaskPlanToken(private),
+					`{"data":{"type":"task-results","attributes":{"status":"passed","message":"callback-canary"}}}`, http.StatusForbidden)
+				if !strings.Contains(logs.String(), stage.ID) || !strings.Contains(logs.String(), "stage write unavailable") {
+					t.Error("expected stage ID and finalization error in the callback log")
+				}
+			})
+			stored, err := h.taskResultRepo.GetByID(result.ID)
+			if err != nil || stored.Status != models.TaskResultStatusUnreachable || strings.Contains(stored.Message, "canary") {
+				t.Fatalf("a revoked private grant changed the mandatory result: %+v, %v", stored, err)
+			}
+		})
 	}
 }

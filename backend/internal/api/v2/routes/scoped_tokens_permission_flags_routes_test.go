@@ -21,7 +21,7 @@ import (
 
 // writeFlags are the workspace flags whose actions are writes.
 var writeFlags = []string{
-	"can-queue-run", "can-queue-destroy", "can-update-variable", "can-update", "can-destroy",
+	"can-queue-run", "can-queue-apply", "can-queue-destroy", "can-update-variable", "can-update", "can-destroy",
 	"can-lock", "can-unlock", "can-force-unlock",
 }
 
@@ -104,8 +104,8 @@ func assertNoWriteFlags(t *testing.T, f *scopedTokensFixture, token string) {
 
 	ws := permissionsOf(t, f, token, "/api/v2/workspaces/"+f.wsInP.ID)
 	for _, flag := range writeFlags {
-		if ws[flag] {
-			t.Errorf("workspace %s = true, want false", flag)
+		if got, present := ws[flag]; !present || got {
+			t.Errorf("workspace %s = %t (present: %t), want false", flag, got, present)
 		}
 	}
 	if !ws["can-read-settings"] {
@@ -130,22 +130,41 @@ func assertNoWriteFlags(t *testing.T, f *scopedTokensFixture, token string) {
 }
 
 func TestScopedTokens_PermissionFlagsFollowTheToken(t *testing.T) {
-	f := setupScopedTokens(t)
+	fixture := newRunPermissionsFixture(t, "disabled")
+	org := fixture.organization(t)
+	f := &scopedTokensFixture{
+		h:     &goldenHarness{db: fixture.db, router: fixture.router},
+		wsInP: org.workspace,
+	}
+	fixture.seed(t, &models.ConfigurationVersion{WorkspaceID: org.workspace.ID, Status: models.ConfigurationVersionStatusUploaded})
+	teamToken := func(t *testing.T, level string) string {
+		t.Helper()
+		team, _ := fixture.workspaceTeam(t, org, level)
+		return fixture.credential(t, runPermissionsCaller{name: level + " team token"}, func() (*models.APIKey, string, error) {
+			return fixture.keys.CreateTeamToken(org.owner.ID, team.ID, org.org.ID, nil)
+		}).token
+	}
+	scopedKey := func(t *testing.T, scope string) string {
+		t.Helper()
+		return fixture.credential(t, runPermissionsCaller{name: scope + " key"}, func() (*models.APIKey, string, error) {
+			return fixture.keys.CreateAPIKey(org.owner.ID, "permission-flags", []string{scope}, nil)
+		}).token
+	}
 
 	t.Run("a read team token minted by an owner", func(t *testing.T) {
-		assertNoWriteFlags(t, f, f.teamToken(t, "read"))
+		assertNoWriteFlags(t, f, teamToken(t, "read"))
 	})
 	t.Run("an owner's project read key", func(t *testing.T) {
-		assertNoWriteFlags(t, f, f.scopedKey(t, "project:"+f.project.ID.String()+":read"))
+		assertNoWriteFlags(t, f, scopedKey(t, "project:"+org.workspace.ProjectID.String()+":read"))
 	})
 	t.Run("an owner's organization read key", func(t *testing.T) {
-		assertNoWriteFlags(t, f, f.scopedKey(t, "org:"+f.org.ID.String()+":read"))
+		assertNoWriteFlags(t, f, scopedKey(t, "org:"+org.org.ID.String()+":read"))
 	})
 
 	t.Run("a write team token is advertised what it may do", func(t *testing.T) {
-		token := f.teamToken(t, "write")
+		token := teamToken(t, "write")
 		ws := permissionsOf(t, f, token, "/api/v2/workspaces/"+f.wsInP.ID)
-		for _, flag := range []string{"can-queue-run", "can-update-variable", "can-lock"} {
+		for _, flag := range []string{"can-queue-run", "can-queue-apply", "can-update-variable", "can-lock"} {
 			if !ws[flag] {
 				t.Errorf("workspace %s = false, want true", flag)
 			}
@@ -160,7 +179,7 @@ func TestScopedTokens_PermissionFlagsFollowTheToken(t *testing.T) {
 		permitted(t, f, token, lockWorkspace(inP))
 	})
 	t.Run("an owner's organization write key keeps the owner's rights", func(t *testing.T) {
-		token := f.scopedKey(t, "org:"+f.org.ID.String()+":write")
+		token := scopedKey(t, "org:"+org.org.ID.String()+":write")
 		ws := permissionsOf(t, f, token, "/api/v2/workspaces/"+f.wsInP.ID)
 		for _, flag := range writeFlags {
 			if flag == "can-queue-destroy" {

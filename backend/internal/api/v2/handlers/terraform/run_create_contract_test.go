@@ -234,8 +234,8 @@ func TestRunCreate_RejectsBodiesThatAreNotTheDocument(t *testing.T) {
 // A workspace's `allow-destroy-plan` setting says whether destroy plans can be queued on it.
 // Run create enforces it: a destroy run on a workspace with the setting off is a 422 and creates
 // nothing. The check sits AFTER the workspace lookup, the token's organization binding, the RBAC
-// checks and the lock check, so a caller who may not create runs there learns nothing about the
-// setting, and a locked workspace still answers 409. No primary source states the status or body
+// checks, so a caller who may not create runs there learns nothing about the
+// setting. A lock does not change the answer. No primary source states the status or body
 // Terraform Enterprise returns here; the wording is Stackweaver's own.
 
 const destroyNotAllowedDetail = "Destroy plans are not allowed on this workspace: its allow-destroy-plan " +
@@ -410,19 +410,20 @@ func TestRunCreate_DestroyRequiresAllowDestroyPlan(t *testing.T) {
 		}
 	})
 
-	t.Run("setting off and locked: the lock answers first with 409", func(t *testing.T) {
+	t.Run("setting off and locked: the setting still refuses", func(t *testing.T) {
 		f := setupRunCreateScope(t)
 		f.setAllowDestroyPlan(t, false)
 		if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("locked", true).Error; err != nil {
 			t.Fatalf("locking workspace: %v", err)
 		}
 
+		// A lock only makes a run wait (#1450), so it does not hide that this one will never be allowed.
 		w := f.postRunBody(t, f.runDocument(destroyAttrs))
-		if w.Code != http.StatusConflict {
-			t.Fatalf("status = %d, want 409 (body %s)", w.Code, w.Body.String())
+		if w.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("status = %d, want 422 (body %s)", w.Code, w.Body.String())
 		}
-		if mentionsTheSetting(w.Body.String()) {
-			t.Errorf("the 409 mentions the setting: %s", w.Body.String())
+		if n := f.runCount(t); n != 0 {
+			t.Errorf("a refused request created %d run(s)", n)
 		}
 	})
 }

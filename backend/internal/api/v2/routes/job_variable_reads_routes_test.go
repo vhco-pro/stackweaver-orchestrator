@@ -44,7 +44,7 @@ func setupJobReads(t *testing.T) *jobReads {
 	}
 	if err := f.h.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).
 		Select("extra_vars", "ask_variables_on_launch").
-		Updates(&models.AnsibleJobTemplate{ExtraVars: models.InventoryVariables{"own": "t"}, AskVariablesOnLaunch: true}).Error; err != nil {
+		Updates(&models.AnsibleJobTemplate{ExtraVars: models.ExtraVariables{"own": "t"}, AskVariablesOnLaunch: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.h.db.Where("project_id = ?", f.project.ID).Delete(&models.AnsibleJob{}) })

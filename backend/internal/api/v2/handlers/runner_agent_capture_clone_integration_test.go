@@ -289,6 +289,11 @@ func TestCaptureArtifacts_RepositoryThatIsNoName(t *testing.T) {
 			if err := f.db.Model(&models.Module{}).Where("id = ?", *c.item.ModuleID).Update("vcs_repository", pasted).Error; err != nil {
 				t.Fatal(err)
 			}
+			// The capture was requested with the malformed module link already stored.
+			if err := f.db.Model(&models.WorkItem{}).Where("id = ?", c.item.ID).
+				Update("vcs_repository_id", models.ModuleCaptureRepositoryName(conn.ID, pasted)).Error; err != nil {
+				t.Fatal(err)
+			}
 		}
 		name := "capbad-" + strings.ReplaceAll(kind, " ", "-")
 		f.claimHosted(t, runner, c.item, name)

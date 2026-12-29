@@ -21,6 +21,7 @@
         "enabled": true,
         "extra-vars": {},
         "forks": 5,
+        "has-host-config-key": false,
         "host-config-key": "",
         "identity-binding-id": null,
         "job-slice-count": 1,

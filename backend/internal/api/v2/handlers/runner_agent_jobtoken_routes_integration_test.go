@@ -62,7 +62,8 @@ func (f *agentPrepFixture) jobDataRouterWithMutationAuthority(t *testing.T, auth
 	}
 	if authority != nil {
 		h.SetPublicationCapacity(runnerTestPublicationCapacity(t))
-		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db), nil, nil, secretVarsTestKey)
+		h.variableService = variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(f.db),
+			nil, repository.NewWorkspaceRepository(f.db), secretVarsTestKey)
 	}
 	f.jobDataStore = h.storageClient.(*snapshotStore)
 	h.stateService = state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), h.storageClient, nil, cs)

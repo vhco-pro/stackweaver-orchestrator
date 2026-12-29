@@ -289,14 +289,11 @@ func (h *RunnerAgentHandler) auditRecorder() coreaudit.Recorder {
 	return audit.New(h.db)
 }
 
-// refusalEvent is the cache refusal's audit event (D2): the launcher as the actor, its verified token,
-// the reason code only and the entry's identity, never the launcher's text.
-func (h *RunnerAgentHandler) refusalEvent(c *gin.Context, runner *models.Runner, p *models.CachePromotion) coreaudit.Event {
-	name, _ := p.Entry["name"].(string)
-	version, _ := p.Entry["version"].(string)
-	kind, _ := p.Entry["kind"].(string)
+// launcherMeta is the request's audit metadata with the launcher as the actor: its verified token and
+// no person, whoever created the token.
+func launcherMeta(c *gin.Context, name string) coreaudit.Meta {
 	meta := audit.RequestMeta(c)
-	launcher, runnerAuth, tokenKind, display := "launcher", "runner", "runner", runner.Name
+	launcher, runnerAuth, tokenKind, display := "launcher", "runner", "runner", name
 	meta.ActorType, meta.AuthMethod, meta.TokenKind, meta.ActorDisplay = &launcher, &runnerAuth, &tokenKind, &display
 	meta.UserID, meta.TokenID = nil, nil
 	if v, ok := c.Get("api_key_id"); ok {
@@ -304,6 +301,15 @@ func (h *RunnerAgentHandler) refusalEvent(c *gin.Context, runner *models.Runner,
 			meta.TokenID = &tokenID
 		}
 	}
+	return meta
+}
+
+// refusalEvent is the cache refusal's audit event (D2): the launcher as the actor, its verified token,
+// the reason code only and the entry's identity, never the launcher's text.
+func (h *RunnerAgentHandler) refusalEvent(c *gin.Context, runner *models.Runner, p *models.CachePromotion) coreaudit.Event {
+	name, _ := p.Entry["name"].(string)
+	version, _ := p.Entry["version"].(string)
+	kind, _ := p.Entry["kind"].(string)
 	var poolID *string
 	if p.AgentPoolID != nil {
 		s := p.AgentPoolID.String()
@@ -313,7 +319,7 @@ func (h *RunnerAgentHandler) refusalEvent(c *gin.Context, runner *models.Runner,
 	org := p.OrganizationID
 	return coreaudit.Event{
 		Action: "cache.poisoning_refused", ResourceType: "agent_pool", Category: coreaudit.CategorySystem,
-		OrganizationID: &org, ResourceID: poolID, Reason: &reason, Meta: meta,
+		OrganizationID: &org, ResourceID: poolID, Reason: &reason, Meta: launcherMeta(c, runner.Name),
 		Details: map[string]any{"job_kind": p.JobKind, "job_id": p.JobID, "kind": kind, "name": name, "version": version, "runner_id": p.RunnerID.String()},
 	}
 }

@@ -76,6 +76,9 @@
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {
           "ansible_user": "deploy"
+        },
+        "variables-display": {
+          "ansible_user": "deploy"
         }
       },
       "id": "\u003cuuid\u003e",

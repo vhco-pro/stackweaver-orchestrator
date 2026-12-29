@@ -1,0 +1,73 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/organizations/:name/registry/modules/:module_name/:provider",
+  "request": {
+    "content_type": "application/vnd.api+json",
+    "body": {
+      "data": {
+        "attributes": {
+          "vcs_connection_id": "\u003cuuid\u003e",
+          "vcs_repository": "infra/modules"
+        },
+        "type": "registry-modules"
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "nullable": true,
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "vcs-repository-id": {
+                  "type": "string"
+                },
+                "vcs_connection_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "vcs_repository": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ]
+    },
+    "schema_source": "type",
+    "bound_type": "handlers.UpdateRegistryModuleRequest"
+  },
+  "status": 200,
+  "response": {
+    "data": {
+      "attributes": {
+        "auto_publish_tags": false,
+        "description": "",
+        "name": "relink",
+        "provider": "aws",
+        "vcs-repository-current": "infra/modules",
+        "vcs-status": "connected",
+        "vcs_account_name": "relink-git",
+        "vcs_connection_id": "\u003cuuid\u003e",
+        "vcs_provider": "git",
+        "vcs_repository": "infra/modules"
+      },
+      "id": "\u003cuuid\u003e",
+      "type": "registry-modules"
+    }
+  }
+}

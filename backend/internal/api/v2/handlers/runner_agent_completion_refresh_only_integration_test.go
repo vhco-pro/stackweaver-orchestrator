@@ -30,15 +30,15 @@ func TestRunnerCompletion_RefreshOnlyPlanChanges(t *testing.T) {
 	runs := repository.NewRunRepository(f.db)
 	orgs := repository.NewOrganizationRepository(f.db)
 	workspaces := repository.NewWorkspaceRepository(f.db)
+	tasks := repository.NewTaskStageRepository(f.db)
 	handler := terraform.NewRunHandlerV2(runs, workspaces, orgs,
 		auth.NewService(repository.NewUserRepository(f.db)), f.handler.storageClient, nil, nil, nil, nil, nil,
 		rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)),
-		nil, nil, f.handler.cryptoService, nil, nil, nil)
+		nil, nil, f.handler.cryptoService, tasks, nil, nil)
 	api := gin.New()
 	api.Use(testUserAuth())
 	api.GET("/api/v2/runs/:id", handler.Get)
 	api.GET("/api/v2/runs/:id/plan", handler.GetPlan)
-	tasks := repository.NewTaskStageRepository(f.db)
 	cfg := startRouteCase{kind: "tofu", status: models.RunStatusPending, operation: models.RunOperationPlanAndApply, phase: "plan", runType: "plan"}
 
 	for _, tt := range []struct {

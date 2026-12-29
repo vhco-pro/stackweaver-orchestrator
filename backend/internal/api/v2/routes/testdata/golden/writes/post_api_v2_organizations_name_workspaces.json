@@ -231,6 +231,10 @@
                 "vcs-repository": {
                   "type": "string"
                 },
+                "vcs-repository-id": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "working-directory": {
                   "type": "string"
                 }
@@ -330,6 +334,7 @@
           "can-lock": true,
           "can-manage-team-access": true,
           "can-move": true,
+          "can-queue-apply": true,
           "can-queue-destroy": false,
           "can-queue-run": true,
           "can-read-settings": true,

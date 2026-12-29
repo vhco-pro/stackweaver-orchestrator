@@ -914,6 +914,7 @@ type goldenHarness struct {
 	userID   uuid.UUID
 	db       *gorm.DB
 	router   *gin.Engine
+	auth     *auth.Service // the request authentication, so a test can wrap its identity store
 	token    string
 	families map[string]string            // resource-family segment -> identifier from seeded data
 	named    map[string]string            // parameter name -> value, for self-describing parameters
@@ -1173,6 +1174,8 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 	authService := auth.NewService(userRepo)
 	apiKeyService := apikey.NewService(apiKeyRepo, orgRepo, projectRepo, teamRepo)
 	authService.SetAPIKeyService(apiKeyService)
+	// Token checks read the identity sweep's verdicts, as the server wires them (#1128, D4).
+	authService.SetIdentityStore(repository.NewUserIdentityRepository(db), 12*time.Hour)
 
 	// Authenticate as a member of the seeded "owners" team. The first user in the table is
 	// usually not one, and the first recording pass produced 20 forbidden responses on the
@@ -1208,6 +1211,7 @@ func setupGoldenHarnessWithGitHub(t *testing.T, githubApp *vcs.GitHubAppManager)
 		userID:   seedUser.ID,
 		db:       db,
 		router:   router,
+		auth:     authService,
 		token:    token,
 		families: resolveFamilies(db),
 		named:    resolveNamedParams(db),
@@ -2019,6 +2023,27 @@ func TestGoldenResponses(t *testing.T) {
 				router, requested = buildGoldenOIDCRouter(t, h.db, endpoint)
 			}
 			switch route {
+			case "GET /api/v2/organizations/:name/ansible/notification-templates":
+				// The demo seed has no channels. Record one so the reference has a resource schema.
+				channel := models.AnsibleNotificationTemplate{
+					OrganizationID: uuid.MustParse(h.named["organization_id"]),
+					Name:           "Recording webhook",
+					Type:           models.NotificationTypeWebhook,
+					Config:         datatypes.JSON(`{"url":"https://hooks.example.test/deploys"}`),
+				}
+				if err := h.db.Create(&channel).Error; err != nil {
+					t.Fatalf("seeding a notification template: %v", err)
+				}
+			case "GET /api/v2/projects/:id/ansible/job-templates":
+				// The default project has no job templates. Record one from a project that does.
+				var template models.AnsibleJobTemplate
+				if err := h.db.Select("project_id").Take(&template, "id = ?", h.families["job-templates"]).Error; err != nil {
+					t.Fatalf("finding the seeded job template's project: %v", err)
+				}
+				h.named["recording_template_project_id"] = template.ProjectID.String()
+				got := h.captureWithQuery(t, router, rt.Method, rt.Path, map[string]string{"id": "recording_template_project_id"}, "page[size]=1")
+				recordGoldenRead(t, got, nullTypes)
+				return
 			case "GET /api/v2/workspaces/:id/effective-team-access", "GET /api/v2/projects/:id/effective-team-access":
 				recordGoldenRead(t, captureEffectiveTeamAccess(t, h, rt.Path), nullTypes)
 				return
@@ -2043,6 +2068,49 @@ func TestGoldenResponses(t *testing.T) {
 					t.Fatalf("run with a decided engine version = HTTP %d, want 200", variant.Status)
 				}
 				got.Variants = append(got.Variants, variant.Body)
+			}
+			if route == "GET /api/v2/runs/:id" || route == "GET /api/v2/task-stages/:id" {
+				var variant goldenFixture
+				if route == "GET /api/v2/runs/:id" {
+					var stage models.TaskStage
+					if err := h.db.Select("run_id").Take(&stage, "id = ?", h.families["task-stages"]).Error; err != nil {
+						t.Fatal(err)
+					}
+					const runWithTaskStage = "run-with-task-stage"
+					h.named[runWithTaskStage] = stage.RunID
+					variant = h.captureWithQuery(t, router, rt.Method, rt.Path, map[string]string{"id": runWithTaskStage}, "include=task_stages")
+				} else {
+					variant = h.captureWithQuery(t, router, rt.Method, rt.Path, nil, "include=task_results,policy_evaluations")
+				}
+				if variant.Status != http.StatusOK {
+					t.Fatalf("including run task relationships = HTTP %d, want 200", variant.Status)
+				}
+				got.Variants = append(got.Variants, variant.Body)
+				got.NullTypes = append(got.NullTypes, variant.NullTypes...)
+			}
+			if route == "GET /api/v2/organizations/:name/runs/queue" {
+				var stage models.TaskStage
+				if err := h.db.Select("run_id").Take(&stage, "id = ?", h.families["task-stages"]).Error; err != nil {
+					t.Fatal(err)
+				}
+				var run models.Run
+				if err := h.db.Select("id", "status").Take(&run, "id = ?", stage.RunID).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := h.db.Model(&run).UpdateColumn("status", run.Status).Error; err != nil {
+						t.Error(err)
+					}
+				})
+				if err := h.db.Model(&models.Run{ID: run.ID}).UpdateColumn("status", models.RunStatusPending).Error; err != nil {
+					t.Fatal(err)
+				}
+				variant := h.capture(t, router, rt.Method, rt.Path)
+				if variant.Status != http.StatusOK {
+					t.Fatalf("reading the populated run queue = HTTP %d, want 200", variant.Status)
+				}
+				got.Variants = append(got.Variants, variant.Body)
+				got.NullTypes = append(got.NullTypes, variant.NullTypes...)
 			}
 			if route == "GET /api/v2/workspaces/:id/effective-settings" {
 				var workspace models.Workspace

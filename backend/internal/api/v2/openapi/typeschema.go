@@ -81,7 +81,7 @@ func schemaFor(t reflect.Type, inProgress map[reflect.Type]bool) *Schema {
 		return &Schema{Type: "string", Format: "date-time"}
 	case t == rawMessageType:
 		return &Schema{Opaque: true}
-	case decodesItself(t):
+	case decodesItself(t) && !isOpenObject(t):
 		// The wire form is whatever its UnmarshalJSON or UnmarshalText accepts, which the
 		// type's fields say nothing about.
 		return &Schema{Opaque: true}
@@ -142,6 +142,12 @@ func nullableElem(t reflect.Type) (reflect.Type, bool) {
 		return nil, false
 	}
 	return elem.NullableElem(), true
+}
+
+// isOpenObject reports whether t is a map[string]any under any name. One with a decoder of its own still
+// takes any object: the decoder decides how the values are held.
+func isOpenObject(t reflect.Type) bool {
+	return t.Kind() == reflect.Map && t.Key().Kind() == reflect.String && t.Elem().Kind() == reflect.Interface
 }
 
 // decodesItself reports whether values of t are decoded by a method of their own.

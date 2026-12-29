@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +107,7 @@ func (f *writerFixture) send(t *testing.T, method, path, body string) *httptest.
 
 // storedEvent is every column of one audit event the D2 mapping fixes.
 type storedEvent struct {
+	ID                                                string
 	Action, ResourceType, Category, Phase, ChainScope string
 	OrganizationID, ProjectID, UserID, TokenID        *string
 	ResourceID, ResourceRef, Route, IP, UA            *string
@@ -117,7 +120,7 @@ type storedEvent struct {
 func (f *writerFixture) events(t *testing.T, where string, args ...any) []storedEvent {
 	t.Helper()
 	var rows []storedEvent
-	if err := f.db.Raw(`SELECT action, resource_type, category, phase, chain_scope, organization_id::text, project_id::text, user_id::text,
+	if err := f.db.Raw(`SELECT id::text, action, resource_type, category, phase, chain_scope, organization_id::text, project_id::text, user_id::text,
 		token_id::text, resource_id, resource_ref, route, ip_address AS ip, user_agent AS ua, actor_type, actor_display, token_kind,
 		auth_method, invocation_id::text, reason, initiator::text, status_code, details::text
 		FROM public.audit_logs WHERE `+where+` ORDER BY seq`, args...).Scan(&rows).Error; err != nil {
@@ -249,6 +252,41 @@ func TestPortedWriters(t *testing.T) {
 		}
 		if after := len(f.events(t, "details->>'workspace_id' = ?", ws.ID)); after != before {
 			t.Fatalf("a workspace update that changed nothing recorded an event")
+		}
+		byName := "/api/v2/organizations/" + orgName + "/workspaces/" + wsName
+		for _, tc := range []struct {
+			name  string
+			attrs string
+		}{
+			{"inheritance only", `"setting-overwrites":{"execution-mode":false,"agent-pool":false}`},
+			{"inheritance discards the supplied pool", `"execution-mode":"agent","agent-pool-id":"` + uuid.NewString() + `","setting-overwrites":{"execution-mode":false,"agent-pool":false}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				// Start with an explicit remote override, with the same mode and pool as inheritance.
+				if err := f.db.Model(&ws).Update("execution_overwritten", true).Error; err != nil {
+					t.Fatal(err)
+				}
+				const updateEvents = "resource_ref = ? AND action = 'update' AND resource_type = 'workspace'"
+				before := len(f.events(t, updateEvents, ws.ID))
+				w := f.send(t, http.MethodPatch, byName, `{"data":{"type":"workspaces","attributes":{`+tc.attrs+`}}}`)
+				if w.Code != http.StatusOK {
+					t.Fatalf("workspace update: %d %s", w.Code, w.Body.String())
+				}
+				events := f.events(t, updateEvents, ws.ID)
+				if len(events) != before+1 {
+					t.Fatalf("workspace update recorded %d events, want 1", len(events)-before)
+				}
+				ev := events[before]
+				f.assertHandlerMapping(t, ev, "/api/v2/organizations/:name/workspaces/:workspace_name", "workspace", project.OrganizationID, "<null>")
+				var details map[string]any
+				if err := json.Unmarshal([]byte(str(ev.Details)), &details); err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]any{"workspace_id": ws.ID, "resource_id": ws.ID, "resource_name": ws.Name, "execution_overwritten": false}
+				if !maps.Equal(details, want) {
+					t.Errorf("workspace update details = %s, want %v", str(ev.Details), want)
+				}
+			})
 		}
 		if w := f.send(t, http.MethodDelete, "/api/v2/organizations/"+orgName+"/workspaces/"+wsName, ""); w.Code != http.StatusNoContent {
 			t.Fatalf("workspace delete: %d %s", w.Code, w.Body.String())
@@ -495,7 +533,7 @@ func TestActorDisplay(t *testing.T) {
 		}
 		return evs[0], evs[1]
 	}
-	check := func(label string) {
+	check := func(label string) (storedEvent, storedEvent) {
 		t.Helper()
 		session, token := read()
 		if str(session.ActorType) != "user" || str(session.AuthMethod) != "session" || str(session.ActorDisplay) != f.user.Email ||
@@ -506,14 +544,23 @@ func TestActorDisplay(t *testing.T) {
 			str(token.TokenKind) != "user" || str(token.UserID) != f.user.ID.String() {
 			t.Fatalf("%s: token event %+v", label, token)
 		}
+		return session, token
 	}
-	check("as recorded")
+	session, token := check("as recorded")
 	feed := f.send(t, http.MethodGet, "/api/v2/activities", "")
-	var personal struct {
-		Data []json.RawMessage `json:"data"`
+	type activityResource struct {
+		ID string `json:"id"`
 	}
-	if err := json.Unmarshal(feed.Body.Bytes(), &personal); err != nil || feed.Code != http.StatusOK || len(personal.Data) < 2 {
-		t.Fatalf("the user's own feed: %d, %d events, want both (%v)", feed.Code, len(personal.Data), err)
+	var personal struct {
+		Data []activityResource `json:"data"`
+	}
+	if err := json.Unmarshal(feed.Body.Bytes(), &personal); err != nil || feed.Code != http.StatusOK {
+		t.Fatalf("the user's own feed: %d (%v)", feed.Code, err)
+	}
+	for _, ev := range []storedEvent{session, token} {
+		if !slices.Contains(personal.Data, activityResource{ID: ev.ID}) {
+			t.Errorf("the user's own feed is missing the %s update %s", str(ev.ActorType), ev.ID)
+		}
 	}
 	if err := f.db.Model(&models.User{}).Where("id = ?", f.user.ID).Update("email", "changed-"+f.user.Email).Error; err != nil {
 		t.Fatal(err)

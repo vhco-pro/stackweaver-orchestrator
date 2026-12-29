@@ -352,7 +352,7 @@ func TestRunnerReadErrors_ClonePreservesCause(t *testing.T) {
 	for _, cause := range []error{errors.New("database read interrupted"), gorm.ErrRecordNotFound} {
 		_, err := h.cloneSourceFor(t.Context(), &models.WorkItem{}, &handoutGate{}, func(*repository.OrganizationScope) (*models.VCSConnection, error) {
 			return nil, fmt.Errorf("looking up VCS: %w", cause)
-		}, "fixture/repository", "main")
+		}, "fixture/repository", "main", nil)
 		if !errors.Is(err, cause) {
 			t.Errorf("clone error = %v, want preserved cause %v", err, cause)
 		}

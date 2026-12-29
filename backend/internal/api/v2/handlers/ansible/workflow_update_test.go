@@ -461,3 +461,73 @@ func TestWorkflowNodeUpdate_OmittedAttributesAreLeftAlone(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkflowNodeVerbosity_CreateAndUpdate(t *testing.T) {
+	f := setupWorkflowUpdate(t)
+	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.templateID).Update("verbosity", 2).Error; err != nil {
+		t.Fatalf("setting template verbosity: %v", err)
+	}
+	const detail = "the node's verbosity differs from the job template's. Set the node's verbosity to 0 to inherit the template's verbosity"
+	create := func(t *testing.T, verbosity int) (int, []byte) {
+		t.Helper()
+		return storedAsSentCall(t, f.router, http.MethodPost, "/api/v2/ansible/workflows/"+f.workflowID.String()+"/nodes", f.owner,
+			workflowDocument(t, "ansible-workflow-nodes", map[string]any{
+				"node-type": "job_template", "identifier": uuid.NewString(), "verbosity": verbosity,
+			}, map[string]string{"job-template": f.templateID}))
+	}
+	count := func(t *testing.T) int64 {
+		t.Helper()
+		var total int64
+		if err := f.db.Model(&models.AnsibleWorkflowNode{}).Where("workflow_id = ?", f.workflowID).Count(&total).Error; err != nil {
+			t.Fatalf("counting the workflow's nodes: %v", err)
+		}
+		return total
+	}
+	t.Run("create refuses a different value without storing a node", func(t *testing.T) {
+		before := count(t)
+		code, body := create(t, 3)
+		if code == http.StatusCreated {
+			created := createdResource(t, code, body)
+			t.Cleanup(func() { f.db.Delete(&models.AnsibleWorkflowNode{}, "id = ?", created.ID) })
+		}
+		assertBadRequest(t, code, body, detail)
+		if got := count(t); got != before {
+			t.Errorf("the workflow has %d nodes, want %d", got, before)
+		}
+	})
+	for _, verbosity := range []int{0, 2} {
+		code, body := create(t, verbosity)
+		created := createdResource(t, code, body)
+		t.Cleanup(func() { f.db.Delete(&models.AnsibleWorkflowNode{}, "id = ?", created.ID) })
+		if got := created.Attributes["verbosity"]; got != float64(verbosity) {
+			t.Errorf("creating with verbosity %d returned %v", verbosity, got)
+		}
+	}
+
+	code, body := create(t, 0)
+	created := createdResource(t, code, body)
+	t.Cleanup(func() { f.db.Delete(&models.AnsibleWorkflowNode{}, "id = ?", created.ID) })
+	path := "/api/v2/ansible/workflow-nodes/" + created.ID
+	read := func(t *testing.T) models.AnsibleWorkflowNode {
+		t.Helper()
+		var node models.AnsibleWorkflowNode
+		if err := f.db.First(&node, "id = ?", created.ID).Error; err != nil {
+			t.Fatalf("reading the edited node: %v", err)
+		}
+		return node
+	}
+	t.Run("edit refuses a different value without saving other attributes", func(t *testing.T) {
+		code, body := storedAsSentCall(t, f.router, http.MethodPatch, path, f.owner,
+			workflowDocument(t, "ansible-workflow-nodes", map[string]any{"verbosity": 3, "position-x": 60}, nil))
+		assertBadRequest(t, code, body, detail)
+		if node := read(t); node.Verbosity != 0 || node.PositionX != 0 {
+			t.Errorf("the refused edit stored verbosity %d and position-x %v", node.Verbosity, node.PositionX)
+		}
+	})
+	for _, verbosity := range []int{2, 0} {
+		f.patch(t, path, "ansible-workflow-nodes", map[string]any{"verbosity": verbosity})
+		if got := read(t).Verbosity; got != verbosity {
+			t.Errorf("editing to verbosity %d stored %d", verbosity, got)
+		}
+	}
+}

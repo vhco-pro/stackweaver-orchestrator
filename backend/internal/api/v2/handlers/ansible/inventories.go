@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -17,6 +18,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -148,13 +150,17 @@ func (h *InventoryHandler) approveRepository(c *gin.Context, before, after *mode
 	if !ok {
 		return false
 	}
-	id, err := h.repositoryID(c.Request.Context(), conn, after.VCSRepository)
+	name := after.VCSRepository
+	if after.VCSRepositoryCurrent != nil {
+		name = *after.VCSRepositoryCurrent
+	}
+	id, err := h.repositoryID(c.Request.Context(), conn, name)
 	if errors.Is(err, vcs.ErrNoRepositoryLookup) && conn.Provider == models.VCSProviderGit {
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
 			"A Generic Git connection can't approve a repository for a credential. Use an identity binding or connect through the GitHub or Azure DevOps integration.")
 		return false
 	}
-	if err != nil {
+	if err != nil || (after.VCSRepositoryID != nil && *after.VCSRepositoryID != id) {
 		logger.Warnf("Repository of inventory credential: %v", err)
 		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", fmt.Sprintf(
 			"The repository %s could not be read from its VCS provider, so its use of the credential cannot be approved. Check the repository's name and what the VCS connection may read.", after.VCSRepository))
@@ -307,14 +313,15 @@ type CreateInventoryRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name          string                    `json:"name" binding:"required"`
-			Description   string                    `json:"description"`
-			Type          string                    `json:"inventory-type"`
-			Source        string                    `json:"source"`
-			Variables     models.InventoryVariables `json:"variables"`
-			VCSRepository string                    `json:"vcs-repository"`
-			VCSBranch     string                    `json:"vcs-branch"`
-			InventoryPath string                    `json:"inventory-path"`
+			Name            string                    `json:"name" binding:"required"`
+			Description     string                    `json:"description"`
+			Type            string                    `json:"inventory-type"`
+			Source          string                    `json:"source"`
+			Variables       models.InventoryVariables `json:"variables"`
+			VCSRepositoryID *string                   `json:"vcs-repository-id,omitempty"`
+			VCSRepository   string                    `json:"vcs-repository"`
+			VCSBranch       string                    `json:"vcs-branch"`
+			InventoryPath   string                    `json:"inventory-path"`
 			// Constructed inventory fields
 			SourceVars              string   `json:"source-vars"`
 			ConstructedLimit        string   `json:"constructed-limit"`
@@ -353,13 +360,14 @@ type UpdateInventoryRequest struct {
 	Data struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			Name          *string                    `json:"name"`
-			Description   *string                    `json:"description"`
-			Source        *string                    `json:"source"`
-			Variables     *models.InventoryVariables `json:"variables"`
-			VCSRepository *string                    `json:"vcs-repository"`
-			VCSBranch     *string                    `json:"vcs-branch"`
-			InventoryPath *string                    `json:"inventory-path"`
+			Name            *string                    `json:"name"`
+			Description     *string                    `json:"description"`
+			Source          *string                    `json:"source"`
+			Variables       *models.InventoryVariables `json:"variables"`
+			VCSRepositoryID jsonapi.NotNull[string]    `json:"vcs-repository-id,omitempty"`
+			VCSRepository   *string                    `json:"vcs-repository"`
+			VCSBranch       *string                    `json:"vcs-branch"`
+			InventoryPath   *string                    `json:"inventory-path"`
 			// Constructed inventory fields
 			SourceVars              *string                   `json:"source-vars"`
 			ConstructedLimit        *string                   `json:"constructed-limit"`
@@ -480,6 +488,10 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 	if !bindInventory(c, &req) {
 		return
 	}
+	if req.Data.Type != "ansible-inventories" {
+		jsonapi.WriteWrongType(c, "ansible-inventories", req.Data.Type)
+		return
+	}
 
 	// Parse inventory type
 	invType := models.InventoryTypeStatic
@@ -511,6 +523,14 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 			return
 		}
 		vcsConnectionID = &vid
+	}
+
+	// Before the default project is made, so a refused create makes no project either (#1274, D3).
+	if err := h.inventoryService.CheckVariablesStorable(req.Data.Attributes.Variables); err != nil {
+		if !writeVariablesNotStorable(c, err) {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+		}
+		return
 	}
 
 	// Parse project ID if provided, otherwise use default project
@@ -567,6 +587,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		})
 	}
 
+	var repositoryEdit ansible.InventoryEdit
 	// Without a branch a VCS inventory follows its repository's default branch, read once here and
 	// stored by name (#1608).
 	if invType == models.InventoryTypeVCS {
@@ -575,21 +596,29 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		if !ok || !validateGitSource(c, conn, attrs.VCSRepository, attrs.VCSBranch) {
 			return
 		}
+		repositoryEdit.VCSBinding, ok = vcsbinding.Resolve(c, h.providers, conn, attrs.VCSRepository, attrs.VCSRepositoryID)
+		if !ok {
+			return
+		}
 		if attrs.VCSBranch == "" && attrs.VCSRepository != "" {
-			branch, ok := defaultBranchForWrite(c, h.providers, conn, attrs.VCSRepository, "vcs-branch")
+			branch, _, ok := defaultBranchForWrite(c, h.providers, conn, attrs.VCSRepository, nil)
 			if !ok {
 				return
 			}
 			attrs.VCSBranch = branch
 		}
 	}
-	if !h.approveRepository(c, nil, &models.AnsibleInventory{
+	after := &models.AnsibleInventory{
 		OrganizationID: org.ID, ProjectID: projectID, Type: invType, VCSConnectionID: vcsConnectionID,
 		VCSRepository: req.Data.Attributes.VCSRepository, CredentialID: credential.Credential.ID,
-	}, &credential) {
+	}
+	if repositoryEdit.VCSBinding != nil {
+		after.VCSRepositoryID, after.VCSRepositoryCurrent = repositoryEdit.VCSBinding.ID, repositoryEdit.VCSBinding.CurrentName
+	}
+	if !h.approveRepository(c, nil, after, &credential) {
 		return
 	}
-	edits = append(edits, credential)
+	edits = append(edits, credential, repositoryEdit)
 
 	inventory, err := h.inventoryService.CreateInventory(
 		org.ID,
@@ -608,7 +637,7 @@ func (h *InventoryHandler) Create(c *gin.Context) {
 		ansible.IdentityChange{Set: identitySet, ID: identityID},
 		edits...,
 	)
-	if apierror.ProjectNotFound(c, err) || writeCredentialRefusal(c, err) {
+	if apierror.ProjectNotFound(c, err) || writeCredentialRefusal(c, err) || writeVariablesNotStorable(c, err) {
 		return
 	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
@@ -821,6 +850,10 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 	if !bindInventory(c, &req) {
 		return
 	}
+	if req.Data.Type != "ansible-inventories" {
+		jsonapi.WriteWrongType(c, "ansible-inventories", req.Data.Type)
+		return
+	}
 	identityID, identitySet, ok := h.identityBinding(c, rbacInventory.Type, rbacInventory.OrganizationID, req.Data.Attributes.IdentityBindingID)
 	if !ok {
 		return
@@ -831,6 +864,11 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		return
 	}
 	launchRefresh.RequireRefresh = req.Data.Attributes.RequireRefresh
+
+	if req.Data.Attributes.VCSRepositoryID.Null {
+		jsonapi.WriteNullRefused(c, "data.attributes.vcs-repository-id", "omit the ID to keep the repository binding")
+		return
+	}
 
 	// Parse VCS connection ID if provided
 	var vcsConnectionID *uuid.UUID
@@ -872,34 +910,9 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		inputs, inputsKept = &ids, kept
 	}
 
-	// A repository changed without a branch, or a branch cleared, follows the default branch of
-	// the repository the inventory will have (#1608).
-	if attrs := &req.Data.Attributes; rbacInventory.Type == models.InventoryTypeVCS &&
-		leavesBranchToDefault(rbacInventory.VCSRepository, attrs.VCSRepository, attrs.VCSBranch) {
-		repo := rbacInventory.VCSRepository
-		if attrs.VCSRepository != nil {
-			repo = *attrs.VCSRepository
-		}
-		if repo != "" {
-			conn := h.storedVCSConnection(c.Request.Context(), rbacInventory)
-			if vcsConnectionID != nil {
-				named, ok := h.namedVCSConnection(c, rbacInventory.OrganizationID, rbacInventory.ProjectID, vcsConnectionID)
-				if !ok {
-					return
-				}
-				conn = named
-			}
-			branch, ok := defaultBranchForWrite(c, h.providers, conn, repo, "vcs-branch")
-			if !ok {
-				return
-			}
-			attrs.VCSBranch = &branch
-		}
-	}
-
 	attrs := &req.Data.Attributes
 	credential, ok := h.credentialEdit(c, user.ID, rbacInventory.ProjectID, req.Data.Relationships.Credential,
-		vcsConnectionID != nil || attrs.VCSRepository != nil || attrs.VCSBranch != nil || attrs.InventoryPath != nil)
+		vcsConnectionID != nil || attrs.VCSRepository != nil || attrs.VCSRepositoryID.Present || attrs.VCSBranch != nil || attrs.InventoryPath != nil)
 	if !ok {
 		return
 	}
@@ -917,9 +930,48 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 			*field.to = *field.from
 		}
 	}
+	var repositoryEdit ansible.InventoryEdit
+	if vcsConnectionID != nil || attrs.VCSRepository != nil || attrs.VCSRepositoryID.Present || connection.Clears() {
+		repositoryEdit.VCSBefore = rbacInventory
+	}
 	if after.Type == models.InventoryTypeVCS && !connection.Clears() {
 		conn, ok := h.namedVCSConnection(c, after.OrganizationID, after.ProjectID, after.VCSConnectionID)
-		if !ok || !validateGitSource(c, conn, after.VCSRepository, after.VCSBranch) {
+		if !ok {
+			return
+		}
+		if attrs.VCSRepositoryID.Present || after.VCSRepository != rbacInventory.VCSRepository ||
+			!reflect.DeepEqual(after.VCSConnectionID, rbacInventory.VCSConnectionID) {
+			repositoryEdit.VCSBinding, ok = vcsbinding.Resolve(c, h.providers, conn, after.VCSRepository, attrs.VCSRepositoryID.Pointer())
+			if !ok {
+				return
+			}
+			after.VCSRepositoryID, after.VCSRepositoryCurrent = repositoryEdit.VCSBinding.ID, repositoryEdit.VCSBinding.CurrentName
+		}
+		// A repository changed without a branch, or a branch cleared, follows the default
+		// branch of the repository the inventory will have (#1608).
+		if after.VCSRepository != "" && leavesBranchToDefault(rbacInventory.VCSRepository, attrs.VCSRepository, attrs.VCSBranch) {
+			repositoryEdit.VCSBefore = rbacInventory
+			name := after.VCSRepository
+			var tracked *defaultBranchBinding
+			if repositoryEdit.VCSBinding != nil && after.VCSRepositoryCurrent != nil {
+				name = *after.VCSRepositoryCurrent
+			}
+			if repositoryEdit.VCSBinding == nil && after.VCSRepositoryID != nil {
+				tracked = &defaultBranchBinding{
+					db: h.vcsConnectionRepo.DB(), resource: &models.AnsibleInventory{}, id: after.ID,
+					binding: vcs.RepositoryBinding{ID: after.VCSRepositoryID, ConfiguredName: name, CurrentName: after.VCSRepositoryCurrent},
+				}
+			}
+			branch, checkedName, ok := defaultBranchForWrite(c, h.providers, conn, name, tracked)
+			if !ok {
+				return
+			}
+			attrs.VCSBranch, after.VCSBranch = &branch, branch
+			if tracked != nil {
+				after.VCSRepositoryCurrent = &checkedName
+			}
+		}
+		if !validateGitSource(c, conn, after.VCSRepository, after.VCSBranch) {
 			return
 		}
 	}
@@ -934,8 +986,8 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
 		ConstructedInputs:       inputs,
 		ConstructedInputsKept:   inputsKept,
-	}, launchRefresh, credential)
-	if writeCredentialRefusal(c, err) {
+	}, launchRefresh, credential, repositoryEdit)
+	if writeCredentialRefusal(c, err) || writeVariablesNotStorable(c, err) || apierror.StateMutationConflict(c, err) {
 		return
 	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {
@@ -1414,6 +1466,7 @@ func (h *InventoryHandler) addSyncedVariables(c *gin.Context, resources ...*json
 	}
 	for i, resource := range resources {
 		resource.Attributes.SyncedVariables = synced[ids[i]]
+		resource.Attributes.SyncedVariablesDisplay = displayVariables(synced[ids[i]])
 	}
 	return true
 }
@@ -1426,7 +1479,8 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 		Description:             inv.Description,
 		InventoryType:           inv.Type,
 		Source:                  inv.Source,
-		Variables:               inv.Variables,
+		Variables:               shownVariables(inv.Variables),
+		VariablesDisplay:        displayVariables(inv.Variables),
 		LastSyncAt:              jsonapi.FormatTimePtr(inv.LastSyncAt),
 		LastSyncStatus:          inv.LastSyncStatus,
 		LastSyncError:           inv.LastSyncError,
@@ -1443,6 +1497,15 @@ func formatInventoryResponse(inv *models.AnsibleInventory) *jsonapi.Resource[Inv
 	// Add VCS fields if present
 	if inv.VCSConnectionID != nil {
 		attributes.VCSConnectionID = inv.VCSConnectionID.String()
+	}
+	attributes.Attributes = vcsbinding.Describe(inv.VCSRepository, inv.VCSConnectionID, inv.VCSRepositoryID, inv.VCSRepositoryCurrent, inv.VCSRepositoryStatus)
+	if inv.VCSConnectionID == nil {
+		if inv.VCSDetachedProvider != nil {
+			attributes.VCSProvider = string(*inv.VCSDetachedProvider)
+		}
+		if inv.VCSDetachedAccountName != nil {
+			attributes.VCSAccountName = *inv.VCSDetachedAccountName
+		}
 	}
 	attributes.VCSRepository = inv.VCSRepository
 	attributes.VCSBranch = inv.VCSBranch

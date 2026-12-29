@@ -101,24 +101,29 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 
 	var req struct {
 		Data struct {
+			Type       string `json:"type"`
 			Attributes struct {
-				Module        string              `json:"module" binding:"required"`
-				ModuleArgs    string              `json:"module-args"`
-				Limit         string              `json:"limit"`
-				ProjectID     string              `json:"project-id"`
-				CredentialID  string              `json:"credential-id"`
-				AgentPoolID   string              `json:"agent-pool-id"`
-				Verbosity     int                 `json:"verbosity"`
-				Forks         *int                `json:"forks" doc:"Parallelism for this command. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 400 with a source.pointer to /data/attributes/forks."`
-				BecomeEnabled bool                `json:"become-enabled"`
-				CheckMode     modeSwitch          `json:"check-mode" doc:"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400."`
-				DiffMode      modeSwitch          `json:"diff-mode" doc:"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400."`
-				ExtraVars     models.JobExtraVars `json:"extra-vars"`
+				Module        string                `json:"module" binding:"required"`
+				ModuleArgs    string                `json:"module-args"`
+				Limit         string                `json:"limit"`
+				ProjectID     string                `json:"project-id"`
+				CredentialID  string                `json:"credential-id"`
+				AgentPoolID   string                `json:"agent-pool-id"`
+				Verbosity     int                   `json:"verbosity"`
+				Forks         *int                  `json:"forks" doc:"Parallelism for this command. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 400 with a source.pointer to /data/attributes/forks."`
+				BecomeEnabled bool                  `json:"become-enabled"`
+				CheckMode     modeSwitch            `json:"check-mode" doc:"Runs the module with --check: it reports what it would change. command and shell are skipped unless they carry creates or removes, a module that does not support check mode may be skipped, and a module that ignores it can change the hosts. Absent means false. Any value but true or false, and a repeated member, answers 400."`
+				DiffMode      modeSwitch            `json:"diff-mode" doc:"Runs the module with --diff, which puts the changes a module reports, usually to files and templates, in the job's output. They show file contents to everyone who can read the job. Absent means false. Any value but true or false, and a repeated member, answers 400."`
+				ExtraVars     models.ExtraVariables `json:"extra-vars"`
 			} `json:"attributes"`
 		} `json:"data"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != ansibleJobsType {
+		jsonapi.WriteWrongType(c, ansibleJobsType, req.Data.Type)
 		return
 	}
 	attrs := req.Data.Attributes
@@ -261,7 +266,7 @@ func (h *AdHocHandler) RunCommand(c *gin.Context) {
 		BecomeEnabled: attrs.BecomeEnabled,
 		CheckMode:     attrs.CheckMode.Value,
 		DiffMode:      attrs.DiffMode.Value,
-		ExtraVars:     attrs.ExtraVars,
+		ExtraVars:     models.JobExtraVars(attrs.ExtraVars),
 		CreatedBy:     &user.ID,
 	})
 	// The service holds the project, the credentials, the pool, the limit, the arguments and the

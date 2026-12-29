@@ -256,10 +256,6 @@ const (
 // text is the detail of the 400 the caller reads.
 var errExtraVarsNotObject = errors.New("extra-vars must be a JSON object")
 
-// errExtraVarsUnreadable is the answer to an object with a value a job cannot be given, which is a
-// number out of range.
-var errExtraVarsUnreadable = errors.New("extra-vars holds a number that is out of range")
-
 // errWorkflowChanged is a write whose check no longer covers the workflow it would be stored in.
 var errWorkflowChanged = errors.New("the workflow changed while the request was checked. Try again")
 
@@ -267,29 +263,33 @@ var errWorkflowChanged = errors.New("the workflow changed while the request was 
 // the value its jsonb column stores. The empty string clears the variables: it becomes the empty
 // object, which is what a row created without any holds.
 //
-// Anything else must decode to a JSON object, and errExtraVarsNotObject is returned when it does
-// not. Text that is not JSON would be refused by the column, which the caller would read as a
-// 500; a list, a string, a number or null would be stored and then dropped without a word when
-// the workflow runs, because the engine decodes the column into a map and discards the error.
-func extraVarsColumn(attr string) (datatypes.JSON, error) {
+// Anything else must decode to a JSON object. The raw text is kept for the JSONB column.
+func extraVarsColumn(attr string) (datatypes.JSON, models.ExtraVariables, error) {
 	if attr == "" {
-		return datatypes.JSON("{}"), nil
+		return datatypes.JSON("{}"), nil, nil
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(attr), &object); err != nil || object == nil {
-		// A nil map after a clean decode is the JSON null.
-		return nil, errExtraVarsNotObject
+	var object models.ExtraVariables
+	if err := object.UnmarshalJSON([]byte(attr)); err != nil || object == nil {
+		return nil, nil, errExtraVarsNotObject
 	}
-	if _, err := ansible.DecodeVariables([]byte(attr)); err != nil {
-		return nil, errExtraVarsUnreadable
-	}
-	return datatypes.JSON(attr), nil
+	return datatypes.JSON(attr), object, nil
 }
 
-// refuseExtraVars answers a request whose `extra-vars` attribute extraVarsColumn refused.
-func refuseExtraVars(c *gin.Context, err error) {
-	jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
-		jsonapi.PointedDetail{Pointer: attributePointer("extra-vars"), Detail: err.Error()})
+// extraVarsForWrite keeps the string attribute's JSON and checks it before any write.
+func (h *WorkflowHandler) extraVarsForWrite(c *gin.Context, attr string) (datatypes.JSON, models.ExtraVariables, bool) {
+	raw, vars, err := extraVarsColumn(attr)
+	if err != nil {
+		jsonapi.WritePointedErrors(c, http.StatusBadRequest, jsonapi.TitleBadRequest,
+			jsonapi.PointedDetail{Pointer: attributePointer("extra-vars"), Detail: err.Error()})
+		return nil, nil, false
+	}
+	if err := models.CheckStorable(h.workflowRepo.DB().WithContext(c.Request.Context()), models.InventoryVariables(vars)); err != nil {
+		if !writeExtraVarsNotStorable(c, err) {
+			apierror.Internal(c, "Checking extra variables", err)
+		}
+		return nil, nil, false
+	}
+	return raw, vars, true
 }
 
 // referentsAccepted answers the request when err, the result of checking what a row names, is
@@ -434,9 +434,8 @@ func (h *WorkflowHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, "name is required")
 		return
 	}
-	extraVars, err := extraVarsColumn(req.Data.Attributes.ExtraVars)
-	if err != nil {
-		refuseExtraVars(c, err)
+	extraVars, _, ok := h.extraVarsForWrite(c, req.Data.Attributes.ExtraVars)
+	if !ok {
 		return
 	}
 
@@ -588,6 +587,10 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
 		return
 	}
+	if req.Data.Type != "ansible-workflows" {
+		jsonapi.WriteWrongType(c, "ansible-workflows", req.Data.Type)
+		return
+	}
 
 	// The two attributes that can be refused are checked before the lock is taken, so a refused
 	// document leaves the row exactly as it was.
@@ -597,13 +600,13 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 		return
 	}
 	columns := map[string]any{}
+	var sentExtraVars models.ExtraVariables
 	if attrs.ExtraVars != nil {
-		extraVars, err := extraVarsColumn(*attrs.ExtraVars)
-		if err != nil {
-			refuseExtraVars(c, err)
+		raw, vars, ok := h.extraVarsForWrite(c, *attrs.ExtraVars)
+		if !ok {
 			return
 		}
-		columns["extra_vars"] = extraVars
+		columns["extra_vars"], sentExtraVars = raw, vars
 	}
 	if attrs.Name != nil {
 		columns["name"] = *attrs.Name
@@ -637,19 +640,12 @@ func (h *WorkflowHandler) Update(c *gin.Context) {
 	reachesTemplates := attrs.ExtraVars != nil || limitChanges
 	checked := map[uuid.UUID]bool{}
 	if reachesTemplates {
-		var vars map[string]any
-		if attrs.ExtraVars != nil {
-			if vars, err = ansible.DecodeVariables([]byte(*attrs.ExtraVars)); err != nil {
-				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
-				return
-			}
-		}
 		nodes, err := h.workflowRepo.ListNodesByWorkflow(id)
 		if err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Failed to load workflow nodes")
 			return
 		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{vars}, attributePointer("extra-vars"), nil, ansible.CheckLaunchVariables) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, nodes, []map[string]any{sentExtraVars}, attributePointer("extra-vars"), nil, ansible.CheckLaunchVariables) {
 			return
 		}
 		if limitChanges {
@@ -800,9 +796,8 @@ func (h *WorkflowHandler) CreateNode(c *gin.Context) {
 		return
 	}
 
-	extraVars, err := extraVarsColumn(req.Data.Attributes.ExtraVars)
-	if err != nil {
-		refuseExtraVars(c, err)
+	extraVars, _, ok := h.extraVarsForWrite(c, req.Data.Attributes.ExtraVars)
+	if !ok {
 		return
 	}
 	// A node of a type the engine does not know is never started and never finished, so the
@@ -1036,17 +1031,21 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 	if !bindNodeWrite(c, &req) {
 		return
 	}
+	if req.Data.Type != "ansible-workflow-nodes" {
+		jsonapi.WriteWrongType(c, "ansible-workflow-nodes", req.Data.Type)
+		return
+	}
 
 	rel := req.Data.Relationships.InventorySource
 	attrs := req.Data.Attributes
 	columns := map[string]any{}
+	var sentExtraVars models.ExtraVariables
 	if attrs.ExtraVars != nil {
-		extraVars, err := extraVarsColumn(*attrs.ExtraVars)
-		if err != nil {
-			refuseExtraVars(c, err)
+		raw, vars, ok := h.extraVarsForWrite(c, *attrs.ExtraVars)
+		if !ok {
 			return
 		}
-		columns["extra_vars"] = extraVars
+		columns["extra_vars"], sentExtraVars = raw, vars
 	}
 	if attrs.PositionX != nil {
 		columns["position_x"] = *attrs.PositionX
@@ -1075,14 +1074,7 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 	runsDifferently := attrs.ExtraVars != nil || attrs.Limit != nil || attrs.Tags != nil || attrs.SkipTags != nil ||
 		attrs.Verbosity != nil || attrs.AllParentsMustConverge != nil
 	if runsDifferently {
-		var sent map[string]any
-		if attrs.ExtraVars != nil {
-			if sent, err = ansible.DecodeVariables([]byte(*attrs.ExtraVars)); err != nil {
-				jsonapi.WriteError(c, http.StatusBadRequest, jsonapi.TitleBadRequest, err.Error())
-				return
-			}
-		}
-		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sent}, attributePointer("extra-vars"), nil, ansible.CheckLaunchVariables) {
+		if !h.authorizeNodeTemplates(c, user.ID, workflow, []models.AnsibleWorkflowNode{*node}, []map[string]any{sentExtraVars}, attributePointer("extra-vars"), nil, ansible.CheckLaunchVariables) {
 			return
 		}
 		// Only values this request sends are held to the template's flags, so a node whose template
@@ -1092,6 +1084,9 @@ func (h *WorkflowHandler) UpdateNode(c *gin.Context) {
 			candidate.ExtraVars = datatypes.JSON(*attrs.ExtraVars)
 		}
 		candidate.Limit, candidate.Tags, candidate.SkipTags = deref(attrs.Limit), deref(attrs.Tags), deref(attrs.SkipTags)
+		if attrs.Verbosity != nil {
+			candidate.Verbosity = *attrs.Verbosity
+		}
 		unread, ok := h.unreadTemplates(c, user.ID, *node)
 		if !ok || !promptsAccepted(c, h.engine.CheckNodePrompts(&candidate, workflow.Limit, node.JobTemplate != nil && unread[node.JobTemplate.ID]), attributePointer, "Failed to update node") {
 			return

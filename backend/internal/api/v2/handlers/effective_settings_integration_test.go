@@ -224,8 +224,10 @@ func TestEffectiveSettings_JobTemplatePoolName(t *testing.T) {
 			var doc struct {
 				Data struct {
 					Attributes struct {
-						AgentPoolID   EffectiveSetting[string] `json:"agent-pool-id"`
-						AgentPoolName *string                  `json:"agent-pool-name"`
+						AgentPoolID struct {
+							EffectiveSetting[string]
+							Name *string `json:"name"`
+						} `json:"agent-pool-id"`
 					} `json:"attributes"`
 				} `json:"data"`
 			}
@@ -236,11 +238,28 @@ func TestEffectiveSettings_JobTemplatePoolName(t *testing.T) {
 			if attrs.AgentPoolID.Value != tc.pool.ID.String() || attrs.AgentPoolID.Level == nil || *attrs.AgentPoolID.Level != "job-template" {
 				t.Errorf("effective pool settings = %s, want pool %s at the job-template level", rec.Body.String(), tc.pool.ID)
 			}
-			if tc.name == nil && attrs.AgentPoolName != nil {
-				t.Errorf("agent-pool-name = %q for a pool from another organization", *attrs.AgentPoolName)
+			if tc.name == nil && attrs.AgentPoolID.Name != nil {
+				t.Errorf("agent-pool-id name = %q for a pool from another organization", *attrs.AgentPoolID.Name)
 			}
-			if tc.name != nil && (attrs.AgentPoolName == nil || *attrs.AgentPoolName != *tc.name) {
-				t.Errorf("agent-pool-name missing or wrong in %s, want %q", rec.Body.String(), *tc.name)
+			if tc.name != nil && (attrs.AgentPoolID.Name == nil || *attrs.AgentPoolID.Name != *tc.name) {
+				t.Errorf("agent-pool-id name missing or wrong in %s, want %q", rec.Body.String(), *tc.name)
+			}
+			// The provider decodes every attribute as one resolved setting.
+			var resolved struct {
+				Data struct {
+					Attributes map[string]struct {
+						Value any     `json:"value"`
+						Level *string `json:"level"`
+					} `json:"attributes"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resolved); err != nil {
+				t.Fatalf("decoding every attribute as a value and a level: %v", err)
+			}
+			for name, setting := range resolved.Data.Attributes {
+				if setting.Level == nil {
+					t.Errorf("%s has no level in %s", name, rec.Body.String())
+				}
 			}
 		})
 	}

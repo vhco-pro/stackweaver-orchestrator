@@ -121,7 +121,7 @@ func TestCallback_DecisionLog(t *testing.T) {
 		{"a missing template", uuid.New(), callbackKey, http.StatusNotFound, "refused", "not found"},
 		{"a disabled template", f.template(t, one, func(m *models.AnsibleJobTemplate) { m.Disabled = true }).ID, callbackKey, http.StatusConflict, "refused", "disabled"},
 		{"a connection variable", f.template(t, one, func(m *models.AnsibleJobTemplate) {
-			m.ExtraVars = models.InventoryVariables{"ansible_port": 2222}
+			m.ExtraVars = models.ExtraVariables{"ansible_port": 2222}
 		}).ID, callbackKey, http.StatusConflict, "refused", "ansible_port"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

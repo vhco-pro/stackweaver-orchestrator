@@ -204,15 +204,11 @@ func (h *OrganizationHandlerV2) storageLimitCheck(c *gin.Context, orgName, attri
 	}
 }
 
-// applyOrgLevelRefs sets the organization's run images, identity binding and cache bound, answering
+const invalidCacheSizeLimit = "cache-size-limit must be zero (the deployment's) or a positive number of bytes"
+
+// applyOrgLevelRefs sets the organization's run images and identity binding, answering
 // a detail when one is invalid. Creating an organization sets none: it has no image or binding yet.
 func (h *OrganizationHandlerV2) applyOrgLevelRefs(org *models.Organization, attrs *OrganizationAttributes) (string, bool, error) {
-	if attrs.CacheSizeLimit != nil {
-		if *attrs.CacheSizeLimit < 0 {
-			return "cache-size-limit must be zero (the deployment's) or a positive number of bytes", false, nil
-		}
-		org.CacheSizeLimit = *attrs.CacheSizeLimit
-	}
 	if !attrs.TofuRunImageID.Present && !attrs.AnsibleRunImageID.Present && !attrs.IdentityBindingID.Present {
 		return "", true, nil
 	}
@@ -896,11 +892,9 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	if !applyRunTimeout(c, "Invalid Attribute", &org.RunTimeout, attrs.RunTimeout) {
 		return
 	}
-	if check := h.storageLimitCheck(c, org.Name, "cache-size-limit", attrs.CacheSizeLimit, settings.DeploymentCacheSizeLimit(os.Getenv)); check != nil {
-		if err := check(org.CacheSizeLimit); err != nil {
-			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", err.Error())
-			return
-		}
+	if attrs.CacheSizeLimit != nil && *attrs.CacheSizeLimit < 0 {
+		jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Invalid Attribute", invalidCacheSizeLimit)
+		return
 	}
 	var registryStorageLimit *int64
 	if !attrs.RegistryStorageLimit.Null {
@@ -941,7 +935,14 @@ func (h *OrganizationHandlerV2) Update(c *gin.Context) {
 	edit := repository.OrganizationEdit{
 		DecidesStoredCredentials: attrs.AllowStoredVCSCredentialsOnAgentPools != nil,
 		DecidesRetention:         attrs.DeletionRetentionDays != nil,
+		CacheSizeLimit:           attrs.CacheSizeLimit,
 		RegistryStorageLimit:     registryStorageLimit,
+	}
+	if check := h.storageLimitCheck(c, org.Name, "cache-size-limit", attrs.CacheSizeLimit, settings.DeploymentCacheSizeLimit(os.Getenv)); check != nil {
+		edit.ValidateCacheSizeLimit = func(stored int64) error {
+			limitRefusal = check(stored)
+			return limitRefusal
+		}
 	}
 	if check := h.storageLimitCheck(c, org.Name, "registry-storage-limit", registryStorageLimit, settings.DeploymentRegistryStorageLimit(os.Getenv)); check != nil {
 		edit.ValidateRegistryStorageLimit = func(stored int64) error {

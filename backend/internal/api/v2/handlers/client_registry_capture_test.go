@@ -55,7 +55,7 @@ func TestClientRegistryCapture_RetriesARefusedUpload(t *testing.T) {
 	defer cancel()
 	client := executor.NewClient(srv.URL, "wi", f.runnerA2.ID.String())
 	archive := moduleTarballWithAsset(t, 4<<20)
-	if err := client.UploadSnapshot(ctx, item.ID, captureCommit, runnercontract.CaptureManifest{}, archive); err != nil {
+	if err := client.UploadSnapshot(ctx, item.ID, captureCommit, "", runnercontract.CaptureManifest{}, archive); err != nil {
 		t.Errorf("uploading a capture through a busy replica: %v", err)
 	}
 	select {

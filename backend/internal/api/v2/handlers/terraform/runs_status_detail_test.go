@@ -23,7 +23,7 @@ func TestRunStatusDetailAttributes(t *testing.T) {
 	}
 	check := func(detail, expires string) {
 		t.Helper()
-		attrs := autoApplyAttributeJSON(t, formatRunResponse(run, nil, nil, nil).Attributes)
+		attrs := autoApplyAttributeJSON(t, formatRunResponse(run, nil, nil, nil, nil).Attributes)
 		if string(attrs["status-detail"]) != detail || string(attrs["plan-expires-at"]) != expires {
 			t.Errorf("status-detail and plan-expires-at = %s, %s, want %s, %s", attrs["status-detail"], attrs["plan-expires-at"], detail, expires)
 		}
@@ -39,12 +39,15 @@ func TestRunStatusDetailAttributes(t *testing.T) {
 func TestAutoApplyStockAttributeShape(t *testing.T) {
 	run := &models.Run{Operation: models.RunOperationPlanAndApply, Status: models.RunStatusPlanned, AutoApply: true}
 	workspace := &models.Workspace{Name: "example", AutoApply: true, ExecutionMode: "remote", VCSRepository: "example/infra"}
-	runAttrs := autoApplyAttributeJSON(t, formatRunResponse(run, nil, nil, nil).Attributes)
+	runAttrs := autoApplyAttributeJSON(t, formatRunResponse(run, nil, nil, nil, nil).Attributes)
 	workspaceAttrs := autoApplyAttributeJSON(t, formatWorkspaceResponse(workspace).Attributes)
 	delete(runAttrs, "status-detail")
 	delete(runAttrs, "plan-expires-at")
 	delete(workspaceAttrs, "auto-apply-policy")
 	delete(workspaceAttrs, "plan-expiry-hours")
+	// The native repository metadata is covered by the repository identity API tests.
+	delete(workspaceAttrs, "vcs-repository-current")
+	delete(workspaceAttrs, "vcs-status")
 	got, err := json.MarshalIndent(map[string]any{"run": runAttrs, "workspace": workspaceAttrs}, "", "  ")
 	if err != nil {
 		t.Fatal(err)

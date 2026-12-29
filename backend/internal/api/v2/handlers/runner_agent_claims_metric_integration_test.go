@@ -195,6 +195,15 @@ func TestClaimsMetric_CountsWhatWasCommitted(t *testing.T) {
 	t.Run("a capture that uploaded nothing", func(t *testing.T) {
 		f := setupClaimsFixture(t)
 		run, _ := f.seedStart(t, startRouteCases[2])
+		stage := models.TaskStage{RunID: run, Stage: models.TaskStagePostPlan}
+		if err := f.db.Create(&stage).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := f.db.Delete(&models.TaskStage{}, "id = ?", stage.ID).Error; err != nil {
+				t.Errorf("deleting fixture stage: %v", err)
+			}
+		})
 		id, _, token := f.startCompletion(t, startRouteCases[1])
 		if err := f.db.Model(&models.WorkItem{}).Where("id = ?", id).Updates(map[string]any{
 			"kind": models.WorkItemConfigurationSnapshot, "run_id": run, "inventory_id": nil,
@@ -204,6 +213,15 @@ func TestClaimsMetric_CountsWhatWasCommitted(t *testing.T) {
 		f.complete(t, token.Token, id, http.StatusOK, runnercontract.JobCompleteRequest{Status: "completed"})
 		if got := f.state(t, "work_items", id).Status; got != models.WorkItemStatusFailed {
 			t.Fatalf("the capture is %s, want it failed: the run has no configuration", got)
+		}
+		if got := f.state(t, "runs", run).Status; got != string(models.RunStatusErrored) {
+			t.Fatalf("run status = %s, want errored", got)
+		}
+		if err := f.db.First(&stage, "id = ?", stage.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if stage.Status != models.TaskStageStatusCanceled {
+			t.Errorf("failed capture left stage %s, want canceled", stage.Status)
 		}
 		f.want(t, "after the report", map[string]float64{"work_item failed": 1})
 	})

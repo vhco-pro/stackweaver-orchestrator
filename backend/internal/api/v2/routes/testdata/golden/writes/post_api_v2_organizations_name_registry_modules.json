@@ -37,6 +37,10 @@
                 "provider": {
                   "type": "string"
                 },
+                "vcs-repository-id": {
+                  "type": "string",
+                  "nullable": true
+                },
                 "vcs_connection_id": {
                   "nullable": true
                 },

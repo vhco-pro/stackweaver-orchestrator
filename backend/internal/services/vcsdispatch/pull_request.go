@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/core/models"
@@ -15,10 +17,11 @@ import (
 
 // PullRequestChange describes a pull request delivery or a change seen by the poller.
 type PullRequestChange struct {
-	Targets    []Target
-	Provider   models.VCSProvider
-	Repository string // owner/name, or project/name on Azure DevOps
-	BaseBranch string
+	Targets      []Target
+	Provider     models.VCSProvider
+	Repository   string // owner/name, or project/name on Azure DevOps
+	RepositoryID string
+	BaseBranch   string
 	// DefaultBranch is the repository's default branch, empty when the source of the change did not name it.
 	DefaultBranch        string
 	HeadBranch           string
@@ -46,7 +49,7 @@ func (d *Dispatcher) CancelPullRequestPlans(ctx context.Context, c PullRequestCh
 	if c.CloseAlreadyRecorded && !canceled && err == nil {
 		return nil
 	}
-	d.record(byOrg, Event{
+	d.recordWithContext(ctx, byOrg, Event{
 		Type: "pull_request", Provider: c.Provider, Repository: c.Repository, Branch: c.BaseBranch, Commit: c.HeadCommit,
 		Source: c.Source, Payload: c.Payload,
 	}, func(r *Reached) (string, string) {
@@ -62,7 +65,8 @@ func (d *Dispatcher) cancelPullRequestPlans(ctx context.Context, c PullRequestCh
 	if len(c.Targets) == 0 || c.Repository == "" || c.Number <= 0 {
 		return false, nil
 	}
-	workspaces, err := d.Workspaces.ListByVCSRepository(ctx, c.Provider, c.Repository)
+	conns := connections(c.Targets, current)
+	workspaces, err := d.Workspaces.ListByRepositoryDelivery(ctx, c.Provider, c.Repository, c.RepositoryID, slices.Collect(maps.Keys(conns)))
 	if err != nil {
 		for _, org := range byOrg.orgs {
 			r := byOrg.reach[org]
@@ -72,7 +76,7 @@ func (d *Dispatcher) cancelPullRequestPlans(ctx context.Context, c PullRequestCh
 	}
 	canceled := false
 	var errs []error
-	for _, ws := range d.KeepWorkspaces(workspaces, connections(c.Targets, current)) {
+	for _, ws := range d.KeepWorkspacesWithContext(ctx, workspaces, conns) {
 		r := byOrg.of(*ws.VCSConnectionID)
 		captureCtx, cancel := d.captureTime(ctx)
 		changed, matched, err := d.cancelWorkspacePullRequestPlans(captureCtx, &ws, c, keepBranch)
@@ -131,11 +135,21 @@ func (d *Dispatcher) PullRequest(ctx context.Context, c PullRequestChange) (reac
 	}
 	workspaces, skipped, ignored, err := d.pullRequestWorkspaces(ctx, &c)
 	if len(skipped) > 0 {
-		// Every run is queued first, and nobody waits for these: each is a call to the provider.
-		defer func() { go d.postUntriggeredStatuses(context.WithoutCancel(ctx), skipped, &c) }()
+		// Queue the runs first. Polls must finish these checks before saving the revision.
+		defer func() {
+			if c.Source == models.VCSChangeSourcePoll {
+				err = errors.Join(err, d.postUntriggeredStatuses(ctx, skipped, &c))
+				return
+			}
+			go func() {
+				if err := d.postUntriggeredStatuses(context.WithoutCancel(ctx), skipped, &c); err != nil {
+					logger.Warnf("Posting the passing statuses of pull request #%d: %v", c.Number, err)
+				}
+			}()
+		}()
 	}
 	if ignored != "" {
-		d.record(byOrg, event, func(r *Reached) (string, string) { return r.withFailures("ignored", ignored) })
+		d.recordWithContext(ctx, byOrg, event, func(r *Reached) (string, string) { return r.withFailures("ignored", ignored) })
 		return byOrg.total(), ignored, errors.Join(append(errs, err)...)
 	}
 
@@ -144,6 +158,7 @@ func (d *Dispatcher) PullRequest(ctx context.Context, c PullRequestChange) (reac
 		run, created, err := d.QueueRun(ctx, &ws, Capture{
 			Commit: c.HeadCommit, FetchRef: c.FetchRef, Committer: c.Author,
 			Branch: c.BaseBranch, IsDefaultBranch: c.BaseBranch == c.DefaultBranch,
+			RepositoryID: c.RepositoryID,
 			SourceBranch: c.HeadBranch, PRNumber: c.Number, Speculative: true,
 		}, supersedeSpeculative(&ws, c.HeadBranch, c.Number))
 		if errors.Is(err, repository.ErrCaptureLinkChanged) {
@@ -167,7 +182,7 @@ func (d *Dispatcher) PullRequest(ctx context.Context, c PullRequestChange) (reac
 	if c.Provider == models.VCSProviderGitHub {
 		event.Branch = c.HeadBranch
 	}
-	d.record(byOrg, event, func(r *Reached) (string, string) {
+	d.recordWithContext(ctx, byOrg, event, func(r *Reached) (string, string) {
 		if len(r.Workspaces) == 0 {
 			return r.withFailures("ignored", fmt.Sprintf("PR #%d: no workspace triggered", c.Number))
 		}
@@ -179,7 +194,8 @@ func (d *Dispatcher) PullRequest(ctx context.Context, c PullRequestChange) (reac
 // pullRequestWorkspaces are the workspaces a pull request plans in, or why there are none. skipped are
 // those that only the path rules left out, whose organization may ask for a passing status.
 func (d *Dispatcher) pullRequestWorkspaces(ctx context.Context, c *PullRequestChange) (workspaces, skipped []models.Workspace, ignored string, err error) {
-	found, err := d.PullRequestWorkspaces(c.Provider, c.Repository, c.BaseBranch, c.BaseBranch == c.DefaultBranch)
+	conns := connections(c.Targets, current)
+	found, err := d.Workspaces.MatchRepositoryDelivery(ctx, c.Provider, c.Repository, c.RepositoryID, c.BaseBranch, slices.Collect(maps.Keys(conns)), c.BaseBranch == c.DefaultBranch, true)
 	if err != nil {
 		logger.Errorf("Finding the workspaces of %s@%s: %v", c.Repository, c.BaseBranch, err)
 		return nil, nil, "The workspaces of this repository and branch could not be read", repeatable(err)
@@ -187,7 +203,7 @@ func (d *Dispatcher) pullRequestWorkspaces(ctx context.Context, c *PullRequestCh
 	if d.WorkspacesLoaded != nil {
 		d.WorkspacesLoaded(found)
 	}
-	found = d.KeepWorkspaces(found, connections(c.Targets, current))
+	found = d.KeepWorkspacesWithContext(ctx, found, conns)
 	if len(found) == 0 {
 		return nil, nil, "No workspaces with speculative plans enabled", nil
 	}

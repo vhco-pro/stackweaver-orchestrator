@@ -87,8 +87,12 @@
         "description": "Recorded by the golden write harness",
         "name": "webservers-eu",
         "synced-variables": {},
+        "synced-variables-display": {},
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {
+          "region": "eu-west-1"
+        },
+        "variables-display": {
           "region": "eu-west-1"
         }
       },

@@ -27,10 +27,9 @@ type Claim struct {
 	held map[uuid.UUID]string // the commit owed, by checkpoint
 }
 
-// Claim starts a claim that holds nothing yet. It outlasts the cancellation of ctx, because the
-// dispatch may.
+// Claim starts a claim that holds nothing yet. The caller supplies the context for checkpoint
+// writes, including completion and release.
 func (d *Dispatcher) Claim(ctx context.Context) *Claim {
-	ctx = context.WithoutCancel(ctx)
 	beat, stop := context.WithCancel(ctx)
 	c := &Claim{polls: d.Polls, ctx: ctx, stop: stop, done: make(chan struct{}), held: map[uuid.UUID]string{}}
 	go c.renew(beat)

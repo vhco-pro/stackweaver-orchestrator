@@ -340,7 +340,7 @@ func TestPRStatusPollIsolatesUnreadablePlan(t *testing.T) {
 			create(nextCV, func() any { return nextCV.ID })
 			next := &models.Run{WorkspaceID: workspaceID, ConfigurationVersionID: &nextCV.ID, Status: models.RunStatusPlanned, Operation: models.RunOperationPlanOnly}
 			create(next, func() any { return next.ID })
-			state, description, ok, err := aggregateCommitStatus(t.Context(), runs, nextCV, conn, org.ID)
+			state, description, ok, err := aggregateCommitStatus(t.Context(), runs, nextCV, conn, org.ID, nil)
 			if err != nil || !ok || state != vcs.StatusStateSuccess || description != "All 1 workspace plans passed" {
 				t.Errorf("aggregate = %s, %q, %t, %v; want one passing workspace plan", state, description, ok, err)
 			}

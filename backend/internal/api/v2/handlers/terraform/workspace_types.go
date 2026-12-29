@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/capturemanifest"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/core/models"
 )
 
@@ -27,6 +28,7 @@ type VCSRepoRequest struct {
 
 // WorkspaceVCSUpdateAttributes distinguishes omitted repository settings from explicit clears.
 type WorkspaceVCSUpdateAttributes struct {
+	VCSRepositoryID jsonapi.NotNull[string]          `json:"vcs-repository-id,omitempty"`
 	VCSConnectionID jsonapi.Nullable[uuid.UUID]      `json:"vcs-connection-id,omitempty"`
 	VCSProvider     *string                          `json:"vcs-provider,omitempty"`
 	VCSRepository   *string                          `json:"vcs-repository,omitempty"`
@@ -62,6 +64,7 @@ type WorkspacePermissions struct {
 	CanManageTeamAccess bool `json:"can-manage-team-access"`
 	CanUpdate           bool `json:"can-update"`
 	CanDestroy          bool `json:"can-destroy"`
+	CanQueueApply       bool `json:"can-queue-apply"`
 	CanQueueDestroy     bool `json:"can-queue-destroy"`
 	CanQueueRun         bool `json:"can-queue-run"`
 	CanUpdateVariable   bool `json:"can-update-variable"`
@@ -94,6 +97,7 @@ type WorkspaceSettingOverwritesRequest struct {
 // pointers (JSON null when unset); SourceName, SourceURL, RunTimeout, VCSConnectionID,
 // VCSAccountName, AgentPoolName and LockedAt appear only when set.
 type WorkspaceAttributes struct {
+	vcsbinding.Attributes
 	Name                    string            `json:"name"`
 	TerraformVersion        string            `json:"terraform-version"`
 	WorkingDirectory        string            `json:"working-directory"`
@@ -316,10 +320,11 @@ type RunAttributes struct {
 // RunRelationships: workspace always; the rest appear per operation and phase, preserved from
 // the map builder (plan/apply ids equal the run id by design).
 type RunRelationships struct {
-	Workspace            jsonapi.Relationship  `json:"workspace"`
-	ConfigurationVersion *jsonapi.Relationship `json:"configuration-version,omitempty"`
-	Plan                 *jsonapi.Relationship `json:"plan,omitempty"`
-	Apply                *jsonapi.Relationship `json:"apply,omitempty"`
+	TaskStages           *jsonapi.ManyRelationship `json:"task-stages,omitempty"`
+	Workspace            jsonapi.Relationship      `json:"workspace"`
+	ConfigurationVersion *jsonapi.Relationship     `json:"configuration-version,omitempty"`
+	Plan                 *jsonapi.Relationship     `json:"plan,omitempty"`
+	Apply                *jsonapi.Relationship     `json:"apply,omitempty"`
 }
 
 // PhaseStatusTimestamps is the shared status-timestamps block of a plan or apply resource;
@@ -401,7 +406,7 @@ type ConfigurationVersionAttributes struct {
 	AutoQueueRuns bool                              `json:"auto-queue-runs"`
 	Speculative   bool                              `json:"speculative"`
 	CreatedAt     string                            `json:"created-at"`
-	UpdatedAt     string                            `json:"updated-at"`
+	UpdatedAt     string                            `json:"updated-at,omitempty"`
 	// The submodules and Git LFS pointers of the capture that filled the version (#1628, D7). TFE has
 	// no such attributes, and its clients ignore them.
 	capturemanifest.Members
@@ -464,8 +469,7 @@ type StateVersionResourceAttributes struct {
 	InstanceCount int    `json:"instance-count"`
 }
 
-// StateVersionOutputAttributes is one materialized output. Value is a decoded JSON value, because
-// outputs carry whatever shape Terraform produced. Type is TFE's short name (outputShortType), which
+// StateVersionOutputAttributes is one materialized output. Value carries the JSON shape Terraform produced. Type is TFE's short name (outputShortType), which
 // go-tfe decodes into a string; DetailedType is the full type as the state file records it, which
 // the CLI needs to rebuild the value. Both appear only when the state recorded a type, except that a
 // sensitive output whose value is withheld always has the DetailedType "dynamic".

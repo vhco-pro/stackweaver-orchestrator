@@ -46,7 +46,7 @@ func TestAgentPoolDelete_LosingConcurrentDeleteIsNotFound(t *testing.T) {
 	}
 }
 
-func TestAgentPoolDelete_LegacyRunnerPreservesRefusal(t *testing.T) {
+func TestAgentPoolDelete_LegacyRunnerConflicts(t *testing.T) {
 	f := setupPlatformAdminFixture(t)
 	pool := &models.AgentPool{ID: uuid.New(), OrganizationID: f.orgA.ID, Name: "legacy-pdel-" + f.sfx}
 	if err := f.db.Create(pool).Error; err != nil {
@@ -70,8 +70,8 @@ func TestAgentPoolDelete_LegacyRunnerPreservesRefusal(t *testing.T) {
 
 	path := "/api/v2/agent-pools/" + pool.ID.String()
 	recorder := platformAdminCall(t, router, http.MethodDelete, path, browserAs(f.owner), "")
-	if recorder.Code != http.StatusInternalServerError || !strings.Contains(recorder.Body.String(), "Failed to delete agent pool") {
-		t.Fatalf("delete pool with legacy runner = %d %s, want existing refusal", recorder.Code, recorder.Body.String())
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "Agent pool still has launchers") {
+		t.Fatalf("delete pool with legacy runner = %d %s, want 409 naming the runners", recorder.Code, recorder.Body.String())
 	}
 	if err := f.db.Where("id = ?", runner.ID).Delete(&models.Runner{}).Error; err != nil {
 		t.Fatal(err)

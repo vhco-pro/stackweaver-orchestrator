@@ -238,9 +238,6 @@ func TestWorkspaceProjectMoveRefusals(t *testing.T) {
 			}
 		})
 	}
-	t.Run("project-limited VCS connection", func(t *testing.T) {
-		t.Skip("Pending docs/internal/plans/features/vcs/project-limited-vcs-connections.md")
-	})
 	t.Run("binding's allowed projects", func(t *testing.T) {
 		t.Skip("Pending docs/internal/plans/infrastructure/runners/scoped-cloud-identities.md")
 	})

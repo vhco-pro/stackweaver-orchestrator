@@ -5,13 +5,14 @@ package middleware
 import (
 	"context"
 	"net/http"
-	"strings"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
+	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/failure"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -23,6 +24,10 @@ import (
 // authenticated *models.Runner. Handlers read it to bind every job-scoped
 // operation to the runner that owns the job (AUD-001).
 const CallingRunnerKey = "calling_runner"
+
+// ExpiredJobTokenKey marks a request authenticated with an expired job token (auth.ExpiredJobTokenKey),
+// which the authentication accepts on the state delivery routes only.
+const ExpiredJobTokenKey = auth.ExpiredJobTokenKey
 
 // JobPrincipalKey is the gin-context key under which RunnerAuth stores the apikey.JobPrincipal of a
 // job token (#933, D1). Its presence means the caller is an executor holding a token for one job;
@@ -127,7 +132,7 @@ func RunnerAuth(runnerRepo *repository.RunnerRepository, trust *LauncherTrust) g
 		for _, id := range checker.GetScopedRunners() {
 			distinct[id] = struct{}{}
 		}
-		if len(distinct) != 1 || !onlyRunnerScopes(apiKey.Scopes) {
+		if len(distinct) != 1 || !apiKey.IsLauncherToken() {
 			jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "this API key is not a launcher token")
 			c.Abort()
 			return
@@ -165,6 +170,27 @@ func RunnerAuth(runnerRepo *repository.RunnerRepository, trust *LauncherTrust) g
 		c.Set(CallingRunnerKey, runner)
 		c.Next()
 	}
+}
+
+// LauncherKeyOf reports whether key is the launcher token of runner, by the checks RunnerAuth applies
+// to a request authenticated with one: it carries runner scopes only, they name exactly this runner,
+// and its kind and organization fit the runner. It is what "this request comes from the launcher"
+// means when the key is presented beside another credential. A customer launcher's token issued
+// before such tokens recorded their pool is not accepted here: RunnerAuth judges it by its owner's
+// current permission, which a key presented in a header does not get.
+func LauncherKeyOf(key *models.APIKey, runner *models.Runner) bool {
+	if key == nil || runner == nil || key.Kind == models.APIKeyKindJob {
+		return false
+	}
+	checker, err := apikey.NewScopeChecker(key.Scopes)
+	if err != nil || !key.IsLauncherToken() {
+		return false
+	}
+	scoped := checker.GetScopedRunners()
+	if len(scoped) == 0 || slices.ContainsFunc(scoped, func(id uuid.UUID) bool { return id != runner.ID }) {
+		return false
+	}
+	return runnerTokenMatches(key, runner) && (runner.IsHosted() || key.AgentPoolID != nil)
 }
 
 // runnerTokenMatches reports whether a runner token's kind and organization fit its runner.
@@ -206,19 +232,6 @@ func launcherTokenStands(ctx context.Context, trust *LauncherTrust, key *models.
 		return false, nil
 	}
 	return trust.Permissions.CheckOrgManageAgentPools(rbac.WithoutKeyLevel(ctx), *key.UserID, *runner.OrganizationID)
-}
-
-// onlyRunnerScopes reports whether every scope is a runner scope. CreateRunnerToken mints launcher
-// tokens with runner scopes alone, while a key created on request must bind an organization with
-// an org, project or team scope; so a key that mixes the two was not issued at registration and
-// does not stand for the launcher it names.
-func onlyRunnerScopes(scopes models.StringArray) bool {
-	for _, raw := range scopes {
-		if typ, _, _ := strings.Cut(raw, ":"); typ != "runner" {
-			return false
-		}
-	}
-	return len(scopes) > 0
 }
 
 func runnerTokenMatches(key *models.APIKey, runner *models.Runner) bool {

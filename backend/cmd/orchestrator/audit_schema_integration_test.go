@@ -42,13 +42,19 @@ func setUpDatabase(t *testing.T, f *audittest.Fixture, legacy, integrity bool) (
 	return name, db
 }
 
+var auditSchemaWaitTiming = schemaWaitTiming{
+	interval: 100 * time.Millisecond, checkTimeout: 10 * time.Second, failureWindow: 2 * time.Minute,
+}
+
 // startWait runs the orchestrator's production wait in the background and reports when it returns.
 func startWait(t *testing.T, ctx context.Context, db *gorm.DB) <-chan error {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- waitForSchema(ctx, schemaCheck(ctx, db), 100*time.Millisecond, t.Logf)
+		done <- waitForSchema(ctx, func(checkCtx context.Context) ([]string, error) {
+			return models.MissingSchema(db.WithContext(checkCtx))
+		}, auditSchemaWaitTiming, t.Logf)
 	}()
 	return done
 }
@@ -215,7 +221,9 @@ func TestAuditSchemaConfig(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := waitForSchema(ctx, schemaCheck(ctx, db), 100*time.Millisecond, t.Logf); err != nil {
+		if err := waitForSchema(ctx, func(checkCtx context.Context) ([]string, error) {
+			return models.MissingSchema(db.WithContext(checkCtx))
+		}, auditSchemaWaitTiming, t.Logf); err != nil {
 			t.Fatalf("the wait: %v", err)
 		}
 		return

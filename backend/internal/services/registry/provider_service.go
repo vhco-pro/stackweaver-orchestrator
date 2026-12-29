@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"context"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,7 +44,7 @@ func NewProviderService(
 func (s *ProviderService) ProviderFilter(namespace, query string, verified *bool) (repository.ProviderListFilter, error) {
 	f := repository.ProviderListFilter{Verified: verified, Query: query}
 	if namespace != "" {
-		org, err := s.orgRepo.GetByName(namespace)
+		org, err := s.orgRepo.GetByNameCaseInsensitive(namespace)
 		if err != nil {
 			return f, err
 		}
@@ -59,43 +60,28 @@ func (s *ProviderService) ListVisibleProviders(f repository.ProviderListFilter, 
 }
 
 // GetProvider gets a provider by namespace and name
-func (s *ProviderService) GetProvider(namespace, name string) (*models.Provider, error) {
-	org, err := s.orgRepo.GetByName(namespace)
+func (s *ProviderService) GetProvider(ctx context.Context, namespace, name string) (*models.Provider, error) {
+	org, err := s.orgRepo.WithContext(ctx).GetByNameCaseInsensitive(namespace)
 	if err != nil {
 		return nil, err
 	}
 
-	return s.providerRepo.GetByOrganizationAndName(org.ID, name)
+	return s.providerRepo.WithContext(ctx).GetByOrganizationAndName(org.ID, name)
 }
 
 // GetProviderVersions lists all versions for a provider
-func (s *ProviderService) GetProviderVersions(namespace, name string) ([]models.ProviderVersion, error) {
-	provider, err := s.GetProvider(namespace, name)
-	if err != nil {
-		return nil, err
-	}
-
-	return s.providerVersionRepo.ListByProvider(provider.ID)
+func (s *ProviderService) GetProviderVersions(ctx context.Context, providerID uuid.UUID) ([]models.ProviderVersion, error) {
+	return s.providerVersionRepo.WithContext(ctx).ListByProvider(providerID)
 }
 
 // GetLatestVersion gets the latest version of a provider
-func (s *ProviderService) GetLatestVersion(namespace, name string) (*models.ProviderVersion, error) {
-	provider, err := s.GetProvider(namespace, name)
-	if err != nil {
-		return nil, err
-	}
-
-	return s.providerVersionRepo.GetLatest(provider.ID)
+func (s *ProviderService) GetLatestVersion(ctx context.Context, providerID uuid.UUID) (*models.ProviderVersion, error) {
+	return s.providerVersionRepo.WithContext(ctx).GetLatest(providerID)
 }
 
 // GetProviderVersion gets a specific version of a provider
-func (s *ProviderService) GetProviderVersion(namespace, name, version string) (*models.ProviderVersion, error) {
-	provider, err := s.GetProvider(namespace, name)
-	if err != nil {
-		return nil, err
-	}
-
-	return s.providerVersionRepo.GetByProviderAndVersion(provider.ID, version)
+func (s *ProviderService) GetProviderVersion(ctx context.Context, providerID uuid.UUID, version string) (*models.ProviderVersion, error) {
+	return s.providerVersionRepo.WithContext(ctx).GetPublication(providerID, version)
 }
 
 // TrackDownload records a download event

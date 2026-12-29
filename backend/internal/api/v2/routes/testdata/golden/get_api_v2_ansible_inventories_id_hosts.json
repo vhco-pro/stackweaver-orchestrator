@@ -13,7 +13,8 @@
           "name": "web-01.demo.internal",
           "port": 22,
           "updated-at": "\u003ctimestamp\u003e",
-          "variables": {}
+          "variables": {},
+          "variables-display": {}
         },
         "id": "\u003cuuid\u003e",
         "relationships": {

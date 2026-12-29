@@ -158,6 +158,10 @@ func (h *GroupHandler) Create(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != "ansible-groups" {
+		jsonapi.WriteWrongType(c, "ansible-groups", req.Data.Type)
+		return
+	}
 
 	var parentID *uuid.UUID
 	if req.Data.Relationships.Parent.Data != nil {
@@ -220,6 +224,10 @@ func (h *GroupHandler) Update(c *gin.Context) {
 	var req UpdateGroupRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	if req.Data.Type != "ansible-groups" {
+		jsonapi.WriteWrongType(c, "ansible-groups", req.Data.Type)
 		return
 	}
 
@@ -320,12 +328,14 @@ func formatGroupResponse(group *models.AnsibleInventoryGroup, synced ansible.Syn
 		ID:   group.ID.String(),
 		Type: "ansible-groups",
 		Attributes: GroupAttributes{
-			Name:            group.Name,
-			Description:     group.Description,
-			Variables:       group.Variables,
-			SyncedVariables: synced.Variables,
-			CreatedAt:       jsonapi.FormatTime(group.CreatedAt),
-			UpdatedAt:       jsonapi.FormatTime(group.UpdatedAt),
+			Name:                   group.Name,
+			Description:            group.Description,
+			Variables:              shownVariables(group.Variables),
+			SyncedVariables:        synced.Variables,
+			VariablesDisplay:       displayVariables(group.Variables),
+			SyncedVariablesDisplay: displayVariables(synced.Variables),
+			CreatedAt:              jsonapi.FormatTime(group.CreatedAt),
+			UpdatedAt:              jsonapi.FormatTime(group.UpdatedAt),
 		},
 		Relationships: relationships,
 	}

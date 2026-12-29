@@ -53,7 +53,7 @@ func (s *Service) WorkspaceAccessLevels(ctx context.Context, orgID, projectID uu
 			levels["workspace"] = "read"
 		}
 		switch {
-		case perms[PermissionRuns] && write:
+		case perms[PermissionRunWrite]:
 			levels["runs"] = "apply"
 		case perms[PermissionRuns]:
 			levels["runs"] = "plan"

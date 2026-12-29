@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"os"
 	"sync"
@@ -91,10 +92,25 @@ func (l *RegistryPublishLimiter) admit(c *gin.Context, orgID uuid.UUID) (finish 
 	}, true
 }
 
+// registryBusyDrain bounds how long a refused upload may keep sending. A variable for the tests.
+var registryBusyDrain = time.Minute
+
+// writeRegistryPublishBusy answers 503 at once and then discards what the client still sends, so the
+// refusal holds no publish place, memory or disk. Firefox reads an answer only once its upload is
+// sent: closing the connection before that resets it, and the browser reports a network error in
+// place of the 503 and its Retry-After. curl stops sending on its own when it reads the answer.
 func writeRegistryPublishBusy(c *gin.Context) {
-	if c.Request.ProtoMajor == 1 {
+	conn := http.NewResponseController(c.Writer)
+	http1 := c.Request.ProtoMajor == 1
+	if http1 {
 		c.Header("Connection", "close")
+		// Without it the server closes the body before it sends the answer.
+		_ = conn.EnableFullDuplex()
 	}
 	c.Header("Retry-After", "5")
 	jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "The registry is processing the maximum number of publishes. Retry shortly.")
+	if !http1 || conn.Flush() != nil || conn.SetReadDeadline(time.Now().Add(registryBusyDrain)) != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, c.Request.Body)
 }

@@ -113,6 +113,27 @@ type Service struct {
 	runnerLookups chan struct{} // slots for /api/v2/runner/ credential checks; nil means uncapped
 	runLogLookup  RunLogLookup
 	now           func() time.Time
+	identity      IdentityStore // the identity sweep's verdicts; nil skips the check (tests only)
+	maxStaleness  time.Duration // how long Zitadel may give no answer about a key's owner; 0 for no limit
+}
+
+// IdentityStore answers what the identity sweep recorded for a user (#1128, D2, D4). An error means
+// that it is unknown.
+type IdentityStore interface {
+	Standing(ctx context.Context, userID uuid.UUID) (repository.IdentityStanding, error)
+}
+
+// PersonalKeyClassifier reports whether an API key is personal (#1128, D1); apikey.Service is one. An
+// error means the key's class could not be read.
+type PersonalKeyClassifier interface {
+	KeyIsPersonal(ctx context.Context, key *models.APIKey) (bool, error)
+}
+
+// SetIdentityStore makes token checks refuse a personal key whose owner the identity sweep recorded
+// as deactivated, about whom Zitadel has given no answer for longer than maxStaleness (0 for no
+// limit), or whose identity cannot be read (#1128, D4). The server always sets it.
+func (s *Service) SetIdentityStore(store IdentityStore, maxStaleness time.Duration) {
+	s.identity, s.maxStaleness = store, maxStaleness
 }
 
 // CodeAuthenticationRequired is the JSON:API error `code` of a 401 that means the browser has no
@@ -289,6 +310,28 @@ func (e *AuthError) Error() string { return e.Detail }
 // makes an executor stop (#933, D2, AC67, AC72); every other token that does not verify stays 401.
 var errJobTokenRevoked = &AuthError{Status: http.StatusForbidden, Title: "Forbidden", Detail: "this job token was revoked: the job ended or another attempt holds it"}
 
+// ExpiredJobTokenKey marks a request that was authenticated with an expired job token, which only
+// the state delivery routes accept.
+const ExpiredJobTokenKey = "job_token_expired"
+
+// expiredJobTokens is implemented by a verifier that can return an expired job token (apikey.Service).
+type expiredJobTokens interface {
+	ExpiredJobToken(key string) (*models.APIKey, bool)
+}
+
+// isStateDeliveryRoute reports whether the request delivers the state an apply left: the only two
+// routes an expired job token is accepted on.
+func isStateDeliveryRoute(c *gin.Context) bool {
+	if c.Request.Method != http.MethodPost {
+		return false
+	}
+	switch c.FullPath() {
+	case "/api/v2/runner/jobs/:id/state", "/api/v2/runner/jobs/:id/kept-state":
+		return true
+	}
+	return false
+}
+
 // revokedJobTokens is implemented by a verifier that can tell a revoked job token from an unknown
 // one (apikey.Service).
 type revokedJobTokens interface {
@@ -337,6 +380,15 @@ func (s *Service) authenticateAPIKey(c *gin.Context, tokenString string) error {
 	}
 	apiKey, err := s.apiKeyService.VerifyAPIKey(tokenString)
 	if err != nil || apiKey == nil {
+		// An apply that timed out, was canceled or lost its launcher delivers its state after its run
+		// ended, when its job token has expired. The two state routes take that token; their handlers
+		// hold it to the apply attempt it names and to that attempt's deadline.
+		if e, ok := s.apiKeyService.(expiredJobTokens); ok && isStateDeliveryRoute(c) {
+			if expired, ok := e.ExpiredJobToken(tokenString); ok {
+				c.Set(ExpiredJobTokenKey, true)
+				return s.establishAPIKey(c, expired)
+			}
+		}
 		if r, ok := s.apiKeyService.(revokedJobTokens); ok && r.IsRevokedJobToken(tokenString) {
 			logger.Infof("auth: revoked job token presented (id: %s)", shortTokenID(tokenString))
 			return errJobTokenRevoked
@@ -366,6 +418,13 @@ func (s *Service) establishAPIKey(c *gin.Context, apiKey *models.APIKey) error {
 			return rejected
 		}
 		user = u
+		// The identity read is the decision point (#1128, D4): it comes before the subject, so a
+		// team-scoped key's membership lookup cannot fail first, and before the last use is
+		// recorded or anything is set on the request.
+		if reason := s.identityRefusal(c.Request.Context(), apiKey, u.ID); reason != "" {
+			logger.Infof("auth: refusing api token %s: %s", apiKey.KeyPrefix, reason)
+			return rejected
+		}
 	}
 	// The subject is resolved before anything is set, so a failure leaves the request untouched.
 	subj, scoped, err := rbac.SubjectForAPIKey(apiKey, s.apiKeyService.IsTeamMember)
@@ -400,12 +459,44 @@ func (s *Service) establishAPIKey(c *gin.Context, apiKey *models.APIKey) error {
 	}
 	// The key's level goes with every key, also one that is judged as its owner.
 	c.Request = c.Request.WithContext(rbac.WithRequestKey(ctx, rbac.RequestKey{
-		ID:      apiKey.ID,
-		Level:   rbac.KeyLevel(apiKey),
-		Route:   c.Request.Method + " " + c.FullPath(),
-		Changes: apikey.CoarseLevelForMethod(c.Request.Method) != "read",
+		ID:                apiKey.ID,
+		OrganizationToken: apiKey.IsOrgToken,
+		Level:             rbac.KeyLevel(apiKey),
+		Route:             c.Request.Method + " " + c.FullPath(),
+		Changes:           apikey.CoarseLevelForMethod(c.Request.Method) != "read",
 	}))
 	return nil
+}
+
+// identityRefusal is why a key owned by userID is refused for its owner's identity, or "" (#1128, D1,
+// D4): a personal key whose owner is recorded deactivated, about whose owner Zitadel has given no
+// answer for longer than the limit, or whose class or identity cannot be read, is refused, as a failed user lookup is. Organization credentials are never refused here.
+func (s *Service) identityRefusal(ctx context.Context, key *models.APIKey, userID uuid.UUID) string {
+	if s.identity == nil {
+		return ""
+	}
+	classifier, ok := s.apiKeyService.(PersonalKeyClassifier)
+	if !ok {
+		return "the key's class cannot be read"
+	}
+	personal, err := classifier.KeyIsPersonal(ctx, key)
+	if err != nil {
+		return "reading the key's class: " + failure.Class(err)
+	}
+	if !personal {
+		return ""
+	}
+	standing, err := s.identity.Standing(ctx, userID)
+	if err != nil {
+		return "reading the owner's identity: " + failure.Class(err)
+	}
+	if standing.State == models.IdentityStateDeactivated {
+		return "its owner is deactivated"
+	}
+	if s.maxStaleness > 0 && standing.Unanswered > s.maxStaleness {
+		return "Zitadel has given no answer about its owner for more than " + s.maxStaleness.String()
+	}
+	return ""
 }
 
 // authenticateLogToken establishes the credential a run-bound log token was minted for, as it

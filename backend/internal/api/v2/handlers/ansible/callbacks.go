@@ -140,6 +140,7 @@ func answerRefusedCallback(c *gin.Context, err error) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", callbackNoSingleMatchDetail)
 	case errors.Is(err, ansible.ErrCallbackConnectionVariables):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", callbackConnectionDetail)
+	case writeExtraVarsNotStorable(c, err):
 	case launchRefusalIsSafeToEcho(err):
 		// The pool and identity refusals name only the pool, the project and the binding (#1376).
 		launchAccepted(c, err, callbackFailedDetail)

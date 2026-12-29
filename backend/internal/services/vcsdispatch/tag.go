@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -22,11 +24,12 @@ var ErrTagRefused = errors.New("the tag publishes no version")
 
 // TagChange is a tag that appeared in a repository.
 type TagChange struct {
-	Targets    []Target
-	Provider   models.VCSProvider
-	Repository string
-	Tag        string
-	Commit     string // peeled revision when the provider supplies one
+	Targets      []Target
+	Provider     models.VCSProvider
+	Repository   string
+	RepositoryID string
+	Tag          string
+	Commit       string // peeled revision when the provider supplies one
 }
 
 // Tagged is what a tag reached.
@@ -40,17 +43,21 @@ type Tagged struct {
 // one of the targets. The error joins the captures
 // that could not be created, which a repeat tries again; a refused tag is only logged.
 func (d *Dispatcher) Tag(ctx context.Context, c TagChange) (tagged Tagged, err error) {
-	modules, err := d.taggedModules(ctx, c.Provider, c.Repository)
+	if c.Provider != models.VCSProviderGit && gitargs.RepoFullNameRe.FindString(c.Repository) == "" {
+		return tagged, fmt.Errorf("%w: invalid repository name", ErrTagRefused)
+	}
+	conns := connections(c.Targets, current)
+	modules, err := d.Modules.MatchRepositoryDelivery(ctx, c.Provider, c.Repository, c.RepositoryID, slices.Collect(maps.Keys(conns)))
 	if err != nil {
 		return tagged, fmt.Errorf("finding the modules of %s: %w", c.Repository, err)
 	}
 	var errs []error
-	for _, m := range d.KeepModules(modules, connections(c.Targets, current)) {
+	for _, m := range d.keepModules(ctx, modules, conns) {
 		var err error
 		if c.Provider == models.VCSProviderGit {
 			err = d.publishObservedTag(ctx, m, c.Tag, c.Commit)
 		} else {
-			err = d.PublishTag(ctx, m.ID, c.Tag, c.Repository)
+			err = d.queueTag(ctx, &m, c.Tag)
 		}
 		switch {
 		case errors.Is(err, ErrTagRefused), errors.Is(err, repository.ErrWorkItemParentGone):
@@ -71,13 +78,17 @@ func (d *Dispatcher) Tag(ctx context.Context, c TagChange) (tagged Tagged, err e
 
 // KeepModules is KeepWorkspaces for registry modules.
 func (d *Dispatcher) KeepModules(modules []models.Module, conns map[uuid.UUID]bool) []models.Module {
+	return d.keepModules(context.Background(), modules, conns)
+}
+
+func (d *Dispatcher) keepModules(ctx context.Context, modules []models.Module, conns map[uuid.UUID]bool) []models.Module {
 	kept := make([]models.Module, 0, len(modules))
 	for i := range modules {
 		m := &modules[i]
 		if m.VCSConnectionID == nil || !conns[*m.VCSConnectionID] {
 			continue
 		}
-		if _, err := d.Connections.OrganizationScope().VCSConnection(*m.VCSConnectionID, m.OrganizationID); err != nil {
+		if _, err := d.Connections.OrganizationScope().WithContext(ctx).VCSConnection(*m.VCSConnectionID, m.OrganizationID); err != nil {
 			logger.Warnf("VCS change: module %s does not resolve its VCS connection; skipping: %v", m.ID, err)
 			continue
 		}
@@ -92,14 +103,8 @@ func (d *Dispatcher) KeepModules(modules []models.Module, conns map[uuid.UUID]bo
 // that already exists is refused before any capture is queued, and a tag whose capture is already
 // active queues nothing.
 func (d *Dispatcher) PublishTag(ctx context.Context, moduleID uuid.UUID, tag, repository string) error {
-	if gitargs.RefNameRe.FindString(tag) == "" {
-		return fmt.Errorf("%w: invalid tag name", ErrTagRefused)
-	}
 	if gitargs.RepoFullNameRe.FindString(repository) == "" {
 		return fmt.Errorf("%w: invalid repository name", ErrTagRefused)
-	}
-	if d.WorkItems == nil {
-		return errors.New("tag publishing is not configured")
 	}
 	// Every query follows ctx, so a request that ends stops waiting for a connection.
 	module, err := d.Modules.WithContext(ctx).GetByID(moduleID)
@@ -112,11 +117,21 @@ func (d *Dispatcher) PublishTag(ctx context.Context, moduleID uuid.UUID, tag, re
 	if _, err := d.Connections.OrganizationScope().WithContext(ctx).VCSConnection(*module.VCSConnectionID, module.OrganizationID); err != nil {
 		return fmt.Errorf("checking the module's VCS connection: %w", err)
 	}
+	return d.queueTag(ctx, module, tag)
+}
+
+func (d *Dispatcher) queueTag(ctx context.Context, module *models.Module, tag string) error {
+	if gitargs.RefNameRe.FindString(tag) == "" {
+		return fmt.Errorf("%w: invalid tag name", ErrTagRefused)
+	}
+	if d.WorkItems == nil {
+		return errors.New("tag publishing is not configured")
+	}
 	version := registry.ExtractVersionFromTag(tag)
 	if err := registry.ValidateSemanticVersion(version); err != nil {
 		return fmt.Errorf("%w: invalid version in tag %s: %w", ErrTagRefused, tag, err)
 	}
-	if d.ModuleVersions.WithContext(ctx).Exists(moduleID, registry.NormalizeVersion(version)) {
+	if d.ModuleVersions.WithContext(ctx).Exists(module.ID, registry.NormalizeVersion(version)) {
 		return fmt.Errorf("%w: version %s already exists", ErrTagRefused, version)
 	}
 	item, created, err := d.WorkItems.RequestModuleTagSnapshot(ctx, module, tag)

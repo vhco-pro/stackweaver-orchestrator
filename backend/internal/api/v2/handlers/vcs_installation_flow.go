@@ -18,12 +18,16 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/audit"
+	"github.com/michielvha/stackweaver/backend/internal/services/vcsidentity"
+	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -440,25 +444,59 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 		jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", "GitHub could not be asked about this installation. Try again.")
 		return
 	}
+	reply := func(connection *models.VCSConnection, status int) {
+		outcome := connection.LastReattach
+		pending := connection.ReattachPendingAt != nil
+		if pending {
+			attachCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			attachCtx = coreaudit.ContextWithMeta(attachCtx, audit.RequestMeta(c))
+			providers := h.vcsRegistry
+			if providers == nil {
+				providers = vcs.NewProviderRegistry(h.githubAppManager, nil, nil, nil)
+			}
+			var err error
+			outcome, err = vcsidentity.FinishReattach(attachCtx, h.vcsConnectionRepo.DB(), providers, *connection)
+			if err != nil {
+				logger.Warnf("Reattaching repositories for VCS connection %s: %v", connection.ID, err)
+			} else {
+				pending = false
+			}
+		}
+		jsonapi.WriteDocument(c, status, jsonapi.Resource[VCSConnectionAckWithTypeAttributes]{
+			ID:   connection.ID.String(),
+			Type: "vcs-connections",
+			Attributes: VCSConnectionAckWithTypeAttributes{
+				Provider:        connection.Provider,
+				AccountName:     connection.AccountName,
+				AccountType:     connection.AccountType,
+				ReattachPending: pending,
+				LastReattach:    outcome,
+			},
+		})
+	}
 
 	// The installation is the connection's identity (#938): completing it again updates that
 	// connection, and any other installation adds one beside it.
+	verifiedAccount := installation.ID == installationID && installation.AccountID != ""
 	update := func(existing *models.VCSConnection) {
 		existing.AccountName = installation.AccountName
 		existing.AccountType = installation.AccountType
+		existing.AccountID = nil
+		if verifiedAccount {
+			existing.AccountID = &installation.AccountID
+		}
 		if err := h.vcsConnectionRepo.UpdateAccount(existing); err != nil {
 			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update VCS connection")
 			return
 		}
-		jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[VCSConnectionAckWithTypeAttributes]{
-			ID:   existing.ID.String(),
-			Type: "vcs-connections",
-			Attributes: VCSConnectionAckWithTypeAttributes{
-				Provider:    existing.Provider,
-				AccountName: existing.AccountName,
-				AccountType: existing.AccountType,
-			},
-		})
+		// The account update changed the observed connection revision.
+		saved, err := h.vcsConnectionRepo.GetByOrganizationAndInstallation(org.ID, installationID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "VCS connection could not be read.")
+			return
+		}
+		reply(saved, http.StatusOK)
 	}
 	existing, getErr := h.vcsConnectionRepo.GetByOrganizationAndInstallation(org.ID, installationID)
 	// Only "not found" means there is none. Any other error leaves the question unanswered, and
@@ -479,6 +517,10 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 		AccountName:    installation.AccountName,
 		AccountType:    installation.AccountType,
 	}
+	if verifiedAccount {
+		connection.AccountID = &installation.AccountID
+		connection.ReattachPendingAt = new(time.Now())
+	}
 	if err := h.vcsConnectionRepo.Create(connection); err != nil {
 		// A concurrent completion of the same installation created it first; this one updates it.
 		if repository.IsUniqueViolation(err) {
@@ -491,15 +533,7 @@ func (h *VCSAppInstallationHandlerV2) CreateConnectionFromInstallation(c *gin.Co
 		return
 	}
 
-	jsonapi.WriteDocument(c, http.StatusCreated, jsonapi.Resource[VCSConnectionAckWithTypeAttributes]{
-		ID:   connection.ID.String(),
-		Type: "vcs-connections",
-		Attributes: VCSConnectionAckWithTypeAttributes{
-			Provider:    connection.Provider,
-			AccountName: connection.AccountName,
-			AccountType: connection.AccountType,
-		},
-	})
+	reply(connection, http.StatusCreated)
 }
 
 // InstallationCompletionRequest is the document that completes a GitHub App installation or an

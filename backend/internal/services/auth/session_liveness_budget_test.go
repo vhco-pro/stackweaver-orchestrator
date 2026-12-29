@@ -15,11 +15,15 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
+type writtenRetry struct {
+	id uuid.UUID
+	at time.Time
+}
+
 type livenessBudgetStore struct {
-	t           *testing.T
-	retryID     uuid.UUID
-	retryAt     time.Time
-	retryWrites int
+	t *testing.T
+	// retries is a channel, so the test may look at it while the check runs.
+	retries chan writtenRetry
 }
 
 func (s *livenessBudgetStore) ClaimDueCheck(uuid.UUID, time.Duration) (bool, error) {
@@ -27,9 +31,7 @@ func (s *livenessBudgetStore) ClaimDueCheck(uuid.UUID, time.Duration) (bool, err
 }
 
 func (s *livenessBudgetStore) SetNextCheck(id uuid.UUID, at time.Time) error {
-	s.retryID = id
-	s.retryAt = at
-	s.retryWrites++
+	s.retries <- writtenRetry{id: id, at: at}
 	return nil
 }
 
@@ -96,7 +98,7 @@ func TestZitadelLiveness_ConcurrentReadsShareDeadlineAndReschedule(t *testing.T)
 			entered: make(chan livenessReadEntry, len(wantReads)),
 			exited:  make(chan livenessReadExit, len(wantReads)),
 		}
-		store := &livenessBudgetStore{t: t}
+		store := &livenessBudgetStore{t: t, retries: make(chan writtenRetry, 2)}
 		liveness := NewZitadelLiveness(store, caller, 5*time.Minute)
 		liveness.budget = budget
 
@@ -129,7 +131,7 @@ func TestZitadelLiveness_ConcurrentReadsShareDeadlineAndReschedule(t *testing.T)
 
 		time.Sleep(budget - time.Nanosecond)
 		synctest.Wait()
-		if len(caller.exited) != 0 || len(finished) != 0 || store.retryWrites != 0 {
+		if len(caller.exited) != 0 || len(finished) != 0 || len(store.retries) != 0 {
 			t.Fatal("a read exited, the check returned or the store retried before the shared deadline")
 		}
 
@@ -153,9 +155,11 @@ func TestZitadelLiveness_ConcurrentReadsShareDeadlineAndReschedule(t *testing.T)
 			}
 		}
 		wantRetry := deadline.Add(30 * time.Second)
-		if store.retryWrites != 1 || store.retryID != session.ID || !store.retryAt.Equal(wantRetry) {
-			t.Errorf("retry writes = %d, session = %s, time = %v, want one retry for %s at %v",
-				store.retryWrites, store.retryID, store.retryAt, session.ID, wantRetry)
+		if n := len(store.retries); n != 1 {
+			t.Fatalf("%d retries written, want 1", n)
+		}
+		if retry := <-store.retries; retry.id != session.ID || !retry.at.Equal(wantRetry) {
+			t.Errorf("retry for %s at %v, want %s at %v", retry.id, retry.at, session.ID, wantRetry)
 		}
 	})
 }

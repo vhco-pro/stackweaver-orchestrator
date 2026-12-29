@@ -297,6 +297,60 @@ func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompl
 	return executionOutcome(status), job.TemplateID, repository.NewRunnerJobExecutionRepository(tx).UpdateStatus(execution.ID, status, req.ErrorMessage)
 }
 
+// settleStoppedRun settles the reported phase of a run that is over when the launcher reports with its own
+// key that nothing of it runs any more: a canceled run's phase, as after a restart, is no longer dispatched,
+// and the lock of the run on its workspace is released, which an apply that ran out of time still holds.
+// The apply attempt stays open, because the stopped executor may have sent a state that has not arrived
+// yet. A run whose apply has an unsettled mutation is left to that mutation's own recovery.
+//
+// It returns the workspace it freed, or an empty one when there was nothing to settle, and the outcome of
+// the claim it ended. The report of a timeout has ended its claim already.
+func settleStoppedRun(tx *gorm.DB, runID string, runnerID uuid.UUID, req JobCompleteRequest) (freed string, outcome metrics.ClaimOutcome, err error) {
+	if err := repository.LockRunnerMutationWorkspace(tx, runID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", "", nil
+		}
+		return "", "", fmt.Errorf("locking the stopped run's workspace: %w", err)
+	}
+	var run models.Run
+	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "workspace_id", "status", "attempt", "runner_id", "claimed_phase", "dispatched_at", "holds_state").
+		Take(&run, "id = ?", runID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("reading the stopped run: %w", err)
+	}
+	canceled := run.Status == models.RunStatusCancelled && run.DispatchedAt != nil
+	timedOut := run.Status == models.RunStatusErrored && run.HoldsState && req.Stopped
+	if !canceled && !timedOut || run.Attempt != req.Attempt ||
+		run.ClaimedPhase != req.Phase || run.RunnerID == nil || *run.RunnerID != runnerID {
+		return "", "", nil
+	}
+	var unsettled int64
+	if err := tx.Model(&models.RunnerMutationAttempt{}).Where("workspace_id = ? AND run_id = ? AND settled_at IS NULL", run.WorkspaceID, run.ID).Count(&unsettled).Error; err != nil {
+		return "", "", fmt.Errorf("looking for an unsettled mutation of the stopped run: %w", err)
+	}
+	if unsettled > 0 {
+		return "", "", nil
+	}
+	if err := tx.Model(&models.Run{}).Where("id = ?", run.ID).Update("dispatched_at", nil).Error; err != nil {
+		return "", "", fmt.Errorf("settling the stopped run: %w", err)
+	}
+	if req.Phase == "apply" && req.Stopped {
+		if err := repository.NewApplyAttemptRepository(tx).ConfirmStop(tx.Statement.Context, run.ID, max(run.Attempt, 1), time.Now()); err != nil {
+			return "", "", err
+		}
+	}
+	if err := repository.NewRunRepository(tx).ReleaseStateLock(run.WorkspaceID, run.ID); err != nil {
+		return "", "", fmt.Errorf("releasing the stopped run's lock: %w", err)
+	}
+	if canceled {
+		outcome = metrics.ClaimCanceled
+	}
+	return run.WorkspaceID, outcome, nil
+}
+
 func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
 	if err := h.lockJobOrganization(effect.id); err != nil {
 		return err
@@ -527,6 +581,14 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	if run.DispatchedAt == nil || (!active && !canceled) {
 		return refuseCompletedClaim(c)
 	}
+	byLauncher := phase == "apply" && req.ReportedByLauncher && h.sentByLauncher(c, run.RunnerID)
+	// The launcher reports the time limit of an apply before it stops OpenTofu, which can still change
+	// infrastructure, and reports the stop as well (settleStoppedRun). The workspace stays held until then.
+	stopping := byLauncher && precedesStop(req)
+	if stopping && canceled {
+		effect.stopping = true
+		return nil
+	}
 	effect.phase, effect.cancelMarker = phase, canceled
 	effect.organization, effect.pool, err = h.runOrgAndPool(&run)
 	if err != nil {
@@ -535,6 +597,20 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	if phase == "apply" {
 		if err := h.checkMutationCompletion(c, principal, &run, req.Status, effect); err != nil {
 			return err
+		}
+		// The executor's own report ends what its attempt may still deliver. A launcher's report in
+		// its place does not: the stopped executor may still hold the state the apply left. It says
+		// whether it knows that nothing of the apply runs any more; a timeout's comes before the stop.
+		attempts := repository.NewApplyAttemptRepository(h.db)
+		switch {
+		case !byLauncher:
+			if err := attempts.CloseOnCompletion(c.Request.Context(), run.ID, max(run.Attempt, 1), req.StateLost, time.Now()); err != nil {
+				return err
+			}
+		case req.Stopped:
+			if err := attempts.ConfirmStop(c.Request.Context(), run.ID, max(run.Attempt, 1), time.Now()); err != nil {
+				return err
+			}
 		}
 	}
 	if err := h.recordProviderLock(c, &run, &req); err != nil {
@@ -547,6 +623,10 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		return errCompletionAnswered
 	}
 	if phase == "plan" && req.Status == "completed" && !canceled {
+		if req.GeneratedTFCEnvironment != nil && !runnercontract.ValidGeneratedTFCEnvironment(*req.GeneratedTFCEnvironment) {
+			jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Invalid generated TFC environment")
+			return errCompletionAnswered
+		}
 		if err := h.capturePrivatePlan(c.Request.Context(), &run, req.PlanJSON); err != nil {
 			return err
 		}
@@ -566,6 +646,15 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 					run.PlanOutput[name] = value
 				}
 			}
+		}
+	}
+	if phase == "plan" && req.Status == "completed" && !canceled {
+		delete(run.PlanOutput, models.PlanOutputGeneratedTFCEnvironmentKey)
+		if req.GeneratedTFCEnvironment != nil {
+			if run.PlanOutput == nil {
+				run.PlanOutput = make(models.PlanOutput)
+			}
+			run.PlanOutput[models.PlanOutputGeneratedTFCEnvironmentKey] = *req.GeneratedTFCEnvironment
 		}
 	}
 	if phase == "plan" && run.RefreshOnly && run.PlanOutput != nil {
@@ -602,11 +691,19 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 	// remains available to classify a request authenticated before token expiry.
 	run.DispatchedAt = nil
 	if phase == "plan" && (run.Status == models.RunStatusApplying || run.Status == models.RunStatusPreApplyRunning) {
-		run.RunnerID = nil
+		run.RunnerID, run.QueuedAt = nil, &now
 	}
 	if err := h.db.Model(&run).Omit(clause.Associations).
-		Select("status", "status_detail", "completed_at", "plan_completed_at", "plan_expires_at", "auto_apply_resolved", "plan_output", "plan_json_digest", "error_message", "dispatched_at", "runner_id").Updates(&run).Error; err != nil {
+		Select("status", "status_detail", "completed_at", "plan_completed_at", "plan_expires_at", "auto_apply_resolved", "plan_output", "plan_json_digest", "error_message", "dispatched_at", "runner_id", "queued_at").Updates(&run).Error; err != nil {
 		return err
+	}
+	if run.Status.IsFinal() {
+		if err := repository.NewTaskStageRepository(h.db).CancelPendingForRun(run.ID); err != nil {
+			return fmt.Errorf("canceling unreached task stages of run %s: %w", run.ID, err)
+		}
+	}
+	if stopping {
+		return nil
 	}
 	return repository.NewRunRepository(h.db).ReleaseStateLock(run.WorkspaceID, run.ID)
 }
@@ -679,10 +776,18 @@ func (h *RunnerAgentHandler) checkMutationCompletion(c *gin.Context, principal a
 			return errCompletionAnswered
 		}
 		// Every successful apply leaves a state, even an empty one, so an apply that stored none
-		// lost it: the run must not read applied on the state from before it.
-		stored, err := repository.NewStateVersionRepository(h.db).ExistsForRun(run.ID)
-		if err != nil {
+		// lost it: the run must not read applied on the state from before it. Only a version this
+		// attempt stored counts; one that merely names the run can come from a push. One that was
+		// deleted since is no longer there to describe what the apply left.
+		attempt, err := repository.NewApplyAttemptRepository(h.db).Get(ctx, run.ID, max(run.Attempt, 1))
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		stored := false
+		if err == nil {
+			if stored, err = repository.NewApplyAttemptRepository(h.db).HoldsUpload(ctx, attempt, attempt.LastDigest); err != nil {
+				return err
+			}
 		}
 		if !stored {
 			writePublicationConflict(c, "the apply has stored no state")

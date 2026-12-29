@@ -65,6 +65,7 @@
       "can-manage-team-access": false,
       "can-update": false,
       "can-destroy": false,
+      "can-queue-apply": false,
       "can-queue-destroy": false,
       "can-queue-run": false,
       "can-update-variable": false,

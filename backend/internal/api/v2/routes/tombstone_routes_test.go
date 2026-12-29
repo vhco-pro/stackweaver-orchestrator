@@ -16,6 +16,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 )
 
 func TestTombstoneRoutes(t *testing.T) {
@@ -80,7 +81,6 @@ func TestTombstoneRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	taskToken := terraform.MintTaskResultToken(result.ID, stage.RunID)
 	withToken := func(method, path, bearer, body string) int {
 		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 		if bearer != "" {
@@ -95,6 +95,18 @@ func TestTombstoneRoutes(t *testing.T) {
 	if err := h.db.Model(&models.Run{}).Where("id = ?", stage.RunID).Update("plan_output", `{"format_version":"1.2"}`).Error; err != nil {
 		t.Fatal(err)
 	}
+	var planned models.Run
+	if err := h.db.Take(&planned, "id = ?", stage.RunID).Error; err != nil {
+		t.Fatal(err)
+	}
+	digest, err := runtask.PlanContentDigest(&planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskToken := terraform.MintTaskPlanToken(terraform.TaskPlanTokenClaims{
+		ResultID: result.ID, RunID: planned.ID, StageID: stage.ID, WorkspaceID: planned.WorkspaceID,
+		Purpose: models.TaskPlanStructure, PlanSHA256: digest,
+	})
 	if code := withToken(http.MethodPatch, callback, taskToken, callbackBody); code != http.StatusOK {
 		t.Fatalf("the callback of a live run = %d", code)
 	}

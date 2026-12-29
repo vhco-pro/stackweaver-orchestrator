@@ -84,13 +84,14 @@ func TestRunCreate_UnsupportedOptionKeepsTheEarlierAnswers(t *testing.T) {
 			t.Errorf("status = %d, want 404 (body %s)", w.Code, w.Body.String())
 		}
 	})
+	// A lock holds a run back once it is created, so it does not answer before the option does.
 	t.Run("locked workspace", func(t *testing.T) {
 		f := setupRunCreateScope(t)
 		if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.workspace).Update("locked", true).Error; err != nil {
 			t.Fatal(err)
 		}
-		if w := f.postRunBody(t, f.runDocument(attributes)); w.Code != http.StatusConflict {
-			t.Errorf("status = %d, want 409 (body %s)", w.Code, w.Body.String())
+		if w := f.postRunBody(t, f.runDocument(attributes)); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("status = %d, want 422 (body %s)", w.Code, w.Body.String())
 		}
 	})
 }

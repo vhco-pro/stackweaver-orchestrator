@@ -16,9 +16,9 @@ import (
 // workspacePermissionResolver answers the caller-dependent flags of a workspace response's
 // permissions block from the checks the matching actions make:
 //
-//   - can-queue-run: run create, the runs permission and write access;
-//   - can-queue-destroy: the same, and the workspace allows destroy plans (run create refuses a
-//     destroy otherwise);
+//   - can-queue-run uses the Plan right checked by run and configuration creation.
+//   - can-queue-apply uses the Apply right checked by run confirmation.
+//   - can-queue-destroy requires the Apply right and a workspace that allows destroy plans.
 //   - can-update-variable: variable writes, the variables permission and write access;
 //   - can-read-settings: workspace read, membership of the organization;
 //   - can-update and can-destroy: workspace update and delete, "Manage workspaces" in the
@@ -110,7 +110,8 @@ func (h *WorkspaceHandlerV2) permissionResolver(c *gin.Context) *workspacePermis
 // apply sets the caller-dependent flags of a workspace response.
 func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.Workspace) {
 	p := &res.Attributes.Permissions
-	p.CanQueueRun, p.CanQueueDestroy, p.CanUpdateVariable, p.CanReadSettings = false, false, false, false
+	p.CanQueueRun, p.CanQueueApply, p.CanQueueDestroy = false, false, false
+	p.CanUpdateVariable, p.CanReadSettings = false, false
 	p.CanUpdate, p.CanDestroy, p.CanLock, p.CanUnlock, p.CanForceUnlock = false, false, false, false, false
 	p.CanMove, p.CanManageTeamAccess = false, false
 	g, orgID := r.grantsFor(ws.ProjectID)
@@ -124,8 +125,9 @@ func (r *workspacePermissionResolver) apply(res *WorkspaceResource, ws *models.W
 	has := func(perm rbac.Permission) bool { return g.Has(ws.ProjectID, ws.ID, perm) }
 
 	write := has(rbac.PermissionWorkspaceWrite)
-	p.CanQueueRun = has(rbac.PermissionRuns) && write
-	p.CanQueueDestroy = p.CanQueueRun && ws.AllowDestroyPlan
+	p.CanQueueRun = has(rbac.PermissionRuns)
+	p.CanQueueApply = has(rbac.PermissionRunWrite)
+	p.CanQueueDestroy = p.CanQueueApply && ws.AllowDestroyPlan
 	p.CanUpdateVariable = has(rbac.PermissionVariables) && write
 	p.CanUpdate = g.IsWorkspaceAdmin(ws.ProjectID, ws.ID)
 	p.CanDestroy = p.CanUpdate

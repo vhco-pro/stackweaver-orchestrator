@@ -19,6 +19,7 @@
 package terraform
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -101,11 +102,10 @@ func setupRunAuthzFixture(t *testing.T) *runAuthzFixture {
 	orgRepo := repository.NewOrganizationRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db))
-	// Only the repos authorizeRun + Get's formatter touch are wired; the rest are nil
-	// because the denial paths return at the gate and the owner-allow path only formats.
+	// Wire the repositories the run read and authorization need.
 	h := NewRunHandlerV2(
 		repository.NewRunRepository(db), repository.NewWorkspaceRepository(db), orgRepo, authService,
-		nil, repository.NewConfigurationVersionRepository(db), nil, nil, nil, nil, rbacService, nil, nil, nil, nil, nil,
+		nil, repository.NewConfigurationVersionRepository(db), nil, nil, nil, nil, rbacService, nil, nil, nil, repository.NewTaskStageRepository(db), nil,
 		middleware.NewDBOrgResolver(db),
 	)
 
@@ -207,5 +207,58 @@ func TestRunAuthz_RunListings(t *testing.T) {
 	}
 	if code := runAuthzReq(t, f, http.MethodGet, "/organizations/no-such-org-"+uuid.NewString()[:8]+"/runs", f.owner.ID); code != http.StatusNotFound {
 		t.Fatalf("owner GET unknown org runs = %d, want 404", code)
+	}
+}
+
+func TestRunForceCancel_SettlesUnreachedTaskStage(t *testing.T) {
+	f := setupRunAuthzFixture(t)
+	if err := f.db.Model(&models.Run{}).Where("id = ?", f.runID).Update("status", models.RunStatusPlanning).Error; err != nil {
+		t.Fatal(err)
+	}
+	stage := models.TaskStage{RunID: f.runID, Stage: models.TaskStagePostPlan}
+	if err := f.db.Create(&stage).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Delete(&models.TaskStage{}, "id = ?", stage.ID).Error; err != nil {
+			t.Errorf("deleting fixture stage: %v", err)
+		}
+	})
+	f.router.POST("/runs/:id/actions/force-cancel", f.handler.ForceCancel)
+	path := "/runs/" + f.runID + "/actions/force-cancel"
+
+	// A refused stage update must leave the run retryable.
+	callbacks := f.db.Callback().Update()
+	const refuseStageUpdate = "test:refuse-stage-update"
+	if err := callbacks.Before("gorm:update").Register(refuseStageUpdate, func(tx *gorm.DB) {
+		if tx.Statement.Table == "task_stages" {
+			tx.AddError(errors.New("refusing the test stage update"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code := runAuthzReq(t, f, http.MethodPost, path, f.owner.ID)
+	if err := callbacks.Remove(refuseStageUpdate); err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusInternalServerError {
+		t.Fatalf("force-cancel with a stage write failure = HTTP %d, want %d", code, http.StatusInternalServerError)
+	}
+	var run models.Run
+	if err := f.db.Select("status").Take(&run, "id = ?", f.runID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if run.Status != models.RunStatusPlanning {
+		t.Fatalf("force-cancel left run %s after the stage write failed, want planning", run.Status)
+	}
+
+	if got := runAuthzReq(t, f, http.MethodPost, path, f.owner.ID); got != http.StatusAccepted {
+		t.Fatalf("force-cancel = HTTP %d, want %d", got, http.StatusAccepted)
+	}
+	if err := f.db.First(&stage, "id = ?", stage.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stage.Status != models.TaskStageStatusCanceled {
+		t.Errorf("force-canceled run left stage %s, want canceled", stage.Status)
 	}
 }

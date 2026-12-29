@@ -6,6 +6,8 @@ package vcsdispatch
 
 import (
 	"encoding/json"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -238,12 +240,13 @@ func PlaybookAffected(playbook *models.AnsiblePlaybook, files Files) bool {
 }
 
 func playbookDirectory(playbook *models.AnsiblePlaybook) string {
-	path := normalizeRepoPath(playbook.PlaybookPath)
-	lastSlash := strings.LastIndexByte(path, '/')
+	// Older registrations may still hold the path as entered.
+	file := path.Clean(strings.TrimLeft(filepath.ToSlash(playbook.PlaybookPath), "/"))
+	lastSlash := strings.LastIndexByte(file, '/')
 	if lastSlash < 0 {
 		return ""
 	}
-	return path[:lastSlash]
+	return file[:lastSlash]
 }
 
 func affectsPath(rule string, files Files) bool {

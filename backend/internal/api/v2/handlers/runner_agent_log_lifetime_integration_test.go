@@ -145,6 +145,11 @@ func TestRequeuedApply_GoesOnWithTheLiveLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", version.ID).Delete(&models.StateVersion{}) })
+	var claimed models.Run
+	if err := f.db.Take(&claimed, "id = ?", run.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	recordAttemptState(t, f.db, &claimed, f.orgA, f.runnerA1.ID, version.ID)
 	if rec := runnerDo(t, f.r, "job", http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/complete", map[string]any{"runner_id": f.runnerA1.ID.String(), "status": "completed"}); rec.Code != http.StatusOK {
 		t.Fatalf("complete: %d %s", rec.Code, rec.Body.String())
 	}

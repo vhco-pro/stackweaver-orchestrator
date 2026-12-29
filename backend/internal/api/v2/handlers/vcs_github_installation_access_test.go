@@ -52,6 +52,7 @@ import (
 // unreadable.
 type fakeGitHub struct {
 	server *httptest.Server
+	mux    *http.ServeMux
 	codes  map[string][]int64 // authorization code -> installations its user can access
 	// memberOnly are installations on organizations the users do not own, and unreadable ones on
 	// organizations that do not let the App read memberships.
@@ -71,6 +72,7 @@ func newFakeGitHub(t *testing.T, codes map[string][]int64) *fakeGitHub {
 	t.Helper()
 	f := &fakeGitHub{codes: codes, revokeStatus: http.StatusNoContent}
 	mux := http.NewServeMux()
+	f.mux = mux
 	mux.HandleFunc("DELETE /applications/{client_id}/token", func(w http.ResponseWriter, r *http.Request) {
 		user, pass, ok := r.BasicAuth()
 		var body struct {
@@ -152,7 +154,7 @@ func newFakeGitHub(t *testing.T, codes map[string][]int64) *fakeGitHub {
 		}
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprintf(w, `{"id":%d,"account":{"login":"gh-account-%d","type":"Organization"}}`, id, id)
+		_, _ = fmt.Fprintf(w, `{"id":%d,"account":{"id":%d,"login":"gh-account-%d","type":"Organization"}}`, id, id, id)
 	})
 	f.server = httptest.NewServer(mux)
 	t.Cleanup(f.server.Close)
@@ -191,11 +193,16 @@ type githubFlowFixture struct {
 	otherOrg *models.Organization
 	owner    *models.User
 	coOwner  *models.User
+	handler  *VCSAppInstallationHandlerV2
 }
 
 func setupGitHubFlow(t *testing.T, codes map[string][]int64) *githubFlowFixture {
 	t.Helper()
-	db := setupAuthzTestDB(t)
+	return setupGitHubFlowWithDB(t, setupAuthzTestDB(t), codes)
+}
+
+func setupGitHubFlowWithDB(t *testing.T, db *gorm.DB, codes map[string][]int64) *githubFlowFixture {
+	t.Helper()
 	SetOAuthStateSecret([]byte("github-install-state-test-secret!"))
 	t.Cleanup(func() { SetOAuthStateSecret(nil) })
 
@@ -241,14 +248,16 @@ func setupGitHubFlow(t *testing.T, codes map[string][]int64) *githubFlowFixture 
 	}
 
 	orgRepo := repository.NewOrganizationRepository(db)
+	manager := newGitHubAppManagerForFake(t, f.gh)
 	h := NewVCSAppInstallationHandlerV2(
 		repository.NewVCSConnectionRepository(db), orgRepo,
 		nil, nil, nil, nil, nil, nil, nil,
 		auth.NewService(repository.NewUserRepository(db)),
 		rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), repository.NewProjectRepository(db)),
-		newGitHubAppManagerForFake(t, f.gh), ado, nil, nil, nil, nil,
+		manager, ado, vcs.NewProviderRegistry(manager, ado, nil, nil), nil, nil, nil,
 	)
 	h.SetAppURL("https://stackweaver.test")
+	f.handler = h
 
 	gin.SetMode(gin.TestMode)
 	f.router = gin.New()

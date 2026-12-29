@@ -10,7 +10,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/backend/internal/services/platformadmin"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
 	"gorm.io/gorm"
@@ -30,18 +32,19 @@ type HostedCapacityAttributes struct {
 	QueueReason       string `json:"queue-reason"`
 }
 
-// HostedCapacityHandler serves GET /organizations/:name/hosted-capacity.
+// HostedCapacityHandler serves the member and platform administrator hosted capacity reads.
 type HostedCapacityHandler struct {
 	orgRepo     *repository.OrganizationRepository
 	poolRepo    *repository.AgentPoolRepository
 	runRepo     *repository.RunRepository
 	authService *auth.Service
 	rbacService *rbac.Service
+	admins      *platformadmin.Service
 }
 
 // NewHostedCapacityHandler builds the handler.
-func NewHostedCapacityHandler(orgRepo *repository.OrganizationRepository, poolRepo *repository.AgentPoolRepository, runRepo *repository.RunRepository, authService *auth.Service, rbacService *rbac.Service) *HostedCapacityHandler {
-	return &HostedCapacityHandler{orgRepo: orgRepo, poolRepo: poolRepo, runRepo: runRepo, authService: authService, rbacService: rbacService}
+func NewHostedCapacityHandler(orgRepo *repository.OrganizationRepository, poolRepo *repository.AgentPoolRepository, runRepo *repository.RunRepository, authService *auth.Service, rbacService *rbac.Service, admins *platformadmin.Service) *HostedCapacityHandler {
+	return &HostedCapacityHandler{orgRepo: orgRepo, poolRepo: poolRepo, runRepo: runRepo, authService: authService, rbacService: rbacService, admins: admins}
 }
 
 // Get returns the organization's hosted capacity.
@@ -62,6 +65,29 @@ func (h *HostedCapacityHandler) Get(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "You are not a member of this organization")
 		return
 	}
+	h.writeCapacity(c, org)
+}
+
+// AdminGet returns hosted capacity without requiring organization membership.
+//
+// GET /api/v2/admin/organizations/:name/hosted-capacity
+func (h *HostedCapacityHandler) AdminGet(c *gin.Context) {
+	if _, ok := h.admins.Require(c); !ok {
+		return
+	}
+	org, err := h.orgRepo.WithContext(c.Request.Context()).GetByName(c.Param("name"))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", adminOrgNotFound)
+		return
+	}
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	h.writeCapacity(c, org)
+}
+
+func (h *HostedCapacityHandler) writeCapacity(c *gin.Context, org *models.Organization) {
 	pool, err := h.poolRepo.GetHosted(org.ID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

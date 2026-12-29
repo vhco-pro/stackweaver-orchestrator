@@ -139,7 +139,7 @@ func TestCaptureRefusalReadableWithoutStateRead(t *testing.T) {
 	permissions := rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db))
 	h := terraform.NewRunHandlerV2(repository.NewRunRepository(f.db), repository.NewWorkspaceRepository(f.db), orgs,
 		auth.NewService(repository.NewUserRepository(f.db)), nil, repository.NewConfigurationVersionRepository(f.db), nil, nil, nil,
-		nil, permissions, nil, nil, nil, nil, nil, nil)
+		nil, permissions, nil, nil, nil, repository.NewTaskStageRepository(f.db), nil, nil)
 	router := gin.New()
 	router.Use(testUserAuth())
 	router.GET("/api/v2/runs/:id", h.Get)

@@ -28,7 +28,7 @@ func TestOrganizationRegistryStorageLimit_AboveTheDeploymentIsForAPlatformAdmin(
 	orgHandler.SetPlatformAdmin(f.admins)
 	auditRecorder := &countingRecorder{}
 	orgHandler.recorder = auditRecorder
-	adminHandler := NewAdminOrganizationsHandlerV2(orgs, f.admins)
+	adminHandler := NewAdminOrganizationsHandlerV2(f.db, f.admins)
 	router := platformAdminRouter()
 	router.PATCH("/api/v2/organizations/:name", orgHandler.Update)
 	router.GET("/api/v2/organizations/:name", orgHandler.Get)

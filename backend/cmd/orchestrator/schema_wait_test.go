@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
@@ -17,7 +18,7 @@ import (
 // saying what is missing, and its start-time sweeps run only once the schema is this release's.
 func TestWaitForSchema_WaitsUntilTheMigrationHasRun(t *testing.T) {
 	calls := 0
-	check := func() ([]string, error) {
+	check := func(context.Context) ([]string, error) {
 		calls++
 		switch calls {
 		case 1:
@@ -30,7 +31,7 @@ func TestWaitForSchema_WaitsUntilTheMigrationHasRun(t *testing.T) {
 	var logs []string
 	logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
 
-	if err := waitForSchema(context.Background(), check, time.Millisecond, logf); err != nil {
+	if err := waitForSchema(context.Background(), check, schemaWaitTiming{interval: time.Millisecond, checkTimeout: time.Second, failureWindow: time.Minute}, logf); err != nil {
 		t.Fatalf("waitForSchema: %v", err)
 	}
 	if calls != 3 {
@@ -47,7 +48,7 @@ func TestWaitForSchema_WaitsUntilTheMigrationHasRun(t *testing.T) {
 // A schema that is already this release's costs one check and no wait.
 func TestWaitForSchema_ReadySchemaReturnsAtOnce(t *testing.T) {
 	calls := 0
-	if err := waitForSchema(context.Background(), func() ([]string, error) { calls++; return nil, nil }, time.Hour, func(string, ...any) {}); err != nil {
+	if err := waitForSchema(context.Background(), func(context.Context) ([]string, error) { calls++; return nil, nil }, schemaWaitTiming{interval: time.Hour, checkTimeout: time.Second, failureWindow: time.Minute}, func(string, ...any) {}); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
@@ -59,7 +60,7 @@ func TestWaitForSchema_ReadySchemaReturnsAtOnce(t *testing.T) {
 func TestWaitForSchema_StopsWhenTheContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
-	err := waitForSchema(ctx, func() ([]string, error) { return []string{"work_items"}, nil }, 5*time.Millisecond, func(string, ...any) {})
+	err := waitForSchema(ctx, func(context.Context) ([]string, error) { return []string{"work_items"}, nil }, schemaWaitTiming{interval: 5 * time.Millisecond, checkTimeout: time.Second, failureWindow: time.Minute}, func(string, ...any) {})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
@@ -69,14 +70,14 @@ func TestWaitForSchema_StopsWhenTheContextEnds(t *testing.T) {
 // the wait with the refusal instead of waiting forever; an older one keeps waiting.
 func TestWaitForSchemaEndsOnANewerVersion(t *testing.T) {
 	calls := 0
-	check := func() ([]string, error) {
+	check := func(context.Context) ([]string, error) {
 		calls++
 		if calls < 3 {
 			return []string{"schema version 1 (recorded 0)"}, nil
 		}
 		return nil, schema.CheckVersion(1, 1, 2)
 	}
-	err := waitForSchema(context.Background(), check, time.Millisecond, func(string, ...any) {})
+	err := waitForSchema(context.Background(), check, schemaWaitTiming{interval: time.Millisecond, checkTimeout: time.Second, failureWindow: time.Minute}, func(string, ...any) {})
 	var newer *schema.NewerVersionError
 	if !errors.As(err, &newer) || newer.Database != 2 || newer.Binary != 1 {
 		t.Fatalf("waitForSchema = %v, want the refusal for version 2 over 1", err)
@@ -84,4 +85,25 @@ func TestWaitForSchemaEndsOnANewerVersion(t *testing.T) {
 	if calls != 3 {
 		t.Fatalf("checked %d times, want 3", calls)
 	}
+}
+
+func TestWaitForSchemaUsesProductionDeadlines(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		var firstCheck time.Duration
+		check := func(ctx context.Context) ([]string, error) {
+			<-ctx.Done()
+			if firstCheck == 0 {
+				firstCheck = time.Since(started)
+			}
+			return nil, ctx.Err()
+		}
+		err := waitForSchema(t.Context(), check, defaultSchemaWaitTiming, func(string, ...any) {})
+		if firstCheck != 10*time.Second {
+			t.Errorf("first check took %s, want 10s", firstCheck)
+		}
+		if elapsed := time.Since(started); elapsed != 2*time.Minute || !errors.Is(err, errSchemaWaitTimeout) {
+			t.Errorf("wait ended after %s with %v, want the 2m failure window", elapsed, err)
+		}
+	})
 }

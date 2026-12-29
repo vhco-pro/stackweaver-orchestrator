@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -508,10 +507,7 @@ const launcherTokenRefusal = "a launcher token may only be used on the runner ro
 func isLauncherToken(c *gin.Context) bool {
 	raw, _ := c.Get("api_key")
 	key, ok := raw.(*models.APIKey)
-	if !ok || len(key.Scopes) == 0 {
-		return false
-	}
-	return !slices.ContainsFunc([]string(key.Scopes), func(scope string) bool { return !strings.HasPrefix(scope, "runner:") })
+	return ok && key != nil && key.IsLauncherToken()
 }
 
 // resolvedOrgDenial is the wall's decision for a resolved org: "" when the identity may reach it,

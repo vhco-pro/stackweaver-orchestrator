@@ -5,6 +5,8 @@ package handlers
 import (
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -80,6 +82,12 @@ func (h *RegistryProviderResourceHandler) requireMember(c *gin.Context, orgID uu
 
 const registryProviderType = "registry-providers"
 
+const maxRegistryProviderPart = 64
+
+var registryProviderPartRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+var privateProviderNamespaceRE = regexp.MustCompile(`^[A-Za-z0-9]+(-[A-Za-z0-9]+)*$`)
+
 func regProvErr(c *gin.Context, status int, title, detail string) {
 	jsonapi.WriteError(c, status, title, detail)
 }
@@ -142,6 +150,15 @@ func (h *RegistryProviderResourceHandler) CreateProvider(c *gin.Context) {
 		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "name is required")
 		return
 	}
+	if strings.HasPrefix(name, "terraform-") {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name must not start with terraform-")
+		return
+	}
+	if len(name) > maxRegistryProviderPart || !registryProviderPartRE.MatchString(name) {
+		regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity",
+			fmt.Sprintf("name must be 1 to %d lowercase letters, digits and single dashes, and may not start or end with a dash", maxRegistryProviderPart))
+		return
+	}
 
 	registryName := req.Data.Attributes.RegistryName
 	if registryName == "" {
@@ -154,19 +171,31 @@ func (h *RegistryProviderResourceHandler) CreateProvider(c *gin.Context) {
 
 	// Namespace rules mirror the provider: private providers are namespaced by their org (the
 	// client omits namespace); public providers require an explicit upstream namespace.
-	namespace := req.Data.Attributes.Namespace
+	requestedNamespace := req.Data.Attributes.Namespace
+	namespace := requestedNamespace
+	namespacePattern := registryProviderPartRE
+	namespaceLetters := "lowercase letters"
 	switch registryName {
 	case "private":
-		if namespace != "" && namespace != org.Name {
-			regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "private providers are namespaced by the organization; namespace must be omitted or equal the organization name")
-			return
-		}
 		namespace = org.Name
+		namespacePattern = privateProviderNamespaceRE
+		namespaceLetters = "letters"
 	case "public":
 		if namespace == "" {
-			regProvErr(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "namespace is required for public registry providers")
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "namespace", "namespace is required for public registry providers")
 			return
 		}
+	}
+	if len(namespace) > maxRegistryProviderPart || !namespacePattern.MatchString(namespace) {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "namespace",
+			fmt.Sprintf("namespace must be 1 to %d %s, digits and single dashes, and may not start or end with a dash", maxRegistryProviderPart, namespaceLetters))
+		return
+	}
+	if registryName == "private" && requestedNamespace != "" &&
+		(!privateProviderNamespaceRE.MatchString(requestedNamespace) || !strings.EqualFold(requestedNamespace, namespace)) {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "namespace",
+			"omit the private namespace or use the organization name in either case")
+		return
 	}
 
 	provider := &models.Provider{

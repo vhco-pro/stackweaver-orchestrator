@@ -17,6 +17,7 @@ import (
 
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 )
 
 // Write cases for the workspace and run routes: workspaces and what hangs off one (variables,
@@ -609,6 +610,28 @@ func workspaceSeededTaskResult(t *testing.T, w *writeRun, stageStatus, resultSta
 	return resultID, runID
 }
 
+// workspaceTaskToken is the access token the orchestrator puts in the webhook of a seeded result.
+func workspaceTaskToken(t *testing.T, w *writeRun, resultID, runID string) string {
+	t.Helper()
+	var run models.Run
+	if err := w.db.First(&run, "id = ?", runID).Error; err != nil {
+		t.Fatalf("loading the run of task result %s: %v", resultID, err)
+	}
+	// The seed gives this run no plan, and a task that runs after the plan is bound to one.
+	run.PlanOutput = models.PlanOutput{"resource_changes": []any{}}
+	if err := w.db.Model(&run).Select("PlanOutput").Updates(&run).Error; err != nil {
+		t.Fatalf("storing the plan of run %s: %v", runID, err)
+	}
+	digest, err := runtask.PlanContentDigest(&run)
+	if err != nil {
+		t.Fatalf("the plan of run %s has no identity: %v", runID, err)
+	}
+	return terraformHandlers.MintTaskPlanToken(terraformHandlers.TaskPlanTokenClaims{
+		ResultID: resultID, RunID: runID, StageID: w.id("task-stages"), WorkspaceID: run.WorkspaceID,
+		Purpose: models.TaskPlanStructure, PlanSHA256: digest,
+	})
+}
+
 // workspaceTaskService stands in for an external run task service, and returns its URL. Creating
 // a run task makes the server call the task: it POSTs a verification payload to the task's url
 // and stores the task only when that answers 2xx.
@@ -729,7 +752,7 @@ func init() {
 					},
 				}}
 				req := w.jsonRequest(t, http.MethodPatch, "/api/v2/task-results/"+resultID+"/callback", doc)
-				req.Header.Set("Authorization", "Bearer "+terraformHandlers.MintTaskResultToken(resultID, runID))
+				req.Header.Set("Authorization", "Bearer "+workspaceTaskToken(t, w, resultID, runID))
 				return req
 			},
 		},

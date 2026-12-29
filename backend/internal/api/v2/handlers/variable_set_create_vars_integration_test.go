@@ -184,6 +184,18 @@ func TestCreateVariableSet_InlineVariables(t *testing.T) {
 	}
 
 	const secret = "inline-secret-value-never-echo"
+	t.Run("creating an inline sensitive variable requires encryption", func(t *testing.T) {
+		h.variableService = nil
+		t.Cleanup(func() { h.variableService = varSvc })
+		code, body := postSet(t, "requires-encryption", []any{
+			map[string]any{"type": "vars", "attributes": map[string]any{"key": "TOKEN", "value": secret, "sensitive": true}},
+		})
+		if code != http.StatusInternalServerError || !strings.Contains(errorDetail(t, body), "encryption is not configured") || strings.Contains(body, secret) {
+			t.Errorf("create = %d %s, want an encryption configuration error", code, body)
+		}
+		assertNothingStored(t)
+	})
+
 	validFirst := map[string]any{
 		"type":       "vars",
 		"attributes": map[string]any{"key": "FIRST", "value": "ok", "category": "env"},

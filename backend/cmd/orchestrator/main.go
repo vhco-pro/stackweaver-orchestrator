@@ -10,18 +10,22 @@ import (
 	"os/signal"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/health"
 	terraformHandlers "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
+	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/progress"
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -74,9 +78,70 @@ func databaseConfigFromEnv() repository.Config {
 }
 
 func main() {
-	// Initialize logger first (reads LOG_LEVEL from environment)
+	run(defaultSchemaWaitTiming, nil)
+}
+
+func run(schemaTiming schemaWaitTiming, passFinished func(string)) {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck(context.Background()))
+	}
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	logLevel := os.Getenv("LOG_LEVEL")
 	logger.Init(logLevel)
+	startTimeout, err := orchestratorDuration("ORCHESTRATOR_START_TIMEOUT", time.Minute, time.Nanosecond)
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+	var connectingDatabase atomic.Bool
+	startCtx, finishConnecting := startupContext(signalCtx, startTimeout, func() string {
+		if connectingDatabase.Load() {
+			return "database"
+		}
+		return "Redis"
+	})
+	stallAfter, err := orchestratorDuration("ORCHESTRATOR_STALL_AFTER", 5*time.Minute, time.Minute)
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+	host, port, err := healthAddress()
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+	watch := watchdog.New(stallAfter)
+	const drainPeriod = 10 * time.Second
+	drained := make(chan time.Time, 1)
+	stopFinished := make(chan struct{})
+	writeDeadline := func(line string) { _, _ = fmt.Fprintln(os.Stderr, line) }
+	stopOnSignal := context.AfterFunc(signalCtx, func() {
+		defer close(stopFinished)
+		if !watch.Stop() {
+			return
+		}
+		deadline := time.Now().Add(drainPeriod)
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		cancel()
+		if status := watchdog.DrainStatus(drained, timer.C, deadline); status != 0 {
+			watchdog.DeadlineExit(status, fmt.Sprintf("orchestrator: drain did not finish in %s; exiting", drainPeriod), writeDeadline, os.Exit)
+		}
+	})
+	defer func() {
+		drained <- time.Now()
+		// Once the stop callback starts, it owns the exit if the drain deadline wins.
+		if !stopOnSignal() {
+			<-stopFinished
+		}
+	}()
+	pollSettings, err := vcspoll.SettingsFrom(os.LookupEnv)
+	if err != nil {
+		logger.Fatalf("Configuring VCS polling: %v", err)
+	}
+	logger.Infof("STACKWEAVER_VCS_POLLING enabled=%t, poll interval=%s", pollSettings.Enabled, pollSettings.Interval)
+
 	if _, err := gitremote.PrivateHostsFromEnv(); err != nil {
 		logger.Fatalf("Configuring Generic Git: %v", err)
 	}
@@ -98,17 +163,26 @@ func main() {
 		logger.Fatalf("Refusing to start: %v", err)
 	}
 	if err != nil {
-		logger.Warnf("Failed to initialize GitHub App Manager: %v (GitHub PR status checks will be disabled)", err)
+		logger.Warnf("Initializing GitHub App Manager: %v (GitHub PR status checks will be disabled)", err)
 	}
 
-	// Initialize queue. A malformed or refused Redis setting, or an unusable certificate file,
-	// stops the orchestrator here, naming the variable, before it contacts the database.
-	redisConfig, err := queue.LoadConfigFromEnv()
+	// Validate the Redis settings and read TLS files before binding the health port.
+	redisConfig, err := queue.Prepare(queue.ConfigFromEnv())
 	if err != nil {
 		logger.Fatalf("Reading the Redis configuration: %v", err)
 	}
-	redisQueue, err := queue.NewRedisQueueFromConfig(context.Background(), redisConfig)
+
+	probe := &databaseProbe{}
+	stopHealth, err := health.Serve(startCtx, health.ListenAddr(host, port), health.OrchestratorHandler(watch, health.NewReadiness(probe)))
 	if err != nil {
+		finishConnecting()
+		logger.Fatalf("%v", err)
+	}
+	defer stopHealth()
+
+	redisQueue, _, err := queue.WaitFor(startCtx, redisConfig, 0)
+	if err != nil {
+		finishConnecting()
 		logger.Fatalf("Failed to connect to Redis: %v", err)
 	}
 	defer func() {
@@ -117,16 +191,20 @@ func main() {
 		}
 	}()
 
-	// Initialize database
-	db, err := repository.NewDatabase(databaseConfigFromEnv())
+	connectingDatabase.Store(true)
+	dbConfig := databaseConfigFromEnv()
+	connector, err := repository.Connector(dbConfig)
 	if err != nil {
-		// Close Redis queue before exiting
-		if closeErr := redisQueue.Close(); closeErr != nil {
-			logger.Warnf("Failed to close Redis queue before exit: %v", closeErr)
-		}
-		//nolint:gocritic // False positive: we explicitly close redisQueue before logger.Fatalf
+		finishConnecting()
 		logger.Fatalf("Failed to connect to database: %v", err)
 	}
+	db, err := repository.OpenDatabaseContext(startCtx, dbConfig, connector)
+	finishConnecting()
+	if err != nil {
+		logger.Fatalf("Failed to connect to database: %v", err)
+	}
+	probe.db = repository.OpenProbe(dbConfig, connector)
+	defer func() { _ = probe.db.Close() }()
 	// The plan JSON runs store is sealed at rest under ENCRYPTION_KEY (#933, D2, AC73), the key the
 	// API seals it with; the orchestrator reads it for commit statuses and run-task stages.
 	planSealer, err := crypto.NewCryptoService(encryptionkey.Resolve(os.Getenv("ENCRYPTION_KEY")))
@@ -141,7 +219,6 @@ func main() {
 	runRepo := repository.NewRunRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 	configVersionRepo := repository.NewConfigurationVersionRepository(db)
-	runTriggerRepo := repository.NewRunTriggerRepository(db)
 	vcsConnectionRepo := repository.NewVCSConnectionRepository(db)
 	ansibleJobRepo := repository.NewAnsibleJobRepository(db)
 	vcsObserver := vcs.NewObserver(repository.NewVCSConnectionHealthRepository(db).RecordCall)
@@ -157,6 +234,8 @@ func main() {
 		}
 	}
 
+	updateVCSTokens := vcsConnectionRepo.UpdateTokensWithContext
+
 	// Initialize Azure DevOps Manager and status service for PR status checks
 	var adoStatusService *vcs.AzureDevOpsStatusService
 	azureDevOpsManager, adoErr := vcs.NewAzureDevOpsManager()
@@ -166,11 +245,7 @@ func main() {
 	if adoErr != nil {
 		logger.Warnf("Failed to initialize Azure DevOps Manager: %v (ADO PR status checks will be disabled)", adoErr)
 	} else if azureDevOpsManager != nil && azureDevOpsManager.IsEnabled() {
-		// Create a connUpdater that persists token changes to the database
-		connUpdater := func(conn *models.VCSConnection) error {
-			return vcsConnectionRepo.UpdateTokens(conn)
-		}
-		adoStatusService = vcs.NewAzureDevOpsStatusService(azureDevOpsManager, connUpdater)
+		adoStatusService = vcs.NewAzureDevOpsStatusService(azureDevOpsManager, updateVCSTokens)
 		logger.Info("Azure DevOps status check service initialized for PR status checks")
 	}
 
@@ -190,9 +265,7 @@ func main() {
 	}
 
 	// Create a provider registry for ADO token refresh
-	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, func(conn *models.VCSConnection) error {
-		return vcsConnectionRepo.UpdateTokens(conn)
-	}, atRestCrypto)
+	vcsRegistry := vcs.NewProviderRegistry(githubAppManager, azureDevOpsManager, updateVCSTokens, atRestCrypto)
 
 	// Workspace run-notification delivery (tfe_notification_configuration). The HMAC token is decrypted
 	// with the SAME key derivation the API used to encrypt it (encryptionkey.Resolve), not the
@@ -249,10 +322,6 @@ func main() {
 		notifier: notificationSvc, lanes: newDeliveryLanes(),
 	}
 
-	// Start orchestrator
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
 	// AUD-132: track the worker goroutines so SIGTERM waits for their current iteration to finish
 	// (drain) instead of returning immediately and killing in-flight DB writes mid-statement.
 	var wg sync.WaitGroup
@@ -262,268 +331,148 @@ func main() {
 	if _, err := schema.BinaryVersion(); err != nil {
 		logger.Fatalf("Refusing to start: %v", err)
 	}
-	waitCtx, stopWait := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-	err = waitForSchema(waitCtx, func() ([]string, error) { return schemaReady(waitCtx, db) }, schemaWaitInterval, logger.Warnf)
-	stopWait()
+	err = waitForDatabaseSchema(signalCtx, db, schemaTiming)
+	if errors.Is(err, errSchemaWaitTimeout) {
+		line := fmt.Sprintf("orchestrator: start timeout of %s reached while waiting for the database schema; exiting", schemaTiming.failureWindow)
+		watchdog.DeadlineExit(1, line, writeDeadline, os.Exit)
+	}
 	var newer *schema.NewerVersionError
 	if errors.As(err, &newer) {
 		logger.Fatalf("Refusing to start: %v", err)
 	}
-	if err != nil {
-		logger.Info("Orchestrator stopped while waiting for the database schema")
+	if err != nil || signalCtx.Err() != nil {
 		return
 	}
-
-	// Runs a retired queue runner was handed are offered to launchers (#933, D14).
-	if err := sweepQueueDispatches(runRepo, 0); err != nil {
-		logger.Errorf("Error sweeping queue dispatches at start: %v", err)
+	if !watch.Start() {
+		return
 	}
-	// Ansible jobs a release before the launchers queued are given their hosted pool (#933, D9).
-	if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
-		logger.Errorf("Error sweeping pool-less Ansible jobs at start: %v", err)
-	}
-	if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
-		logger.Errorf("Error sweeping the syncs of deleted agent pools at start: %v", err)
-	}
+	go watch.Run(ctx, writeDeadline, os.Exit)
 
-	// Process pending runs every 5 seconds
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - processing pending runs")
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := processPendingRuns(ctx, db, redisQueue, runRepo); err != nil {
-					logger.Errorf("Error processing pending runs: %v", err)
-				}
-			}
+	startLoop := func(name, description string, interval time.Duration, pass func(context.Context, time.Time)) {
+		watched := watchedPass(watch, name, interval, passFinished, pass)
+		wg.Go(func() {
+			logger.Infof("Orchestrator started - %s", description)
+			runEvery(ctx, interval, watched)
+		})
+	}
+	sweepAtStart := watchedPass(watch, "start-sweeps", 0, passFinished, func(ctx context.Context, _ time.Time) {
+		// Runs a retired queue runner was handed are offered to launchers (#933, D14).
+		if err := sweepQueueDispatches(runRepo, 0); err != nil {
+			logger.Errorf("Error sweeping queue dispatches at start: %v", err)
 		}
-	}()
+		progress.Report(ctx)
+		if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
+			logger.Errorf("Error sweeping pool-less Ansible jobs at start: %v", err)
+		}
+		progress.Report(ctx)
+		if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
+			logger.Errorf("Error sweeping the syncs of deleted agent pools at start: %v", err)
+		}
+	})
+	wg.Go(func() {
+		if signalCtx.Err() != nil {
+			return
+		}
+		sweepAtStart(ctx, time.Now())
+		watch.Retire("start-sweeps")
+		if signalCtx.Err() != nil {
+			return
+		}
 
-	// Clean up waiting plans, stuck runs and stuck jobs every minute.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - cleaning up waiting plans, stuck runs and jobs")
-		runCleanupLoop(ctx, runRepo, func() {
+		startLoop("pending-runs", "processing pending runs", 5*time.Second, func(ctx context.Context, _ time.Time) {
+			if err := processPendingRuns(ctx, db, redisQueue, runRepo); err != nil {
+				logger.Errorf("Error processing pending runs: %v", err)
+			}
+		})
+
+		startLoop("cleanup", "cleaning up waiting plans, stuck runs and jobs", cleanupInterval, func(ctx context.Context, now time.Time) {
+			discardWaitingPlans(ctx, runRepo, now)
+			progress.Report(ctx)
 			if err := cleanupStuckRuns(ctx, runRepo); err != nil {
 				logger.Errorf("Error cleaning up stuck runs: %v", err)
 			}
+			progress.Report(ctx)
 			if err := cleanupStuckAnsibleJobs(ctx, ansibleJobRepo); err != nil {
 				logger.Errorf("Error cleaning up stuck Ansible jobs: %v", err)
 			}
+			progress.Report(ctx)
 			if err := sweepQueueDispatches(runRepo, 5*time.Minute); err != nil {
 				logger.Errorf("Error sweeping queue dispatches: %v", err)
 			}
+			progress.Report(ctx)
 			if err := sweepPoollessJobs(ctx, db, redisQueue.Client()); err != nil {
 				logger.Errorf("Error sweeping pool-less Ansible jobs: %v", err)
 			}
+			progress.Report(ctx)
 			if err := sweepSyncsOfDeletedPools(ctx, db); err != nil {
 				logger.Errorf("Error sweeping the syncs of deleted agent pools: %v", err)
 			}
 		})
-	}()
 
-	// Update PR status checks every 10 seconds
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - updating PR status checks")
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := updatePRStatusChecks(ctx, runRepo, workspaceRepo, configVersionRepo, vcsConnectionRepo, statusService, adoStatusService, vcsRegistry); err != nil {
-					logger.Errorf("Error updating PR status checks: %v", err)
-				}
+		startLoop("pr-status", "updating PR status checks", 10*time.Second, func(ctx context.Context, _ time.Time) {
+			if err := updatePRStatusChecks(ctx, runRepo, workspaceRepo, configVersionRepo, vcsConnectionRepo, statusService, adoStatusService, vcsRegistry); err != nil {
+				logger.Errorf("Error updating PR status checks: %v", err)
 			}
-		}
-	}()
+		})
 
-	// Deliver workspace run-notifications (tfe_notification_configuration) every 10 seconds. Fires when a
-	// run's status advances past the last-notified status; independent of which runner executed it.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - delivering run notifications")
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
+		startLoop("run-notifications", "delivering run notifications", 10*time.Second, func(ctx context.Context, _ time.Time) {
+			runNotifications.process(ctx)
+		})
+		startLoop("change-request-notifications", "delivering change request notifications", 10*time.Second, func(ctx context.Context, _ time.Time) {
+			changeRequestNotifications.process(ctx)
+		})
 
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				runNotifications.process(ctx)
+		// A stage boundary is inside the run's critical path, so this ticks every five seconds.
+		startLoop("task-stages", "driving run-task stages", 5*time.Second, func(ctx context.Context, _ time.Time) {
+			processTaskStages(ctx, taskDeps)
+		})
+
+		startLoop("run-triggers", "firing run triggers", 10*time.Second, func(ctx context.Context, _ time.Time) {
+			if err := processRunTriggers(ctx, runRepo); err != nil {
+				logger.Errorf("Error firing run triggers: %v", err)
 			}
-		}
-	}()
+		})
 
-	// Deliver change-request notifications (tfe_team_notification_configuration) every 10 seconds. Fires
-	// once per change request, to the configs of every team that can reach its workspace.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - delivering change request notifications")
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
+		// Poll the repositories behind VCS connections, for what no webhook delivered.
+		poller := newVCSPoller(db, redisQueue, vcsRegistry, statusService, adoStatusService, pollSettings)
+		vcsReporter := watch.Register("vcs-polling", vcspoll.TickInterval)
+		wg.Go(func() { poller.Run(ctx, vcsReporter) })
 
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				changeRequestNotifications.process(ctx)
-			}
-		}
-	}()
+		identityReporter := watch.Register("repository-identity", repositoryIdentityInterval)
+		wg.Go(func() { runRepositoryIdentityFill(ctx, db, vcsRegistry, identityReporter) })
 
-	// Drive run-task stages every 5 seconds: open pre_plan gates, fire freshly claimed stages'
-	// webhooks, finalize completed stages (callback backstop), and sweep timeouts. 5s (not 10s)
-	// because a stage boundary sits INSIDE the run's critical path - every tick of latency here is
-	// wall-clock added to every gated run.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - driving run-task stages")
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				processTaskStages(ctx, taskDeps)
-			}
-		}
-	}()
-
-	// Fire run triggers (tfe_run_trigger) every 10 seconds: when a run applies, queue a run in each
-	// downstream target workspace. Runs in the orchestrator so it is independent of which runner
-	// (remote or agent) applied the source run.
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		logger.Info("Orchestrator started - firing run triggers")
-		ticker := time.NewTicker(10 * time.Second)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := processRunTriggers(ctx, runRepo, runTriggerRepo, workspaceRepo, configVersionRepo); err != nil {
-					logger.Errorf("Error firing run triggers: %v", err)
-				}
-			}
-		}
-	}()
-
-	// Poll the repositories behind VCS connections, for what no webhook delivered.
-	pollSettings := vcspoll.SettingsFrom(os.Getenv)
-	poller := newVCSPoller(db, redisQueue, vcsRegistry, statusService, adoStatusService, pollSettings)
-	wg.Go(func() {
-		if pollSettings.Enabled {
-			logger.Infof("Orchestrator started - polling VCS repositories every %s", pollSettings.Interval)
-		} else {
-			logger.Info("Orchestrator started - VCS polling is disabled")
-		}
-		poller.Run(ctx)
+		// Delete ended job tokens past their retention, every hour.
+		tokenReporter := watch.Register("job-token-cleanup", jobTokenSweepInterval)
+		wg.Go(func() { runJobTokenSweep(ctx, repository.NewAPIKeyRepository(db), tokenReporter) })
 	})
 
-	// Delete ended job tokens past their retention, every hour.
-	wg.Go(func() { runJobTokenSweep(ctx, repository.NewAPIKeyRepository(db)) })
-
-	// Wait for interrupt
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	<-sigChan
-
-	// AUD-132: graceful shutdown - cancel the context and wait (bounded) for the workers to
-	// finish their current iteration so we don't abandon in-flight DB writes.
-	logger.Info("Shutting down orchestrator...")
-	cancel()
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		for _, l := range []*lanes.Lanes{taskDeps.lanes, runNotifications.lanes, changeRequestNotifications.lanes} {
-			l.Wait(context.Background())
-		}
-		close(done)
-	}()
-	select {
-	case <-done:
-		logger.Info("Orchestrator workers drained; exiting")
-	case <-time.After(10 * time.Second):
-		logger.Warn("Timed out waiting for orchestrator workers to drain; exiting")
+	// Only a stop that won the watchdog's state transition cancels ctx.
+	// If a stall won, the watchdog owns the exit.
+	<-ctx.Done()
+	wg.Wait()
+	for _, l := range []*lanes.Lanes{taskDeps.lanes, runNotifications.lanes, changeRequestNotifications.lanes} {
+		l.Wait(context.Background())
 	}
 }
 
+// dispatchPage bounds the runs one dispatch pass handles.
+const dispatchPage = 50
+
 func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.RedisQueue, runRepo *repository.RunRepository) error {
-	// Get pending runs (initial state) and applying runs (plan-and-apply runs ready for apply phase)
-	pendingRuns, err := runRepo.ListByStatus(models.RunStatusPending, 10)
+	// Runs that wait for a launcher to start their plan or their apply. How long one has waited does
+	// not matter here: the API's runner monitor ends a run that nothing will start.
+	runs, err := runRepo.ListForDispatch(dispatchPage)
 	if err != nil {
-		return fmt.Errorf("failed to list pending runs: %w", err)
+		return fmt.Errorf("listing runs to dispatch: %w", err)
 	}
-
-	// Runs whose pre_plan task stage passed are dispatchable exactly like pending. (Pending runs
-	// with an UNPASSED pre_plan stage may appear in the list above, but ClaimForDispatch refuses
-	// them - the gate lives in the claim, shared with the agent job-start path.)
-	gatePassedRuns, err := runRepo.ListByStatus(models.RunStatusPrePlanCompleted, 10)
-	if err != nil {
-		return fmt.Errorf("failed to list pre_plan_completed runs: %w", err)
-	}
-
-	// Also get runs in "applying" status (plan-and-apply runs ready for apply phase)
-	applyingRuns, err := runRepo.ListByStatus(models.RunStatusApplying, 10)
-	if err != nil {
-		return fmt.Errorf("failed to list applying runs: %w", err)
-	}
-
-	// Combine the lists
-	runs := make([]models.Run, 0, len(pendingRuns)+len(gatePassedRuns)+len(applyingRuns))
-	runs = append(runs, pendingRuns...)
-	runs = append(runs, gatePassedRuns...)
-	runs = append(runs, applyingRuns...)
 
 	for _, run := range runs {
-		// Skip runs that are too old - abandoned ones are handled by cleanupStuckRuns. AUD-110:
-		// the age must be measured from the CURRENT phase's start, not from run creation. A
-		// plan-and-apply run that a human reviews for 30+ minutes before clicking "Confirm & Apply"
-		// has an old CreatedAt but a freshly-confirmed apply; keying the skip on CreatedAt wedged
-		// it in `applying` forever (the completely normal review-then-apply flow). For applying
-		// runs use ApplyStartedAt (nil until a runner picks it up → age 0 → enqueue); for pending
-		// runs keep CreatedAt.
-		var age time.Duration
-		if run.Status == models.RunStatusApplying {
-			if run.ApplyStartedAt != nil {
-				age = time.Since(*run.ApplyStartedAt)
-			}
-		} else {
-			age = time.Since(run.CreatedAt)
-		}
-		if age > 30*time.Minute {
-			logger.Infof("Skipping enqueue for old run %s (status=%s, phase age %s), it should be cleaned up by the stuck run cleaner.", run.ID, run.Status, age.Round(time.Second))
-			continue
-		}
-
 		// Reload run to check if status changed (might have been cancelled or failed)
 		// This prevents enqueueing runs that were cancelled/failed between the query and now
 		reloadedRun, err := runRepo.GetByID(run.ID)
 		if err != nil {
 			logger.Errorf("Failed to reload run %s: %v", run.ID, err)
+			progress.Report(ctx)
 			continue
 		}
 
@@ -533,10 +482,12 @@ func processPendingRuns(ctx context.Context, db *gorm.DB, redisQueue *queue.Redi
 		if reloadedRun.Status != models.RunStatusPending && reloadedRun.Status != models.RunStatusApplying &&
 			reloadedRun.Status != models.RunStatusPrePlanCompleted {
 			logger.Infof("Skipping enqueue for run %s - status changed to %s", reloadedRun.ID, reloadedRun.Status)
+			progress.Report(ctx)
 			continue
 		}
 
 		routeAndConfigure(ctx, db, redisQueue.Client(), reloadedRun)
+		progress.Report(ctx)
 	}
 
 	return nil
@@ -629,125 +580,164 @@ func requestFetchingConfiguration(ctx context.Context, db *gorm.DB, rdb *redis.C
 	return err
 }
 
-func runCleanupLoop(ctx context.Context, runs *repository.RunRepository, sweep func()) {
-	ticker := time.NewTicker(time.Minute)
+// watchedPass records active and idle time around a pass and routes its progress to the same loop.
+func watchedPass(watch *watchdog.Watchdog, name string, interval time.Duration, finished func(string), pass func(context.Context, time.Time)) func(context.Context, time.Time) {
+	reporter := watch.Register(name, interval)
+	return func(ctx context.Context, tick time.Time) {
+		reporter.Start(time.Now())
+		pass(progress.WithReporter(ctx, func() { reporter.Report(time.Now()) }), tick)
+		reporter.Finish(time.Now())
+		if finished != nil {
+			finished(name)
+		}
+	}
+}
+
+func runEvery(ctx context.Context, interval time.Duration, pass func(context.Context, time.Time)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			if _, err := runs.DiscardStaleOrExpiredPlans(ctx, now, 100); err != nil {
-				logger.Errorf("Error discarding stale or expired plans: %v", err)
-			}
-			sweep()
+			pass(ctx, now)
 		}
 	}
 }
 
-// processRunTriggers fires tfe_run_trigger links: for each newly-applied run that hasn't been
-// processed yet, it queues a plan-and-apply run in every downstream target workspace whose trigger
-// names the applied run's workspace as the source. The triggered run is created as `pending`; the
-// pending-run worker then dispatches it like any other run.
-//
-// The applied source run is atomically claimed (run_triggers_fired_at) before any downstream run is
-// created, so with multiple orchestrator instances each source fires exactly once.
-func processRunTriggers(
-	ctx context.Context,
-	runRepo *repository.RunRepository,
-	runTriggerRepo *repository.RunTriggerRepository,
-	workspaceRepo *repository.WorkspaceRepository,
-	configVersionRepo *repository.ConfigurationVersionRepository,
-) error {
-	applied, err := runRepo.ListAppliedWithUnfiredTriggers(50)
+const cleanupInterval = time.Minute
+
+func discardWaitingPlans(ctx context.Context, runs *repository.RunRepository, now time.Time) {
+	if _, err := runs.DiscardStaleOrExpiredPlans(ctx, now, 100); err != nil {
+		logger.Errorf("Error discarding stale or expired plans: %v", err)
+	}
+}
+
+// processRunTriggers queues the downstream runs and marks their source fired in one transaction
+// per source. Only confirmed missing workspaces or usable configurations are skipped.
+func processRunTriggers(ctx context.Context, runRepo *repository.RunRepository) error {
+	applied, err := runRepo.WithContext(ctx).ListAppliedWithUnfiredTriggers(50)
 	if err != nil {
-		return fmt.Errorf("failed to list applied runs with unfired triggers: %w", err)
+		return fmt.Errorf("listing applied runs with unfired triggers: %w", err)
 	}
 	for i := range applied {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		src := applied[i]
-
-		// Claim first so a source fires once even across orchestrator instances / overlapping ticks.
-		won, err := runRepo.ClaimTriggersFired(src.ID)
-		if err != nil {
-			logger.Errorf("run-trigger: failed to claim run %s: %v", src.ID, err)
-			continue
-		}
-		if !won {
-			continue // another worker owns this source's firing
-		}
-
-		triggers, err := runTriggerRepo.ListBySourceable(src.WorkspaceID)
-		if err != nil {
-			logger.Errorf("run-trigger: failed to list triggers for source workspace %s: %v", src.WorkspaceID, err)
-			continue
-		}
-		if len(triggers) == 0 {
-			continue
-		}
-
-		for _, trig := range triggers {
-			for attempt := range 2 {
-				target, err := workspaceRepo.GetByID(trig.WorkspaceID)
-				if err != nil {
-					logger.Warnf("run-trigger %s: target workspace %s not found, skipping: %v", trig.ID, trig.WorkspaceID, err)
-					break
-				}
-				// The target needs a configuration to run. TFE queues against the target's latest
-				// configuration, the newest one a run can use: uploaded and not speculative (#1227). A
-				// newer pending, fetching, errored or speculative version would leave the run with no
-				// code, or apply a plan meant only to be read.
-				currentCV, err := configVersionRepo.GetCurrentByWorkspaceID(target.ID)
-				if err != nil || currentCV == nil {
-					logger.Warnf("run-trigger %s: target workspace %s has no usable configuration version, skipping downstream run", trig.ID, target.ID)
-					break
-				}
-				cvID := currentCV.ID
-				newRun := &models.Run{
-					WorkspaceID:            target.ID,
-					ConfigurationVersionID: &cvID,
-					CreatedBy:              src.CreatedBy, // carry the source run's actor for audit/RBAC
-					Status:                 models.RunStatusPending,
-					Operation:              models.RunOperationPlanAndApply,
-					// Every triggered run is a plan-and-apply run with an apply phase. It applies without a
-					// confirmation when the target auto-applies and the configuration it plans came from
-					// the target's repository; on an uploaded configuration it waits, as it always has.
-					// The plan's completion reads only the run's own auto-apply. Which setting should
-					// govern triggered runs, TFE's auto-apply-run-trigger included, is #1297's.
-					AutoApplyAfterPlan: true,
-					AutoApply:          target.AutoApply && currentCV.Source == "tfe-vcs",
-					AgentPoolID:        target.AgentPoolID,
-					Source:             models.RunSourceAPI, // queued by the platform, not by a VCS provider
-				}
-				if err := runRepo.Create(newRun, target.ProjectID); err != nil {
-					if attempt == 0 && errors.Is(err, repository.ErrWorkspaceProjectChanged) {
-						continue
-					}
-					logger.Errorf("run-trigger %s: queueing a run in target %s: %v", trig.ID, target.ID, err)
-					break
-				}
-				logger.Infof("run-trigger %s: source %s applied → queued run %s in target workspace %s",
-					trig.ID, src.ID, newRun.ID, target.ID)
-				break
+		src := &applied[i]
+		var wakes []func()
+		err := runRepo.WithTriggerClaim(ctx, src.ID, func(tx *gorm.DB) error {
+			progress.Report(ctx)
+			triggers, err := repository.NewRunTriggerRepository(tx).ListBySourceable(src.WorkspaceID)
+			progress.Report(ctx)
+			if err != nil {
+				return fmt.Errorf("listing triggers for source workspace %s: %w", src.WorkspaceID, err)
 			}
+			workspaces := repository.NewWorkspaceRepository(tx)
+			versions := repository.NewConfigurationVersionRepository(tx)
+			for _, trigger := range triggers {
+				wake, err := createTriggeredRun(ctx, tx, src, trigger, workspaces, versions)
+				progress.Report(ctx)
+				if err != nil {
+					return fmt.Errorf("processing trigger %s for workspace %s: %w", trigger.ID, trigger.WorkspaceID, err)
+				}
+				if wake != nil {
+					wakes = append(wakes, wake)
+				}
+			}
+			return nil
+		})
+		progress.Report(ctx)
+		if err != nil {
+			logger.Errorf("Run triggers for source %s: %v", src.ID, err)
+			if err := runRepo.WithContext(ctx).RecordTriggerAttempt(src.ID); err != nil {
+				logger.Errorf("Recording the run trigger attempt for source %s: %v", src.ID, err)
+			}
+			progress.Report(ctx)
+			continue
+		}
+		for _, wake := range wakes {
+			wake()
+			progress.Report(ctx)
 		}
 	}
 	return nil
 }
 
-// cleanupStuckRuns finds and marks stuck runs as failed
-// - Running runs that have exceeded their timeout (workspace RunTimeout, default 1 hour)
-// - Pending runs that have been pending for more than 30 minutes (truly abandoned)
-// Note: We only clean up runs that have exceeded their actual timeout - normal runs can take 30+ minutes
+func createTriggeredRun(ctx context.Context, tx *gorm.DB, src *models.Run, trigger models.RunTrigger,
+	workspaces *repository.WorkspaceRepository, versions *repository.ConfigurationVersionRepository,
+) (func(), error) {
+	for attempt := 0; ; attempt++ {
+		target, err := workspaces.GetByID(trigger.WorkspaceID)
+		progress.Report(ctx)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil //nolint:nilnil // The target workspace is gone: there is no run to create.
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading the target workspace: %w", err)
+		}
+		// Use the latest uploaded, non-speculative version (#1227).
+		currentCV, err := versions.GetCurrentByWorkspaceID(target.ID)
+		progress.Report(ctx)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil //nolint:nilnil // The target has no configuration to run yet.
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading the target configuration: %w", err)
+		}
+		run := &models.Run{
+			WorkspaceID: target.ID, ConfigurationVersionID: &currentCV.ID, CreatedBy: src.CreatedBy,
+			Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply,
+			// A triggered plan auto-applies only when the target enables it and the
+			// configuration came from VCS. Uploaded configurations wait for confirmation.
+			AutoApplyAfterPlan: true,
+			AutoApply:          target.AutoApply && currentCV.Source == "tfe-vcs",
+			AgentPoolID:        target.AgentPoolID,
+			Source:             models.RunSourceAPI,
+		}
+		wake, err := repository.CreateRunInTransaction(tx, run, target.ProjectID)
+		if attempt == 0 && errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			progress.Report(ctx)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			wake()
+			logger.Infof("Run trigger %s queued run %s in workspace %s after source %s applied",
+				trigger.ID, run.ID, target.ID, src.ID)
+		}, nil
+	}
+}
+
+// cleanupStuckRuns releases overdue workspace holds and marks timed-out running runs as failed.
 func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) error {
-	// Find stuck runs (pending for more than 30 minutes, or running longer than their run timeout,
-	// resolved by the level rule down to the deployment default, at most the operator's maximum).
+	// Find runs running longer than their run timeout, resolved by the level rule down to the
+	// deployment default, at most the operator's maximum. The API's runner monitor ends the waiting
+	// runs that nothing will start.
 	limits := settings.RunTimeoutLimits(os.Getenv)
-	stuckRuns, err := runRepo.FindStuckRunsWithDefault(30*time.Minute, limits)
+	// One that cannot be released now is tried again in the next pass, and keeps nothing else waiting.
+	unreported, err := runRepo.WithContext(ctx).FindOverdueHolds(limits)
+	progress.Report(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to find stuck runs: %w", err)
+		logger.Errorf("Finding ended applies that never reported their stop: %v", err)
+	}
+	for i := range unreported {
+		released, err := runRepo.WithContext(ctx).ReleaseOverdueHold(unreported[i].ID, limits)
+		progress.Report(ctx)
+		if err != nil {
+			logger.Errorf("Releasing the workspace of ended run %s: %v", unreported[i].ID, err)
+			continue
+		}
+		if released {
+			logger.Warnf("Released the workspace of ended run %s, whose launcher never confirmed that its apply stopped", unreported[i].ID)
+		}
+	}
+	stuckRuns, err := runRepo.FindStuckRunsWithDefault(limits)
+	if err != nil {
+		return fmt.Errorf("finding stuck runs: %w", err)
 	}
 
 	if len(stuckRuns) == 0 {
@@ -757,28 +747,23 @@ func cleanupStuckRuns(ctx context.Context, runRepo *repository.RunRepository) er
 	logger.Infof("Found %d stuck run(s), marking as failed", len(stuckRuns))
 
 	for _, run := range stuckRuns {
-		var errorMessage string
-		if run.Status == models.RunStatusPending {
-			// Pending run that was abandoned (more than 30 minutes)
-			errorMessage = "Run was pending for too long and was automatically cancelled"
-		} else {
-			// Actively-executing run (planning/applying/legacy running) that exceeded its timeout.
-			timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, limits).Value
-			errorMessage = fmt.Sprintf("Run exceeded timeout of %d seconds and was automatically cancelled", timeout)
-		}
+		timeout := settings.EffectiveWorkspaceRunTimeout(&run.Workspace, limits).Value
+		errorMessage := fmt.Sprintf("Run exceeded timeout of %d seconds and was automatically cancelled", timeout)
 
-		// MarkAsFailed is guarded (AUD-132) - it no-ops if the run left the status it was listed
-		// in, so it can neither ping-pong a finished run to failed nor fail one that just started.
-		failed, err := runRepo.MarkAsFailed(run.ID, run.Status, errorMessage)
+		// FailOverdue checks again, so a run that finished or was given more time since is left alone.
+		failed, err := runRepo.FailOverdue(run.ID, run.Status, errorMessage, limits)
 		if err != nil {
 			logger.Errorf("Failed to mark run %s as failed: %v", run.ID, err)
+			progress.Report(ctx)
 			continue
 		}
 		if !failed {
+			progress.Report(ctx)
 			continue
 		}
 
 		logger.Infof("Marked stuck run %s as failed: %s", run.ID, errorMessage)
+		progress.Report(ctx)
 	}
 
 	return nil
@@ -840,6 +825,7 @@ func sweepPoollessJobs(ctx context.Context, db *gorm.DB, rdb *redis.Client) erro
 			wakeup.Publish(ctx, rdb, wakeup.KeyForPool(pool.String(), true))
 			woken[pool] = true
 		}
+		progress.Report(ctx)
 	}
 	if len(stray) > 0 {
 		logger.Infof("Gave %d pending Ansible job(s) without a pool their hosted pool", len(stray))
@@ -871,6 +857,7 @@ func sweepSyncsOfDeletedPools(ctx context.Context, db *gorm.DB) error {
 		} else if finished {
 			logger.Infof("Failed sync %s, whose agent pool was deleted", waiting[i].ID)
 		}
+		progress.Report(ctx)
 	}
 	return errors.Join(errs...)
 }
@@ -884,7 +871,7 @@ func cleanupStuckAnsibleJobs(ctx context.Context, jobRepo *repository.AnsibleJob
 	limits := settings.RunTimeoutLimits(os.Getenv)
 	stuckJobs, err := jobRepo.FindStuckJobs(limits, apikey.JobTokenGrace)
 	if err != nil {
-		return fmt.Errorf("failed to find stuck ansible jobs: %w", err)
+		return fmt.Errorf("finding stuck Ansible jobs: %w", err)
 	}
 	if len(stuckJobs) == 0 {
 		return nil
@@ -896,12 +883,13 @@ func cleanupStuckAnsibleJobs(ctx context.Context, jobRepo *repository.AnsibleJob
 			"Its launcher is presumed lost; the play may still be running on the hosts.",
 			settings.FormatTimeLimit(settings.JobTimeLimit(&job, limits).Value), int(apikey.JobTokenGrace.Minutes()))
 		ok, failErr := jobRepo.FailIfRunning(job.ID, msg)
+		progress.Report(ctx)
 		if failErr != nil {
-			logger.Errorf("Failed to mark stuck ansible job %s as failed: %v", job.ID.String(), failErr)
+			logger.Errorf("Marking stuck Ansible job %s as failed: %v", job.ID, failErr)
 			continue
 		}
 		if ok {
-			logger.Infof("Marked stuck ansible job %s as failed", job.ID.String())
+			logger.Infof("Marked stuck Ansible job %s as failed", job.ID)
 		}
 	}
 	return nil
@@ -940,6 +928,7 @@ func updatePRStatusChecks(
 		if err := updatePRStatusCheck(ctx, &runs[i], runRepo, workspaceRepo, configVersionRepo, vcsConnectionRepo, statusService, adoStatusService, vcsRegistry); err != nil {
 			lookupErrors = append(lookupErrors, err)
 		}
+		progress.Report(ctx)
 	}
 
 	return errors.Join(lookupErrors...)

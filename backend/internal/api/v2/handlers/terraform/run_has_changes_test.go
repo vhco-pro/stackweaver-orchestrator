@@ -74,7 +74,7 @@ func runHasChangesAttr(t *testing.T, run *models.Run) bool {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	return formatRunResponse(run, c, nil, nil).Attributes.HasChanges
+	return formatRunResponse(run, c, nil, nil, nil).Attributes.HasChanges
 }
 
 func TestRunHasChanges_FollowsThePlanAfterThePlanFinishes(t *testing.T) {

@@ -156,7 +156,7 @@ func (f *launchPolicyFixture) orgJobs() string {
 func (f *launchPolicyFixture) runCommand(t *testing.T, inventory uuid.UUID, attrs map[string]any) (int, []byte) {
 	t.Helper()
 	attrs["module"] = "ping"
-	raw, err := json.Marshal(map[string]any{"data": map[string]any{"type": "ansible-ad-hoc-commands", "attributes": attrs}})
+	raw, err := json.Marshal(map[string]any{"data": map[string]any{"type": "ansible-jobs", "attributes": attrs}})
 	if err != nil {
 		t.Fatal(err)
 	}

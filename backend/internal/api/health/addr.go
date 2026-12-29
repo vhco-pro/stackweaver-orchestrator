@@ -47,5 +47,10 @@ func ResolveProbeAddr(host string, port int) (string, error) {
 
 // ProbeURL is the /readyz URL for a dial address; an IPv6 zone is encoded as %25.
 func ProbeURL(addr string) string {
-	return (&url.URL{Scheme: "http", Host: addr, Path: "/readyz"}).String()
+	return ProbeURLForPath(addr, "/readyz")
+}
+
+// ProbeURLForPath returns the probe URL for a dial address and endpoint path.
+func ProbeURLForPath(addr, path string) string {
+	return (&url.URL{Scheme: "http", Host: addr, Path: path}).String()
 }

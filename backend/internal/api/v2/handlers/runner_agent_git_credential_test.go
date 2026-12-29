@@ -207,6 +207,22 @@ func TestBrokerMintsOneRepositoryToken(t *testing.T) {
 	if strings.Join(b.minter.calls, ",") != strings.Join(want, ",") {
 		t.Errorf("mint calls %v, want %v (nothing minted outside the prefix)", b.minter.calls, want)
 	}
+	// A connection that a credential mints from is not deleted, but GitHub can remove the App. The removal
+	// goes by installation, so this connection gets one that no other row has.
+	installation := uuid.NewString()
+	if err := b.db.Model(&models.VCSConnection{}).Where("id = ?", *app.VCSConnectionID).UpdateColumn("installation_id", installation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := repository.NewVCSConnectionRepository(b.db).WithContext(t.Context()).DeleteByInstallationID(installation); err != nil || len(ids) != 1 {
+		t.Fatalf("removing the App's connection = %v, %v", ids, err)
+	}
+	if code, a := b.ask(t, "https", "github.com", "acme/modules.git"); code != http.StatusNotFound ||
+		a.Reason != runnercontract.GitCredentialNoGrant || a.Password != "" || !strings.Contains(a.Detail, "names no VCS connection") {
+		t.Errorf("detached credential handout = %d %+v, want 404 with no credential", code, a)
+	}
+	if len(b.minter.calls) != len(want) {
+		t.Error("the broker called the minter after the connection was removed")
+	}
 }
 
 // AC-09: deleting or ungranting a credential makes the next request answer no-grant.

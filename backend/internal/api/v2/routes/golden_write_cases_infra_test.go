@@ -271,8 +271,8 @@ func infraStartedRun(t *testing.T, w *writeRun, r infraRunner) string {
 }
 
 // infraApplyingRun is a run whose apply the runner has claimed, which is what a state upload
-// requires. It returns the run and the claim identity the start answered with, which the job token
-// request repeats.
+// requires: only an apply stores a state. It returns the run and the claim identity the start
+// answered with, which the job token request repeats.
 func infraApplyingRun(t *testing.T, w *writeRun, r infraRunner) (runID string, claim map[string]any) {
 	t.Helper()
 	runID = infraAgentRun(t, w, r)
@@ -748,7 +748,7 @@ func init() {
 			prepare: func(t *testing.T, w *writeRun) *http.Request {
 				r := infraRegisterRunner(t, w)
 				w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/ansible/job-templates/:id"),
-					related(document("job-templates", nil), "agent-pool", "agent-pools", r.poolID)))
+					related(document("ansible-job-templates", nil), "agent-pool", "agent-pools", r.poolID)))
 				job := w.mustSend(t, w.jsonRequest(t, http.MethodPost, w.path("/api/v2/ansible/job-templates/:id/launch"), nil))
 				jobID := dataID(t, job)
 				// This event-only fixture has no orchestrator to release its snapshot gate.
@@ -800,6 +800,46 @@ func init() {
 				runID, claim := infraApplyingRun(t, w, r)
 				return infraRunnerRequest(t, w, infraJobToken(t, w, r, runID, claim), "/api/v2/runner/jobs/"+runID+"/state",
 					map[string]any{"runner_id": r.id, "state": base64.StdEncoding.EncodeToString([]byte(state))})
+			},
+		},
+		writeCase{
+			// Storage-backed. The bytes are whatever an apply left that the API would not take as
+			// the workspace's state; the route stores them without reading them as a state.
+			route: "POST /api/v2/runner/jobs/:id/kept-state",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				r := infraRegisterRunner(t, w)
+				runID, claim := infraApplyingRun(t, w, r)
+				kept := []byte(`{"version":4,"serial":7,"lineage":"golden-write-kept"}`)
+				digest := sha256.Sum256(kept)
+				req := w.rawRequest(http.MethodPost, "/api/v2/runner/jobs/"+runID+"/kept-state", "application/octet-stream", kept)
+				req.Header.Set("Authorization", "Bearer "+infraJobToken(t, w, r, runID, claim))
+				req.Header.Set(runnercontract.StateDigestHeader, hex.EncodeToString(digest[:]))
+				req.Header.Set(runnercontract.KeptStateReasonHeader, runnercontract.ErrorCodeStateSuperseded)
+				return req
+			},
+		},
+		writeCase{
+			// A kept state exists only once an apply's executor sent one, so the case keeps one first.
+			route: "DELETE /api/v2/kept-states/:id",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				r := infraRegisterRunner(t, w)
+				runID, claim := infraApplyingRun(t, w, r)
+				kept := []byte(`{"version":4,"serial":8,"lineage":"golden-write-kept-delete"}`)
+				digest := sha256.Sum256(kept)
+				keep := w.rawRequest(http.MethodPost, "/api/v2/runner/jobs/"+runID+"/kept-state", "application/octet-stream", kept)
+				keep.Header.Set("Authorization", "Bearer "+infraJobToken(t, w, r, runID, claim))
+				keep.Header.Set(runnercontract.StateDigestHeader, hex.EncodeToString(digest[:]))
+				keep.Header.Set(runnercontract.KeptStateReasonHeader, runnercontract.ErrorCodeStateSuperseded)
+				rec := w.send(keep)
+				var answer struct {
+					Meta struct {
+						ID string `json:"id"`
+					} `json:"meta"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK || answer.Meta.ID == "" {
+					t.Fatalf("keeping a state to delete: %d %s (%v)", rec.Code, rec.Body.String(), err)
+				}
+				return w.jsonRequest(t, http.MethodDelete, "/api/v2/kept-states/"+answer.Meta.ID, nil)
 			},
 		},
 	)
@@ -909,6 +949,25 @@ func init() {
 						"description":       "Recorded by the golden write harness",
 						"auto_publish_tags": false,
 					}))
+			},
+		},
+		writeCase{
+			route: "PATCH " + moduleRelinkRoute,
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				orgPath := w.path("/api/v2/organizations/:name")
+				var org models.Organization
+				if err := w.db.Take(&org, "name = ?", strings.TrimPrefix(orgPath, "/api/v2/organizations/")).Error; err != nil {
+					t.Fatalf("reading the module's organization: %v", err)
+				}
+				conn := models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGit, AccountName: "relink-git"}
+				module := models.Module{ID: uuid.New(), OrganizationID: org.ID, Name: "relink", Provider: "aws"}
+				for _, row := range []any{&conn, &module} {
+					if err := w.db.Create(row).Error; err != nil {
+						t.Fatalf("seeding %T: %v", row, err)
+					}
+				}
+				return w.jsonRequest(t, http.MethodPatch, orgPath+"/registry/modules/relink/aws",
+					document("registry-modules", map[string]any{"vcs_connection_id": conn.ID, "vcs_repository": "infra/modules"}))
 			},
 		},
 		writeCase{

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"gorm.io/gorm"
 )
 
 // The two run-task download surfaces: the machine-readable plan JSON (webhook payload's
@@ -32,21 +34,22 @@ import (
 // taskTokenContextKey marks a request already authorized by a run-task access token.
 const taskTokenContextKey = "task_token_result_id" //nolint:gosec // G101: a gin context key, not a credential
 
-// TaskTokenGate returns a route-level middleware implementing the dual auth described above.
-// match receives the verified token's (taskResultID, runID) and reports whether the token
-// authorizes THIS request's resource; final is the serving handler.
-func TaskTokenGate(match func(c *gin.Context, taskResultID, runID string) bool, final gin.HandlerFunc) gin.HandlerFunc {
+// TaskTokenGate serves verified task-token requests or passes normal API callers to the auth chain.
+// match returns nil when the token authorizes this resource.
+func TaskTokenGate(match func(c *gin.Context, taskResultID, runID string) error, final gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tok := taskTokenFromAuthHeader(c.GetHeader("Authorization"))
 		if tok == "" {
-			c.Next() // not a task token: normal auth chain, then `final` as the last chain element
+			c.Next()
 			return
 		}
 		trID, runID, ok := verifyTaskResultToken(tok)
-		if !ok || !match(c, trID, runID) {
-			// A PRESENTED task token that fails verification or scope is a hard 401; falling
-			// through to Zitadel with it would only produce a confusing JWT parse error.
-			taskError(c, http.StatusUnauthorized, "Unauthorized", "Invalid or expired run task access token")
+		err := repository.ErrPrivatePlanUnavailable
+		if ok {
+			err = match(c, trID, runID)
+		}
+		if err != nil {
+			taskDownloadError(c, http.StatusUnauthorized, "Invalid or expired run task access token", err)
 			c.Abort()
 			return
 		}
@@ -56,45 +59,60 @@ func TaskTokenGate(match func(c *gin.Context, taskResultID, runID string) bool, 
 	}
 }
 
-// TaskTokenMatchesConfigurationVersion is the TaskTokenGate match of the configuration version
-// download: a run-task token authorizes only its own run's configuration version (the `:id` path
-// parameter), and only when that version belongs to the run's workspace. A run row stored before
-// a run create checked may name a configuration version uploaded to another workspace, and the
-// token of such a run downloads nothing.
-func TaskTokenMatchesConfigurationVersion(runRepo *repository.RunRepository, configVersionRepo *repository.ConfigurationVersionRepository) func(c *gin.Context, taskResultID, runID string) bool {
-	return func(c *gin.Context, _, runID string) bool {
-		run, err := runRepo.GetByID(runID)
-		if err != nil || run.ConfigurationVersionID == nil || *run.ConfigurationVersionID != c.Param("id") {
-			return false
-		}
-		_, err = configVersionRepo.GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID)
-		return err == nil
+// MatchTaskPlan matches the plan ID to the run named by the token.
+func MatchTaskPlan(c *gin.Context, _, runID string) error {
+	if runID != c.Param("id") {
+		return repository.ErrPrivatePlanUnavailable
 	}
+	return nil
 }
 
-// MatchTaskConfigurationVersion preserves active full-plan and pre-plan scope
-// on the original configuration while excluding structure-only plan tokens.
-func (h *RunHandlerV2) MatchTaskConfigurationVersion(runRepo *repository.RunRepository, configRepo *repository.ConfigurationVersionRepository) func(*gin.Context, string, string) bool {
-	matches := TaskTokenMatchesConfigurationVersion(runRepo, configRepo)
-	return func(c *gin.Context, resultID, runID string) bool {
-		if !matches(c, resultID, runID) {
-			return false
-		}
-		if !ProtectedPlanDeliveryEnabled() {
-			return true
-		}
-		token := taskTokenFromAuthHeader(c.GetHeader("Authorization"))
-		run, err := runRepo.GetByID(runID)
+// taskConfigurationRun loads the run that names this configuration version and checks
+// that the version belongs to the run's workspace.
+func taskConfigurationRun(c *gin.Context, runRepo *repository.RunRepository, configRepo *repository.ConfigurationVersionRepository, runID string) (*models.Run, error) {
+	ctx := c.Request.Context()
+	run, err := runRepo.WithContext(ctx).GetByID(runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.ConfigurationVersionID == nil || *run.ConfigurationVersionID != c.Param("id") {
+		return nil, repository.ErrPrivatePlanUnavailable
+	}
+	if _, err := configRepo.WithContext(ctx).GetByIDForWorkspace(*run.ConfigurationVersionID, run.WorkspaceID); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// MatchTaskConfigurationVersion checks that the task has pre-plan or full-plan access
+// to the run's original configuration.
+func (h *RunHandlerV2) MatchTaskConfigurationVersion(runRepo *repository.RunRepository, configRepo *repository.ConfigurationVersionRepository) func(*gin.Context, string, string) error {
+	return func(c *gin.Context, resultID, runID string) error {
+		run, err := taskConfigurationRun(c, runRepo, configRepo, runID)
 		if err != nil {
-			return false
+			return err
 		}
 		result, err := h.taskResultRepo.GetByID(resultID)
 		if err != nil {
-			return false
+			return err
 		}
+		token := taskTokenFromAuthHeader(c.GetHeader("Authorization"))
 		claims, err := h.checkScopedTaskPlan(c.Request.Context(), token, run, result)
-		return err == nil && (claims.Purpose == models.TaskPlanFull || claims.Purpose == "callback")
+		if err != nil {
+			return err
+		}
+		if claims.Purpose != models.TaskPlanFull && claims.Purpose != "callback" {
+			return repository.ErrPrivatePlanUnavailable
+		}
+		return nil
 	}
+}
+
+func taskDownloadError(c *gin.Context, status int, detail string, err error) {
+	if err != nil && !errors.Is(err, repository.ErrPrivatePlanUnavailable) && !errors.Is(err, gorm.ErrRecordNotFound) {
+		status, detail = http.StatusServiceUnavailable, "The task download is temporarily unavailable"
+	}
+	taskError(c, status, http.StatusText(status), detail)
 }
 
 // taskTokenAuthorized reports whether the request already passed the task-token gate.
@@ -108,7 +126,7 @@ func taskTokenAuthorized(c *gin.Context) bool {
 // body approximates the raw plan JSON that TFE serves.
 var planJSONComputedKeys = map[string]bool{
 	"AddCount": true, "ChangeCount": true, "DestroyCount": true, "OutputChangeCount": true,
-	models.PlanOutputRefreshOnlyKey: true,
+	models.PlanOutputRefreshOnlyKey: true, models.PlanOutputGeneratedTFCEnvironmentKey: true,
 }
 
 // GetPlanJSONOutput handles GET /plans/:id/json-output (plan ID = run ID). TFE redirects to an
@@ -120,9 +138,9 @@ func (h *RunHandlerV2) GetPlanJSONOutput(c *gin.Context) {
 	runID := c.Param("id")
 	var run *models.Run
 	if taskTokenAuthorized(c) {
-		loaded, err := h.runRepo.GetByID(runID)
+		loaded, err := h.runRepo.WithContext(c.Request.Context()).GetByID(runID)
 		if err != nil {
-			taskError(c, http.StatusNotFound, "Not Found", "Plan not found")
+			taskDownloadError(c, http.StatusNotFound, "Plan not found", err)
 			return
 		}
 		run = loaded
@@ -138,29 +156,24 @@ func (h *RunHandlerV2) GetPlanJSONOutput(c *gin.Context) {
 		taskError(c, http.StatusNotFound, "Not Found", "No plan JSON output is available for this run yet")
 		return
 	}
-	if ProtectedPlanDeliveryEnabled() {
-		if taskTokenAuthorized(c) {
-			token := taskTokenFromAuthHeader(c.GetHeader("Authorization"))
-			claims, ok := scopedTaskClaims(token)
-			if !ok {
-				taskError(c, http.StatusForbidden, "Forbidden", "The task token has no plan access")
-				return
-			}
-			result, err := h.taskResultRepo.GetByID(claims.ResultID)
-			if err != nil {
-				taskError(c, http.StatusForbidden, "Forbidden", "The task token has no plan access")
-				return
-			}
-			claims, err = h.checkScopedTaskPlan(c.Request.Context(), token, run, result)
-			if err != nil || claims.Purpose == "callback" {
-				taskError(c, http.StatusForbidden, "Forbidden", "The task token has no plan access")
-				return
-			}
-			if claims.Purpose == models.TaskPlanStructure {
-				c.JSON(http.StatusOK, projectPlanStructure(run.PlanOutput))
-				return
-			}
+	if taskTokenAuthorized(c) {
+		token := taskTokenFromAuthHeader(c.GetHeader("Authorization"))
+		result, err := h.taskResultRepo.GetByID(c.GetString(taskTokenContextKey))
+		if err != nil {
+			taskDownloadError(c, http.StatusForbidden, "The task token has no plan access", err)
+			return
 		}
+		claims, err := h.checkScopedTaskPlan(c.Request.Context(), token, run, result)
+		if err != nil || claims.Purpose == "callback" {
+			taskDownloadError(c, http.StatusForbidden, "The task token has no plan access", err)
+			return
+		}
+		if claims.Purpose == models.TaskPlanStructure {
+			c.JSON(http.StatusOK, projectPlanStructure(run.PlanOutput))
+			return
+		}
+	}
+	if taskTokenAuthorized(c) || ProtectedPlanDeliveryEnabled() {
 		if run.PlanJSONDigest != "" {
 			h.serveExactPrivatePlan(c, run)
 			return
@@ -202,7 +215,11 @@ func (h *RunHandlerV2) serveExactPrivatePlan(c *gin.Context, run *models.Run) {
 		taskError(c, http.StatusServiceUnavailable, "Service Unavailable", "The private plan artifact could not be verified")
 		return
 	}
-	current, err := h.runRepo.GetByID(run.ID)
+	current, err := h.runRepo.WithContext(c.Request.Context()).GetByID(run.ID)
+	if err != nil && taskTokenAuthorized(c) {
+		taskDownloadError(c, http.StatusConflict, "The private plan binding changed", err)
+		return
+	}
 	if err != nil || current.PlanJSONDigest != run.PlanJSONDigest || current.WorkspaceID != run.WorkspaceID {
 		taskError(c, http.StatusConflict, "Conflict", "The private plan binding changed")
 		return
@@ -216,12 +233,12 @@ func (h *RunHandlerV2) serveExactPrivatePlan(c *gin.Context, run *models.Run) {
 		}
 		result, err := h.taskResultRepo.GetByID(tokenClaims.ResultID)
 		if err != nil {
-			taskError(c, http.StatusForbidden, "Forbidden", "The task token has no plan access")
+			taskDownloadError(c, http.StatusForbidden, "The task token has no plan access", err)
 			return
 		}
 		claims, err := h.checkScopedTaskPlan(c.Request.Context(), token, current, result)
 		if err != nil || claims.Purpose != models.TaskPlanFull {
-			taskError(c, http.StatusForbidden, "Forbidden", "The task token has no plan access")
+			taskDownloadError(c, http.StatusForbidden, "The task token has no plan access", err)
 			return
 		}
 	} else if !h.authorizeFullPlanRead(c, current) {
@@ -265,7 +282,11 @@ func (h *ConfigurationVersionHandlerV2) DownloadConfigurationVersion(c *gin.Cont
 	cvID := c.Param("id")
 	cv, err := h.configVersionRepo.GetByID(cvID)
 	if err != nil {
-		taskError(c, http.StatusNotFound, "Not Found", "Configuration version not found")
+		if taskTokenAuthorized(c) {
+			taskDownloadError(c, http.StatusNotFound, "Configuration version not found", err)
+		} else {
+			taskError(c, http.StatusNotFound, "Not Found", "Configuration version not found")
+		}
 		return
 	}
 

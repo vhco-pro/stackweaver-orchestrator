@@ -33,7 +33,7 @@ func checkScopedTaskPlan(ctx context.Context, tasks *repository.RunTaskRepositor
 		return claims, repository.ErrPrivatePlanUnavailable
 	}
 	digest, err := runtask.PlanContentDigest(run)
-	if err != nil || digest != claims.PlanSHA256 || claims.Purpose != result.PlanData {
+	if err != nil || digest != claims.PlanSHA256 || claims.Purpose != runtask.EffectivePlanData(result.PlanData) {
 		return claims, errors.Join(repository.ErrPrivatePlanUnavailable, err)
 	}
 	if claims.Purpose == models.TaskPlanStructure {
@@ -43,8 +43,11 @@ func checkScopedTaskPlan(ctx context.Context, tasks *repository.RunTaskRepositor
 		return claims, repository.ErrPrivatePlanUnavailable
 	}
 	grant, err := runtask.PrivatePlanGrant(ctx, tasks, run, result)
-	if err != nil || grant.Revision != claims.GrantRevision || grant.DestinationRevision != claims.DestinationRevision {
-		return claims, errors.Join(repository.ErrPrivatePlanUnavailable, err)
+	if err != nil {
+		return claims, err
+	}
+	if grant.Revision != claims.GrantRevision || grant.DestinationRevision != claims.DestinationRevision {
+		return claims, repository.ErrPrivatePlanUnavailable
 	}
 	return claims, nil
 }

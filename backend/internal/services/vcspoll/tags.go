@@ -36,6 +36,7 @@ func (p *Poller) pollTags(ctx context.Context, r *repo) error {
 		if r.target.KnownTags != nil && !known[tag] {
 			if _, err := p.dispatcher.Tag(ctx, vcsdispatch.TagChange{
 				Targets: []vcsdispatch.Target{{Connection: *r.conn}}, Provider: r.conn.Provider, Repository: r.target.Repository, Tag: tag, Commit: list.Commits[tag],
+				RepositoryID: repositoryID(r.target),
 			}); err != nil {
 				logger.Warnf("VCS poll of %s: publishing tag %s: %v", r.target.Repository, tag, err)
 				etag = "" // listed again and still unknown, so the next poll repeats it

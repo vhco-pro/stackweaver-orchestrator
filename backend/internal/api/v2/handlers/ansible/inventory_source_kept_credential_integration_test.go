@@ -30,7 +30,7 @@ func TestCredentialUse_SourceEditKeepingItsCredential(t *testing.T) {
 	}
 	patch := func(attrs map[string]any) (int, []byte) {
 		return f.call(t, http.MethodPatch, "/api/v2/ansible/inventory-sources/"+source.ID.String(),
-			neighbourDocument(t, "ansible-inventory-sources", attrs, nil, nil))
+			neighbourDocument(t, "inventory-sources", attrs, nil, nil))
 	}
 	stored := func(t *testing.T) models.AnsibleInventorySource {
 		t.Helper()

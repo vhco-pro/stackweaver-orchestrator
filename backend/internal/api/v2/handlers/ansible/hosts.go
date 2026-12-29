@@ -212,6 +212,10 @@ func (h *HostHandler) Create(c *gin.Context) {
 	if !bindHostWrite(c, &req) {
 		return
 	}
+	if req.Data.Type != "ansible-hosts" {
+		jsonapi.WriteWrongType(c, "ansible-hosts", req.Data.Type)
+		return
+	}
 	if !req.Data.Attributes.Port.accepted(c) {
 		return
 	}
@@ -278,6 +282,10 @@ func (h *HostHandler) Update(c *gin.Context) {
 
 	var req UpdateHostRequest
 	if !bindHostWrite(c, &req) {
+		return
+	}
+	if req.Data.Type != "ansible-hosts" {
+		jsonapi.WriteWrongType(c, "ansible-hosts", req.Data.Type)
 		return
 	}
 	if !req.Data.Attributes.Port.accepted(c) {
@@ -438,14 +446,25 @@ func writeHostGroupError(c *gin.Context, err error) {
 // (#1165, D2).
 const CodeInventoryBusy = "inventory-busy"
 
+// writeVariablesNotStorable answers 422 for a hand write whose variables hold a number the database
+// cannot store (#1274, D3), and reports whether it did.
+func writeVariablesNotStorable(c *gin.Context, err error) bool {
+	if !errors.Is(err, ansible.ErrVariablesNotStorable) {
+		return false
+	}
+	jsonapi.WriteError(c, http.StatusUnprocessableEntity, "Unprocessable Entity", "data.attributes.variables holds a number outside the range the database can store")
+	return true
+}
+
 // writeInventoryWriteError answers a failed hand write of a host, group or membership (#1165, D2): a
 // constructed inventory's refusal and a busy inventory are 409, as is a name the inventory already
 // has; a host or group removed meanwhile, or a group of another inventory, is 404; a parent the group
-// may not name is 400; anything else is 500.
+// may not name is 400; variables holding a number the database cannot store are 422; anything else is 500.
 func writeInventoryWriteError(c *gin.Context, err error, notFound string) {
 	var duplicate *ansible.DuplicateNameError
 	switch {
 	case writeInventoryRefusal(c, err):
+	case writeVariablesNotStorable(c, err):
 	case errors.Is(err, repository.ErrInventoryBusy):
 		// The code tells a client this 409 is the one to retry (R-5 F-09).
 		jsonapi.WriteCodedError(c, http.StatusConflict, CodeInventoryBusy, jsonapi.TitleConflict, repository.ErrInventoryBusy.Error())
@@ -465,6 +484,24 @@ func writeInventoryWriteError(c *gin.Context, err error, notFound string) {
 	}
 }
 
+// shownVariables is a row's variables as the API shows them: a stored SQL NULL, which GORM reads as a
+// nil map, is an empty object.
+func shownVariables(variables models.InventoryVariables) models.InventoryVariables {
+	if variables == nil {
+		return models.InventoryVariables{}
+	}
+	return variables
+}
+
+// displayVariables is the text of each variable, for a reader: numbers exact, Ansible's markers left out.
+func displayVariables(variables models.InventoryVariables) map[string]string {
+	display := make(map[string]string, len(variables))
+	for name, value := range variables {
+		display[name] = ansible.InventoryVariableDisplayText(value)
+	}
+	return display
+}
+
 // formatHostResponse formats a host for JSON:API response
 func formatHostResponse(host *models.AnsibleInventoryHost) jsonapi.Resource[HostAttributes] {
 	groups := make([]jsonapi.ResourceID, len(host.Groups))
@@ -481,14 +518,15 @@ func formatHostResponse(host *models.AnsibleInventoryHost) jsonapi.Resource[Host
 		ID:   host.ID.String(),
 		Type: "ansible-hosts",
 		Attributes: HostAttributes{
-			Name:        host.Name,
-			Description: host.Description,
-			Hostname:    host.Hostname,
-			Port:        host.Port,
-			Variables:   host.Variables,
-			Enabled:     host.Enabled,
-			CreatedAt:   jsonapi.FormatTime(host.CreatedAt),
-			UpdatedAt:   jsonapi.FormatTime(host.UpdatedAt),
+			Name:             host.Name,
+			Description:      host.Description,
+			Hostname:         host.Hostname,
+			Port:             host.Port,
+			Variables:        shownVariables(host.Variables),
+			VariablesDisplay: displayVariables(host.Variables),
+			Enabled:          host.Enabled,
+			CreatedAt:        jsonapi.FormatTime(host.CreatedAt),
+			UpdatedAt:        jsonapi.FormatTime(host.UpdatedAt),
 		},
 		Relationships: HostRelationships{
 			Inventory:       jsonapi.ToOne(host.InventoryID.String(), "ansible-inventories"),

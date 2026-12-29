@@ -165,6 +165,22 @@ func (s *Service) IsRevokedJobToken(key string) bool {
 	return false
 }
 
+// ExpiredJobToken returns the job token key verifies against when that token no longer verifies
+// because it was revoked or is past its deadline. The two routes that take the state an apply left
+// accept such a token for the attempt it names, while that attempt is open; nothing else does.
+func (s *Service) ExpiredJobToken(key string) (*models.APIKey, bool) {
+	keys, err := s.apiKeyRepo.GetByPrefix(GetKeyPrefix(key))
+	if err != nil {
+		return nil, false
+	}
+	for _, k := range keys {
+		if k.Kind == models.APIKeyKindJob && VerifyKey(key, k.KeyHash) {
+			return k, k.ExpiresAt != nil && !k.ExpiresAt.After(time.Now())
+		}
+	}
+	return nil, false
+}
+
 // CreateJobRegistryToken mints a job's private-registry token (#933, D2, AC14): an ownerless job
 // key with registry:read for orgID, accepted by the registry protocol's read check for that
 // organization's private artifacts and by nothing else. It is a separate credential from the job

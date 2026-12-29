@@ -30,6 +30,7 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
 	"gorm.io/gorm"
 )
@@ -120,7 +121,7 @@ func TestRegistryModuleCreate_VCSConnectionScope(t *testing.T) {
 		t.Errorf("limited connection got %d %s, want %d %s", code, body, missingCode, missingBody)
 	}
 	// The publisher must apply the same check at insert even if a preliminary request check passed.
-	module, err := publisher.CreateModule(t.Context(), org.ID, refused, "aws", "", &own.ID, "acme/infra", true, owner.ID, nil)
+	module, err := publisher.CreateModule(t.Context(), org.ID, refused, "aws", "", &own.ID, vcs.RepositoryBinding{ConfiguredName: "acme/infra"}, true, owner.ID, nil)
 	if module != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("publisher admitted a limited connection: module present %t, error %v", module != nil, err)
 	}

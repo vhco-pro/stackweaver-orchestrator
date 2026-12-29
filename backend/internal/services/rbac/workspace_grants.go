@@ -23,20 +23,22 @@ import (
 // judge it as (see Subject): a team token by its team alone, and a project-scoped key by its
 // owner's grants within its project and level, with no organization-level permission.
 type WorkspaceGrants struct {
-	s         *Service
-	inOrg     bool
-	owner     bool
-	project   *Subject                                 // a project-scoped key's cap, nil otherwise
-	orgPerms  map[Permission]bool                      // from the teams' organization access
-	projects  map[uuid.UUID][]models.TeamProjectAccess // project id -> the teams' rows
-	workspace map[string][]models.TeamWorkspaceAccess  // workspace id -> the teams' rows
+	organizationToken bool
+	s                 *Service
+	inOrg             bool
+	owner             bool
+	project           *Subject                                 // a project-scoped key's cap, nil otherwise
+	orgPerms          map[Permission]bool                      // from the teams' organization access
+	projects          map[uuid.UUID][]models.TeamProjectAccess // project id -> the teams' rows
+	workspace         map[string][]models.TeamWorkspaceAccess  // workspace id -> the teams' rows
 }
 
 // LoadWorkspaceGrants loads the caller's grants in the organization: the user's, or the scoped
 // token's subject carried by ctx.
 func (s *Service) LoadWorkspaceGrants(ctx context.Context, userID, organizationID uuid.UUID) (*WorkspaceGrants, error) {
 	g := &WorkspaceGrants{
-		s: s, orgPerms: map[Permission]bool{},
+		organizationToken: IsOrganizationToken(ctx),
+		s:                 s, orgPerms: map[Permission]bool{},
 		projects: map[uuid.UUID][]models.TeamProjectAccess{}, workspace: map[string][]models.TeamWorkspaceAccess{},
 	}
 	if subj, ok := subjectFrom(ctx); ok && subj.kind == subjectProject {
@@ -100,6 +102,9 @@ func (g *WorkspaceGrants) ownerManagesWorkspaces() bool {
 // Has answers CheckWorkspacePermission for a workspace of the organization.
 func (g *WorkspaceGrants) Has(projectID uuid.UUID, workspaceID string, permission Permission) bool {
 	if !g.inOrg {
+		return false
+	}
+	if g.organizationToken && (permission == PermissionRuns || permission == PermissionRunWrite) {
 		return false
 	}
 	if g.project != nil && !g.project.projectScopeAllows(permission, &projectID) {

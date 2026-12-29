@@ -37,5 +37,15 @@ func (h *RunHandlerV2) GetPlacement(c *gin.Context) {
 	doc := formatRunPlacement(run)
 	waiting := run.RunnerID == nil && (run.Status == models.RunStatusPending || run.Status == models.RunStatusPrePlanCompleted || run.Status == models.RunStatusApplying)
 	doc.Attributes = placement.WithQueue(h.runRepo.HostedQueueAt, doc.Attributes, run.AgentPoolID, run.CreatedAt, waiting)
+	if waiting && run.Workspace.Locked {
+		op, err := h.runRepo.LifecycleOperation(run)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not read what the run does")
+			return
+		}
+		if op.WritesState() {
+			doc.Attributes.QueueReason = placement.QueueReasonWorkspaceLocked
+		}
+	}
 	jsonapi.WriteDocument(c, http.StatusOK, doc)
 }

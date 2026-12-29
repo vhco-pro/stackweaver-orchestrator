@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/registry"
@@ -41,6 +44,7 @@ type RegistryPublishingHandler struct {
 	publishLimiter    *RegistryPublishLimiter
 	workItems         *coreansible.WorkItemService // requests module_tag_snapshot captures (#938)
 	git               *gitConnectionAPI
+	providers         vcsbinding.ProviderSource
 }
 
 // SetRegistryPublishLimiter shares the API process's limit with the other registry publish paths.
@@ -51,9 +55,10 @@ func (h *RegistryPublishingHandler) SetRegistryPublishLimiter(limiter *RegistryP
 // SetWorkItems sets the service that requests a tag's capture.
 func (h *RegistryPublishingHandler) SetWorkItems(s *coreansible.WorkItemService) { h.workItems = s }
 
-// SetGenericGit shares the connection routes' Git provider and admission gate.
-func (h *RegistryPublishingHandler) SetGenericGit(connections *VCSConnectionHandlerV2) {
+// SetVCSConnections shares the providers and Generic Git admission gate.
+func (h *RegistryPublishingHandler) SetVCSConnections(connections *VCSConnectionHandlerV2) {
 	h.git = connections.git
+	h.providers = connections.providers
 }
 
 func NewRegistryPublishingHandler(
@@ -138,6 +143,7 @@ type CreateRegistryModuleRequest struct {
 			Provider        string     `json:"provider" binding:"required"`
 			Description     string     `json:"description"`
 			VCSConnectionID *uuid.UUID `json:"vcs_connection_id,omitempty"`
+			VCSRepositoryID *string    `json:"vcs-repository-id,omitempty"`
 			VCSRepository   string     `json:"vcs_repository,omitempty"`
 			AutoPublishTags *bool      `json:"auto_publish_tags"`
 		} `json:"attributes"`
@@ -183,6 +189,7 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 	ctx := c.Request.Context()
 	var initial *registry.InitialGitTags
 	var genericGit bool
+	var connection *models.VCSConnection
 	if req.VCSConnectionID != nil {
 		scope := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx)
 		conn, err := scope.VCSConnection(*req.VCSConnectionID, org.ID)
@@ -190,6 +197,7 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
 			return
 		}
+		connection = conn
 		genericGit = conn.Provider == models.VCSProviderGit
 		if genericGit {
 			if err := gitremote.CheckRepository(req.VCSRepository); err != nil {
@@ -205,6 +213,11 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 		}
 	}
 
+	binding, ok := vcsbinding.Resolve(c, h.providers, connection, req.VCSRepository, req.VCSRepositoryID)
+	if !ok {
+		return
+	}
+
 	// Create module
 	module, err := h.publisher.CreateModule(
 		ctx,
@@ -213,7 +226,7 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 		req.Provider,
 		req.Description,
 		req.VCSConnectionID,
-		req.VCSRepository,
+		*binding,
 		autoPublishTags,
 		user.ID,
 		initial,
@@ -278,18 +291,100 @@ func (h *RegistryPublishingHandler) CreateModule(c *gin.Context) {
 	// This will be implemented when we extend the webhook handler
 	_ = req.VCSConnectionID != nil && autoPublishTags && h.githubAppManager != nil && h.githubAppManager.IsEnabled()
 
-	// Format response (TFE-compatible)
-	jsonapi.WriteDocument(c, http.StatusCreated, jsonapi.Resource[PublishedModuleAttributes]{
-		ID:   module.ID.String(),
-		Type: "registry-modules",
-		Attributes: PublishedModuleAttributes{
-			Name:            module.Name,
-			Provider:        module.Provider,
-			Description:     module.Description,
-			VCSRepository:   module.VCSRepository,
-			AutoPublishTags: module.AutoPublishTags,
-		},
-	})
+	jsonapi.WriteDocument(c, http.StatusCreated, publishedModuleResource(module))
+}
+
+type UpdateRegistryModuleRequest struct {
+	Data *struct {
+		Type       string `json:"type" binding:"required"`
+		Attributes struct {
+			VCSConnectionID jsonapi.NotNull[uuid.UUID] `json:"vcs_connection_id,omitempty"`
+			VCSRepository   *string                    `json:"vcs_repository,omitempty"`
+			VCSRepositoryID jsonapi.NotNull[string]    `json:"vcs-repository-id,omitempty"`
+		} `json:"attributes"`
+	} `json:"data" binding:"required"`
+}
+
+func (r *UpdateRegistryModuleRequest) PrimaryType() (string, bool) {
+	if r.Data == nil {
+		return "", false
+	}
+	return r.Data.Type, true
+}
+
+// UpdateModule changes a module's repository while preserving its registry address and versions.
+func (h *RegistryPublishingHandler) UpdateModule(c *gin.Context) {
+	_, org, ok := h.requireModuleManage(c, c.Param("name"))
+	if !ok {
+		return
+	}
+	module, err := h.moduleRepo.GetByOrganizationAndName(org.ID, c.Param("module_name"), c.Param("provider"))
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Module not found")
+		return
+	}
+	var req UpdateRegistryModuleRequest
+	if !jsonapi.BindDocument(c, &req, "registry-modules") {
+		return
+	}
+	attrs := req.Data.Attributes
+	if attrs.VCSConnectionID.Null {
+		jsonapi.WriteNullRefused(c, "data.attributes.vcs_connection_id", "supply the module's VCS connection")
+		return
+	}
+	if attrs.VCSRepositoryID.Null {
+		jsonapi.WriteNullRefused(c, "data.attributes.vcs-repository-id", "omit the ID to keep the repository binding")
+		return
+	}
+	connectionID, name := module.VCSConnectionID, module.VCSRepository
+	if attrs.VCSConnectionID.Present {
+		connectionID = attrs.VCSConnectionID.Pointer()
+	}
+	if attrs.VCSRepository != nil {
+		name = *attrs.VCSRepository
+	}
+	keepsBinding := !attrs.VCSRepositoryID.Present && name == module.VCSRepository && reflect.DeepEqual(connectionID, module.VCSConnectionID)
+	if keepsBinding && !attrs.VCSConnectionID.Present {
+		jsonapi.WriteDocument(c, http.StatusOK, publishedModuleResource(module))
+		return
+	}
+	if connectionID == nil || name == "" {
+		jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs_repository", "Supply the repository and its VCS connection.")
+		return
+	}
+	ctx := c.Request.Context()
+	conn, err := h.vcsConnectionRepo.OrganizationScope().WithContext(ctx).VCSConnection(*connectionID, org.ID)
+	if err != nil {
+		jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs_connection_id", "VCS connection not found.")
+		return
+	}
+	if keepsBinding {
+		jsonapi.WriteDocument(c, http.StatusOK, publishedModuleResource(module))
+		return
+	}
+	if conn.Provider == models.VCSProviderGit {
+		if err := gitremote.CheckRepository(name); err != nil {
+			jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs_repository", err.Error())
+			return
+		}
+	}
+	binding, ok := vcsbinding.Resolve(c, h.providers, conn, name, attrs.VCSRepositoryID.Pointer())
+	if !ok {
+		return
+	}
+	err = h.moduleRepo.UpdateRepository(ctx, module, conn, binding.ConfiguredName, binding.ID, binding.CurrentName)
+	if apierror.StateMutationConflict(c, err) {
+		return
+	}
+	if errors.Is(err, repository.ErrVCSConnectionUnavailable) {
+		jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs_connection_id", "VCS connection not found.")
+		return
+	}
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not save the module repository.")
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, publishedModuleResource(module))
 }
 
 // DeleteModule handles DELETE /api/v2/organizations/:name/registry/modules/:module_name/:provider
@@ -411,20 +506,8 @@ func (h *RegistryPublishingHandler) ListModules(c *gin.Context) {
 		}
 
 		published := jsonapi.FormatTime(publishedAt)
-		listAttrs := PublishedModuleAttributes{
-			Name:            m.Name,
-			Provider:        m.Provider,
-			Description:     m.Description,
-			VCSRepository:   m.VCSRepository,
-			AutoPublishTags: m.AutoPublishTags,
-			LatestVersion:   &latestVersion,
-			PublishedAt:     &published,
-			Downloads:       &downloads,
-		}
-		if m.VCSConnection != nil {
-			listAttrs.VCSProvider = string(m.VCSConnection.Provider)
-			listAttrs.VCSAccountName = m.VCSConnection.AccountName
-		}
+		listAttrs := publishedModuleResource(&m).Attributes
+		listAttrs.LatestVersion, listAttrs.PublishedAt, listAttrs.Downloads = &latestVersion, &published, &downloads
 		data[i] = jsonapi.Resource[PublishedModuleAttributes]{
 			ID:         m.ID.String(),
 			Type:       "registry-modules",
@@ -453,23 +536,30 @@ func (h *RegistryPublishingHandler) GetModule(c *gin.Context) {
 		return
 	}
 
-	attrs := PublishedModuleAttributes{
-		Name:            module.Name,
-		Provider:        module.Provider,
-		Description:     module.Description,
-		VCSRepository:   module.VCSRepository,
-		AutoPublishTags: module.AutoPublishTags,
-	}
-	if module.VCSConnection != nil {
-		attrs.VCSProvider = string(module.VCSConnection.Provider)
-		attrs.VCSAccountName = module.VCSConnection.AccountName
-	}
+	jsonapi.WriteDocument(c, http.StatusOK, publishedModuleResource(module))
+}
 
-	jsonapi.WriteDocument(c, http.StatusOK, jsonapi.Resource[PublishedModuleAttributes]{
-		ID:         module.ID.String(),
-		Type:       "registry-modules",
-		Attributes: attrs,
-	})
+func publishedModuleResource(module *models.Module) jsonapi.Resource[PublishedModuleAttributes] {
+	attrs := PublishedModuleAttributes{
+		Attributes: vcsbinding.Describe(module.VCSRepository, module.VCSConnectionID, module.VCSRepositoryID, module.VCSRepositoryCurrent, module.VCSRepositoryStatus),
+		Name:       module.Name, Provider: module.Provider, Description: module.Description,
+		VCSRepository: module.VCSRepository, AutoPublishTags: module.AutoPublishTags,
+	}
+	if module.VCSConnectionID != nil {
+		attrs.VCSConnectionID = module.VCSConnectionID.String()
+		if module.VCSConnection != nil && module.VCSConnection.OrganizationID == module.OrganizationID {
+			attrs.VCSProvider = string(module.VCSConnection.Provider)
+			attrs.VCSAccountName = module.VCSConnection.AccountName
+		}
+	} else {
+		if module.VCSDetachedProvider != nil {
+			attrs.VCSProvider = string(*module.VCSDetachedProvider)
+		}
+		if module.VCSDetachedAccountName != nil {
+			attrs.VCSAccountName = *module.VCSDetachedAccountName
+		}
+	}
+	return jsonapi.Resource[PublishedModuleAttributes]{ID: module.ID.String(), Type: "registry-modules", Attributes: attrs}
 }
 
 // ListModuleVersions handles GET /api/v2/organizations/:name/registry/modules/:module_name/:provider/versions

@@ -24,7 +24,7 @@ func TestEffectiveVariables_RoutedTokenBoundary(t *testing.T) {
 	inv := models.AnsibleInventory{ID: uuid.New(), OrganizationID: f.org.ID, ProjectID: &f.project.ID, Name: "ev-inv-" + s, Type: models.InventoryTypeStatic}
 	tpl := models.AnsibleJobTemplate{
 		ID: uuid.New(), ProjectID: f.project.ID, PlaybookID: playbook.ID, InventoryID: inv.ID, Name: "ev-tpl-" + s,
-		ExtraVars: models.InventoryVariables{"region": "eu-west"},
+		ExtraVars: models.ExtraVariables{"region": "eu-west"},
 	}
 	orgSet := models.VariableSet{ID: "varset-ev" + s + "00000", OrganizationID: f.org.ID, Name: "ev-org-" + s, Global: true, Scope: "organization"}
 	orgVar := models.VariableSetVariable{ID: "var-evo" + s + "0000", VariableSetID: orgSet.ID, Key: "org_only_" + s, Value: "o", Category: "env"}

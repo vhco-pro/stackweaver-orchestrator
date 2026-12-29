@@ -51,9 +51,10 @@ func newReportFixture(t *testing.T, queues v2routes.KeyQueues) *reportFixture {
 		}
 	}
 	f.job, f.other = job(), job()
+	claimed := time.Now()
 	f.run = &models.Run{
 		ID: "run-" + sfx + "00000000", WorkspaceID: workspace.ID, AgentPoolID: &pool.ID, RunnerID: &f.runner.ID, Attempt: 1,
-		Status: models.RunStatusApplying, ClaimedPhase: "apply",
+		Status: models.RunStatusApplying, ClaimedPhase: "apply", DispatchedAt: &claimed,
 	}
 	f.create(t, user, project, pool, workspace, inventory, f.runner, f.job, f.other, f.run)
 

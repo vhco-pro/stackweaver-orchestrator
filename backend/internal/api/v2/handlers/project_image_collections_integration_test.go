@@ -85,7 +85,7 @@ func newProjectRoutesFixture(t *testing.T) *projectRoutesFixture {
 	})
 
 	orgRepo, teamRepo, projectRepo := repository.NewOrganizationRepository(db), repository.NewTeamRepository(db), repository.NewProjectRepository(db)
-	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, nil, nil,
+	h := NewProjectHandlerV2(projectRepo, orgRepo, teamRepo, nil, repository.NewTagBindingRepository(db),
 		auth.NewService(repository.NewUserRepository(db)), nil, rbac.NewServiceWithTeams(orgRepo, teamRepo, projectRepo))
 	gin.SetMode(gin.TestMode)
 	f.router = gin.New()

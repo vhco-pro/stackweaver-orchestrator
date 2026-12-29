@@ -44,7 +44,7 @@ func TestHostedBindingSelection_AnsibleObjects(t *testing.T) {
 		t.Errorf("moving a template selecting the hosted binding to an agent pool = %d, want 422 (%s)", code, body)
 	}
 	if code, body := f.call(t, http.MethodPatch, "/api/v2/ansible/inventory-sources/"+f.source.String(),
-		neighbourDocument(t, "ansible-inventory-sources", map[string]any{"identity-binding-id": hosted}, nil, nil)); code != http.StatusOK {
+		neighbourDocument(t, "inventory-sources", map[string]any{"identity-binding-id": hosted}, nil, nil)); code != http.StatusOK {
 		t.Errorf("an inventory source selecting the hosted binding = %d, want 200 (%s)", code, body)
 	}
 	if code, body := f.patch(t, f.vcs, hosted); code != http.StatusOK {

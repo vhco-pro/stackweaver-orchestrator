@@ -67,7 +67,12 @@ func setupJobVariablesRun(t *testing.T) *jobVariablesRun {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &jobVariablesRun{agentPrepFixture: setupAgentPrepFixtureWith(t, db)}
+	return setupJobVariablesRunWith(t, setupAgentPrepFixtureWith(t, db))
+}
+
+func setupJobVariablesRunWith(t *testing.T, base *agentPrepFixture) *jobVariablesRun {
+	t.Helper()
+	f := &jobVariablesRun{agentPrepFixture: base}
 	f.ada = f.operatorOwner(t)
 	f.email = "ada+" + uuid.NewString()[:8] + "@example.test"
 	f.set(t, &models.User{}, f.ada, map[string]any{"username": "ada", "email": f.email})
@@ -361,7 +366,7 @@ func TestAnsibleArtifacts_ReservedNamesAreDropped(t *testing.T) {
 		v.JobTemplateID, v.Category = f.template.ID, "env"
 		f.create(t, v, func() { f.db.Delete(&models.AnsibleJobTemplateVariable{}, "job_template_id = ?", f.template.ID) })
 	}
-	if err := f.db.Model(f.template).Updates(&models.AnsibleJobTemplate{ExtraVars: models.InventoryVariables{"tower_execution_node": "forged", "region": "eu-west"}}).Error; err != nil {
+	if err := f.db.Model(f.template).Updates(&models.AnsibleJobTemplate{ExtraVars: models.ExtraVariables{"tower_execution_node": "forged", "region": "eu-west"}}).Error; err != nil {
 		t.Fatal(err)
 	}
 

@@ -193,8 +193,14 @@ func (d *Dispatcher) startComparisonEffect(ctx context.Context, tx *gorm.DB, sou
 ) (string, string, error) {
 	switch value := resource.value.(type) {
 	case *models.Workspace:
+		runs := tx.Model(&models.Run{})
+		if value.AutoApply {
+			// The commit is to be applied without a person. A run that somebody started at it and that waits
+			// for a confirmation does not do that, so it is not the commit's own run.
+			runs = runs.Where("runs.created_by IS NULL OR runs.auto_apply")
+		}
 		var existing string
-		err := tx.Model(&models.Run{}).Joins("JOIN configuration_versions cv ON cv.id = runs.configuration_version_id").
+		err := runs.Joins("JOIN configuration_versions cv ON cv.id = runs.configuration_version_id").
 			Where("runs.workspace_id = ? AND cv.commit_hash = ? AND cv.source = 'tfe-vcs' AND NOT cv.speculative AND cv.vcs_link_generation = ?",
 				value.ID, row.HeadCommit, value.VCSLinkGeneration).
 			Order("runs.created_at DESC").Limit(1).Pluck("runs.id", &existing).Error

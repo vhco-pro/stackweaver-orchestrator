@@ -255,24 +255,24 @@ func TestWorkflowTemplatePermission_ConcurrentWrites(t *testing.T) {
 	assertStatus(t, "variables behind a new node", code, body, http.StatusConflict)
 }
 
-// Variables that cannot be read whole are refused, not read in part.
+// A JSONB value that is not a variables object is refused on write and at launch.
 func TestWorkflowTemplatePermission_VariablesThatCannotBeRead(t *testing.T) {
 	f := setupWorkflowTemplate(t)
 	node := f.node(t, `{}`)
 	f.grant(t, &models.TeamOrganizationAccess{ManageAnsibleJobs: true}, map[uuid.UUID]string{f.projectID: "admin"})
-	const outOfRange = `{"ansible_user":"deploy","size":1e999}`
+	const nonObject = `[{"ansible_user":"deploy","size":1e999}]`
 
-	code, body := f.create(t, f.template, outOfRange)
+	code, body := f.create(t, f.template, nonObject)
 	assertStatus(t, "a node", code, body, http.StatusBadRequest)
-	code, body = f.edit(t, node, map[string]any{"extra-vars": outOfRange})
+	code, body = f.edit(t, node, map[string]any{"extra-vars": nonObject})
 	assertStatus(t, "a node edit", code, body, http.StatusBadRequest)
 	code, body = f.call(t, http.MethodPatch, "/api/v2/ansible/workflows/"+f.workflow.String(),
-		neighbourDocument(t, "ansible-workflows", map[string]any{"extra-vars": outOfRange}, nil, nil))
+		neighbourDocument(t, "ansible-workflows", map[string]any{"extra-vars": nonObject}, nil, nil))
 	assertStatus(t, "a workflow edit", code, body, http.StatusBadRequest)
 
 	// Stored earlier, they stop the launch.
 	for table, id := range map[string]uuid.UUID{"ansible_workflow_nodes": node, "ansible_workflows": f.workflow} {
-		f.exec(t, "UPDATE "+table+" SET extra_vars = ?::jsonb WHERE id = ?", outOfRange, id)
+		f.exec(t, "UPDATE "+table+" SET extra_vars = ?::jsonb WHERE id = ?", nonObject, id)
 		code, body = f.launch(t, nil)
 		assertStatus(t, "a launch with them stored in "+table, code, body, http.StatusConflict)
 		f.exec(t, "UPDATE "+table+" SET extra_vars = '{}' WHERE id = ?", id)

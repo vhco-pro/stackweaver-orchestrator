@@ -10,8 +10,10 @@
           "description": "Demo group.",
           "name": "webservers",
           "synced-variables": {},
+          "synced-variables-display": {},
           "updated-at": "\u003ctimestamp\u003e",
-          "variables": {}
+          "variables": {},
+          "variables-display": {}
         },
         "id": "\u003cuuid\u003e",
         "relationships": {

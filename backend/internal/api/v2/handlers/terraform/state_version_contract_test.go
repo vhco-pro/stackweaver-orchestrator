@@ -27,10 +27,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +49,7 @@ import (
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
@@ -114,14 +117,14 @@ func setupStateVersionContract(t *testing.T) *stateVersionFixture {
 	return &stateVersionFixture{db: db, router: stateVersionContractRouter(db, store), owner: owner, other: other, workspace: workspace, runID: run.ID, store: store}
 }
 
-func stateVersionContractRouter(db *gorm.DB, store *storagetest.Memory) *gin.Engine {
+func stateVersionContractRouter(db *gorm.DB, store storage.Client) *gin.Engine {
 	workspaceRepo := repository.NewWorkspaceRepository(db)
 	versionRepo := repository.NewStateVersionRepository(db)
 	stateService := state.NewService(versionRepo, repository.NewStateLockRepository(db), workspaceRepo, store, state.NewMaterializer(repository.NewStateVersionOutputRepository(db), repository.NewStateVersionResourceRepository(db), nil), nil)
 	return stateVersionContractRouterWithService(db, store, stateService)
 }
 
-func stateVersionContractRouterWithService(db *gorm.DB, store *storagetest.Memory, stateService *state.Service) *gin.Engine {
+func stateVersionContractRouterWithService(db *gorm.DB, store storage.Client, stateService *state.Service) *gin.Engine {
 	orgRepo := repository.NewOrganizationRepository(db)
 	projectRepo := repository.NewProjectRepository(db)
 	workspaceRepo := repository.NewWorkspaceRepository(db)
@@ -149,6 +152,17 @@ func stateVersionContractRouterWithService(db *gorm.DB, store *storagetest.Memor
 	r.GET("/workspaces/:id/current-state-version-outputs", h.CurrentStateVersionOutputs)
 	r.GET("/workspaces/:id/current-state-version-resources", h.CurrentStateVersionResources)
 	return r
+}
+
+func (f *stateVersionFixture) registerRunOutputs() {
+	projects := repository.NewProjectRepository(f.db)
+	runs := &RunHandlerV2{
+		runRepo: repository.NewRunRepository(f.db), stateVersionRepo: repository.NewStateVersionRepository(f.db),
+		workspaceRepo: repository.NewWorkspaceRepository(f.db), stateOutputRepo: repository.NewStateVersionOutputRepository(f.db),
+		authService: auth.NewService(repository.NewUserRepository(f.db)),
+		rbacService: rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), projects),
+	}
+	f.router.GET("/runs/:id/outputs", runs.GetOutputs)
 }
 
 func (f *stateVersionFixture) call(t *testing.T, as uuid.UUID, method, path, body string) (int, []byte) {
@@ -390,6 +404,17 @@ func TestStateVersionContract(t *testing.T) {
 		conflict(t, f.owner.ID, stateDocument(t, 1, "", ""))
 	})
 
+	t.Run("another identity's workspace lock refuses the push even for a run that holds the state lock", func(t *testing.T) {
+		f.lockBy(t, &f.other.ID)
+		run := f.runID
+		lock := &models.StateLock{WorkspaceID: f.workspace.ID, LockID: repository.RunStateLockID(run), Operation: "plan-and-apply", LockedBy: &run, ExpiresAt: time.Now().Add(time.Hour)}
+		if err := f.db.Create(lock).Error; err != nil {
+			t.Fatal(err)
+		}
+		defer f.db.Where("workspace_id = ?", f.workspace.ID).Delete(&models.StateLock{})
+		conflict(t, f.owner.ID, stateDocument(t, 1, "", run))
+	})
+
 	t.Run("a flat state_data body is not the document", func(t *testing.T) {
 		f.lockBy(t, &f.owner.ID)
 		code, raw := f.call(t, f.owner.ID, http.MethodPost, path, `{"state_data":{"version":4,"serial":1}}`)
@@ -484,6 +509,30 @@ func TestStateVersionContract(t *testing.T) {
 		}
 	})
 
+	t.Run("a running apply keeps everybody out whatever the age of its state lock", func(t *testing.T) {
+		hold := func(on bool) {
+			t.Helper()
+			status := models.RunStatusApplied
+			if on {
+				status = models.RunStatusApplying
+			}
+			if err := f.db.Model(&models.Run{}).Where("id = ?", f.runID).Updates(map[string]any{"status": status, "holds_state": on}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		hold(true)
+		defer hold(false)
+		f.lockBy(t, &f.owner.ID)
+		conflict(t, f.owner.ID, stateDocument(t, 3, "", ""))
+		f.lockBy(t, nil)
+		if code, raw := f.call(t, f.owner.ID, http.MethodPost, path+"/remove-resource", `{"data":{"type":"state-versions","attributes":{"address":"null_resource.a"}}}`); code != http.StatusConflict {
+			t.Errorf("removing a resource under a running apply: %d %s, want 409", code, raw)
+		}
+		if code, raw := f.call(t, f.owner.ID, http.MethodDelete, "/state-versions/"+created.ID, ""); code != http.StatusConflict {
+			t.Errorf("deleting an older version under a running apply: %d %s, want 409", code, raw)
+		}
+	})
+
 	t.Run("remove-resource takes a state-versions document and answers the version it wrote", func(t *testing.T) {
 		f.lockBy(t, nil)
 		code, raw := f.call(t, f.owner.ID, http.MethodPost, path+"/remove-resource", `{"address":"null_resource.a"}`)
@@ -564,12 +613,48 @@ func TestStateVersionContract_LongNamesRoundTrip(t *testing.T) {
 	}
 }
 
+func TestStateVersionContract_OutputTextUsesReplacementCharacters(t *testing.T) {
+	f := setupStateVersionContract(t)
+	f.lockBy(t, &f.owner.ID)
+	raw := []byte("{\"version\":4,\"serial\":1,\"lineage\":\"output-text\",\"outputs\":{" +
+		"\"text\xff\":{\"value\":{\"key\xff\":\"value\xff\xfe\"},\"type\":[\"object\",{\"key\xff\":\"string\"}]}}," +
+		"\"resources\":[{\"mode\":\"managed\",\"type\":\"terraform_data\",\"name\":\"example\"}]}")
+	sum := md5.Sum(raw) //nolint:gosec // see the import
+	document := fmt.Sprintf(`{"data":{"type":"state-versions","attributes":{"serial":1,"md5":%q,"state":%q}}}`,
+		hex.EncodeToString(sum[:]), base64.StdEncoding.EncodeToString(raw))
+	workspacePath := "/workspaces/" + f.workspace.ID
+	code, body := f.call(t, f.owner.ID, http.MethodPost, workspacePath+"/state-versions", document)
+	if code != http.StatusCreated {
+		t.Fatalf("uploading state: HTTP %d %s", code, body)
+	}
+	version := decodeStateVersion(t, body)
+	code, body = f.call(t, f.owner.ID, http.MethodGet, "/state-versions/"+version.ID+"/outputs", "")
+	if code != http.StatusOK {
+		t.Fatalf("reading indexed outputs: HTTP %d %s", code, body)
+	}
+	for _, field := range []string{
+		`"name":"text�"`, `"value":{"key�":"value��"}`, `"detailed-type":["object",{"key�":"string"}]`,
+	} {
+		if !bytes.Contains(body, []byte(field)) {
+			t.Errorf("indexed output %s is missing %s", body, field)
+		}
+	}
+	code, body = f.call(t, f.owner.ID, http.MethodGet, workspacePath+"/current-state-version-resources", "")
+	if code != http.StatusOK || !bytes.Contains(body, []byte(`"address":"terraform_data.example"`)) {
+		t.Errorf("reading indexed resources: HTTP %d %s", code, body)
+	}
+	code, body = f.call(t, f.owner.ID, http.MethodGet, "/state-versions/"+version.ID+"/download", "")
+	if code != http.StatusOK || !bytes.Equal(body, raw) {
+		t.Errorf("downloading the original bytes: HTTP %d, received %q", code, body)
+	}
+}
+
 func TestStateVersionContract_FinalizedBindingServesDownloadAndRemoval(t *testing.T) {
 	f := setupStateVersionContract(t)
-	raw := []byte(`{"version":4,"serial":5,"lineage":"binding-fixture","outputs":{},"resources":[{"mode":"managed","type":"terraform_data","name":"example","instances":[{"attributes":{"id":"fixture"}}]}]}`)
+	raw := []byte(`{"version":4,"serial":18014398509481986,"lineage":"binding-fixture","outputs":{"counter":{"type":"number","value":9007199254740993}},"resources":[{"mode":"managed","type":"terraform_data","name":"example","instances":[{"attributes":{"id":"fixture"}}]},{"module":"module.child","mode":"managed","type":"terraform_data","name":"example"},{"mode":"data","type":"terraform_data","name":"example"}]}`)
 	digest := sha256.Sum256(raw)
 	publication := uuid.New()
-	serial := 5
+	serial := 18014398509481986
 	version := &models.StateVersion{
 		WorkspaceID: f.workspace.ID, Version: 1, Serial: &serial, PublicationID: &publication,
 		ObjectDigest: digest[:], Size: int64(len(raw)),
@@ -589,19 +674,84 @@ func TestStateVersionContract_FinalizedBindingServesDownloadAndRemoval(t *testin
 	}
 
 	remove := "/workspaces/" + f.workspace.ID + "/state-versions/remove-resource"
-	if code, body := f.call(t, f.owner.ID, http.MethodPost, remove, `{"data":{"type":"state-versions","attributes":{"address":"terraform_data.example"}}}`); code != http.StatusCreated {
-		t.Fatalf("resource removal did not find the resource in the bound state: status %d (%s)", code, body)
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, remove, `{"data":{"type":"state-versions","attributes":{"address":"data.terraform_data.example"}}}`); code != http.StatusCreated {
+		t.Fatalf("removing the data source from the bound state: HTTP %d (%s)", code, body)
 	}
 	newVersion, err := repository.NewStateVersionRepository(f.db).GetLatest(f.workspace.ID)
-	if err != nil || newVersion.ID == version.ID || newVersion.Serial == nil || *newVersion.Serial != 6 {
-		t.Fatalf("resource removal did not save its successor: %v", err)
+	if err != nil || newVersion.ID == version.ID || newVersion.Serial == nil {
+		t.Fatalf("reading the data source removal successor: %+v, %v", newVersion, err)
+	}
+	const wantSerial = 18014398509481987
+	if *newVersion.Serial != wantSerial {
+		t.Errorf("stored serial = %d, want %d", *newVersion.Serial, wantSerial)
 	}
 	code, after := f.call(t, f.owner.ID, http.MethodGet, "/state-versions/"+newVersion.ID+"/download", "")
-	if code != http.StatusOK || bytes.Contains(after, []byte(`"name":"example"`)) {
-		t.Fatalf("the successor still contains the removed resource: status %d", code)
+	var edited map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(after))
+	decoder.UseNumber()
+	if err := decoder.Decode(&edited); err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusOK {
+		t.Fatalf("downloading the successor: HTTP %d", code)
+	}
+	if edited["serial"] != json.Number("18014398509481987") {
+		t.Errorf("downloaded serial = %v, want %d", edited["serial"], wantSerial)
+	}
+	rows := state.ExtractResources(edited)
+	if len(rows) != 2 || rows[0].Address != "terraform_data.example" || rows[1].Address != "module.child.terraform_data.example" {
+		t.Fatalf("resource addresses in the successor: %v", rows)
+	}
+	if code, body := f.call(t, f.owner.ID, http.MethodPost, remove, `{"data":{"type":"state-versions","attributes":{"address":"terraform_data.example"}}}`); code != http.StatusCreated {
+		t.Fatalf("removing the managed resource: HTTP %d (%s)", code, body)
+	}
+	current, err := repository.NewStateVersionRepository(f.db).GetLatest(f.workspace.ID)
+	if err != nil || current.ID == newVersion.ID || current.Serial == nil || *current.Serial != wantSerial+1 {
+		t.Fatalf("reading the managed resource removal successor: %+v, %v", current, err)
+	}
+	code, after = f.call(t, f.owner.ID, http.MethodGet, "/state-versions/"+current.ID+"/download", "")
+	if code != http.StatusOK {
+		t.Fatalf("downloading the managed resource removal successor: HTTP %d", code)
+	}
+	var successor struct {
+		Serial    int
+		Resources []struct{ Module, Mode, Name string }
+		Outputs   map[string]struct{ Value json.RawMessage }
+	}
+	if err := json.Unmarshal(after, &successor); err != nil {
+		t.Fatal(err)
+	}
+	if successor.Serial != wantSerial+1 || len(successor.Resources) != 1 || successor.Resources[0].Module != "module.child" ||
+		successor.Resources[0].Mode != "managed" || successor.Resources[0].Name != "example" {
+		t.Fatalf("downloaded successor: serial %d, resources %v", successor.Serial, successor.Resources)
+	}
+	if got := string(successor.Outputs["counter"].Value); got != "9007199254740993" {
+		t.Errorf("counter in downloaded successor = %s, want 9007199254740993", got)
 	}
 	if code, after := f.call(t, f.owner.ID, http.MethodGet, url, ""); code != http.StatusOK || !bytes.Equal(after, raw) {
 		t.Fatalf("resource removal changed the prior bound state: status %d", code)
+	}
+}
+
+func TestStateVersionContract_RemovalRefusesSerialOverflow(t *testing.T) {
+	f := setupStateVersionContract(t)
+	path := "/workspaces/" + f.workspace.ID + "/state-versions"
+	f.lockBy(t, &f.owner.ID)
+	code, body := f.call(t, f.owner.ID, http.MethodPost, path, stateDocument(t, math.MaxInt, "", ""))
+	if code != http.StatusCreated {
+		t.Fatalf("uploading the maximum serial: HTTP %d %s", code, body)
+	}
+	version := decodeStateVersion(t, body)
+	f.lockBy(t, nil)
+
+	code, body = f.call(t, f.owner.ID, http.MethodPost, path+"/remove-resource",
+		`{"data":{"type":"state-versions","attributes":{"address":"null_resource.a"}}}`)
+	if code != http.StatusInternalServerError || !bytes.Contains(body, []byte("state serial overflow")) {
+		t.Errorf("removing with the maximum serial: HTTP %d %s, want a serial overflow error", code, body)
+	}
+	latest, err := repository.NewStateVersionRepository(f.db).GetLatest(f.workspace.ID)
+	if err != nil || latest.ID != version.ID || latest.Serial == nil || *latest.Serial != math.MaxInt {
+		t.Fatalf("reading the state after refusing the removal: %+v, %v", latest, err)
 	}
 }
 
@@ -667,6 +817,7 @@ func TestStateVersionContract_OutputsOnlyGrantsKeepRawStatePrivate(t *testing.T)
 	for _, scope := range []string{"workspace", "project"} {
 		t.Run(scope, func(t *testing.T) {
 			f := setupStateVersionContract(t)
+			f.registerRunOutputs()
 			var project models.Project
 			if err := f.db.Take(&project, "id = ?", f.workspace.ProjectID).Error; err != nil {
 				t.Fatal(err)
@@ -696,7 +847,7 @@ func TestStateVersionContract_OutputsOnlyGrantsKeepRawStatePrivate(t *testing.T)
 			}
 			t.Cleanup(func() { f.db.Delete(grant) })
 
-			version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+			version := &models.StateVersion{WorkspaceID: f.workspace.ID, RunID: &f.runID, Version: 1}
 			if err := f.db.Create(version).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -711,8 +862,47 @@ func TestStateVersionContract_OutputsOnlyGrantsKeepRawStatePrivate(t *testing.T)
 					t.Errorf("outputs-only access to %s returned %d, want 403", path, code)
 				}
 			}
-			if code, _ := f.call(t, f.other.ID, http.MethodGet, base+"-outputs", ""); code != http.StatusOK {
-				t.Fatalf("structured outputs returned %d, want 200", code)
+			secret := &models.StateVersionOutput{StateVersionID: version.ID, Name: "secret", Sensitive: true, Value: `"hidden value"`}
+			if err := f.db.Create(secret).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Model(secret).Update("type", gorm.Expr(`'["ob\u006aect",{"hidden-type-' || repeat('x', ?) || '":"string"}]'`, 6<<20)).Error; err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{base + "-outputs", "/state-versions/" + version.ID + "/outputs", "/runs/" + f.runID + "/outputs"}
+			for _, path := range paths {
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				code, body := f.call(t, f.other.ID, http.MethodGet, path, "")
+				runtime.ReadMemStats(&after)
+				if code != http.StatusOK || !bytes.Contains(body, []byte(`"type":"map"`)) ||
+					!bytes.Contains(body, []byte(`"detailed-type":"dynamic"`)) ||
+					bytes.Contains(body, []byte("hidden-type-")) || bytes.Contains(body, []byte("hidden value")) {
+					t.Errorf("outputs-only access to %s: HTTP %d %.512s, want only the short type", path, code, body)
+				}
+				if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 3<<20 {
+					t.Errorf("reading the short type from %s allocated %d bytes, want at most 3 MiB", path, allocated)
+				}
+			}
+			if code, body := f.call(t, f.owner.ID, http.MethodGet, paths[0], ""); code != http.StatusUnprocessableEntity {
+				t.Errorf("full-state reader with a large detailed type: HTTP %d %.512s, want 422", code, body)
+			}
+			if err := f.db.Delete(secret).Error; err != nil {
+				t.Fatal(err)
+			}
+			visible := &models.StateVersionOutput{StateVersionID: version.ID, Name: "region", Value: `"west"`}
+			if err := f.db.Create(visible).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := f.db.Model(visible).Update("value", gorm.Expr(`'"' || repeat('x', ?) || '"'`, 32<<20)).Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range paths {
+				code, body := f.call(t, f.other.ID, http.MethodGet, path, "")
+				if code != http.StatusUnprocessableEntity || !bytes.Contains(body, []byte("Ask someone with permission to read the state")) ||
+					bytes.Contains(body, []byte("Download the state")) {
+					t.Errorf("outputs-only access to oversized %s: HTTP %d %.512s, want advice for an outputs-only caller", path, code, body)
+				}
 			}
 			if err := f.db.Model(grant).UpdateColumn(column, "read").Error; err != nil {
 				t.Fatal(err)
@@ -820,16 +1010,306 @@ func TestStateVersionContract_RunBelongsToTheWorkspace(t *testing.T) {
 	if err := f.db.Create(&models.StateVersionOutput{StateVersionID: stored.ID, Name: "region", Type: `"string"`, Value: `"elsewhere"`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	projects := repository.NewProjectRepository(f.db)
-	runs := &RunHandlerV2{
-		runRepo: repository.NewRunRepository(f.db), stateVersionRepo: repository.NewStateVersionRepository(f.db),
-		workspaceRepo: repository.NewWorkspaceRepository(f.db), stateOutputRepo: repository.NewStateVersionOutputRepository(f.db),
-		authService: auth.NewService(repository.NewUserRepository(f.db)),
-		rbacService: rbac.NewServiceWithTeams(repository.NewOrganizationRepository(f.db), repository.NewTeamRepository(f.db), projects),
-	}
-	f.router.GET("/runs/:id/outputs", runs.GetOutputs)
+	f.registerRunOutputs()
 	code, raw = f.call(t, f.owner.ID, http.MethodGet, "/runs/"+f.runID+"/outputs", "")
 	if code != http.StatusOK || !strings.Contains(string(raw), "eu-west-1") || strings.Contains(string(raw), "elsewhere") {
 		t.Errorf("the run's outputs = %d %s, want its own workspace's", code, raw)
+	}
+}
+
+func TestStateVersionContract_OutputLinkAllocations(t *testing.T) {
+	f := setupStateVersionContract(t)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	output := &models.StateVersionOutput{
+		StateVersionID: version.ID,
+		Name:           "document",
+		Value:          "[" + strings.Repeat("{},", 1<<19) + "{}]",
+	}
+	if err := f.db.Create(output).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	status, body := f.call(t, f.owner.ID, http.MethodGet, "/workspaces/"+f.workspace.ID+"/current-state-version", "")
+	runtime.ReadMemStats(&after)
+	if status != http.StatusOK {
+		t.Fatalf("reading version with output linkage: HTTP %d %s", status, body)
+	}
+	versionResource := decodeStateVersion(t, body)
+	var relationship struct {
+		Data []struct{ ID, Type string }
+	}
+	if err := json.Unmarshal(versionResource.Relationships["outputs"], &relationship); err != nil {
+		t.Fatal(err)
+	}
+	if len(relationship.Data) != 1 || relationship.Data[0].ID != output.ID || relationship.Data[0].Type != "state-version-outputs" {
+		t.Fatalf("output linkage = %+v, want %s", relationship.Data, output.ID)
+	}
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > uint64(len(output.Value))/2 {
+		t.Errorf("linking the output allocated %.2f times its value size, want at most 0.5", float64(allocated)/float64(len(output.Value)))
+	}
+}
+
+func TestStateVersionContract_OutputResponseAdmission(t *testing.T) {
+	f := setupStateVersionContract(t)
+	f.registerRunOutputs()
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, RunID: &f.runID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	output := &models.StateVersionOutput{StateVersionID: version.ID, Name: "region", Value: `"west"`}
+	if err := f.db.Create(output).Error; err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{
+		"/workspaces/" + f.workspace.ID + "/current-state-version-outputs",
+		"/state-versions/" + version.ID + "/outputs",
+		"/runs/" + f.runID + "/outputs",
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		req.Header.Set("X-Test-User", f.owner.ID.String())
+		rec := httptest.NewRecorder()
+		f.router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	var capacity *state.PublicationCapacity
+	release, err := capacity.AcquireOutputRead(0, (256<<20)-(256<<10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	for _, path := range paths {
+		rec := get(path)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" ||
+			!bytes.Contains(rec.Body.Bytes(), []byte("state_publication_busy")) {
+			t.Errorf("%s during contention: HTTP %d, Retry-After %q, body %s", path, rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+		}
+	}
+	release()
+	for _, path := range paths {
+		rec := get(path)
+		if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"value":"west"`)) {
+			t.Errorf("%s after capacity is released: HTTP %d %s", path, rec.Code, rec.Body)
+		}
+	}
+
+	second := &models.StateVersionOutput{StateVersionID: version.ID, Name: "zone"}
+	if err := f.db.Create(second).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, char string }{{"plain", "x"}, {"escaped", "<"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, row := range []*models.StateVersionOutput{output, second} {
+				if err := f.db.Model(row).Update("value", gorm.Expr(`'"' || repeat(?, ?) || '"'`, tc.char, 3<<20)).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, path := range paths {
+				rec := get(path)
+				if rec.Code != http.StatusUnprocessableEntity || rec.Header().Get("Retry-After") != "" {
+					t.Errorf("%s above the ceiling: HTTP %d, Retry-After %q", path, rec.Code, rec.Header().Get("Retry-After"))
+					continue
+				}
+				for _, want := range []string{`"status":"422"`, "302260896 bytes", "268435456 bytes", "Download the state"} {
+					if !strings.Contains(rec.Body.String(), want) {
+						t.Errorf("%s above the ceiling: response is missing %q in %.512s", path, want, rec.Body)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestStateVersionContract_OutputRecheckUsesStoredBytes(t *testing.T) {
+	f := setupStateVersionContract(t)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	output := &models.StateVersionOutput{StateVersionID: version.ID, Name: "region", Value: `"aé"`}
+	if err := f.db.Create(output).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewStateVersionOutputRepository(f.db)
+	measured, err := repo.Footprint(t.Context(), version.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const updated = `"<>&"`
+	if err := f.db.Model(output).Update("value", updated).Error; err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := repo.EachMaskedOutput(t.Context(), version.ID, true, measured, func(row models.StateVersionOutput) {
+		got = row.Value
+	}); err != nil {
+		t.Fatalf("reading an output with the same stored byte length: %v", err)
+	}
+	if got != updated {
+		t.Fatalf("reading the rechecked output: got %q, want %q", got, updated)
+	}
+}
+
+func TestStateVersionContract_OutputRowsAfterAdmission(t *testing.T) {
+	f := setupStateVersionContract(t)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	profile := runnercontract.PublicationProfile{Name: runnercontract.PublicationLarge, Qualification: "test"}
+	capacity, err := state.NewPublicationCapacity(
+		state.PublicationBudget{MemoryBytes: 32 << 30, ScratchBytes: 2 << 30, Operations: 1},
+		[]runnercontract.PublicationProfile{profile}, func(runnercontract.PublicationProfile) bool { return true },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := state.NewService(repository.NewStateVersionRepository(f.db), nil, repository.NewWorkspaceRepository(f.db), f.store, nil, nil)
+	svc.SetPublicationCapacity(capacity)
+	f.router = stateVersionContractRouterWithService(f.db, f.store, svc)
+	path := "/workspaces/" + f.workspace.ID + "/current-state-version-outputs"
+	release, err := capacity.Acquire(profile, state.PublicationRead, 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := f.call(t, f.owner.ID, http.MethodGet, path, "")
+	release()
+	if code != http.StatusServiceUnavailable {
+		t.Errorf("output response with a full budget: HTTP %d with %d bytes, want 503", code, len(body))
+	}
+
+	const size = 8 << 20
+	output := models.StateVersionOutput{StateVersionID: version.ID, Name: "late", Value: `"` + strings.Repeat("x", size) + `"`}
+	var once sync.Once
+	var before, after runtime.MemStats
+	hook := func(tx *gorm.DB) {
+		if tx.Statement.Table == "state_version_outputs" {
+			once.Do(func() {
+				if err := f.db.Create(&output).Error; err != nil {
+					t.Fatal(err)
+				}
+				runtime.ReadMemStats(&before)
+			})
+		}
+	}
+	callbacks := f.db.Callback().Row()
+	const name = "test:output-footprint"
+	if err := callbacks.After("gorm:row").Register(name, hook); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callbacks.Remove(name); err != nil {
+			t.Error(err)
+		}
+	})
+	code, body = f.call(t, f.owner.ID, http.MethodGet, path, "")
+	runtime.ReadMemStats(&after)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("output response: HTTP %d with %d bytes, want 503", code, len(body))
+	}
+	if before.TotalAlloc == 0 || after.TotalAlloc-before.TotalAlloc > size/2 {
+		t.Fatalf("measuring allocations after inserting the output: %d bytes", after.TotalAlloc-before.TotalAlloc)
+	}
+	code, body = f.call(t, f.owner.ID, http.MethodGet, path, "")
+	if code != http.StatusOK || !bytes.Contains(body, []byte(output.ID)) {
+		t.Fatalf("next output response: HTTP %d with %d bytes", code, len(body))
+	}
+}
+
+func TestStateVersionContract_OutputRowsUseMeasuredSnapshot(t *testing.T) {
+	f := setupStateVersionContract(t)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	output := &models.StateVersionOutput{StateVersionID: version.ID, Name: "region", Value: `"west"`}
+	if err := f.db.Create(output).Error; err != nil {
+		t.Fatal(err)
+	}
+	const updated = `"east and central"`
+	var once sync.Once
+	callbacks := f.db.Callback().Row()
+	const name = "test:update-before-output-select"
+	if err := callbacks.Before("gorm:row").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table == "state_version_outputs" && len(tx.Statement.Selects) == 1 &&
+			strings.HasSuffix(tx.Statement.Selects[0], "END AS value") {
+			once.Do(func() {
+				if err := f.db.Model(output).Update("value", updated).Error; err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callbacks.Remove(name); err != nil {
+			t.Error(err)
+		}
+	})
+	path := "/workspaces/" + f.workspace.ID + "/current-state-version-outputs"
+	for _, want := range []string{output.Value, updated} {
+		code, body := f.call(t, f.owner.ID, http.MethodGet, path, "")
+		if code != http.StatusOK || !bytes.Contains(body, []byte(`"value":`+want)) {
+			t.Fatalf("reading output: HTTP %d %s, want value %s", code, body, want)
+		}
+	}
+}
+
+func TestStateVersionContract_OutputFootprintAdmission(t *testing.T) {
+	f := setupStateVersionContract(t)
+	version := &models.StateVersion{WorkspaceID: f.workspace.ID, Version: 1}
+	if err := f.db.Create(version).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/workspaces/" + f.workspace.ID + "/current-state-version-outputs"
+	const limit = 4
+	depth := 0
+	var overlapped [limit]bool
+	callbacks := f.db.Callback().Row()
+	const name = "test:overlapping-output-measurements"
+	if err := callbacks.Before("gorm:row").Register(name, func(tx *gorm.DB) {
+		if tx.Statement.Table != "state_version_outputs" || len(tx.Statement.Selects) != 1 ||
+			!strings.HasPrefix(tx.Statement.Selects[0], "count(*) AS rows") {
+			return
+		}
+		if depth == limit {
+			t.Error("the request beyond the footprint limit reached PostgreSQL")
+			return
+		}
+		if overlapped[depth] {
+			return
+		}
+		overlapped[depth] = true
+		depth++
+		defer func() { depth-- }()
+		code, body := f.call(t, f.owner.ID, http.MethodGet, path, "")
+		want := http.StatusOK
+		if depth == limit {
+			want = http.StatusServiceUnavailable
+		}
+		if code != want {
+			t.Errorf("reading output with %d active measurements: HTTP %d %s, want %d", depth, code, body, want)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := callbacks.Remove(name); err != nil {
+			t.Error(err)
+		}
+	})
+	code, body := f.call(t, f.owner.ID, http.MethodGet, path, "")
+	if code != http.StatusOK {
+		t.Fatalf("reading output after admitting the measurements: HTTP %d %s", code, body)
+	}
+	if !overlapped[limit-1] {
+		t.Fatal("the test did not reach four overlapping footprint queries")
 	}
 }

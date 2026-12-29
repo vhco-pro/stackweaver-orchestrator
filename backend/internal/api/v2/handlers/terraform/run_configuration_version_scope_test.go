@@ -163,11 +163,13 @@ func TestRunConfigurationVersion_StoredRowIsNotTrusted(t *testing.T) {
 		}
 		return run
 	}
-	match := TaskTokenMatchesConfigurationVersion(f.runRepo, repository.NewConfigurationVersionRepository(f.db))
+	configRepo := repository.NewConfigurationVersionRepository(f.db)
 	download := func(run *models.Run, configurationVersion string) bool {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		c.Params = gin.Params{{Key: "id", Value: configurationVersion}}
-		return match(c, "taskrs-unused", run.ID)
+		_, err := taskConfigurationRun(c, f.runRepo, configRepo, run.ID)
+		return err == nil
 	}
 
 	storedEarlier, own := stored(f.other), stored(f.own)

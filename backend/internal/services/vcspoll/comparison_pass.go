@@ -9,6 +9,7 @@ import (
 
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
+	"github.com/michielvha/stackweaver/core/progress"
 	"gorm.io/gorm"
 )
 
@@ -29,6 +30,7 @@ func (p *Poller) comparisonPass(ctx context.Context) error {
 	var errs []error
 	for i := range due {
 		errs = append(errs, r.DecideDue(ctx, &due[i], p.now()))
+		progress.Report(ctx)
 	}
 	errs = append(errs, p.finishComparisons(ctx))
 	errs = append(errs, p.comparisonEffects(ctx))
@@ -45,6 +47,7 @@ func (p *Poller) finishComparisons(ctx context.Context) error {
 	var errs []error
 	for i := range rows {
 		errs = append(errs, r.Finish(ctx, &rows[i], p.now(), vcsdispatch.RecordComparisonEvent))
+		progress.Report(ctx)
 	}
 	return errors.Join(errs...)
 }

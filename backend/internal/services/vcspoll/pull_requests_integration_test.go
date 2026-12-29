@@ -6,13 +6,19 @@ package vcspoll
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -102,6 +108,112 @@ func TestPollPlansPullRequestHeads(t *testing.T) {
 		}
 		f.expect(t, "pull requests", did{runs: 2})
 	})
+}
+
+func TestPollRetriesAnUnpostedPassingStatus(t *testing.T) {
+	db, remote, repo := testDB(t), newRemote(), repoName()
+	f := newTenant(t, db, repo)
+	require.NoError(t, db.Model(&f.org).Update("send_passing_statuses_for_untriggered_speculative_plans", true).Error)
+	head := sha(repo + "pr")
+	var accept atomic.Bool
+	var posted atomic.Int32
+	remote.githubStatus = func(w http.ResponseWriter, req *http.Request) {
+		var status struct {
+			State   string
+			Context string
+		}
+		if err := json.NewDecoder(req.Body).Decode(&status); err != nil || status.State != "success" ||
+			status.Context != "terraform-plan/"+f.workspace.Name || req.PathValue("commit") != head {
+			http.Error(w, "unexpected status", http.StatusBadRequest)
+			return
+		}
+		if !accept.Load() {
+			http.Error(w, "status unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		posted.Add(1)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{}`)
+	}
+	g := newRig(t, db, remote, f)
+	g.dispatcher.GitHubStatus = vcs.NewGitHubStatusService(remote.github(t).GetService())
+	remote.push(repo, "main", sha(repo+"base"), "ahead")
+	g.tick(t)
+	remote.pull(repo, 1, "main", head, "README.md")
+	g.tick(t)
+	require.Empty(t, f.target(t).PullHeads[1], "the revision was saved before its passing status was posted")
+
+	accept.Store(true)
+	g.tick(t)
+	require.EqualValues(t, 1, posted.Load())
+	require.Equal(t, models.PullHeadRevision(head, "main"), f.target(t).PullHeads[1])
+	g.tick(t)
+	require.EqualValues(t, 1, posted.Load())
+	require.Empty(t, f.plans(t))
+}
+
+func TestPollKeepsCompletedPullRevisionWhenLeaseExpires(t *testing.T) {
+	db, remote, repo := testDB(t), newRemote(), repoName()
+	f := newTenant(t, db, repo)
+	require.NoError(t, db.Model(&f.org).Update("send_passing_statuses_for_untriggered_speculative_plans", true).Error)
+	first, second := sha(repo+"pr1"), sha(repo+"pr2")
+	var firstPosts, secondAttempts, secondPosts atomic.Int32
+	var stall atomic.Bool
+	stall.Store(true)
+	remote.githubStatus = func(w http.ResponseWriter, req *http.Request) {
+		var status struct{ State string }
+		if err := json.NewDecoder(req.Body).Decode(&status); err != nil || status.State != "success" {
+			http.Error(w, "unexpected status", http.StatusBadRequest)
+			return
+		}
+		switch req.PathValue("commit") {
+		case first:
+			firstPosts.Add(1)
+		case second:
+			secondAttempts.Add(1)
+			if stall.Load() {
+				select {
+				case <-req.Context().Done():
+				case <-time.After(5 * time.Second):
+					t.Error("the passing status request outlived its poll lease")
+				}
+				return
+			}
+			secondPosts.Add(1)
+		default:
+			http.Error(w, "unexpected commit", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = fmt.Fprint(w, `{}`)
+	}
+	g := newRig(t, db, remote, f)
+	g.dispatcher.GitHubStatus = vcs.NewGitHubStatusService(remote.github(t).GetService())
+	remote.push(repo, "main", sha(repo+"base"), "ahead")
+	g.tick(t)
+	remote.pull(repo, 1, "main", first, "README.md")
+	remote.pull(repo, 2, "main", second, "README.md")
+	require.NoError(t, db.Model(&models.VCSPollTarget{}).Where("id = ?", f.target(t).ID).
+		UpdateColumn("next_poll_at", time.Now()).Error)
+	targets, err := g.claim(t.Context(), 1, 2*time.Second, nil)
+	require.NoError(t, err)
+	require.Len(t, targets, 1)
+	g.now = func() time.Time { return time.Now().Add(-leaseMargin) }
+	g.pollTarget(t.Context(), targets[0])
+
+	require.EqualValues(t, 1, firstPosts.Load())
+	require.EqualValues(t, 1, secondAttempts.Load())
+	require.Zero(t, secondPosts.Load())
+	heads := f.target(t).PullHeads
+	assert.Equal(t, models.PullHeadRevision(first, "main"), heads[1], "the first revision must survive the expired lease")
+	require.Empty(t, heads[2])
+
+	stall.Store(false)
+	g.now = time.Now
+	g.tick(t)
+	assert.EqualValues(t, 1, firstPosts.Load(), "the retry must skip the completed revision")
+	require.EqualValues(t, 1, secondPosts.Load())
+	require.Equal(t, models.PullHeadRevision(second, "main"), f.target(t).PullHeads[2])
 }
 
 // A pull request from a fork plans nothing, when it opens and when it is updated, beside one from the
@@ -194,6 +306,12 @@ func TestPollRetargetsAndClosesPullRequests(t *testing.T) {
 		db, repo := testDB(t), repoName()
 		f := newTenant(t, db, repo)
 		g := newRig(t, db, remote, f)
+		if remote.azure { // followed by its ID, as after its first check; on GitHub by its name alone
+			remote.repositoryIDs[repo] = "1"
+			if err := db.Model(&f.workspace).UpdateColumn("vcs_repository_id", "1").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		next := f.workspace
 		next.ID, next.Name, next.VCSBranch = "", "release-"+next.Name, "release"
 		create(t, db, &next)

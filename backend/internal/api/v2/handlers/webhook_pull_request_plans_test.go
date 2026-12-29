@@ -5,9 +5,13 @@
 package handlers
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
+	"time"
 
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/services/vcs"
 )
 
 // auto-queue-runs decides what a push does and speculative-enabled what a pull request does; as in
@@ -177,5 +181,41 @@ func TestWebhookRetargetsPullRequestWithoutANewHead(t *testing.T) {
 				t.Errorf("old base run is %s, want canceled", got)
 			}
 		})
+	}
+}
+
+func TestWebhookPullRequestStatusUsesConfiguredAppURL(t *testing.T) {
+	f := setupCapture(t)
+	t.Setenv("STACKWEAVER_BASE_URL", "")
+	t.Setenv("STACKWEAVER_APP_URL", "https://app.example.test/")
+	f.handler.statusService = vcs.NewGitHubStatusService(f.githubManager.GetService())
+	posted := make(chan string, 1)
+	f.githubMux.HandleFunc("POST /repos/{owner}/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		var status struct {
+			TargetURL string `json:"target_url"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&status); err != nil {
+			http.Error(w, "invalid status", http.StatusBadRequest)
+			return
+		}
+		posted <- status.TargetURL
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{}`))
+	})
+
+	f.github(t, "pull_request", f.githubPullRequest(captureHead))
+	pairs := f.pairs(t, f.wsApp)
+	if len(pairs) != 1 {
+		t.Fatalf("queued %d runs, want one", len(pairs))
+	}
+	want := "https://app.example.test/app/" + f.org.Name + "/workspaces/" + f.wsApp.Name + "/runs/" + pairs[0].run.ID
+	select {
+	case got := <-posted:
+		if got != want {
+			t.Errorf("status link = %q, want %q", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no pending status was posted")
 	}
 }

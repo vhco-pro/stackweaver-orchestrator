@@ -23,6 +23,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/backend/internal/services/activity"
 	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -643,10 +644,14 @@ func (h *WorkspaceHandlerV2) workspaceVCSUpdate(c *gin.Context, workspace *model
 		jsonapi.WriteAttributeError(c, "Invalid repository settings", field, detail)
 		return nil, false
 	}
+	if attrs.VCSRepositoryID.Null {
+		jsonapi.WriteNullRefused(c, "data.attributes.vcs-repository-id", "omit the ID to keep the repository binding")
+		return nil, false
+	}
 	nested := attrs.VCSRepo.Present && !attrs.VCSRepo.Null
 	flatConnection := attrs.VCSConnectionID.Present && !attrs.VCSConnectionID.Null
 	if attrs.VCSRepo.Null || attrs.VCSConnectionID.Null {
-		if nested || flatConnection || attrs.VCSRepository != nil || attrs.VCSBranch != nil || attrs.VCSProvider != nil {
+		if nested || flatConnection || attrs.VCSRepository != nil || attrs.VCSBranch != nil || attrs.VCSProvider != nil || attrs.VCSRepositoryID.Present {
 			return invalid("vcs-repo", "A disconnect cannot also name repository settings")
 		}
 		return &repository.WorkspaceVCSUpdate{Disconnect: true}, true
@@ -677,7 +682,7 @@ func (h *WorkspaceHandlerV2) workspaceVCSUpdate(c *gin.Context, workspace *model
 		}
 		update.IngressSubmodules = repo.IngressSubmodules
 		update.TagsRegex = repo.TagsRegex
-		if !flatConnection || repo.OAuthTokenID != "" || repo.GHAInstallationID != "" {
+		if repo.OAuthTokenID != "" || repo.GHAInstallationID != "" || (!flatConnection && workspace.VCSConnectionID == nil) {
 			id, ok := h.vcsRepoConnectionID(c, repo, orgID, workspace.ProjectID)
 			if !ok {
 				return nil, false
@@ -688,15 +693,45 @@ func (h *WorkspaceHandlerV2) workspaceVCSUpdate(c *gin.Context, workspace *model
 			update.ConnectionID = id
 		}
 	}
+	var conn *models.VCSConnection
+	connectionChanged := update.ConnectionID != nil && (workspace.VCSConnectionID == nil || *workspace.VCSConnectionID != *update.ConnectionID)
 	if update.ConnectionID != nil {
-		if _, ok := h.vcsConnectionAccepted(c, workspace.ProjectID, *update.ConnectionID); !ok {
+		var ok bool
+		conn, ok = h.vcsConnectionAccepted(c, workspace.ProjectID, *update.ConnectionID)
+		if !ok {
 			return nil, false
 		}
+	}
+	name := workspace.VCSRepository
+	if update.Repository != nil {
+		name = *update.Repository
+	}
+	if attrs.VCSRepositoryID.Present || name != workspace.VCSRepository || connectionChanged {
+		if conn == nil && workspace.VCSConnectionID != nil {
+			var ok bool
+			conn, ok = h.vcsConnectionAccepted(c, workspace.ProjectID, *workspace.VCSConnectionID)
+			if !ok {
+				return nil, false
+			}
+		}
+		binding, ok := vcsbinding.Resolve(c, h.repositoryProviders(), conn, name, attrs.VCSRepositoryID.Pointer())
+		if !ok {
+			return nil, false
+		}
+		update.RepositoryIdentitySet = true
+		update.RepositoryID, update.RepositoryCurrent = binding.ID, binding.CurrentName
 	}
 	if update == (repository.WorkspaceVCSUpdate{}) {
 		return nil, true
 	}
 	return &update, true
+}
+
+func (h *WorkspaceHandlerV2) repositoryProviders() vcsbinding.ProviderSource {
+	if h.vcsRegistry == nil {
+		return nil
+	}
+	return h.vcsRegistry
 }
 
 func writeInvalidGitSource(c *gin.Context, err error) {
@@ -751,6 +786,7 @@ type CreateWorkspaceRequestV2 struct {
 			Description         string          `json:"description"`
 			ProjectID           *uuid.UUID      `json:"project-id,omitempty"`
 			VCSConnectionID     *uuid.UUID      `json:"vcs-connection-id,omitempty"`
+			VCSRepositoryID     *string         `json:"vcs-repository-id,omitempty"`
 			VCSRepository       string          `json:"vcs-repository,omitempty"`
 			VCSBranch           string          `json:"vcs-branch,omitempty"`
 			VCSRepo             *VCSRepoRequest `json:"vcs-repo,omitempty"`
@@ -887,19 +923,31 @@ const workspaceOutputsType = "workspace-outputs"
 // gets the workspace's name and organization with them, and none of its settings. On a refusal it
 // writes the error and returns false.
 func (h *WorkspaceHandlerV2) workspaceReadDocument(c *gin.Context, workspace *models.Workspace) (jsonapi.Document, bool) {
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return jsonapi.Document{}, false
+	}
 	if !slices.Contains(strings.Split(c.Query("include"), ","), "outputs") {
-		if !h.authorizeWorkspaceRead(c, workspace) {
+		ctx := c.Request.Context()
+		readable, err := h.rbacService.CheckWorkspacePermission(ctx, user.ID, workspace.ID, rbac.PermissionWorkspaceRead, workspace.ProjectID)
+		var plan bool
+		if err == nil && !readable {
+			plan, err = h.rbacService.CheckRunPermission(ctx, user.ID, workspace.ID, workspace.ProjectID, "plan")
+		}
+		if err != nil || !readable && !plan {
+			apierror.RefuseInProject(c, h.rbacService, user.ID, workspace.ProjectID, "You do not have permission to read this workspace", "Workspace not found")
 			return jsonapi.Document{}, false
+		}
+		if !readable {
+			data := h.workspaceResponse(c, workspace)
+			data.Attributes.TagNames = []string{}
+			return jsonapi.Document{Data: data}, true
 		}
 		if !h.processWorkspaceState(c, workspace, false) {
 			return jsonapi.Document{}, false
 		}
 		return h.workspaceResponseWithTags(c, workspace), true
-	}
-	user, err := h.authService.GetUserFromContext(c)
-	if err != nil {
-		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
-		return jsonapi.Document{}, false
 	}
 	allowed, err := h.rbacService.CheckStateVersionPermission(c.Request.Context(), user.ID, workspace.ID, workspace.ProjectID, "read-outputs")
 	if err != nil {
@@ -1589,11 +1637,12 @@ func formatWorkspaceWithConnection(workspace *models.Workspace, storedConn *mode
 		attrs.AgentPoolID = &id
 	}
 
+	attrs.Attributes = vcsbinding.Describe(workspace.VCSRepository, workspace.VCSConnectionID, workspace.VCSRepositoryID, workspace.VCSRepositoryCurrent, workspace.VCSRepositoryStatus)
 	// TFE API: vcs-repo must match go-tfe's VCSRepo struct exactly; null when unwired.
 	if workspace.VCSRepository != "" {
 		vcsRepo := &WorkspaceVCSRepo{
 			Identifier:        workspace.VCSRepository,
-			DisplayIdentifier: workspace.VCSRepository,
+			DisplayIdentifier: attrs.CurrentName,
 			Branch:            workspace.VCSBranch,
 			IngressSubmodules: workspace.VCSIngressSubmodules,
 			ServiceProvider:   "github",
@@ -1622,6 +1671,18 @@ func formatWorkspaceWithConnection(workspace *models.Workspace, storedConn *mode
 			// No GitHub App: fall back to treating the connection id as an OAuth token.
 			if vcsRepo.GithubAppInstallationID == "" {
 				vcsRepo.OAuthTokenID = workspace.VCSConnectionID.String()
+			}
+		}
+		if workspace.VCSConnectionID == nil && workspace.VCSDetachedProvider != nil {
+			switch *workspace.VCSDetachedProvider {
+			case models.VCSProviderAzureDevOps:
+				vcsRepo.ServiceProvider = "ado_services"
+			case models.VCSProviderGitLab:
+				vcsRepo.ServiceProvider = "gitlab_hosted"
+			case models.VCSProviderBitbucket:
+				vcsRepo.ServiceProvider = "bitbucket_hosted"
+			case models.VCSProviderGitHub, models.VCSProviderGit:
+				vcsRepo.ServiceProvider = string(*workspace.VCSDetachedProvider)
 			}
 		}
 		attrs.VCSRepo = vcsRepo
@@ -1653,6 +1714,8 @@ func formatWorkspaceWithConnection(workspace *models.Workspace, storedConn *mode
 		if storedConn != nil {
 			attrs.VCSAccountName = storedConn.AccountName
 		}
+	} else if workspace.VCSDetachedAccountName != nil {
+		attrs.VCSAccountName = *workspace.VCSDetachedAccountName
 	}
 	if workspace.AgentPoolID != nil && workspace.AgentPool.ID == *workspace.AgentPoolID && workspace.AgentPool.Name != "" {
 		attrs.AgentPoolName = workspace.AgentPool.Name
@@ -1935,6 +1998,11 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		}
 	}
 
+	repositoryBinding, bindingOK := vcsbinding.Resolve(c, h.repositoryProviders(), vcsConn, vcsRepository, req.Data.Attributes.VCSRepositoryID)
+	if !bindingOK {
+		return
+	}
+
 	// Set defaults
 	if executionMode == "" {
 		executionMode = "remote"
@@ -1970,6 +2038,8 @@ func (h *WorkspaceHandlerV2) Create(c *gin.Context) {
 		Description:                description,
 		VCSConnectionID:            vcsConnectionID,
 		VCSRepository:              vcsRepository,
+		VCSRepositoryID:            repositoryBinding.ID,
+		VCSRepositoryCurrent:       repositoryBinding.CurrentName,
 		VCSBranch:                  vcsBranch,
 		WorkingDirectory:           workingDirectory,
 		TofuVersion:                terraformVersion,
@@ -2487,19 +2557,8 @@ func (h *WorkspaceHandlerV2) knownToCaller(c *gin.Context, workspace *models.Wor
 	return true
 }
 
-// authorizeWorkspaceRead gates a read of a workspace on read access to it, as Terraform
-// Enterprise does: a grant on the workspace or its project, "view all workspaces" or "manage all
-// workspaces", or the owners team. Membership of the organization alone reads nothing. It writes
-// the JSON:API error and returns false when unauthorized - 401 (no auth), 403 (a member without read
-// access), 404 (outside the organization).
-// AUD-046: the read-by-name/ID endpoints returned workspace configuration (VCS repo, agent pool,
-// execution mode) to any authenticated user cross-tenant.
-func (h *WorkspaceHandlerV2) authorizeWorkspaceRead(c *gin.Context, workspace *models.Workspace) bool {
-	return h.authorizeWorkspaceReadAs(c, workspace, "Workspace not found")
-}
-
-// authorizeWorkspaceReadAs is authorizeWorkspaceRead for a route that names an object of the workspace:
-// missing is what that route answers for an ID that names nothing.
+// authorizeWorkspaceReadAs checks full workspace read access on routes for workspace objects.
+// missing is what the route answers for an ID that names nothing.
 func (h *WorkspaceHandlerV2) authorizeWorkspaceReadAs(c *gin.Context, workspace *models.Workspace, missing string) bool {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -2592,6 +2651,8 @@ func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, o
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Could not check permissions")
 		return false, false
 	}
+	var kept *repository.KeptStateLeftError
+	var unknown *repository.UnknownApplyError
 	switch {
 	case err == nil && removed:
 		return true, true
@@ -2599,6 +2660,14 @@ func (h *WorkspaceHandlerV2) removeWorkspace(c *gin.Context, userID uuid.UUID, o
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Workspace not found")
 	case errors.Is(err, repository.ErrActiveInfrastructure) && force:
 		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", "Force-deleting a workspace with resources under management requires organization owner permissions, or enable allow-force-delete-workspaces on the organization")
+	case errors.As(err, &kept):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The apply of run "+kept.RunID+" left a state that did not become the workspace's current state. Recover it or delete it under Kept states on the workspace's States tab before deleting the workspace.")
+	case errors.As(err, &unknown) && !unknown.Stopped:
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "The apply of run "+unknown.RunID+" has not confirmed that it stopped, so it may still be changing infrastructure. Wait until it has, then delete the workspace again. "+
+			"If it does not, for example because its launcher is gone, make sure that nothing of the apply still runs, then force delete the workspace.")
+	case errors.As(err, &unknown):
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is not safe to delete because the apply of run "+unknown.RunID+" ended without reporting what it changed. No later run settles that, not even a destroy. Check that nothing it created is left, then force delete the workspace. "+
+			"That takes an organization owner, or a workspace admin when the organization allows force delete.")
 	case errors.Is(err, repository.ErrActiveInfrastructure):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", activeDetail)
 	case errors.Is(err, repository.ErrWorkspaceProjectChanged):
@@ -2696,6 +2765,10 @@ func (h *WorkspaceHandlerV2) Lock(c *gin.Context) {
 	now := time.Now()
 	locked, err := h.workspaceRepo.WithContext(c.Request.Context()).Lock(workspace.ID, lockHolder(c, user), lockReq.Reason, now)
 	if err != nil {
+		if errors.Is(err, repository.ErrWorkspaceLockedByRun) {
+			jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Workspace is already locked by a run in progress. Lock it once the run's current phase has finished.")
+			return
+		}
 		if apierror.StateMutationConflict(c, err) {
 			return
 		}

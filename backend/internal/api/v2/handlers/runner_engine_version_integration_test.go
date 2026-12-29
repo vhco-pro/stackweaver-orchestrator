@@ -102,7 +102,7 @@ func (f *agentPrepFixture) engineRunReader(t *testing.T) *gin.Engine {
 		repository.NewRunRepository(f.db), repository.NewWorkspaceRepository(f.db), orgs,
 		auth.NewService(repository.NewUserRepository(f.db)), nil, nil, nil, nil, nil, nil,
 		rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)),
-		nil, nil, nil, nil, nil, nil,
+		nil, nil, nil, repository.NewTaskStageRepository(f.db), nil, nil,
 	)
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("user_id", reader.ID); c.Next() })

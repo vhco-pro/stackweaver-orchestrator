@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -273,7 +275,7 @@ func TestBuiltSkipUnversioned(t *testing.T) {
 }
 
 // orchestratorEnv adds an isolated Redis logical database to databaseEnv, because the orchestrator
-// wakes pools through Redis once it starts. Without one the test fails, so a local integration run
+// wakes pools through Redis once it starts, and a health port of its own, because a test may run two. Without one the test fails, so a local integration run
 // cannot pass without proving the orchestrator; `make test-integration` passes the slot's. Hosted CI,
 // which provisions no isolated database for it, skips.
 func orchestratorEnv(t *testing.T, db *gorm.DB) []string {
@@ -285,7 +287,17 @@ func orchestratorEnv(t *testing.T, db *gorm.DB) []string {
 		}
 		t.Fatal("TEST_REDIS_DB not set: the orchestrator needs an isolated Redis logical database (make test-integration passes the slot's)")
 	}
-	return append(databaseEnv(t, db), "REDIS_HOST="+cmpOr(os.Getenv("TEST_REDIS_HOST"), "localhost"), "REDIS_DB="+redisDB)
+	var free net.ListenConfig
+	l, err := free.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, port, err := net.SplitHostPort(l.Addr().String())
+	if err := errors.Join(err, l.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return append(databaseEnv(t, db), "REDIS_HOST="+cmpOr(os.Getenv("TEST_REDIS_HOST"), "localhost"), "REDIS_DB="+redisDB,
+		"ORCHESTRATOR_HEALTH_HOST="+host, "ORCHESTRATOR_HEALTH_PORT="+port)
 }
 
 func cmpOr(a, b string) string {

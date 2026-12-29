@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/michielvha/logger"
@@ -30,6 +31,9 @@ type MonitorService struct {
 	healthySince time.Time
 	lastHealthy  time.Time
 	uncertain    bool
+	// onlyRuns limits endAbandonedRuns to these runs. Tests set it, so that they end no run they did not
+	// create in whatever database they use; nil is every run.
+	onlyRuns []string
 }
 
 // JobTokenRevoker revokes every job token of a job (apikey.Service.RevokeJobTokens).
@@ -54,6 +58,13 @@ const OfflineAfter = 90 * time.Second
 
 // RecoveryGrace lets an existing launcher finish a stranded heartbeat and its longest retry.
 const RecoveryGrace = OfflineAfter + time.Minute
+
+// AbandonedAfter is how long a waiting run may have nobody to start it before it is ended. The API must
+// have been up and healthy for as long: heartbeats arrive here, so after an outage every launcher looks
+// gone, and its queued runs with it.
+const AbandonedAfter = 30 * time.Minute
+
+const abandonedMessage = "Run waited more than 30 minutes and could not start: no launcher of its pool was online, or its configuration never arrived"
 
 const monitorBudget = 5 * time.Second
 
@@ -168,10 +179,15 @@ func (s *MonitorService) markStaleRunners(ctx context.Context) {
 		logger.Warnf("Settling a runner monitor cycle: %v", err)
 		return
 	}
+	// Committed: the runs that waited for a lost launcher's run, and the plans it gave back, may start.
+	repository.NewRunRepository(s.runnerRepo.DB().WithContext(cycleCtx)).WakeWaitingRuns(lost.Workspaces()...)
 	// Inventory syncs of lost launchers are settled one at a time, each under its inventory's sync
 	// lock, after the offline marking above has committed (#1166, D1). An item a pass does not reach
 	// stays running for its offline runner, so the next pass finds it again.
 	recovered := s.recoverLostSyncs(cycleCtx, observed)
+	if !observed.Before(s.healthySince.Add(AbandonedAfter)) {
+		s.endAbandonedRuns(cycleCtx)
+	}
 	if marked > 0 {
 		logger.Infof("Marked %d runner(s) as offline (no heartbeat for %v)", marked, s.threshold)
 	}
@@ -181,6 +197,33 @@ func (s *MonitorService) markStaleRunners(ctx context.Context) {
 	if len(lost.RedispatchedRuns)+len(lost.FailedRuns)+len(lost.FailedJobs)+len(lost.RedispatchedWorkItems)+recovered > 0 {
 		logger.Infof("Lost launchers: %d plan(s), %d capture(s) and %d inventory sync(s) re-dispatched, %d apply(s) and %d job(s) ended",
 			len(lost.RedispatchedRuns), len(lost.RedispatchedWorkItems), recovered, len(lost.FailedRuns), len(lost.FailedJobs))
+	}
+}
+
+// endAbandonedRuns ends the waiting runs that nothing is going to start. One a launcher claims meanwhile
+// is left alone.
+func (s *MonitorService) endAbandonedRuns(ctx context.Context) {
+	if s.runRepo == nil {
+		return
+	}
+	runs := repository.NewRunRepository(s.runnerRepo.DB().WithContext(ctx))
+	abandoned, err := runs.FindAbandonedRuns(AbandonedAfter)
+	if err != nil {
+		logger.Warnf("Finding abandoned runs: %v", err)
+		return
+	}
+	for i := range abandoned {
+		if s.onlyRuns != nil && !slices.Contains(s.onlyRuns, abandoned[i].ID) {
+			continue
+		}
+		ended, err := runs.EndAbandoned(abandoned[i].ID, AbandonedAfter, abandonedMessage)
+		if err != nil {
+			logger.Warnf("Ending abandoned run %s: %v", abandoned[i].ID, err)
+			return
+		}
+		if ended {
+			logger.Infof("Ended abandoned run %s", abandoned[i].ID)
+		}
 	}
 }
 
@@ -265,6 +308,13 @@ func (s *MonitorService) settleLostWork(ctx context.Context, tx *gorm.DB, runner
 		revoke = func(kind models.JobType, jobID string) error {
 			return transactional.RevokeJobTokensInTransaction(tx, kind, jobID)
 		}
+	}
+	// An ended apply holds its state lock until it is reported stopped, which a lost launcher never does.
+	if out.EndedRuns, err = runners.ReleaseLostHolds(nil); err != nil {
+		return out, fmt.Errorf("releasing the state locks of lost ended applies: %w", err)
+	}
+	if err := s.budgetError(ctx, started); err != nil {
+		return out, err
 	}
 	runRepo := repository.NewRunRepository(tx)
 	for _, runs := range [][]repository.LostRun{out.RedispatchedRuns, out.FailedRuns} {

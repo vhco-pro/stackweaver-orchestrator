@@ -73,6 +73,11 @@
         "exit_code": {
           "type": "integer"
         },
+        "generated_tfc_environment": {
+          "type": "object",
+          "nullable": true,
+          "additionalProperties": true
+        },
         "has_changes": {
           "type": "boolean"
         },
@@ -138,6 +143,9 @@
         "recap": {
           "type": "string"
         },
+        "reported_by_launcher": {
+          "type": "boolean"
+        },
         "resource_additions": {
           "type": "integer"
         },
@@ -150,8 +158,14 @@
         "runner_id": {
           "type": "string"
         },
+        "state_lost": {
+          "type": "boolean"
+        },
         "status": {
           "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
         },
         "timed_out": {
           "type": "boolean"

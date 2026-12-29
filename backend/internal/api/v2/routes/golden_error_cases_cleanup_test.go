@@ -24,6 +24,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/openapi/errorcases"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/storage"
+	"github.com/michielvha/stackweaver/core/storage/storagetest"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -55,15 +56,13 @@ func TestErrorCaseKeepsExactNumbers(t *testing.T) {
 	}
 }
 
-// TestErrorCaseCopyUsableUntilTeardown: a case's preparation can query its copy, and so can
-// the case after its request, because the drop is queued only at teardown.
+// TestErrorCaseCopyUsableUntilTeardown: a case's preparation and cleanup can query its copy.
 func TestErrorCaseCopyUsableUntilTeardown(t *testing.T) {
 	r := bareRecorder(t)
+	r.store = storagetest.NewMemory()
 	r.startDrops()
-	w, done, err := r.openCopy(t, "a case that queries its copy")
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(r.finishDrops)
+	world := &slotWorld{r: r}
 	ec := errorCase{
 		route: "GET /health", name: "usable", summary: "s", status: 200,
 		prepare: func(t *testing.T, w *writeRun) *http.Request {
@@ -73,19 +72,20 @@ func TestErrorCaseCopyUsableUntilTeardown(t *testing.T) {
 			if err := w.db.Exec("INSERT INTO case_marker VALUES (7)").Error; err != nil {
 				t.Fatalf("prepare cannot write its copy: %v", err)
 			}
+			t.Cleanup(func() {
+				var v int
+				if err := w.db.Raw("SELECT v FROM case_marker").Scan(&v).Error; err != nil || v != 7 {
+					t.Errorf("case cleanup read %d, %v from its copy", v, err)
+				}
+			})
 			return httptest.NewRequest(http.MethodGet, "/health", nil)
 		},
 	}
-	req, err := caseRequest(t, w, ec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.send(req)
-	var v int
-	if err := w.db.Raw("SELECT v FROM case_marker").Scan(&v).Error; err != nil || v != 7 {
-		t.Fatalf("after its request the case read %d, %v from its copy", v, err)
-	}
-	done()
+	t.Run("case", func(t *testing.T) {
+		if _, _, err := world.sendCase(t, ec); err != nil {
+			t.Fatal(err)
+		}
+	})
 	r.finishDrops()
 	if left := copiesLeft(t, r); len(left) != 0 {
 		t.Errorf("copies left behind: %v", left)

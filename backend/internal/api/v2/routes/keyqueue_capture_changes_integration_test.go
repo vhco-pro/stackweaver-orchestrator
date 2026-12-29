@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	v2routes "github.com/michielvha/stackweaver/backend/internal/api/v2/routes"
+	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 )
@@ -49,13 +50,17 @@ func TestKeyQueue_WorkspaceChangedMeanwhile(t *testing.T) {
 				if err := f.db.Model(ws).UpdateColumn("auto_apply", true).Error; err != nil {
 					t.Fatal(err)
 				}
-				release := f.holdCapture(t, ws)
-				wait := f.serveAll(t, map[string]*http.Request{"delivery": c.delivery(repo)})
-				eventually(t, "the capture waits for the lock", func() bool { return f.advisoryWaits(t) == 1 })
-				if err := f.db.Model(&models.Workspace{}).Where("id = ?", ws.ID).UpdateColumns(c.change).Error; err != nil {
+				// An edit holds the workspace's row until it commits, and the capture of the delivery waits for it.
+				edit := f.db.Begin()
+				t.Cleanup(func() { edit.Rollback() })
+				if err := edit.Model(&models.Workspace{}).Where("id = ?", ws.ID).UpdateColumns(c.change).Error; err != nil {
 					t.Fatal(err)
 				}
-				release()
+				wait := f.serveAll(t, map[string]*http.Request{"delivery": c.delivery(repo)})
+				dbtest.WaitUntilBlocked(t, f.db, dbtest.BackendPID(t, edit), nil)
+				if err := edit.Commit().Error; err != nil {
+					t.Fatal(err)
+				}
 				allAnswered(t, wait)
 				var runs []models.Run
 				if err := f.db.Find(&runs, "workspace_id = ?", ws.ID).Error; err != nil {

@@ -87,10 +87,8 @@ func testRunTriggerAfterProjectMove(t *testing.T, db *gorm.DB, targetMoves bool)
 		}
 		return query
 	}).Session(&gorm.Session{})
-	workspaces := repository.NewWorkspaceRepository(db.WithContext(ctx))
 	fire := func() error {
-		return processRunTriggers(ctx, repository.NewRunRepository(ownRuns),
-			repository.NewRunTriggerRepository(db), workspaces, repository.NewConfigurationVersionRepository(db))
+		return processRunTriggers(ctx, repository.NewRunRepository(ownRuns))
 	}
 	wantProject, wantPool := source.ID, beforePool.ID
 	if targetMoves {

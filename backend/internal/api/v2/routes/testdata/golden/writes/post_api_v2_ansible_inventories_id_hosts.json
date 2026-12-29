@@ -78,6 +78,10 @@
         "variables": {
           "ansible_user": "deploy",
           "http_port": 8080
+        },
+        "variables-display": {
+          "ansible_user": "deploy",
+          "http_port": "8080"
         }
       },
       "id": "\u003cuuid\u003e",

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/vcs"
@@ -241,8 +242,12 @@ type VCSConnectionAttributes struct {
 	UpdatedAt      string  `json:"updated_at"`
 	// HealthStatus sums up how the connection's provider calls go; GET /vcs-connections/:id/health
 	// has the detail. It is new, so it takes the hyphenated spelling.
-	HealthStatus models.VCSHealthStatus `json:"health-status"`
-	Capabilities []string               `json:"capabilities"`
+	HealthStatus    models.VCSHealthStatus     `json:"health-status"`
+	Capabilities    []string                   `json:"capabilities"`
+	ResourceCount   *int64                     `json:"resource-count,omitempty"`
+	AccountID       *string                    `json:"account_id,omitempty"`
+	LastReattach    *models.VCSReattachOutcome `json:"last-reattach,omitempty"`
+	ReattachPending bool                       `json:"reattach-pending,omitempty"`
 	*GitConnectionReadAttributes
 }
 
@@ -283,6 +288,9 @@ func vcsConnectionResource(conn *models.VCSConnection, projectsVisible vcsConnec
 			UpdatedAt:          jsonapi.FormatTime(conn.UpdatedAt),
 			HealthStatus:       conn.Health.Status(time.Now()),
 			Capabilities:       vcs.Capabilities(conn),
+			AccountID:          conn.AccountID,
+			LastReattach:       conn.LastReattach,
+			ReattachPending:    conn.ReattachPendingAt != nil,
 		},
 		Relationships: VCSConnectionRelationships{
 			Organization:    jsonapi.ToOne(conn.OrganizationID.String(), "organizations"),
@@ -299,6 +307,7 @@ type WorkspaceOnlyRelationshipsNamed struct {
 // VCSRepositoryAttributes describe a vcs-repositories resource, one repository a provider lists
 // for a connection, keyed by the provider's own repository id (#858, D6).
 type VCSRepositoryAttributes struct {
+	RepositoryID  string `json:"repository-id,omitempty"`
 	Name          string `json:"name"`
 	FullName      string `json:"full-name"`
 	Description   string `json:"description"`
@@ -522,15 +531,19 @@ type VCSConnectionAckAttributes struct {
 }
 
 type VCSConnectionAckWithTypeAttributes struct {
-	Provider    models.VCSProvider `json:"provider"`
-	AccountName string             `json:"account_name"`
-	AccountType string             `json:"account_type"`
+	Provider        models.VCSProvider         `json:"provider"`
+	AccountName     string                     `json:"account_name"`
+	AccountType     string                     `json:"account_type"`
+	LastReattach    *models.VCSReattachOutcome `json:"last-reattach,omitempty"`
+	ReattachPending bool                       `json:"reattach-pending,omitempty"`
 }
 
 // PublishedModuleAttributes is the StackWeaver registry-modules management surface
 // (snake_case members). The VCS members appear only when a connection is wired; the listing
 // adds version/published/download tracking the create ack never carries.
 type PublishedModuleAttributes struct {
+	vcsbinding.Attributes
+	VCSConnectionID string  `json:"vcs_connection_id,omitempty"`
 	Name            string  `json:"name"`
 	Provider        string  `json:"provider"`
 	Description     string  `json:"description"`

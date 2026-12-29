@@ -142,7 +142,7 @@ func setupPlatformContract(t *testing.T) *platformContractFixture {
 	vcsHandler := NewVCSConnectionHandlerV2(connRepo, orgRepo, authService, vcs.NewProviderRegistry(nil, nil, nil, nil), rbacService)
 	repos := make([]vcs.Repository, 0, 35)
 	for i := range 35 {
-		repos = append(repos, vcs.Repository{ID: int64(1000 + i), Name: "repo-" + strconv.Itoa(i), FullName: "acme/repo-" + strconv.Itoa(i), DefaultBranch: "main"})
+		repos = append(repos, vcs.Repository{ID: strconv.Itoa(1000 + i), Name: "repo-" + strconv.Itoa(i), FullName: "acme/repo-" + strconv.Itoa(i), DefaultBranch: "main"})
 	}
 	vcsHandler.providers = contractProviders{provider: contractProvider{
 		repos:    repos,

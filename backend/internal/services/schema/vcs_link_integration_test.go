@@ -10,6 +10,29 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 )
 
+func TestRepositoryIdentityUpgradePreservesConfiguredName(t *testing.T) {
+	db := throwaway(t)
+	migrateBaseline(t, db)
+	w := seedWorld(t, db)
+	const configuredName = "acme/infra"
+	mustExec(t, db, "UPDATE workspaces SET vcs_repository = ? WHERE id = ?", configuredName, w.workspace)
+
+	if err := Migrate(t.Context(), db, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	var repositoryID, currentName *string
+	err := db.Raw(`SELECT vcs_repository, vcs_repository_id, vcs_repository_current
+		FROM workspaces WHERE id = ?`, w.workspace).Row().Scan(&name, &repositoryID, &currentName)
+	if err != nil {
+		t.Fatalf("reading the migrated repository binding: %v", err)
+	}
+	if name != configuredName || repositoryID != nil || currentName != nil {
+		t.Fatalf("migrated workspace has name %q, ID %v and current name %v, want %q and both new fields null",
+			name, repositoryID, currentName, configuredName)
+	}
+}
+
 func TestWorkspaceDefaultBranchUpgrade(t *testing.T) {
 	db := throwaway(t)
 	migrateBaseline(t, db)

@@ -22,7 +22,7 @@
             }
           }
         },
-        "type": "inventories"
+        "type": "ansible-inventories"
       }
     },
     "schema": {
@@ -92,6 +92,10 @@
                 },
                 "vcs-repository": {
                   "type": "string"
+                },
+                "vcs-repository-id": {
+                  "type": "string",
+                  "nullable": true
                 }
               },
               "required": [
@@ -187,10 +191,15 @@
         "source-vars": "",
         "sync-schedulable": false,
         "synced-variables": {},
+        "synced-variables-display": {},
         "update-cache-timeout": 0,
         "update-on-launch": false,
         "updated-at": "\u003ctimestamp\u003e",
         "variables": {
+          "ansible_user": "deploy",
+          "ntp_server": "time.example.com"
+        },
+        "variables-display": {
           "ansible_user": "deploy",
           "ntp_server": "time.example.com"
         },
@@ -279,12 +288,16 @@
             "source-vars": "",
             "sync-schedulable": false,
             "synced-variables": {},
+            "synced-variables-display": {},
             "update-cache-timeout": 0,
             "update-on-launch": false,
             "updated-at": "\u003ctimestamp\u003e",
             "variables": {},
+            "variables-display": {},
             "vcs-branch": "main",
-            "vcs-repository": "stackweaver-demo/inventories"
+            "vcs-repository": "stackweaver-demo/inventories",
+            "vcs-repository-current": "stackweaver-demo/inventories",
+            "vcs-status": "detached"
           },
           "id": "\u003cuuid\u003e",
           "relationships": {
@@ -353,13 +366,18 @@
             "source-vars": "",
             "sync-schedulable": false,
             "synced-variables": {},
+            "synced-variables-display": {},
             "update-cache-timeout": 0,
             "update-on-launch": false,
             "updated-at": "\u003ctimestamp\u003e",
             "variables": {},
+            "variables-display": {},
             "vcs-branch": "main",
             "vcs-connection-id": "\u003cuuid\u003e",
-            "vcs-repository": "stackweaver-demo/inventories"
+            "vcs-repository": "stackweaver-demo/inventories",
+            "vcs-repository-current": "stackweaver-demo/inventories",
+            "vcs-repository-id": "43",
+            "vcs-status": "connected"
           },
           "id": "\u003cuuid\u003e",
           "relationships": {

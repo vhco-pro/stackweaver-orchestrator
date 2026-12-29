@@ -40,7 +40,7 @@ func (d *Dispatcher) DeliverPush(ctx context.Context, first PushChange, others .
 	for _, c := range others {
 		errs = append(errs, d.deliver(ctx, c, reached))
 	}
-	d.recordPush(&first, reached)
+	d.recordPush(ctx, &first, reached)
 	return reached.total(), errors.Join(errs...)
 }
 
@@ -62,7 +62,7 @@ func (d *Dispatcher) deliver(ctx context.Context, c PushChange, reached *byOrgan
 			if c.Provider == models.VCSProviderGitHub {
 				repo = strings.ToLower(repo)
 			}
-			tracked, err := d.Polls.ConnectionTracksBranch(ctx, t.Connection.ID, repo, c.Branch, c.Branch == c.DefaultBranch)
+			tracked, err := d.Polls.ConnectionTracksBranch(ctx, t.Connection.ID, repo, c.RepositoryID, c.Branch, c.Branch == c.DefaultBranch)
 			if err != nil {
 				return fmt.Errorf("checking the VCS scope for branch %q: %w", c.Branch, err)
 			}
@@ -91,7 +91,7 @@ func (d *Dispatcher) settle(ctx context.Context, claim *Claim, t *Target, c *Pus
 	ctx, cancel := context.WithTimeout(ctx, settleTimeout)
 	defer cancel()
 	for range 3 {
-		cp, err := d.Polls.EnsureCheckpoint(ctx, t.Connection.ID, c.Repository, c.Branch)
+		cp, err := d.Polls.EnsureRepositoryCheckpoint(ctx, t.Connection.ID, c.Repository, c.RepositoryID, c.Branch)
 		if err != nil {
 			return err
 		}

@@ -103,8 +103,15 @@ func TestInventorySourceOptions_Cloud(t *testing.T) {
 	addresses := []string{"auto", "public_ip", "private_ip", "name", "dns_name"}
 	for sourceType, filterKeys := range cloudFilterKeys {
 		t.Run(sourceType, func(t *testing.T) {
+			// Even a source testing default options needs a project to query on GCP.
+			withScope := func(attrs map[string]any) map[string]any {
+				if sourceType == "gcp" {
+					attrs["config"] = map[string]any{"projects": []string{"example-prod"}}
+				}
+				return attrs
+			}
 			for what, attrs := range map[string]map[string]any{"absent": {}, "empty": {"hostname-var": "", "instance-filters": ""}} {
-				doc := f.mustCreateSource(t, sourceType, attrs)
+				doc := f.mustCreateSource(t, sourceType, withScope(attrs))
 				if got := doc.Data.Attributes["hostname-var"]; got != "auto" {
 					t.Errorf("hostname-var %s on create = %v, want auto", what, got)
 				}
@@ -113,17 +120,17 @@ func TestInventorySourceOptions_Cloud(t *testing.T) {
 				}
 			}
 			for _, address := range addresses {
-				doc := f.mustCreateSource(t, sourceType, map[string]any{"hostname-var": address})
+				doc := f.mustCreateSource(t, sourceType, withScope(map[string]any{"hostname-var": address}))
 				if got := f.readSource(t, doc.Data.ID)["hostname-var"]; got != address {
 					t.Errorf("hostname-var %s on create reads back as %v", address, got)
 				}
 			}
 			wantRefusal(t, "create with an unknown hostname-var",
-				f.createSource(t, sourceType, map[string]any{"hostname-var": "PublicIp"}), append(addresses, "PublicIp")...)
+				f.createSource(t, sourceType, withScope(map[string]any{"hostname-var": "PublicIp"})), append(addresses, "PublicIp")...)
 			wantRefusal(t, "create with instance-filters",
-				f.createSource(t, sourceType, map[string]any{"instance-filters": `[{"name":"x"}]`}), filterKeys...)
+				f.createSource(t, sourceType, withScope(map[string]any{"instance-filters": `[{"name":"x"}]`})), filterKeys...)
 
-			id := f.mustCreateSource(t, sourceType, map[string]any{"hostname-var": "dns_name", "group-by-tag": "Role"}).Data.ID
+			id := f.mustCreateSource(t, sourceType, withScope(map[string]any{"hostname-var": "dns_name", "group-by-tag": "Role"})).Data.ID
 			if rec := f.updateSource(t, id, map[string]any{"hostname-var": "", "instance-filters": "", "description": "edited"}); rec.Code != http.StatusOK {
 				t.Fatalf("update with empty options: %d %s", rec.Code, rec.Body.String())
 			}
@@ -150,6 +157,45 @@ func TestInventorySourceOptions_Cloud(t *testing.T) {
 				t.Errorf("a stored instance-filters reads as %v, want empty", got)
 			}
 		})
+	}
+}
+
+func TestInventorySourceOptions_GCPRequiresProjects(t *testing.T) {
+	f := setupErrorEnvelope(t)
+	wantRefusal(t, "create without config", f.createSource(t, "gcp", nil), "config.projects")
+	id := f.mustCreateSource(t, "gcp", map[string]any{
+		"config": map[string]any{"projects": []string{"example-prod", "example-dev"}},
+	}).Data.ID
+
+	for name, config := range map[string]map[string]any{
+		"missing": {},
+		"null":    {"projects": nil},
+		"empty":   {"projects": []string{}},
+		"blank":   {"projects": []string{" "}},
+		"scalar":  {"projects": "example-prod"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			attrs := map[string]any{"config": config}
+			wantRefusal(t, "create", f.createSource(t, "gcp", attrs), "config.projects")
+			wantRefusal(t, "update", f.updateSource(t, id, attrs), "config.projects")
+		})
+	}
+	if rec := f.updateSource(t, id, map[string]any{"description": "edited"}); rec.Code != http.StatusOK {
+		t.Fatalf("updating the description: %d %s", rec.Code, rec.Body.String())
+	}
+	config := f.readSource(t, id)["config"]
+	if got, err := json.Marshal(config); err != nil || string(got) != `{"projects":["example-prod","example-dev"]}` {
+		t.Errorf("config after rejected writes = %s (%v), want both original projects", got, err)
+	}
+
+	if rec := f.updateSource(t, id, map[string]any{
+		"config": map[string]any{"projects": []string{"example-new"}},
+	}); rec.Code != http.StatusOK {
+		t.Fatalf("updating the projects: %d %s", rec.Code, rec.Body.String())
+	}
+	config = f.readSource(t, id)["config"]
+	if got, err := json.Marshal(config); err != nil || string(got) != `{"projects":["example-new"]}` {
+		t.Errorf("config after replacing projects = %s (%v), want example-new", got, err)
 	}
 }
 

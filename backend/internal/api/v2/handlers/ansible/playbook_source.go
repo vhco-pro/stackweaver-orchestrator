@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -149,14 +148,14 @@ func (h *PlaybookHandler) GetPlaybookSourceStatus(c *gin.Context) {
 		if conn := h.storedVCSConnection(c.Request.Context(), playbook); conn == nil {
 			status.State, status.Reason = sourceUnknown, "the playbook's VCS connection is not available in its organization"
 		} else {
-			h.compareSource(c.Request.Context(), conn, playbook.VCSRepository, &status)
+			h.compareSource(c.Request.Context(), conn, playbook, &status)
 		}
 	}
 	jsonapi.WriteMeta(c, http.StatusOK, SourceStatusMeta{SourceStatus: status})
 }
 
-// compareSource fills status from the provider: at most two calls, bounded by sourceCheckTimeout.
-func (h *PlaybookHandler) compareSource(ctx context.Context, conn *models.VCSConnection, repository string, status *SourceStatus) {
+// compareSource checks the repository and compares its branch within sourceCheckTimeout.
+func (h *PlaybookHandler) compareSource(ctx context.Context, conn *models.VCSConnection, playbook *models.AnsiblePlaybook, status *SourceStatus) {
 	unknown := func(reason string) { status.State, status.Reason = sourceUnknown, reason }
 	provider, err := h.provider(conn)
 	if err != nil {
@@ -168,13 +167,20 @@ func (h *PlaybookHandler) compareSource(ctx context.Context, conn *models.VCSCon
 		unknown("the VCS provider cannot compare branches")
 		return
 	}
-	owner, repo, found := strings.Cut(repository, "/")
+	ctx, cancel := context.WithTimeout(ctx, sourceCheckTimeout)
+	defer cancel()
+	repository, err := vcs.CheckRepositoryIdentity(ctx, h.vcsConnectionRepo.DB(), provider, conn, &models.AnsiblePlaybook{}, playbook.ID, vcs.RepositoryBinding{
+		ID: playbook.VCSRepositoryID, ConfiguredName: playbook.VCSRepository, CurrentName: playbook.VCSRepositoryCurrent,
+	})
+	if err != nil {
+		unknown(err.Error())
+		return
+	}
+	owner, repo, found := vcs.RepositoryParts(conn.Provider, repository)
 	if !found {
 		unknown("the repository is not in owner/name form")
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, sourceCheckTimeout)
-	defer cancel()
 	head, err := comparer.BranchHead(ctx, conn, owner, repo, status.Branch)
 	if err != nil {
 		unknown(err.Error())

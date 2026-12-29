@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -196,11 +197,24 @@ func (h *RunnerAgentHandler) mutationEnvironment(ctx context.Context, run *model
 	}
 	var env map[string]string
 	if h.variableService != nil {
-		values, err := h.variableService.GetEnvironmentVariablesForRun(ctx, run.WorkspaceID)
+		if run.ConfigurationVersionID != nil {
+			cv, err := h.runConfigurationVersion(run)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, fmt.Errorf("loading the run's configuration version: %w", err)
+			}
+			run.ConfigurationVersion = cv
+		}
+		if err := h.loadRunInputNames(run); err != nil {
+			return nil, err
+		}
+		values, generated, err := h.variableService.GetEnvironmentVariablesForRun(ctx, run)
 		if err != nil {
 			return nil, err
 		}
 		env = values
+		for key := range generated {
+			delete(env, key)
+		}
 	}
 	if h.oidcTokenService != nil {
 		if err := h.db.WithContext(ctx).Preload("Project.Organization").Take(&run.Workspace, "id = ?", run.WorkspaceID).Error; err != nil {
@@ -254,4 +268,16 @@ func preparedMutationAttempt(proof runnercontract.MutationPreparation, orgID, po
 	attempt.InputStateVersionID = &proof.State.VersionID
 	attempt.InputStateDigest = state
 	return attempt, err == nil && len(state) == sha256.Size && proof.State.SizeBytes > 0
+}
+
+// loadRunInputNames resolves generated defaults without opening the run's Terraform inputs.
+func (h *RunnerAgentHandler) loadRunInputNames(run *models.Run) error {
+	keys, err := repository.NewRunRepository(h.db).RunVariableKeys(run.ID)
+	if err != nil {
+		return fmt.Errorf("reading the run's input names: %w", err)
+	}
+	for _, key := range keys {
+		run.Variables = append(run.Variables, models.RunVariable{Key: key})
+	}
+	return nil
 }

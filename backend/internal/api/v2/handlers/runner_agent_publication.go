@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -73,11 +74,12 @@ func (h *RunnerAgentHandler) publishRunnerState(c *gin.Context, hold *models.Run
 		return
 	}
 	defer release()
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, proof.SizeBytes+1))
-	if err != nil {
+	body := bytes.NewBuffer(make([]byte, 0, proof.SizeBytes+bytes.MinRead))
+	if _, err := body.ReadFrom(io.LimitReader(c.Request.Body, proof.SizeBytes+1)); err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusBadRequest, "Cannot read the state file")
 		return
 	}
+	raw := body.Bytes()
 	digest := sha256.Sum256(raw)
 	if int64(len(raw)) != proof.SizeBytes || hex.EncodeToString(digest[:]) != proof.SHA256 {
 		writePublicationConflict(c, "the state file does not match the checkpoint")

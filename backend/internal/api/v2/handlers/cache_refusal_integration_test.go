@@ -514,6 +514,33 @@ func TestCacheRefusalRecordsOnTheJobsPool(t *testing.T) {
 	}
 }
 
+func TestCacheRefusalReasonAtByteLimit(t *testing.T) {
+	c := newCacheRefusal(t, false)
+	p := c.promotion(t, models.JobTypeAnsibleJob)
+	wantReason := strings.Repeat("a", 3998) + "é"
+	if rec := c.drop(t, "a1", p.ID, wantReason+"discarded", true, ""); rec.Code != http.StatusOK || rec.Body.String() != `{"status":"dropped"}` {
+		t.Fatalf("drop: %d %s, want 200 dropped", rec.Code, rec.Body.String())
+	}
+	var stored models.CachePromotion
+	if err := c.db.First(&stored, "id = ?", p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.Reason != wantReason {
+		t.Errorf("the stored reason has %d bytes, want the exact 4000-byte prefix", len(stored.Reason))
+	}
+	var events []models.AnsibleJobEvent
+	if err := c.db.Where("job_id = ? AND event = ?", p.JobID, "cache_entry_dropped").Find(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("the Ansible job has %d cache drop events, want 1", len(events))
+	}
+	wantStderr := "The verified cache refused collection community.general 9.4.0: " + wantReason + "\n"
+	if events[0].Stderr != wantStderr {
+		t.Errorf("the job event has %d stderr bytes, want %d with the exact 4000-byte reason prefix", len(events[0].Stderr), len(wantStderr))
+	}
+}
+
 func TestCacheRefusalFailsClosed(t *testing.T) {
 	c := newCacheRefusal(t, false)
 
@@ -611,6 +638,12 @@ func TestCacheRefusalDeadline(t *testing.T) {
 		t.Errorf("invalid reason with a live context: %d %s, want 500", rec.Code, rec.Body.String())
 	}
 	c.expect(t, "invalid reason", p, models.CachePromotionPending, 0, 0)
+	if err := c.db.First(p, "id = ?", p.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if p.Reason != "" {
+		t.Errorf("the split character left a stored reason of %d bytes, want empty", len(p.Reason))
+	}
 }
 
 // TestCacheRefusalRowLock holds the promotion row while two drops wait on it: the first passes its

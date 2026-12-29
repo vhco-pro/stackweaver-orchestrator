@@ -16,12 +16,10 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/runtask"
-	"github.com/michielvha/stackweaver/core/services/state"
 )
 
 func TestEmptyApply_OfferedAfterItsGateAndPublishesItsState(t *testing.T) {
@@ -35,11 +33,7 @@ func TestEmptyApply_OfferedAfterItsGateAndPublishesItsState(t *testing.T) {
 	} {
 		t.Run(outcome.result, func(t *testing.T) {
 			f := setupClaimRouteFixture(t)
-			h := f.handler
-			h.stateService = state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db),
-				repository.NewWorkspaceRepository(f.db), h.storageClient, nil, h.cryptoService)
-			f.router.Group("/api/v2/runner", middleware.RunnerAuth(repository.NewRunnerRepository(f.db), nil)).
-				POST("/jobs/:id/state", middleware.JobData(), h.UploadState)
+			// The fixture mounts the state route and its state service.
 
 			runs := repository.NewRunRepository(f.db)
 			stages := repository.NewTaskStageRepository(f.db)

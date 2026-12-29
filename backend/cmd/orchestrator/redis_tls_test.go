@@ -10,8 +10,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,60 +20,20 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/tlstest"
 )
 
-const mainChildEnv = "ORCHESTRATOR_TEST_RUN_MAIN"
-
-// TestRunMain is main, run in a re-run of this test binary; it does nothing in a normal run.
-func TestRunMain(t *testing.T) {
-	if os.Getenv(mainChildEnv) != "1" {
-		t.Skip("runs main for the startup tests")
-	}
-	main()
-}
-
-func isolatedEnv(vars map[string]string) []string {
-	env := []string{mainChildEnv + "=1"}
-	for _, k := range []string{"PATH", "HOME", "TMPDIR", "GOCOVERDIR"} {
-		if v, ok := os.LookupEnv(k); ok {
-			env = append(env, k+"="+v)
-		}
-	}
-	for k, v := range vars {
-		env = append(env, k+"="+v)
-	}
-	return env
-}
-
-// runMain runs main in a child with env and returns its exit code and output.
-func runMain(t *testing.T, env []string) (int, string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRunMain$", "-test.count=1") //nolint:gosec // G204: os.Args[0] is this test binary
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return 0, string(out)
-	case errors.As(err, &exit):
-		return exit.ExitCode(), string(out)
-	default:
-		t.Fatalf("running main: %v\n%s", err, out)
-		return -1, ""
-	}
-}
-
 // TestRedisConfigError: each D1 syntax, combination and file case stops the orchestrator at
 // startup, naming the variable and not its value, before it contacts the database.
 func TestRedisConfigError(t *testing.T) {
 	for _, tc := range tlstest.RedisConfigCases(t) {
 		t.Run(tc.Name, func(t *testing.T) {
 			db := tlstest.NewListener(t)
-			vars := map[string]string{"DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": strconv.Itoa(db.Port())}
+			vars := map[string]string{
+				"DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": strconv.Itoa(db.Port()),
+				"ORCHESTRATOR_HEALTH_HOST": "127.0.0.1", "ORCHESTRATOR_HEALTH_PORT": strconv.Itoa(db.Port()),
+			}
 			for k, v := range tc.Env {
 				vars[k] = v
 			}
-			code, out := runMain(t, isolatedEnv(vars))
+			code, out := runMain(t, isolatedEnv(vars), 60*time.Second)
 			if code == 0 {
 				t.Fatalf("main exited 0, want a refusal\n%s", out)
 			}
@@ -245,7 +203,7 @@ func TestRedisTLSStart(t *testing.T) {
 		"REDIS_TLS_KEY_FILE":    tlstest.WriteFile(t, dir, "tls.key", client.KeyPEM),
 		"REDIS_USERNAME":        "sw", "REDIS_TLS_PASSWORD": "SECRET-pw",
 		"DATABASE_HOST": "127.0.0.1", "DATABASE_PORT": strconv.Itoa(db.Port()),
-	}))
+	}), 60*time.Second)
 	if code == 0 {
 		t.Fatalf("main exited 0 with a database that closes every connection:\n%s", out)
 	}

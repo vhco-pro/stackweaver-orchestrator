@@ -29,6 +29,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	ansiblesvc "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/variable"
@@ -50,6 +51,11 @@ type promptsFixture struct {
 
 func setupPrompts(t *testing.T) *promptsFixture {
 	t.Helper()
+	return setupPromptsWithQueue(t, nil)
+}
+
+func setupPromptsWithQueue(t *testing.T, queue queue.Queue) *promptsFixture {
+	t.Helper()
 	f := &promptsFixture{credentialUseFixture: setupCredentialUse(t)}
 	db := f.db
 	orgRepo, projectRepo := repository.NewOrganizationRepository(db), repository.NewProjectRepository(db)
@@ -59,9 +65,8 @@ func setupPrompts(t *testing.T) *promptsFixture {
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo)
 	f.variables = variable.NewServiceWithTemplateVariables(repository.NewVariableRepository(db), repository.NewVariableSetRepository(db),
 		repository.NewWorkspaceRepository(db), repository.NewAnsibleJobTemplateVariableRepository(db), bytes.Repeat([]byte{7}, 32))
-	// No queue: a launch stores the job and dispatches nothing.
 	jobService := ansiblesvc.NewJobServiceWithVariables(jobRepo, playbookRepo, repository.NewAnsibleInventoryRepository(db),
-		templateRepo, projectRepo, f.variables, nil)
+		templateRepo, projectRepo, f.variables, queue)
 	jobService.SetOrganizationRepo(orgRepo)
 	engine := ansiblesvc.NewWorkflowEngineService(workflowRepo, jobRepo, jobService, nil, nil)
 	scheduler := ansiblesvc.NewSchedulerService(repository.NewAnsibleScheduleRepository(db), jobRepo, templateRepo, playbookRepo, nil, jobService)
@@ -72,7 +77,11 @@ func setupPrompts(t *testing.T) *promptsFixture {
 		authService, rbacService, nil, nil, repository.NewVCSConnectionRepository(db), jobService)
 	workflows := NewWorkflowHandler(workflowRepo, orgRepo, projectRepo, authService, rbacService, engine)
 	schedules := NewScheduleHandler(scheduler, orgRepo, authService, rbacService)
+	adHoc := NewAdHocHandler(repository.NewAnsibleInventoryRepository(db), orgRepo, projectRepo, repository.NewAgentPoolRepository(db), jobService, authService, rbacService)
 	router := storedAsSentRouter()
+	router.POST("/api/v2/organizations/:name/ansible/jobs", jobs.LaunchByOrganization)
+	router.GET("/api/v2/ansible/jobs/:id", jobs.Get)
+	router.POST("/api/v2/ansible/inventories/:id/actions/run-command", adHoc.RunCommand)
 	router.POST("/api/v2/organizations/:name/ansible/job-templates", templates.CreateTemplateByOrganization)
 	router.GET("/api/v2/organizations/:name/ansible/job-templates", templates.ListTemplatesByOrganization)
 	router.GET("/api/v2/projects/:id/ansible/job-templates", templates.ListTemplates)
@@ -83,6 +92,7 @@ func setupPrompts(t *testing.T) *promptsFixture {
 	router.POST("/api/v2/organizations/:name/ansible/workflows", workflows.Create)
 	router.PATCH("/api/v2/ansible/workflows/:id", workflows.Update)
 	router.POST("/api/v2/ansible/workflows/:id/launch", workflows.LaunchWorkflow)
+	router.POST("/api/v2/ansible/workflow-jobs/:id/actions/relaunch", workflows.RelaunchWorkflowJob)
 	router.POST("/api/v2/ansible/workflows/:id/nodes", workflows.CreateNode)
 	router.PATCH("/api/v2/ansible/workflow-nodes/:id", workflows.UpdateNode)
 	router.POST("/api/v2/organizations/:name/ansible/schedules", schedules.Create)
@@ -90,6 +100,7 @@ func setupPrompts(t *testing.T) *promptsFixture {
 	router.POST("/api/v2/ansible/schedules/:schedule_id/actions/disable", schedules.Disable)
 	router.POST("/api/v2/ansible/schedules/:schedule_id/actions/run-now", schedules.RunNow)
 	callback := NewProvisioningCallbackHandler(templateRepo, jobService)
+	callback.names = newCallerNames(&stubResolver{})
 	router.POST("/callback/:id", callback.Handle)
 	f.router = router
 
@@ -97,15 +108,16 @@ func setupPrompts(t *testing.T) *promptsFixture {
 	t.Cleanup(func() {
 		workflowIDs := db.Model(&models.AnsibleWorkflow{}).Select("id").Where("organization_id = ?", f.org)
 		db.Where("organization_id = ?", f.org).Delete(&models.AnsibleSchedule{})
-		db.Where("workflow_job_id IN (?)", db.Model(&models.AnsibleWorkflowJob{}).Select("id").Where("workflow_id IN (?)", workflowIDs)).
-			Delete(&models.AnsibleWorkflowNodeJob{})
+		runs := db.Model(&models.AnsibleWorkflowJob{}).Select("id").Where("workflow_id IN (?)", workflowIDs)
+		db.Where("workflow_job_id IN (?)", runs).Delete(&models.AnsibleWorkflowJobEdge{})
+		db.Where("workflow_job_id IN (?)", runs).Delete(&models.AnsibleWorkflowNodeJob{})
 		db.Where("workflow_id IN (?)", workflowIDs).Delete(&models.AnsibleWorkflowJob{})
 		db.Where("workflow_id IN (?)", workflowIDs).Delete(&models.AnsibleWorkflowNode{})
 		db.Where("organization_id = ?", f.org).Delete(&models.AnsibleWorkflow{})
 	})
 	if err := db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).
 		Select("limit", "tags", "skip_tags", "extra_vars").Updates(&models.AnsibleJobTemplate{
-		Limit: "web", Tags: "deploy", SkipTags: "slow", ExtraVars: models.InventoryVariables{"release": "1.0"},
+		Limit: "web", Tags: "deploy", SkipTags: "slow", ExtraVars: models.ExtraVariables{"release": "1.0"},
 	}).Error; err != nil {
 		t.Fatalf("setting the template's values: %v", err)
 	}
@@ -582,6 +594,7 @@ func TestPrompts_AWorkflowNodeOfATemplateTheCallerMayNotRead(t *testing.T) {
 	if err := f.db.Model(workflow).Update("project_id", f.sibling).Error; err != nil {
 		t.Fatal(err)
 	}
+	f.exec(t, "UPDATE ansible_job_templates SET verbosity = 2 WHERE id = ?", f.template)
 	var template models.AnsibleJobTemplate
 	if err := f.db.First(&template, "id = ?", f.template).Error; err != nil {
 		t.Fatal(err)
@@ -649,6 +662,12 @@ func TestPrompts_AWorkflowNodeOfATemplateTheCallerMayNotRead(t *testing.T) {
 	}
 	same("inventory", http.StatusBadRequest, naming("inventory", template.InventoryID), naming("inventory", f.sibInventory))
 	same("credential", http.StatusBadRequest, naming("credential", f.ownCred), naming("credential", uuid.MustParse(f.sshCred)))
+	same("new node verbosity", http.StatusBadRequest,
+		func() (int, []byte) { return create(map[string]any{"verbosity": 2}, nil) },
+		func() (int, []byte) { return create(map[string]any{"verbosity": 3}, nil) })
+	same("node edit verbosity", http.StatusBadRequest,
+		func() (int, []byte) { return patch(map[string]any{"verbosity": 2}) },
+		func() (int, []byte) { return patch(map[string]any{"verbosity": 3}) })
 
 	// What the caller may not launch is refused for that, whatever the node names.
 	f.grant(t, nil, map[uuid.UUID]string{f.sibling: "admin"})
@@ -849,7 +868,7 @@ func TestPrompts_ANodesLimitUnderAWorkflowsLimit(t *testing.T) {
 func TestPrompts_APointerIsForASentValueOnly(t *testing.T) {
 	f := setupPrompts(t)
 	workflow := f.workflow(t, false)
-	const outOfRange = `{"count":1e999}`
+	const outOfRange = `{"count":1e131072}`
 	for what, send := range map[string]func() (int, []byte){
 		"a new workflow": func() (int, []byte) {
 			attrs := neighbourName()
@@ -868,7 +887,7 @@ func TestPrompts_APointerIsForASentValueOnly(t *testing.T) {
 		},
 	} {
 		code, body := send()
-		assertStatus(t, what, code, body, http.StatusBadRequest)
+		assertStatus(t, what, code, body, http.StatusUnprocessableEntity)
 		assertPointers(t, what, body, "/data/attributes/extra-vars")
 	}
 
@@ -950,7 +969,7 @@ func TestPrompts_TheContentCheckStays(t *testing.T) {
 		"a template expression": {"release": "{{ inventory_hostname }}"},
 	}
 	if err := f.db.Model(&models.AnsibleJobTemplate{}).Where("id = ?", f.template).Select("extra_vars").Updates(&models.AnsibleJobTemplate{
-		ExtraVars: models.InventoryVariables{"ansible_connection": "local", "release": "{{ inventory_hostname }}"},
+		ExtraVars: models.ExtraVariables{"ansible_connection": "local", "release": "{{ inventory_hostname }}"},
 	}).Error; err != nil {
 		t.Fatal(err)
 	}

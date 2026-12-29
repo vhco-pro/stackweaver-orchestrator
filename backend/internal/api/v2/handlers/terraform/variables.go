@@ -421,20 +421,14 @@ func (h *VariableHandlerV2) Create(c *gin.Context) {
 		return
 	}
 
-	// Encrypt sensitive values
-	var finalValue string
-	var encrypted bool
-	if attrs.Sensitive && h.variableService != nil {
-		encryptedValue, err := h.variableService.Encrypt(attrs.Value)
+	finalValue := attrs.Value
+	if attrs.Sensitive {
+		sealedValue, err := h.variableService.Encrypt(attrs.Value)
 		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Failed to encrypt variable: %v", err))
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", fmt.Sprintf("Encrypting the variable value: %v", err))
 			return
 		}
-		finalValue = encryptedValue
-		encrypted = true
-	} else {
-		finalValue = attrs.Value
-		encrypted = false
+		finalValue = sealedValue
 	}
 
 	variable := &models.Variable{
@@ -444,7 +438,7 @@ func (h *VariableHandlerV2) Create(c *gin.Context) {
 		Description: attrs.Description,
 		Category:    category,
 		HCL:         attrs.HCL,
-		Encrypted:   encrypted,
+		Encrypted:   attrs.Sensitive,
 		Sensitive:   attrs.Sensitive,
 	}
 
@@ -635,6 +629,9 @@ func (h *VariableHandlerV2) Update(c *gin.Context) {
 		return
 	case repository.IsUniqueViolation(err):
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Variable with this key already exists in this workspace")
+		return
+	case errors.Is(err, varsvc.ErrEncryptionNotConfigured):
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Encrypting the variable value: "+varsvc.ErrEncryptionNotConfigured.Error())
 		return
 	case err != nil:
 		logger.Errorf("Failed to update variable %s: %v", variableID, err)

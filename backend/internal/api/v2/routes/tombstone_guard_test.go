@@ -153,6 +153,36 @@ func TestTombstoneHardDeletes(t *testing.T) {
 // These statements must see physical rows, for example to preserve object
 // references through a purge or to avoid treating a tombstoned owner as missing.
 var physicalTombstoneReads = map[string]map[string]string{
+	"core/storageverify/expected.go:workspaces": {
+		"workspaces": "A restore brings retained rows back, so the storage check reports what their files are missing.",
+		"projects":   "A restore brings retained rows back, so the storage check reports what their files are missing.",
+	},
+	"core/storageverify/expected.go:snapshots": {
+		"ansible_playbooks": "A restore brings retained rows back, so the storage check reports what their files are missing.",
+		"projects":          "A restore brings retained rows back, so the storage check reports what their files are missing.",
+		"work_items":        "A restore brings retained rows back, so the storage check reports what their files are missing.",
+	},
+	"core/storageverify/expected.go:registry": {
+		"modules":   "A restore brings retained rows back, so the storage check reports what their files are missing.",
+		"providers": "A restore brings retained rows back, so the storage check reports what their files are missing.",
+	},
+	"core/storageverify/held.go:CheckHeld": {
+		"workspaces": "A lock on a retained workspace returns with it, so the storage check reports its hold.",
+		"projects":   "A lock on a retained workspace returns with it, so the storage check reports its hold.",
+	},
+	"core/storageverify/state_objects.go:CheckStateObjects": {
+		"workspaces": "State objects of a retained workspace are known, not unseen.",
+		"projects":   "State objects of a retained workspace are known, not unseen.",
+	},
+	"core/storageverify/state_objects.go:checkStateObjectPage": {
+		"workspaces": "State objects of a retained workspace are known, not unseen.",
+		"projects":   "State objects of a retained workspace are known, not unseen.",
+	},
+	"backend/cmd/api/storage_verify.go:validateScope": {
+		"organizations": "A scope may name a retained row, whose files the storage check also covers.",
+		"workspaces":    "A scope may name a retained row, whose files the storage check also covers.",
+		"projects":      "A scope may name a retained row, whose files the storage check also covers.",
+	},
 	"core/repository/git_credential.go:checkGitCredentialConnection": {
 		"projects":   "A grant outside the proposed connection scope may belong to a deleted project.",
 		"workspaces": "Retained workspace grants still restrict which scope a credential can use.",
@@ -262,6 +292,11 @@ var physicalTombstoneReads = map[string]map[string]string{
 	"core/repository/ansible_credential_type.go:refuseTypeInUse": { //nolint:gosec // G101: a table name and guard rationale.
 		"ansible_credentials": "Retained credentials still prevent removal of their type.",
 	},
+	"core/models/agent_pool_foreign_sets_migrate.go:migrateForeignPoolSets": {
+		"agent_pools": "Startup compares the stored owners of a pool policy row, also those of kept resources.",
+		"projects":    "Startup compares the stored owners of a pool policy row, also those of kept resources.",
+		"workspaces":  "Startup compares the stored owners of a pool policy row, also those of kept resources.",
+	},
 	"core/repository/ansible_inventory.go:CancelFileSyncsOfDetachedInventories": {
 		"organizations": "Locks the parent before removing a connection and detaching its physical references.",
 	},
@@ -318,6 +353,27 @@ var physicalTombstoneReads = map[string]map[string]string{
 		"modules":   "Retained module archives count toward their organization's storage usage.",
 		"providers": "Retained provider files count toward their organization's storage usage.",
 	},
+	"core/repository/run.go:ListForDispatch": {
+		"workspaces": "The read only orders runs that wait, and a delete ends the waiting runs of its workspaces.",
+		"work_items": "The read only orders runs that wait, and a delete cancels their waiting work items.",
+	},
+	"core/repository/run.go:runUnstartable": {
+		"agent_pools": "The condition judges a run that waits, and a delete ends the waiting runs of its workspaces.",
+		"workspaces":  "The condition judges a run that waits, and a delete ends the waiting runs of its workspaces.",
+		"projects":    "The condition judges a run that waits, and a delete ends the waiting runs of its workspaces.",
+	},
+	"core/repository/state_lock.go:AcquireLock": {
+		"workspaces": "A lock must keep a run out of the state also while its workspace is kept after a delete.",
+	},
+	"core/repository/workspace.go:Unlock": {
+		"agent_pools": "The pools of the runs that waited for the unlock only get a wakeup, which starts nothing by itself.",
+	},
+	"core/repository/workspace_lock.go:runWaitsForLock": {
+		"workspaces": "A lock must hold a run back also while its workspace is kept after a delete.",
+	},
+	"core/repository/workspace_lock.go:WakeWaitingRuns": {
+		"agent_pools": "The runs are read in the live scope, and their pools only get a wakeup.",
+	},
 	"core/repository/runner.go:ReleaseStaleWorkItemReservations": {
 		"work_items": "Reconciliation releases stale reservations on physical rows.",
 	},
@@ -334,6 +390,10 @@ var physicalTombstoneReads = map[string]map[string]string{
 	},
 	"core/services/ansible/playbook_snapshot_upgrade.go:InitializePlaybookSnapshotAssignments": {
 		"ansible_playbooks": "Upgrade preserves snapshot assignments for stored job history.",
+	},
+	"backend/internal/services/auth/identity_audit.go:identityInventorySQL": {
+		"projects":    "The audit event names the organization of every stored key, also of a kept project.",
+		"agent_pools": "The audit event names the organization of every stored key, also of a kept pool.",
 	},
 }
 

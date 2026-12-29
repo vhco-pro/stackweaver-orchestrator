@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -30,6 +31,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/backend/internal/services/watchdog"
 	"github.com/michielvha/stackweaver/core/dbconn"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -439,4 +441,48 @@ func (c *countedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		c.opened.Add(1)
 	}
 	return conn, err
+}
+
+func TestOrchestratorReadinessWithFaultProxy(t *testing.T) {
+	dsn, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil || dsn.Hostname() == "" || dsn.Path == "" {
+		t.Fatal("TEST_DATABASE_URL must name the test PostgreSQL database")
+	}
+	hostPort := dsn.Port()
+	if hostPort == "" {
+		hostPort = "5432"
+	}
+	listen, setMode := startFaultProxy(t, net.JoinHostPort(dsn.Hostname(), hostPort))
+	dsn.Host = listen
+	connector, err := dbconn.Connector(dsn.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := repository.OpenProbe(repository.Config{ConnMaxLifetime: time.Minute}, connector)
+	t.Cleanup(func() { _ = probe.Close() })
+	watch := watchdog.New(time.Minute)
+	watch.Start()
+	for _, step := range []struct {
+		mode string
+		want int
+	}{
+		{mode: "pass", want: http.StatusOK},
+		{mode: "refuse", want: http.StatusServiceUnavailable},
+		{mode: "pass", want: http.StatusOK},
+		{mode: "stall", want: http.StatusServiceUnavailable},
+	} {
+		setMode(step.mode)
+		// A fresh handler forces its own ping instead of reusing the prior handler's cached result.
+		handler := OrchestratorHandler(watch, NewReadiness(probe))
+		ready := httptest.NewRecorder()
+		handler.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil).WithContext(t.Context()))
+		if ready.Code != step.want {
+			t.Fatalf("/readyz under %s = %d, want %d", step.mode, ready.Code, step.want)
+		}
+		live := httptest.NewRecorder()
+		handler.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/livez", nil).WithContext(t.Context()))
+		if live.Code != http.StatusOK {
+			t.Fatalf("/livez under %s = %d, want 200", step.mode, live.Code)
+		}
+	}
 }

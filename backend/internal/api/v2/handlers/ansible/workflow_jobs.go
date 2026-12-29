@@ -238,7 +238,7 @@ type WorkflowLaunchRequest struct {
 	Data *struct {
 		Type       string `json:"type"`
 		Attributes struct {
-			ExtraVars map[string]interface{} `json:"extra-vars"`
+			ExtraVars models.ExtraVariables `json:"extra-vars"`
 		} `json:"attributes"`
 	} `json:"data" binding:"required"`
 }
@@ -400,7 +400,7 @@ func (h *WorkflowHandler) launchRun(
 	}
 
 	wfJob, err := launch(c.Request.Context(), user.ID, authorize)
-	if errors.Is(err, errLaunchAnswered) {
+	if errors.Is(err, errLaunchAnswered) || writeExtraVarsNotStorable(c, err) {
 		return
 	}
 	// A variable the workflow does not prompt for is the caller's input; every other refusal is about

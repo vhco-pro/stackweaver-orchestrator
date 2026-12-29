@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/api/v2/ansible/inventories/:id/hosts",
+  "case": "variables-not-storable",
+  "summary": "The variables hold a number outside the range the database can store.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.attributes.variables holds a number outside the range the database can store",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

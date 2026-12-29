@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/levelrefs"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/vcsbinding"
+	"github.com/michielvha/stackweaver/backend/internal/executor"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
@@ -232,12 +235,13 @@ type CreatePlaybookRequest struct {
 	Data *struct {
 		Type       string `json:"type" doc:"Send ansible-playbooks. A missing or different type returns 400."`
 		Attributes struct {
-			Name          string `json:"name" doc:"Required. A blank name returns 422. A duplicate name in the project returns 409."`
-			Description   string `json:"description"`
-			VCSRepository string `json:"vcs-repository" doc:"Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."`
-			VCSBranch     string `json:"vcs-branch"`    // Branch to use (empty: the repository's default branch)
-			PlaybookPath  string `json:"playbook-path"` // Path to playbook file in repo
-			SourceMode    string `json:"source-mode"`   // "cached" (default) or "fresh"
+			Name            string  `json:"name" doc:"Required. A blank name returns 422. A duplicate name in the project returns 409."`
+			Description     string  `json:"description"`
+			VCSRepositoryID *string `json:"vcs-repository-id,omitempty"`
+			VCSRepository   string  `json:"vcs-repository" doc:"Repository full name, for example owner/repo. Supply both the repository and a vcs-connection relationship, or omit both. Supplying only one returns 422."`
+			VCSBranch       string  `json:"vcs-branch"`    // Branch to use (empty: the repository's default branch)
+			PlaybookPath    string  `json:"playbook-path"` // Path to playbook file in repo
+			SourceMode      string  `json:"source-mode"`   // "cached" (default) or "fresh"
 		} `json:"attributes"`
 		Relationships struct {
 			Project struct {
@@ -269,12 +273,13 @@ type UpdatePlaybookRequest struct {
 		Type       string `json:"type"`
 		ID         string `json:"id"`
 		Attributes struct {
-			Name          *string `json:"name,omitempty"`
-			Description   *string `json:"description,omitempty"`
-			VCSRepository *string `json:"vcs-repository,omitempty"`
-			VCSBranch     *string `json:"vcs-branch,omitempty"`
-			PlaybookPath  *string `json:"playbook-path,omitempty"`
-			SourceMode    *string `json:"source-mode,omitempty"`
+			Name            *string                 `json:"name,omitempty"`
+			Description     *string                 `json:"description,omitempty"`
+			VCSRepositoryID jsonapi.NotNull[string] `json:"vcs-repository-id,omitempty"`
+			VCSRepository   *string                 `json:"vcs-repository,omitempty"`
+			VCSBranch       *string                 `json:"vcs-branch,omitempty"`
+			PlaybookPath    *string                 `json:"playbook-path,omitempty"`
+			SourceMode      *string                 `json:"source-mode,omitempty"`
 		} `json:"attributes"`
 		Relationships struct {
 			VCSConnection jsonapi.RelationshipUpdate `json:"vcs-connection,omitempty"`
@@ -287,16 +292,16 @@ type CreateJobTemplateRequest struct {
 	Data *struct {
 		Type       string `json:"type" doc:"Send ansible-job-templates. A missing or different type returns 400."`
 		Attributes struct {
-			Name          string                    `json:"name" doc:"Required. A blank name returns 422. A duplicate name in the project returns 409."`
-			Description   string                    `json:"description"`
-			ExtraVars     models.InventoryVariables `json:"extra-vars"`
-			Limit         string                    `json:"limit"`
-			Tags          string                    `json:"tags"`
-			SkipTags      string                    `json:"skip-tags"`
-			Verbosity     int                       `json:"verbosity"`
-			Forks         *int                      `json:"forks" doc:"Parallelism for jobs launched from this template. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 422 with a source.pointer to /data/attributes/forks."`
-			BecomeEnabled bool                      `json:"become-enabled"`
-			DiffMode      bool                      `json:"diff-mode"`
+			Name          string                `json:"name" doc:"Required. A blank name returns 422. A duplicate name in the project returns 409."`
+			Description   string                `json:"description"`
+			ExtraVars     models.ExtraVariables `json:"extra-vars"`
+			Limit         string                `json:"limit"`
+			Tags          string                `json:"tags"`
+			SkipTags      string                `json:"skip-tags"`
+			Verbosity     int                   `json:"verbosity"`
+			Forks         *int                  `json:"forks" doc:"Parallelism for jobs launched from this template. 0, omission or null leaves forks unset so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. A positive integer passes -f <n>. A negative value answers 422 with a source.pointer to /data/attributes/forks."`
+			BecomeEnabled bool                  `json:"become-enabled"`
+			DiffMode      bool                  `json:"diff-mode"`
 			// JobType is run or check, run when empty; the two flags default to off (#1376).
 			JobType             string `json:"job-type"`
 			AskJobTypeOnLaunch  bool   `json:"ask-job-type-on-launch"`
@@ -373,16 +378,16 @@ type UpdateJobTemplateRequest struct {
 		Type       string `json:"type"`
 		ID         string `json:"id"`
 		Attributes struct {
-			Name          *string                    `json:"name,omitempty"`
-			Description   *string                    `json:"description,omitempty"`
-			ExtraVars     *models.InventoryVariables `json:"extra-vars,omitempty"`
-			Limit         *string                    `json:"limit,omitempty"`
-			Tags          *string                    `json:"tags,omitempty"`
-			SkipTags      *string                    `json:"skip-tags,omitempty"`
-			Verbosity     *int                       `json:"verbosity,omitempty"`
-			Forks         *int                       `json:"forks,omitempty" doc:"Parallelism for jobs launched from this template. 0 clears the override so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. Omitting forks or sending null keeps the stored value. A positive integer sets the override. A negative value answers 422 with a source.pointer to /data/attributes/forks."`
-			BecomeEnabled *bool                      `json:"become-enabled,omitempty"`
-			DiffMode      *bool                      `json:"diff-mode,omitempty"`
+			Name          *string                `json:"name,omitempty"`
+			Description   *string                `json:"description,omitempty"`
+			ExtraVars     *models.ExtraVariables `json:"extra-vars,omitempty"`
+			Limit         *string                `json:"limit,omitempty"`
+			Tags          *string                `json:"tags,omitempty"`
+			SkipTags      *string                `json:"skip-tags,omitempty"`
+			Verbosity     *int                   `json:"verbosity,omitempty"`
+			Forks         *int                   `json:"forks,omitempty" doc:"Parallelism for jobs launched from this template. 0 clears the override so the executor omits -f and the applicable ansible.cfg or Ansible's default of 5 applies. Omitting forks or sending null keeps the stored value. A positive integer sets the override. A negative value answers 422 with a source.pointer to /data/attributes/forks."`
+			BecomeEnabled *bool                  `json:"become-enabled,omitempty"`
+			DiffMode      *bool                  `json:"diff-mode,omitempty"`
 			// JobType and the two ask-on-launch flags (#1376).
 			JobType               *string                  `json:"job-type,omitempty"`
 			AskJobTypeOnLaunch    *bool                    `json:"ask-job-type-on-launch,omitempty"`
@@ -615,18 +620,23 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 		projectID = projects[0].ID
 	}
 
+	playbookPath := req.Data.Attributes.PlaybookPath
+	if playbookPath == "" {
+		playbookPath = "site.yml"
+	}
+	if _, err := normalizePlaybookPath(playbookPath); err != nil {
+		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "playbook-path", err.Error())
+		return
+	}
+
 	playbook := &models.AnsiblePlaybook{
 		ProjectID:     projectID,
 		Name:          req.Data.Attributes.Name,
 		Description:   req.Data.Attributes.Description,
 		VCSRepository: req.Data.Attributes.VCSRepository,
 		VCSBranch:     req.Data.Attributes.VCSBranch,
-		PlaybookPath:  req.Data.Attributes.PlaybookPath,
+		PlaybookPath:  playbookPath,
 		SourceMode:    normalizeSourceMode(req.Data.Attributes.SourceMode),
-	}
-
-	if playbook.PlaybookPath == "" {
-		playbook.PlaybookPath = "site.yml"
 	}
 
 	// A repository source uses a connection from the playbook's organization to clone.
@@ -650,8 +660,13 @@ func (h *PlaybookHandler) CreatePlaybookByOrganization(c *gin.Context) {
 	}
 	// Without a branch the playbook follows its repository's default branch, read once here and
 	// stored by name (#1608). A playbook without a repository has no branch to resolve.
+	binding, ok := vcsbinding.Resolve(c, h.providers, vcsConn, playbook.VCSRepository, req.Data.Attributes.VCSRepositoryID)
+	if !ok {
+		return
+	}
+	playbook.VCSRepositoryID, playbook.VCSRepositoryCurrent = binding.ID, binding.CurrentName
 	if playbook.VCSBranch == "" && playbook.VCSRepository != "" {
-		branch, ok := defaultBranchForWrite(c, h.providers, vcsConn, playbook.VCSRepository, "vcs-branch")
+		branch, _, ok := defaultBranchForWrite(c, h.providers, vcsConn, playbook.VCSRepository, nil)
 		if !ok {
 			return
 		}
@@ -728,10 +743,24 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != playbooksType {
+		jsonapi.WriteWrongType(c, playbooksType, req.Data.Type)
+		return
+	}
 	attrs := req.Data.Attributes
+	if attrs.VCSRepositoryID.Null {
+		jsonapi.WriteNullRefused(c, "data.attributes.vcs-repository-id", "omit the ID to keep the repository binding")
+		return
+	}
 	if attrs.Name != nil && strings.TrimSpace(*attrs.Name) == "" {
 		jsonapi.WriteAttributeError(c, "Unprocessable Entity", "name", "name is required")
 		return
+	}
+	if attrs.PlaybookPath != nil && *attrs.PlaybookPath != "" {
+		if _, err := normalizePlaybookPath(*attrs.PlaybookPath); err != nil {
+			jsonapi.WriteAttributeError(c, "Unprocessable Entity", "playbook-path", err.Error())
+			return
+		}
 	}
 	var newConnectionID *uuid.UUID
 	clearConnection := false
@@ -748,36 +777,84 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		}
 	}
 
-	// A repository changed without a branch, or a branch cleared, follows the default branch of
-	// the repository the playbook will have (#1608). The provider is asked before the row is
-	// locked, so no lock is held over a call to the VCS host.
-	if leavesBranchToDefault(current.VCSRepository, attrs.VCSRepository, attrs.VCSBranch) {
-		repo := current.VCSRepository
-		if attrs.VCSRepository != nil {
-			repo = *attrs.VCSRepository
+	targetName := current.VCSRepository
+	if attrs.VCSRepository != nil {
+		targetName = *attrs.VCSRepository
+	}
+	sourceEdit := attrs.VCSRepository != nil || attrs.VCSRepositoryID.Present || newConnectionID != nil || clearConnection
+	var binding *vcs.RepositoryBinding
+	if !clearConnection && (attrs.VCSRepositoryID.Present || targetName != current.VCSRepository ||
+		(newConnectionID != nil && !reflect.DeepEqual(newConnectionID, current.VCSConnectionID))) {
+		connectionID := newConnectionID
+		if connectionID == nil {
+			connectionID = current.VCSConnectionID
 		}
-		if repo != "" {
-			var conn *models.VCSConnection
-			switch {
-			case clearConnection:
-			case newConnectionID != nil:
-				accepted, ok := h.vcsConnectionAccepted(c, current.ProjectID, *newConnectionID)
-				if !ok {
-					return
-				}
-				conn = accepted
-			default:
-				conn = h.storedVCSConnection(c.Request.Context(), current)
-			}
-			branch, ok := defaultBranchForWrite(c, h.providers, conn, repo, "vcs-branch")
+		var conn *models.VCSConnection
+		if connectionID != nil {
+			var ok bool
+			conn, ok = h.vcsConnectionAccepted(c, current.ProjectID, *connectionID)
 			if !ok {
 				return
 			}
-			attrs.VCSBranch = &branch
 		}
+		var ok bool
+		binding, ok = vcsbinding.Resolve(c, h.providers, conn, targetName, attrs.VCSRepositoryID.Pointer())
+		if !ok {
+			return
+		}
+	}
+	if clearConnection && attrs.VCSRepositoryID.Present {
+		jsonapi.WriteAttributeError(c, "Invalid repository settings", "vcs-repository-id", "A repository ID requires a connection.")
+		return
+	}
+
+	// A repository changed without a branch, or a branch cleared, follows the default branch of
+	// the repository the playbook will have (#1608). The provider is asked before the row is
+	// locked, so no lock is held over a call to the VCS host.
+	readDefaultBranch := targetName != "" && leavesBranchToDefault(current.VCSRepository, attrs.VCSRepository, attrs.VCSBranch)
+	if readDefaultBranch {
+		var conn *models.VCSConnection
+		switch {
+		case clearConnection:
+		case newConnectionID != nil:
+			accepted, ok := h.vcsConnectionAccepted(c, current.ProjectID, *newConnectionID)
+			if !ok {
+				return
+			}
+			conn = accepted
+		default:
+			if current.VCSConnectionID != nil {
+				var ok bool
+				conn, ok = h.vcsConnectionAccepted(c, current.ProjectID, *current.VCSConnectionID)
+				if !ok {
+					return
+				}
+			}
+		}
+		name := targetName
+		var tracked *defaultBranchBinding
+		if binding != nil && binding.CurrentName != nil {
+			name = *binding.CurrentName
+		}
+		if !clearConnection && binding == nil && current.VCSRepositoryID != nil {
+			tracked = &defaultBranchBinding{
+				db: h.vcsConnectionRepo.DB(), resource: &models.AnsiblePlaybook{}, id: current.ID,
+				binding: vcs.RepositoryBinding{ID: current.VCSRepositoryID, ConfiguredName: targetName, CurrentName: current.VCSRepositoryCurrent},
+			}
+		}
+		branch, _, ok := defaultBranchForWrite(c, h.providers, conn, name, tracked)
+		if !ok {
+			return
+		}
+		attrs.VCSBranch = &branch
 	}
 
 	playbook, err := h.playbookRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, playbook *models.AnsiblePlaybook) (map[string]any, error) {
+		if (sourceEdit || readDefaultBranch) && (playbook.VCSRepository != current.VCSRepository ||
+			!reflect.DeepEqual(playbook.VCSConnectionID, current.VCSConnectionID) ||
+			((binding != nil || readDefaultBranch) && !reflect.DeepEqual(playbook.VCSRepositoryID, current.VCSRepositoryID))) {
+			return nil, repository.ErrEditConflict
+		}
 		columns := map[string]any{}
 		if attrs.Name != nil {
 			columns["name"] = *attrs.Name
@@ -787,6 +864,13 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		}
 		if attrs.VCSRepository != nil {
 			columns["vcs_repository"] = *attrs.VCSRepository
+		}
+		if clearConnection || binding != nil {
+			columns["vcs_repository_id"], columns["vcs_repository_current"], columns["vcs_repository_status"] = nil, nil, nil
+			columns["vcs_detached_provider"], columns["vcs_detached_account_id"], columns["vcs_detached_account_name"] = nil, nil, nil
+			if binding != nil {
+				columns["vcs_repository_id"], columns["vcs_repository_current"] = binding.ID, binding.CurrentName
+			}
 		}
 		if attrs.VCSBranch != nil {
 			columns["vcs_branch"] = *attrs.VCSBranch
@@ -802,8 +886,12 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		switch {
 		case clearConnection:
 			columns["vcs_connection_id"] = nil
-		case newConnectionID != nil:
-			if err := repository.LockVCSConnectionForReference(tx, *newConnectionID); err != nil {
+		case newConnectionID != nil || (binding != nil || readDefaultBranch) && playbook.VCSConnectionID != nil:
+			connectionID := newConnectionID
+			if connectionID == nil {
+				connectionID = playbook.VCSConnectionID
+			}
+			if err := repository.LockVCSConnectionForReference(tx, *connectionID); err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "VCS connection not found")
 					return nil, errUpdateAnswered
@@ -811,11 +899,11 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 				return nil, err
 			}
 			var ok bool
-			conn, ok = bound.vcsConnectionAccepted(c, playbook.ProjectID, *newConnectionID)
+			conn, ok = bound.vcsConnectionAccepted(c, playbook.ProjectID, *connectionID)
 			if !ok {
 				return nil, errUpdateAnswered
 			}
-			columns["vcs_connection_id"] = *newConnectionID
+			columns["vcs_connection_id"] = *connectionID
 		default:
 			conn = bound.storedVCSConnection(c.Request.Context(), playbook)
 		}
@@ -832,7 +920,7 @@ func (h *PlaybookHandler) UpdatePlaybook(c *gin.Context) {
 		return columns, nil
 	})
 	switch {
-	case errors.Is(err, errUpdateAnswered):
+	case errors.Is(err, errUpdateAnswered), apierror.StateMutationConflict(c, err):
 		return
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Playbook not found")
@@ -1358,6 +1446,9 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 	}
 
 	if err := h.templateRepo.CreateWithCredentials(c.Request.Context(), template, credentialIDs); err != nil {
+		if writeExtraVarsNotStorable(c, err) {
+			return
+		}
 		if repository.IsUniqueViolation(err) {
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "A job template with this name already exists in the project")
 			return
@@ -1449,25 +1540,19 @@ func (h *PlaybookHandler) checkTemplateIdentityOffered(c *gin.Context, t *models
 
 // templateCredentialUse is what a job of the template hands the template's credentials to: the
 // inventory, whose hosts are offered them, the playbook that runs with them, the run image, which is
-// the program that receives them, the agent pool, whose launcher does, and the extra variables, which
-// can say how and where a play connects. A change of any is a new use of the credentials, and so
-// is turning privilege escalation on, which UpdateTemplate judges beside this. The
+// the program that receives them, and the agent pool, whose launcher does. UpdateTemplate also
+// checks for a change in extra variable values or newly enabled privilege escalation. The
 // identity binding is no part of it: a job runs on the pool its template, project or organization
 // gives it (resolveLaunchPool), and a binding of another pool is refused there, so a binding cannot
 // move the credentials to another launcher.
 //
 // The referents are compared by ID: what changes behind an ID, or a default the template inherits,
-// is decided by whoever may change that. Variables without a key are the same as none.
+// is decided by whoever may change that.
 func templateCredentialUse(t *models.AnsibleJobTemplate) (string, error) {
-	vars := t.ExtraVars
-	if len(vars) == 0 {
-		vars = nil
-	}
 	raw, err := json.Marshal(struct {
 		InventoryID, PlaybookID uuid.UUID
 		RunImageID, AgentPoolID *uuid.UUID
-		ExtraVars               models.InventoryVariables
-	}{t.InventoryID, t.PlaybookID, t.RunImageID, t.AgentPoolID, vars})
+	}{t.InventoryID, t.PlaybookID, t.RunImageID, t.AgentPoolID})
 	if err != nil {
 		return "", fmt.Errorf("reading what the credentials of job template %s are used with: %w", t.ID, err)
 	}
@@ -1601,6 +1686,10 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
+	if req.Data.Type != "ansible-job-templates" {
+		jsonapi.WriteWrongType(c, "ansible-job-templates", req.Data.Type)
+		return
+	}
 
 	// Everything that can be read from the request alone is checked before the lock is taken.
 	attrs := req.Data.Attributes
@@ -1694,6 +1783,7 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		b := h.boundTo(tx)
 		beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
 		beforeRunImage, beforeBecome := template.RunImageID, template.BecomeEnabled
+		beforeExtraVars := template.ExtraVars
 		usedWith, err := templateCredentialUse(template)
 		if err != nil {
 			return nil, err
@@ -1710,6 +1800,9 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			set("description", template.Description)
 		}
 		if attrs.ExtraVars != nil {
+			if err := models.CheckStorable(tx, models.InventoryVariables(*attrs.ExtraVars)); err != nil {
+				return nil, fmt.Errorf("checking job template extra variables: %w", err)
+			}
 			template.ExtraVars = *attrs.ExtraVars
 			set("extra_vars", template.ExtraVars)
 		}
@@ -1922,7 +2015,14 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			if err != nil {
 				return nil, err
 			}
-			if now != usedWith || (!beforeBecome && template.BecomeEnabled) {
+			sameExtraVars := true
+			if attrs.ExtraVars != nil {
+				sameExtraVars, err = models.EqualVariables(models.InventoryVariables(beforeExtraVars), models.InventoryVariables(template.ExtraVars))
+				if err != nil {
+					return nil, fmt.Errorf("comparing job template extra variables: %w", err)
+				}
+			}
+			if now != usedWith || !sameExtraVars || (!beforeBecome && template.BecomeEnabled) {
 				refuseCredentialUse(c)
 				return nil, errUpdateAnswered
 			}
@@ -1960,6 +2060,8 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		return columns, nil
 	})
 	switch {
+	case writeExtraVarsNotStorable(c, err):
+		return
 	case answeredProjectReferent(c, err, h.projectRepo, h.rbacService, user.ID, "the playbook's project"):
 		return
 	case errors.Is(err, errUpdateAnswered):
@@ -2059,9 +2161,17 @@ func formatPlaybookResponse(playbook *models.AnsiblePlaybook, conn *models.VCSCo
 	if conn != nil {
 		vcsProvider = string(conn.Provider)
 		vcsAccountName = conn.AccountName
+	} else if playbook.VCSConnectionID == nil {
+		if playbook.VCSDetachedProvider != nil {
+			vcsProvider = string(*playbook.VCSDetachedProvider)
+		}
+		if playbook.VCSDetachedAccountName != nil {
+			vcsAccountName = *playbook.VCSDetachedAccountName
+		}
 	}
 
 	attributes := PlaybookAttributes{
+		Attributes:          vcsbinding.Describe(playbook.VCSRepository, playbook.VCSConnectionID, playbook.VCSRepositoryID, playbook.VCSRepositoryCurrent, playbook.VCSRepositoryStatus),
 		Name:                playbook.Name,
 		Description:         playbook.Description,
 		VCSRepository:       playbook.VCSRepository,
@@ -2174,13 +2284,17 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 		relationships.AgentPool = &r
 	}
 
+	extraVars := template.ExtraVars
+	if extraVars == nil {
+		extraVars = models.ExtraVariables{}
+	}
 	return jsonapi.Resource[JobTemplateAttributes]{
 		ID:   template.ID.String(),
 		Type: "ansible-job-templates",
 		Attributes: JobTemplateAttributes{
 			Name:                  template.Name,
 			Description:           template.Description,
-			ExtraVars:             template.ExtraVars,
+			ExtraVars:             extraVars,
 			Limit:                 template.Limit,
 			Tags:                  template.Tags,
 			SkipTags:              template.SkipTags,
@@ -2209,6 +2323,7 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 			AllowCallbacks:        template.AllowCallbacks,
 			LaunchOnWebhook:       template.LaunchOnWebhook,
 			HostConfigKey:         template.HostConfigKey,
+			HasHostConfigKey:      template.HostConfigKey != "",
 			CreatedAt:             jsonapi.FormatTime(template.CreatedAt),
 			UpdatedAt:             jsonapi.FormatTime(template.UpdatedAt),
 		},
@@ -2309,4 +2424,12 @@ func (h *PlaybookHandler) writeSavedTemplate(c *gin.Context, userID uuid.UUID, s
 		return
 	}
 	jsonapi.WriteDocument(c, status, resources[0])
+}
+
+func normalizePlaybookPath(path string) (string, error) {
+	relative, err := executor.RepositoryPath(path)
+	if err != nil || strings.ContainsRune(path, 0) {
+		return "", errors.New("playbook path must name a file inside the repository")
+	}
+	return relative, nil
 }

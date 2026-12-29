@@ -5,6 +5,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"gorm.io/gorm"
 )
 
 // The location a download answers with opens the publication it was issued for and no other. A
@@ -251,4 +253,78 @@ func TestRegistryDownloadLocationIsForOnePublication(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRegistryBinaryKeepsResolvedProvider(t *testing.T) {
+	db := setupTestDBForProvider(t)
+	org := setupTestOrgForProvider(t, db)
+	publicID, privateID := uuid.New(), uuid.New()
+	if bytes.Compare(publicID[:], privateID[:]) > 0 {
+		publicID, privateID = privateID, publicID
+	}
+	public := &models.Provider{ID: publicID, OrganizationID: org.ID, Name: "widget", RegistryName: "public", Namespace: org.Name}
+	private := &models.Provider{ID: privateID, OrganizationID: org.ID, Name: public.Name, RegistryName: "private", Namespace: org.Name}
+	version := &models.ProviderVersion{ID: uuid.New(), ProviderID: private.ID, Version: "1.0.0"}
+	platform := &models.ProviderPlatform{
+		ID: uuid.New(), ProviderVersionID: version.ID, OS: "linux", Arch: "amd64",
+		Filename: "widget.zip", BinaryPath: "test/private-widget.zip",
+	}
+	t.Cleanup(func() {
+		for _, row := range []any{platform, version, private, public, org} {
+			if err := db.Delete(row).Error; err != nil {
+				t.Errorf("removing test %T: %v", row, err)
+			}
+		}
+	})
+	for _, row := range []any{public, private, version, platform} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatalf("creating test %T: %v", row, err)
+		}
+	}
+	store := storagetest.NewMemory()
+	if err := store.Put(t.Context(), platform.BinaryPath, []byte("private fixture")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The address chooses the public row first by ID. Remove it once the lookup has
+	// loaded it, leaving the private row as the only remaining match for the address.
+	swapped := false
+	const hook = "test:remove-resolved-provider"
+	if err := db.Callback().Query().After("gorm:after_query").Register(hook, func(query *gorm.DB) {
+		row, ok := query.Statement.Dest.(*models.Provider)
+		if !ok || row.ID != public.ID || query.Error != nil || swapped {
+			return
+		}
+		if err := db.Delete(public).Error; err != nil {
+			t.Fatalf("removing the resolved provider: %v", err)
+		}
+		swapped = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Callback().Query().Remove(hook); err != nil {
+			t.Errorf("removing the provider lookup hook: %v", err)
+		}
+	})
+
+	orgRepo := repository.NewOrganizationRepository(db)
+	service := registry.NewProviderService(
+		repository.NewProviderRepository(db), repository.NewProviderVersionRepository(db),
+		repository.NewProviderPlatformRepository(db), repository.NewProviderDownloadRepository(db), orgRepo, store)
+	handler := NewRegistryProviderHandler(service, repository.NewGPGKeyRepository(db),
+		auth.NewService(repository.NewUserRepository(db)), orgRepo, store, middleware.NewDBOrgResolver(db))
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/v1/providers/:namespace/:name/:version/binary/:os/:arch", handler.DownloadBinary)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/v1/providers/"+org.Name+"/widget/1.0.0/binary/linux/amd64", http.NoBody)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if !swapped {
+		t.Fatal("the lookup did not load the public provider")
+	}
+	if w.Code != http.StatusNotFound || w.Body.String() == "private fixture" {
+		t.Fatalf("download after removing the resolved provider = %d %q, want 404 without the other provider's file", w.Code, w.Body.String())
+	}
 }

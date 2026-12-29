@@ -33,7 +33,7 @@ func TestAnsibleTimeouts_AreBounded(t *testing.T) {
 		if code, body := f.call(t, http.MethodPatch, template, neighbourDocument(t, "ansible-job-templates", map[string]any{"timeout-seconds": bad}, nil, nil)); code != http.StatusUnprocessableEntity {
 			t.Errorf("update a template to timeout-seconds %d = %d, want 422 (%s)", bad, code, body)
 		}
-		if code, body := f.call(t, http.MethodPatch, source, neighbourDocument(t, "ansible-inventory-sources", map[string]any{"sync-timeout": bad}, nil, nil)); code != http.StatusUnprocessableEntity {
+		if code, body := f.call(t, http.MethodPatch, source, neighbourDocument(t, "inventory-sources", map[string]any{"sync-timeout": bad}, nil, nil)); code != http.StatusUnprocessableEntity {
 			t.Errorf("update a source to sync-timeout %d = %d, want 422 (%s)", bad, code, body)
 		}
 	}

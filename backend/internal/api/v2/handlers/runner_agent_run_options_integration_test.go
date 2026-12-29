@@ -62,7 +62,7 @@ func TestRunnerArtifacts_RunOptionsSurviveAPlanRetry(t *testing.T) {
 		}
 		return token.Token
 	}
-	checkArtifacts := func(token string, planning bool) {
+	checkArtifacts := func(token string, planning bool) runnercontract.TofuArtifacts {
 		t.Helper()
 		rec := f.do(t, token, http.MethodGet, base+"/artifacts", nil, map[string]string{runnercontract.ArtifactSequenceHeader: "1"})
 		var artifacts struct {
@@ -87,6 +87,12 @@ func TestRunnerArtifacts_RunOptionsSurviveAPlanRetry(t *testing.T) {
 		if artifacts.Variables["payload"] != "{ answer = 42 }" || !slices.Contains(artifacts.VariablesHCL, "payload") {
 			t.Error("artifacts did not carry the run's HCL input")
 		}
+		for _, name := range []string{"TFC_RUN_ID", "TF_VAR_TFC_RUN_ID"} {
+			if got := artifacts.GeneratedTFCEnvironment[name]; got != id {
+				t.Errorf("attempt environment %s = %q, want %q", name, got, id)
+			}
+		}
+		return artifacts.TofuArtifacts
 	}
 
 	checkArtifacts(claim(1, "plan", "plan"), true)
@@ -95,15 +101,32 @@ func TestRunnerArtifacts_RunOptionsSurviveAPlanRetry(t *testing.T) {
 	if rec := f.do(t, f.token, http.MethodPost, base+"/complete", failure); rec.Code != http.StatusOK {
 		t.Fatalf("requeue after startup failure = %d (%s)", rec.Code, rec.Body)
 	}
-	checkArtifacts(claim(2, "plan", "plan"), true)
+	planToken := claim(2, "plan", "plan")
+	plan := checkArtifacts(planToken, true)
+	report := runnercontract.JobCompleteRequest{
+		RunnerID: f.runnerA1.ID.String(), Attempt: 2, Phase: "plan", Status: "completed",
+		HasChanges: true, ResourceAdditions: 1, GeneratedTFCEnvironment: &plan.GeneratedTFCEnvironment,
+	}
+	if rec := f.do(t, planToken, http.MethodPost, base+"/complete", report); rec.Code != http.StatusOK {
+		t.Fatalf("completing plan = %d (%s)", rec.Code, rec.Body)
+	}
+	original := plan.GeneratedTFCEnvironment["TFC_WORKSPACE_NAME"]
+	if err := f.db.Model(&models.Workspace{}).Where("id = ?", run.WorkspaceID).Update("name", original+"-renamed").Error; err != nil {
+		t.Fatal(err)
+	}
 
-	// Move to the state the successful plan and confirmation leave for the apply claim.
+	// Move to the state confirmation leaves for the apply claim.
 	if err := f.db.Model(&run).Updates(map[string]any{
 		"status": models.RunStatusApplying, "runner_id": nil, "dispatched_at": nil, "plan_completed_at": time.Now(),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	checkArtifacts(claim(3, "apply", "apply"), false)
+	applied := checkArtifacts(claim(3, "apply", "apply"), false)
+	for _, name := range []string{"TFC_WORKSPACE_NAME", "TF_VAR_TFC_WORKSPACE_NAME"} {
+		if got := applied.GeneratedTFCEnvironment[name]; got == "" || got != original {
+			t.Errorf("apply %s = %q, want planned name %q", name, got, original)
+		}
+	}
 }
 
 func TestWebhookPush_DoesNotReuseRunOptions(t *testing.T) {

@@ -138,6 +138,12 @@ func setupWorkspaceByIDAuthzFixture(t *testing.T) *wsAuthzFixture {
 
 func wsAuthzReq(t *testing.T, f *wsAuthzFixture, method, path, body string, asUser uuid.UUID) int {
 	t.Helper()
+	return wsAuthzRecord(t, f, method, path, body, asUser).Code
+}
+
+// wsAuthzRecord is wsAuthzReq with the whole answer.
+func wsAuthzRecord(t *testing.T, f *wsAuthzFixture, method, path, body string, asUser uuid.UUID) *httptest.ResponseRecorder {
+	t.Helper()
 	var rdr *strings.Reader
 	if body != "" {
 		rdr = strings.NewReader(body)
@@ -151,7 +157,7 @@ func wsAuthzReq(t *testing.T, f *wsAuthzFixture, method, path, body string, asUs
 	}
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
-	return rec.Code
+	return rec
 }
 
 // TestWorkspaceByIDAuthz_CrossTenantDenied is the core AUD-011 assertion: an org-B

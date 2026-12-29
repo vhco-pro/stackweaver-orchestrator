@@ -7,6 +7,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -118,6 +119,31 @@ func (f *claimRouteFixture) storeApplyState(t *testing.T, cfg startRouteCase, id
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Where("id = ?", version.ID).Delete(&models.StateVersion{}) })
+	recordAttemptState(t, f.db, &run, f.orgA, f.runnerA1.ID, version.ID)
+}
+
+// recordAttemptState marks version as the state run's current apply attempt stored, as an accepted
+// upload does, creating the attempt's record when the test claimed the apply without the start route.
+func recordAttemptState(t *testing.T, db *gorm.DB, run *models.Run, organization, launcher uuid.UUID, versionID string) {
+	t.Helper()
+	attempt := max(run.Attempt, 1)
+	digest := sha256.Sum256([]byte(versionID))
+	var row models.ApplyAttempt
+	err := db.Take(&row, "run_id = ? AND attempt = ?", run.ID, attempt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		row = models.ApplyAttempt{
+			ID: uuid.New(), RunID: run.ID, Attempt: attempt, WorkspaceID: run.WorkspaceID, OrganizationID: organization, LauncherID: launcher,
+			StateDeadline: time.Now().Add(time.Hour),
+		}
+		err = db.Create(&row).Error
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Where("id = ?", row.ID).Delete(&models.ApplyAttempt{}) })
+	if err := db.Model(&models.ApplyAttempt{}).Where("id = ?", row.ID).Updates(map[string]any{"last_sequence": 1, "last_digest": digest[:], "last_version_id": versionID}).Error; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *claimRouteFixture) completionSnapshot(t *testing.T, table, id string) string {
