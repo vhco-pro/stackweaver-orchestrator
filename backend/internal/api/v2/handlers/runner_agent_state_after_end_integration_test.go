@@ -231,6 +231,60 @@ func TestUploadState_AfterTheRunEnded(t *testing.T) {
 	})
 }
 
+// The launcher of an apply that has its job token could not place it, or its pod never got a node. Nothing of
+// the apply ran, so its attempt closes, and the workspace can be deleted without force. An executor that says
+// the same is not believed, and neither is a launcher whose attempt has already stored a state.
+func TestJobComplete_AnApplyThatNeverStartedLeavesNoUnknownOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		byLauncher bool
+		canceled   bool
+		ownKey     bool // the launcher's key alone, without the job token
+		uploaded   bool
+		wantReason string
+	}{
+		{name: "reported with the job token", byLauncher: true, wantReason: models.ApplyAttemptClosedUnstarted},
+		{name: "canceled meanwhile", byLauncher: true, canceled: true, wantReason: models.ApplyAttemptClosedUnstarted},
+		{name: "canceled meanwhile, reported with the launcher's key", byLauncher: true, canceled: true, ownKey: true, wantReason: models.ApplyAttemptClosedUnstarted},
+		{name: "a state was stored", byLauncher: true, uploaded: true},
+		{name: "the executor says so", wantReason: models.ApplyAttemptClosedByCompletion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := startLateApply(t, setupClaimRouteFixture(t))
+			if tc.uploaded {
+				if code, refusal := a.upload(t, 1, false, "checkpoint"); code != http.StatusOK {
+					t.Fatalf("the upload: %d %q", code, refusal)
+				}
+			}
+			if tc.canceled {
+				if err := a.db.Model(&models.Run{}).Where("id = ?", a.runID).Updates(map[string]any{"status": models.RunStatusCancelled, "completed_at": time.Now()}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			token, headers, want := a.token, map[string]string{}, http.StatusOK
+			if tc.byLauncher {
+				headers[runnercontract.LauncherKeyHeader] = a.claimRouteFixture.token
+			}
+			if tc.ownKey {
+				token, want = a.claimRouteFixture.token, http.StatusConflict // the answer for a run that is over
+			}
+			rec := a.do(t, token, http.MethodPost, "/jobs/"+a.runID+"/complete", runnercontract.JobCompleteRequest{
+				RunnerID: a.runnerA1.ID.String(), Status: "failed", ErrorMessage: "the job could not be placed", Attempt: 1, Phase: "apply",
+				ReportedByLauncher: true, Stopped: true, NeverStarted: true,
+			}, headers)
+			if rec.Code != want {
+				t.Fatalf("complete: %d %s, want %d", rec.Code, rec.Body, want)
+			}
+			if attempt := a.attemptOf(t); (attempt.ClosedAt != nil) != (tc.wantReason != "") || attempt.CloseReason != tc.wantReason {
+				t.Errorf("attempt closed at %v for %q, want reason %q", attempt.ClosedAt, attempt.CloseReason, tc.wantReason)
+			}
+			if tc.wantReason == models.ApplyAttemptClosedUnstarted {
+				wantApplyNeverStarted(t, a.db, a.runID, 1)
+			}
+		})
+	}
+}
+
 // The executor's own report of how the apply ended closes its attempt. A launcher's report in its
 // place, such as a timeout, does not: the stopped executor may still hold the state the apply left.
 // The launcher proves itself with its own key beside the job token. The executor holds the job token

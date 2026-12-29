@@ -335,6 +335,14 @@ func TestPollRetargetsAndClosesPullRequests(t *testing.T) {
 				t.Errorf("old base run is %s, want canceled", run.Status)
 			}
 		}
+		if remote.azure { // renamed before the close: only the ID still finds its workspaces
+			renamed := repo + "-renamed"
+			remote.set(func() {
+				remote.repositoryIDs = map[string]string{renamed: "1"}
+				remote.pulls[renamed], remote.branches[renamed+"@main"], remote.branches[renamed+"@release"] = remote.pulls[repo], remote.branches[repo+"@main"], remote.branches[repo+"@release"]
+			})
+			repo = renamed
+		}
 		remote.closePull(repo, 7)
 		g.tick(t)
 		g.tick(t)
