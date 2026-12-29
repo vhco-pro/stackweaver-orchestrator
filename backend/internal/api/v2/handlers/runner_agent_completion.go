@@ -301,7 +301,7 @@ func settleStoppedExecution(tx *gorm.DB, jobID, runnerID uuid.UUID, req JobCompl
 // key that nothing of it runs any more: a canceled run's phase, as after a restart, is no longer dispatched,
 // and the lock of the run on its workspace is released, which an apply that ran out of time still holds.
 // The apply attempt stays open, because the stopped executor may have sent a state that has not arrived
-// yet. A run whose apply has an unsettled mutation is left to that mutation's own recovery.
+// yet, unless the launcher says that the apply never started. A run whose apply has an unsettled mutation is left to that mutation's own recovery.
 //
 // It returns the workspace it freed, or an empty one when there was nothing to settle, and the outcome of
 // the claim it ended. The report of a timeout has ended its claim already.
@@ -337,8 +337,8 @@ func settleStoppedRun(tx *gorm.DB, runID string, runnerID uuid.UUID, req JobComp
 	if err := tx.Model(&models.Run{}).Where("id = ?", run.ID).Update("dispatched_at", nil).Error; err != nil {
 		return "", "", fmt.Errorf("settling the stopped run: %w", err)
 	}
-	if req.Phase == "apply" && req.Stopped {
-		if err := repository.NewApplyAttemptRepository(tx).ConfirmStop(tx.Statement.Context, run.ID, max(run.Attempt, 1), time.Now()); err != nil {
+	if req.Phase == "apply" {
+		if err := settleLauncherReport(tx, &run, req); err != nil {
 			return "", "", err
 		}
 	}
@@ -349,6 +349,19 @@ func settleStoppedRun(tx *gorm.DB, runID string, runnerID uuid.UUID, req JobComp
 		outcome = metrics.ClaimCanceled
 	}
 	return run.WorkspaceID, outcome, nil
+}
+
+// settleLauncherReport records on the attempt of run's apply what its launcher knows of the end, in a report
+// that is proven to be the launcher's: nothing of the apply ever ran, or nothing of it runs any more.
+func settleLauncherReport(tx *gorm.DB, run *models.Run, req JobCompleteRequest) error {
+	ctx, attempt, now := tx.Statement.Context, max(run.Attempt, 1), time.Now()
+	switch {
+	case req.NeverStarted:
+		return repository.NewRunRepository(tx).EndNeverStartedApply(ctx, run.ID, attempt, now)
+	case req.Stopped:
+		return repository.NewApplyAttemptRepository(tx).ConfirmStop(ctx, run.ID, attempt, now)
+	}
+	return nil
 }
 
 func (h *RunnerAgentHandler) completeAnsibleClaim(c *gin.Context, principal apikey.JobPrincipal, req JobCompleteRequest, effect *completedClaim) error {
@@ -600,17 +613,15 @@ func (h *RunnerAgentHandler) completeRunClaim(c *gin.Context, principal apikey.J
 		}
 		// The executor's own report ends what its attempt may still deliver. A launcher's report in
 		// its place does not: the stopped executor may still hold the state the apply left. It says
-		// whether it knows that nothing of the apply runs any more; a timeout's comes before the stop.
-		attempts := repository.NewApplyAttemptRepository(h.db)
-		switch {
-		case !byLauncher:
-			if err := attempts.CloseOnCompletion(c.Request.Context(), run.ID, max(run.Attempt, 1), req.StateLost, time.Now()); err != nil {
-				return err
-			}
-		case req.Stopped:
-			if err := attempts.ConfirmStop(c.Request.Context(), run.ID, max(run.Attempt, 1), time.Now()); err != nil {
-				return err
-			}
+		// whether it knows that nothing of the apply runs any more, or that nothing ever ran; a
+		// timeout's comes before the stop.
+		if byLauncher {
+			err = settleLauncherReport(h.db.WithContext(c.Request.Context()), &run, req)
+		} else {
+			err = repository.NewApplyAttemptRepository(h.db).CloseOnCompletion(c.Request.Context(), run.ID, max(run.Attempt, 1), req.StateLost, time.Now())
+		}
+		if err != nil {
+			return err
 		}
 	}
 	if err := h.recordProviderLock(c, &run, &req); err != nil {
