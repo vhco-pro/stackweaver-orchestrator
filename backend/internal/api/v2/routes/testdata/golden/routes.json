@@ -6187,6 +6187,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/v2/workspaces/:id/diagram",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).Diagram-fm",
+      "query": [
+        "version"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/workspaces/:id/diagram-availability",
+      "mutating": false,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).DiagramAvailability-fm"
+    },
+    {
+      "method": "GET",
       "path": "/api/v2/workspaces/:id/effective-settings",
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*EffectiveSettingsHandlerV2).GetWorkspace-fm",
@@ -6421,10 +6436,13 @@
       "mutating": false,
       "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers/terraform.(*StateVersionHandlerV2).ListByWorkspace-fm",
       "query": [
+        "anchor",
+        "before",
         "page",
         "page[number]",
         "page[size]",
-        "per_page"
+        "per_page",
+        "view"
       ]
     },
     {

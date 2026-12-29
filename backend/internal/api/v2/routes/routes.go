@@ -1005,6 +1005,9 @@ func SetupV2Routes(
 	v2.GET("/workspaces/:id/current-state-version-outputs", stateVersionHandler.CurrentStateVersionOutputs)
 	v2.GET("/workspaces/:id/current-state-version-resources", stateVersionHandler.CurrentStateVersionResources)
 
+	v2.GET("/workspaces/:id/diagram-availability", stateVersionHandler.DiagramAvailability)
+	v2.GET("/workspaces/:id/diagram", stateVersionHandler.Diagram)
+
 	stateVersions := v2.Group("/workspaces/:id/state-versions")
 	{
 		stateVersions.GET("", stateVersionHandler.ListByWorkspace)

@@ -1,0 +1,10 @@
+{
+  "method": "GET",
+  "path": "/api/v2/workspaces/:id/diagram-availability",
+  "status": 200,
+  "body": {
+    "meta": {
+      "available": true
+    }
+  }
+}

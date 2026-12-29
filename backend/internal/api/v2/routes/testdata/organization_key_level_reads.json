@@ -19761,6 +19761,26 @@
       ]
     }
   },
+  "/api/v2/workspaces/:id/diagram": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "meta": {
+        "status": "no-state"
+      }
+    }
+  },
+  "/api/v2/workspaces/:id/diagram-availability": {
+    "read": 200,
+    "write": 200,
+    "admin": 200,
+    "body": {
+      "meta": {
+        "available": true
+      }
+    }
+  },
   "/api/v2/workspaces/:id/effective-settings": {
     "read": 200,
     "write": 200,
