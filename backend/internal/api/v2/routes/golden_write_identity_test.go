@@ -60,7 +60,7 @@ const (
 	// another session's run and is left alone.
 	identityLeftoverAge = 2 * time.Hour
 
-	identityAdvice = "run it through `make test-integration` or `make record-golden-writes` in a worktree slot with the dev stack up"
+	identityAdvice = "run it through `make test-golden-writes` or `make record-golden-writes` in a worktree slot with the dev stack up"
 )
 
 // writeIdentity is where the identity provider is and what the recorder may present to it.

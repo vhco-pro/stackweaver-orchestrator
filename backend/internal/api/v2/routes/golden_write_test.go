@@ -12,10 +12,11 @@
 // dev stack's own, and it gets them from the worktree's slot (scripts/agent-slot.sh), so it runs
 // only where there is one:
 //
-//	make test-integration        # from a worktree with a slot: compares
+//	make test-golden-writes      # from a worktree with a slot: compares
 //	make record-golden-writes    # from a worktree with a slot: re-records
 //
-// A bare `go test -tags integration`, which is what the GitHub job runs, skips it and says why.
+// `make test-integration` and a bare `go test -tags integration`, which is what the GitHub job runs,
+// skip it and say why.
 // See docs/internal/plans/infrastructure/api/openapi-write-side-and-single-reference-plan.md.
 
 //go:build integration
@@ -83,8 +84,8 @@ const (
 	// envWriteOnly narrows a run to the routes that contain it, while a family of cases is written.
 	envWriteOnly = "GOLDEN_WRITE_ONLY"
 
-	writePhaseSkipHelp  = "the golden write recorder is a local gate: run `make test-integration` from a worktree that has a slot (`scripts/agent-slot.sh create`)"
-	provisionSlotAdvice = "run `scripts/agent-slot.sh create` in this worktree, then `make test-integration`"
+	writePhaseSkipHelp  = "the golden write recorder is a local gate: run `make test-golden-writes` from a worktree that has a slot (`scripts/agent-slot.sh create`)"
+	provisionSlotAdvice = "run `scripts/agent-slot.sh create` in this worktree, then `make test-golden-writes`"
 
 	mainStackBucket  = "stackweaver"
 	mainStackRedisDB = 0
