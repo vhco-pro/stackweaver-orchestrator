@@ -7,6 +7,7 @@ package vcspoll
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -152,6 +154,71 @@ func TestPollRetriesAnUnpostedPassingStatus(t *testing.T) {
 	require.Empty(t, f.plans(t))
 }
 
+func TestPollKeepsItsIntervalWhenPassingStatusIsForbidden(t *testing.T) {
+	db, remote, repo := testDB(t), newRemote(), repoName()
+	f := newTenant(t, db, repo)
+	require.NoError(t, db.Model(&f.org).Update("send_passing_statuses_for_untriggered_speculative_plans", true).Error)
+	var posts atomic.Int32
+	remote.githubStatus = func(w http.ResponseWriter, _ *http.Request) {
+		posts.Add(1)
+		http.Error(w, "Resource not accessible by integration", http.StatusForbidden)
+	}
+	g := newRig(t, db, remote, f)
+	g.jitter = func() float64 { return 0.5 }
+	g.dispatcher.GitHubStatus = vcs.NewGitHubStatusService(remote.github(t).GetService())
+	remote.push(repo, "main", sha(repo+"base"), "ahead")
+	g.tick(t)
+	remote.pull(repo, 1, "main", sha(repo+"pr"), "README.md")
+
+	for attempt := 1; attempt <= 7; attempt++ {
+		g.tick(t)
+		target := f.target(t)
+		require.EqualValues(t, attempt, posts.Load())
+		require.Empty(t, target.PullHeads[1])
+		require.Equal(t, attempt, target.ConsecutiveFailures)
+		require.Equal(t, repository.VCSPollErrorDispatch, target.LastErrorClass)
+		require.NotNil(t, target.LastPolledAt)
+		delay := target.NextPollAt.Sub(*target.LastPolledAt)
+		if !near(delay, time.Minute, time.Second) {
+			t.Errorf("status failure %d: scheduled after %s, want 1m", attempt, delay)
+		}
+	}
+
+	remote.set(func() { remote.status = http.StatusServiceUnavailable })
+	g.tick(t)
+	target := f.target(t)
+	require.Equal(t, models.VCSErrorServer, target.LastErrorClass)
+	require.Equal(t, 1, target.ConsecutiveFailures)
+	require.NotNil(t, target.LastPolledAt)
+	if delay := target.NextPollAt.Sub(*target.LastPolledAt); !near(delay, time.Minute, time.Second) {
+		t.Errorf("first provider failure after seven status failures: scheduled after %s, want 1m", delay)
+	}
+}
+
+func TestPollRecordsUntriggeredPullOnGitHubTokenConnection(t *testing.T) {
+	db, remote, repo := testDB(t), newRemote(), repoName()
+	f := newTenant(t, db, repo)
+	require.NoError(t, db.Model(&f.org).Update("send_passing_statuses_for_untriggered_speculative_plans", true).Error)
+	f.conn.InstallationID, f.conn.AccessToken = "", "poll-token"
+	require.NoError(t, db.Save(&f.conn).Error)
+	remote.githubStatus = func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("attempted to post a status for a token connection")
+		w.WriteHeader(http.StatusForbidden)
+	}
+	g := newRig(t, db, remote, f)
+	g.dispatcher.GitHubStatus = vcs.NewGitHubStatusService(remote.github(t).GetService())
+	remote.push(repo, "main", sha(repo+"base"), "ahead")
+	g.tick(t)
+	head := sha(repo + "pr")
+	remote.pull(repo, 1, "main", head, "README.md")
+	g.tick(t)
+
+	target := f.target(t)
+	assert.Equal(t, models.PullHeadRevision(head, "main"), target.PullHeads[1])
+	assert.Zero(t, target.ConsecutiveFailures)
+	assert.Empty(t, f.plans(t))
+}
+
 func TestPollKeepsCompletedPullRevisionWhenLeaseExpires(t *testing.T) {
 	db, remote, repo := testDB(t), newRemote(), repoName()
 	f := newTenant(t, db, repo)
@@ -279,7 +346,8 @@ func TestPollLeavesDeliveredPullRequestsAlone(t *testing.T) {
 		if _, err := g.polls.StagePullHead(t.Context(), g.connections(), repo, 7, sha(repo+"newer")); err != nil {
 			t.Fatal(err)
 		}
-		if err := g.poll(t.Context(), &f.conn, stale); err != nil {
+		pollErr, dispatchErr := g.poll(t.Context(), &f.conn, stale)
+		if err := errors.Join(pollErr, dispatchErr); err != nil {
 			t.Fatal(err)
 		}
 		if runs, heads := f.plans(t), f.target(t).PullHeads; len(runs) != 0 || heads[7] != sha(repo+"newer") {
@@ -293,10 +361,12 @@ func TestPollRepeatsAFailedPullRequest(t *testing.T) {
 	onEachProvider(t, func(t *testing.T, remote *remote) {
 		db, repo := testDB(t), repoName()
 		f := newTenant(t, db, repo)
+		module := f.publishes(t, f.conn.ID, true)
 		g := newRig(t, db, remote, f)
 		remote.push(repo, "main", sha(repo+"1"), "ahead")
 		g.tick(t)
 		remote.pull(repo, 7, "main", sha(repo+"pr"), "infra/main.tf")
+		remote.tag(repo, "v1.0.0")
 		fail := true
 		name := "vcspoll:fail-" + repo
 		if err := db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
@@ -312,11 +382,56 @@ func TestPollRepeatsAFailedPullRequest(t *testing.T) {
 		if runs, target := f.plans(t), f.target(t); len(runs) != 0 || target.PullHeads[7] != "" || target.PullsETag != "" {
 			t.Fatalf("%d plans, target %+v; want nothing recorded", len(runs), target)
 		}
+		if target := f.target(t); target.ConsecutiveFailures != 1 || target.LastErrorClass != repository.VCSPollErrorDispatch {
+			t.Errorf("poll recorded %d failures with class %q, want 1 dispatch failure", target.ConsecutiveFailures, target.LastErrorClass)
+		}
+		if got := f.captures(t, module); len(got) != 1 || got[0] != "v1.0.0" {
+			t.Errorf("captured %v despite the pull request error, want [v1.0.0]", got)
+		}
 		g.tick(t)
 		if runs := f.plans(t); len(runs) != 1 {
 			t.Errorf("%d plans after the failure passed, want one", len(runs))
 		}
+		if target := f.target(t); target.ConsecutiveFailures != 0 {
+			t.Errorf("poll recorded %d consecutive failures after recovery, want 0", target.ConsecutiveFailures)
+		}
 	})
+}
+
+func TestPollReportsPullDispatchFailureAlongsideProviderHold(t *testing.T) {
+	db, remote, repo := testDB(t), newRemote(), repoName()
+	f := newTenant(t, db, repo)
+	g := newRig(t, db, remote, f)
+	remote.push(repo, "main", sha(repo+"base"), "ahead")
+	g.tick(t)
+
+	first, second := sha(repo+"pr1"), sha(repo+"pr2")
+	remote.pull(repo, 1, "main", first, "infra/main.tf")
+	remote.pull(repo, 2, "main", second, "infra/main.tf")
+	remote.set(func() {
+		remote.headers = map[string]string{"Retry-After": "900"}
+		remote.headersAt = first
+	})
+	inserts := 0
+	name := "vcspoll:fail-" + repo
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.ConfigurationVersion); ok {
+			inserts++
+			_ = tx.AddError(context.DeadlineExceeded)
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove(name)) })
+	g.tick(t)
+
+	require.Equal(t, 1, inserts, "only the first pull request should reach dispatch")
+	require.Zero(t, remote.count("/compare/", second), "the second file read should be held")
+	target := f.target(t)
+	assert.Empty(t, target.PullHeads, "both revisions should remain eligible for retry")
+	assert.Empty(t, target.PullsETag)
+	assert.Equal(t, repository.VCSPollErrorDispatch, target.LastErrorClass)
+	assert.Equal(t, 1, target.ConsecutiveFailures)
+	require.NotNil(t, target.LastPolledAt)
+	assert.InDelta(t, (15 * time.Minute).Seconds(), target.NextPollAt.Sub(*target.LastPolledAt).Seconds(), 1)
 }
 
 func TestPollRetargetsAndClosesPullRequests(t *testing.T) {
@@ -584,4 +699,7 @@ func TestPollRecordsCancellationFailures(t *testing.T) {
 	remote.closePull(repo, 7)
 	g.tick(t)
 	check("close")
+	if target := f.target(t); target.ConsecutiveFailures != 2 || target.LastErrorClass != repository.VCSPollErrorDispatch {
+		t.Errorf("poll recorded %d failures with class %q, want 2 dispatch failures", target.ConsecutiveFailures, target.LastErrorClass)
+	}
 }

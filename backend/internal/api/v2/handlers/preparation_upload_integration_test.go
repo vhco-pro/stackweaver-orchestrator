@@ -181,6 +181,25 @@ func TestPreparationUpload(t *testing.T) {
 	}
 }
 
+// Prepared files over a slow connection take longer than the server's ordinary deadlines.
+func TestPreparationUploadOverASlowConnection(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	r := f.claimedPreparation(t)
+	archive := preparedArchive(t, "cdktf.out/stacks/network/cdk.tf.json", "cdktf.out/stacks/app/cdk.tf.json")
+	result := encodedUnits(t, networkUnits)
+	data := append(archive, result...)
+	body := uploadChunks{source: bytes.NewReader(data), chunk: (len(data) + 1) / 2, interval: 400 * time.Millisecond}
+	code, answer := runnerUploadOverHTTP(t, f.r, "/api/v2/runner/jobs/"+r.item.ID+"/snapshot", "wp", body,
+		map[string]string{runnercontract.HeaderPreparationResultSize: strconv.Itoa(len(result))})
+	if code != http.StatusOK {
+		t.Fatalf("upload: %d %s", code, answer)
+	}
+	const done = `run pending "", version uploaded "", preparation completed ""`
+	if got := f.preparationState(t, r); got != done {
+		t.Fatalf("got %s, want %s", got, done)
+	}
+}
+
 // linkedArchive is a prepared archive whose one entry under the unit's directory is a link.
 func linkedArchive(t *testing.T, kind byte, name string) []byte {
 	t.Helper()

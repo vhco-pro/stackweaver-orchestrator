@@ -125,6 +125,10 @@ func (h *VCSConnectionHandlerV2) ListPollStates(c *gin.Context) {
 	data := make([]jsonapi.Resource[VCSPollStateAttributes], len(checkpoints))
 	for i := range checkpoints {
 		cp := &checkpoints[i]
+		class := cp.Target.LastErrorClass
+		if class == repository.VCSPollErrorDispatch {
+			class = models.VCSErrorServer
+		}
 		data[i] = jsonapi.Resource[VCSPollStateAttributes]{
 			ID: cp.ID.String(), Type: "vcs-poll-states",
 			Attributes: VCSPollStateAttributes{
@@ -134,7 +138,7 @@ func (h *VCSConnectionHandlerV2) ListPollStates(c *gin.Context) {
 				ObservedAt:          jsonapi.FormatTimePtr(cp.ObservedAt),
 				AdvancedBy:          nullIfZero(cp.AdvancedBy),
 				NextPollAt:          jsonapi.FormatTime(cp.Target.NextPollAt),
-				LastErrorClass:      nullIfZero(cp.Target.LastErrorClass),
+				LastErrorClass:      nullIfZero(class),
 				ConsecutiveFailures: cp.Target.ConsecutiveFailures,
 			},
 		}

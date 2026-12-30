@@ -84,11 +84,11 @@ func TestPlanModules_FinalizeWithThePlan(t *testing.T) {
 	legacyArchive := legacy.Values(t)["plan module archives"]
 	modules := []byte(legacyArchive.Plaintext)
 	other := []byte("a stale archive from an earlier try")
-	for _, body := range [][]byte{other, modules} {
-		if rec := rawPost(t, r, "plan-job", "/api/v2/runner/jobs/"+run.ID+"/plan-modules", body); rec.Code != http.StatusOK {
-			t.Fatalf("stage: %d (%s)", rec.Code, rec.Body.String())
-		}
+	path := "/api/v2/runner/jobs/" + run.ID + "/plan-modules"
+	if rec := rawPost(t, r, "plan-job", path, other); rec.Code != http.StatusOK {
+		t.Fatalf("stage: %d (%s)", rec.Code, rec.Body.String())
 	}
+	slowRunnerUpload(t, r, path, "plan-job", modules, nil)
 	// Staging the same bytes again is idempotent.
 	if rec := rawPost(t, r, "plan-job", "/api/v2/runner/jobs/"+run.ID+"/plan-modules", modules); rec.Code != http.StatusOK {
 		t.Fatalf("restage: %d", rec.Code)

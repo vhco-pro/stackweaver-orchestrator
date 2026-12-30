@@ -297,6 +297,23 @@ func TestVCSConnectionHealth_PollStates(t *testing.T) {
 	if strings.Contains(f.get(t, "/poll-states", f.member, "").Body.String(), "secret") {
 		t.Error("the list shows a branch of another connection")
 	}
+	if err := f.db.First(&target, "id = ?", target.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.polls.FinishPoll(t.Context(), target, time.Now().Add(time.Minute), repository.VCSPollErrorDispatch); err != nil || !ok {
+		t.Fatalf("recording a failed dispatch: %v, %v", ok, err)
+	}
+	rec = f.get(t, "/poll-states?page%5Bsize%5D=2", f.member, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET poll-states after failed dispatch = %d %s", rec.Code, rec.Body)
+	}
+	doc.Data = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Data) != 2 || doc.Data[0].Attributes["last-error-class"] != "server" || doc.Data[0].Attributes["consecutive-failures"] != 1.0 {
+		t.Errorf("poll states after a dispatch failure = %s, want one visible failure with class server", rec.Body)
+	}
 }
 
 // What a provider answers, and the URL it was asked at, never reach the view: an error is a class

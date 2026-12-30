@@ -16,17 +16,21 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/snapshotbudget"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -355,9 +359,22 @@ func TestWorkItemRunner_PlaybookSnapshotLifecycle(t *testing.T) {
 		f.r.ServeHTTP(rec, req)
 		return rec
 	}
-	up := upload("tarball")
-	if up.Code != http.StatusOK {
-		t.Fatalf("snapshot upload: %d %s", up.Code, up.Body.String())
+	path := "/api/v2/runner/jobs/" + item.ID + "/snapshot"
+	headers := map[string]string{runnercontract.HeaderSnapshotCommit: "0123456789abcdef"}
+	t.Run("below the minimum pace", func(t *testing.T) {
+		setRunnerUploadLimits(t, uploadLimits{bytesPerWindow: 16, window: time.Second, total: 10 * time.Second})
+		body := uploadChunks{source: bytes.NewReader(make([]byte, 128)), chunk: 1, interval: 100 * time.Millisecond}
+		code, answer := runnerUploadOverHTTP(t, f.r, path, "wi", body, headers)
+		require.Equal(t, http.StatusBadRequest, code, "%s", answer)
+		require.Contains(t, answer, "reading the snapshot failed")
+		require.Nil(t, f.reload(t, item.ID).PlaybookSnapshotUploadID)
+	})
+	t.Run("next upload renews the read deadline", func(t *testing.T) {
+		setRunnerUploadLimits(t, uploadLimits{bytesPerWindow: 4, window: 700 * time.Millisecond, total: 5 * time.Second})
+		slowRunnerUpload(t, f.r, path, "wi", []byte("tarball"), headers)
+	})
+	if t.Failed() {
+		return
 	}
 	if data, err := f.store.Get(t.Context(), key); err != nil || string(data) != "previous" {
 		t.Fatalf("an unfinished capture changed the published archive to %q (%v)", data, err)
@@ -401,6 +418,103 @@ func TestWorkItemRunner_PlaybookSnapshotLifecycle(t *testing.T) {
 	if rec := runnerDo(t, f.r, "wi", http.MethodGet, "/api/v2/runner/jobs/"+item.ID+"/artifacts", nil); rec.Code != http.StatusUnauthorized && rec.Code != http.StatusForbidden {
 		t.Errorf("artifacts after completion with the job token = %d, want it refused", rec.Code)
 	}
+}
+
+func TestWorkItemRunner_PlaybookUploadLeavesRoomForAnotherOrganization(t *testing.T) {
+	first, other := setupWorkItemRunner(t), setupWorkItemRunner(t)
+	require.NotEqual(t, first.orgA, other.orgA)
+	prepare := func(f *workItemRunnerFixture, runner, token string) string {
+		pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeCached})
+		item, err := f.items.RequestPlaybookSnapshot(t.Context(), pb, "manual")
+		require.NoError(t, err)
+		f.onPool(t, item)
+		require.Contains(t, f.offered(t, runner), item.ID)
+		f.claim(t, runner, item.ID, token)
+		return "/api/v2/runner/jobs/" + item.ID + "/snapshot"
+	}
+	firstPath := prepare(first, "a1", "first")
+	waitingPath := prepare(first, "a2", "waiting")
+	otherPath := prepare(other, "a1", "other")
+	upload := func(f *workItemRunnerFixture, path, token string, body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, body)
+		req.Header.Set("X-Test-Key", token)
+		req.Header.Set(runnercontract.HeaderSnapshotCommit, "0123456789abcdef")
+		rec := httptest.NewRecorder()
+		f.r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	body, send := io.Pipe()
+	answered := make(chan struct{})
+	var held *httptest.ResponseRecorder
+	go func() {
+		defer close(answered)
+		defer body.Close()
+		held = upload(first, firstPath, "first", body)
+	}()
+	defer func() {
+		_ = send.Close()
+		<-answered
+	}()
+	// The first handler has started reading, and cannot finish until send is closed.
+	_, err := io.WriteString(send, "tarball")
+	require.NoError(t, err)
+	rec := upload(other, otherPath, "other", strings.NewReader("tarball"))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	refusedBody := &unreadBody{Reader: strings.NewReader("tarball")}
+	rec = upload(first, waitingPath, "waiting", refusedBody)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	require.NotEmpty(t, rec.Header().Get("Retry-After"))
+	require.Zero(t, refusedBody.reads.Load())
+
+	require.NoError(t, send.Close())
+	<-answered
+	require.Equal(t, http.StatusOK, held.Code, held.Body.String())
+	rec = upload(first, waitingPath, "waiting", strings.NewReader("tarball"))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+func TestWorkItemRunner_PlaybookUploadWaitsForProcessingAfterReceipt(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	pb := f.seedPlaybook(t, playbookSpec{mode: models.PlaybookSourceModeCached})
+	item, err := f.items.RequestPlaybookSnapshot(t.Context(), pb, "manual")
+	require.NoError(t, err)
+	f.onPool(t, item)
+	require.Contains(t, f.offered(t, "a1"), item.ID)
+	f.claim(t, "a1", item.ID, "wi")
+
+	synctest.Test(t, func(t *testing.T) {
+		require.True(t, snapshotbudget.TryAcquire())
+		release := sync.OnceFunc(snapshotbudget.Release)
+		defer release()
+
+		body, send := io.Pipe()
+		defer send.Close()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/snapshot", body)
+		req.Header.Set("X-Test-Key", "wi")
+		req.Header.Set(runnercontract.HeaderSnapshotCommit, "0123456789abcdef")
+		rec := httptest.NewRecorder()
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			defer body.Close()
+			f.r.ServeHTTP(rec, req)
+		}()
+		_, err := io.WriteString(send, "tarball")
+		require.NoError(t, err)
+		require.NoError(t, send.Close())
+		synctest.Wait()
+		select {
+		case <-answered:
+			t.Fatalf("completed upload returned HTTP %d while processing slot was busy: %s", rec.Code, rec.Body.String())
+		default:
+		}
+
+		release()
+		<-answered
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	})
+	require.NotNil(t, f.reload(t, item.ID).PlaybookSnapshotUploadID)
 }
 
 func TestWorkItemRunner_PlaybookPublicationKeepsNewerCapture(t *testing.T) {
@@ -768,14 +882,8 @@ func TestWorkItemRunner_ConfigurationSnapshotGatesTheRun(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &art) != nil || art.Clone == nil || art.Clone.URL != "https://gitlab.com/acme/infra.git" {
 		t.Fatalf("artifacts: %d %s", rec.Code, rec.Body.String())
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/snapshot", bytes.NewReader([]byte("config tarball")))
-	req.Header.Set("X-Test-Key", "wi")
-	req.Header.Set(runnercontract.HeaderSnapshotCommit, "feedface")
-	up := httptest.NewRecorder()
-	f.r.ServeHTTP(up, req)
-	if up.Code != http.StatusOK {
-		t.Fatalf("snapshot upload: %d %s", up.Code, up.Body.String())
-	}
+	slowRunnerUpload(t, f.r, "/api/v2/runner/jobs/"+item.ID+"/snapshot", "wi", []byte("config tarball"),
+		map[string]string{runnercontract.HeaderSnapshotCommit: "feedface"})
 	done := JobCompleteRequest{RunnerID: f.runnerA2.ID.String(), Status: "completed", WorkResult: &runnercontract.WorkResult{Commit: "feedface"}}
 	if rec := runnerDo(t, f.r, "wi", http.MethodPost, "/api/v2/runner/jobs/"+item.ID+"/complete", done); rec.Code != http.StatusOK {
 		t.Fatalf("complete: %d %s", rec.Code, rec.Body.String())

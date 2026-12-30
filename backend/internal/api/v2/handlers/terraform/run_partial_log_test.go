@@ -46,7 +46,7 @@ func TestFetchPhaseLogs_DistinguishesArchiveOutageFromMissingLog(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-			if _, _, ok := h.fetchPhaseLogs(c, run, "apply", 0, 0); ok {
+			if _, _, ok := h.fetchPhaseLogs(c, run, "apply", 0, 0, nil); ok {
 				t.Fatal("returned log bytes without an archive")
 			}
 			if rec.Code != tt.want {
@@ -72,7 +72,7 @@ func TestFetchPhaseLogs_RedisTailDuringArchiveOutage(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, 0); ok {
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, 0, nil); ok {
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
 		return rec
@@ -121,7 +121,7 @@ func TestFetchPhaseLogs_ReadsAPartialLogOnlyOfAnEndedPhase(t *testing.T) {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
 		c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-		log, _, ok := h.fetchPhaseLogs(c, run, "apply", offset, 0)
+		log, _, ok := h.fetchPhaseLogs(c, run, "apply", offset, 0, nil)
 		if !ok {
 			if rec.Code != http.StatusOK || rec.Body.Len() != 0 {
 				t.Fatalf("answered %d %q", rec.Code, rec.Body)
@@ -188,7 +188,7 @@ func TestFetchPhaseLogs_LogsAMissingLogOnlyAtDebugLevel(t *testing.T) {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-			_, _, ok := tc.handler.fetchPhaseLogs(c, &models.Run{ID: "run-1", Status: models.RunStatusApplying}, "apply", 0, 0)
+			_, _, ok := tc.handler.fetchPhaseLogs(c, &models.Run{ID: "run-1", Status: models.RunStatusApplying}, "apply", 0, 0, nil)
 			if ok || rec.Code != tc.code || (rec.Body.Len() == 0) != (tc.code == http.StatusOK) {
 				t.Errorf("answered %d %q, want %d, empty only for a 200", rec.Code, rec.Body, tc.code)
 			}

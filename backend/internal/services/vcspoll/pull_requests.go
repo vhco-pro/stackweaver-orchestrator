@@ -5,6 +5,7 @@ package vcspoll
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 
@@ -16,15 +17,16 @@ import (
 )
 
 // pollPullRequests plans changed heads and bases, and cancels pending runs for closed pull
-// requests. The first list a target gets is only recorded.
-func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
+// requests. The first list a target gets is only recorded. A dispatch error leaves
+// the revision eligible for retry and still lets the poll read tags.
+func (p *Poller) pollPullRequests(ctx context.Context, r *repo) (pollErr, dispatchErr error) {
 	known := r.target.PullHeads
 	list, err := r.provider.OpenPullRequests(ctx, r.conn, r.owner, r.name, r.target.PullsETag)
 	if err != nil {
-		return err
+		return err, nil
 	}
 	if list.NotModified {
-		return nil
+		return nil, nil
 	}
 	heads, etag := models.PullHeads{}, list.ETag
 	if known == nil {
@@ -32,17 +34,18 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 			heads[pr.Number] = models.PullHeadRevision(pr.HeadCommit, pr.BaseBranch)
 		}
 		_, err := p.polls.SavePullHeads(ctx, r.target.ID, nil, heads, etag)
-		return err
+		return err, nil
 	}
 
 	// A head that a webhook recorded since the target was claimed may be newer than the list.
 	current, err := p.polls.PullHeads(ctx, r.target.ID)
 	if err != nil {
-		return err
+		return err, nil
 	}
 	if current == nil {
-		return nil
+		return nil, nil
 	}
+	var dispatchErrors []error
 	if list.Truncated {
 		// A pull request the list left out may still be open.
 		maps.Copy(heads, current)
@@ -76,12 +79,12 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 			retargeted := previous != models.ClosedPullHead && haveBase && previousBase != pr.BaseBranch
 			if _, looked := tracked[pr.BaseBranch]; !looked {
 				if tracked[pr.BaseBranch], err = p.tracksBranch(ctx, r, pr.BaseBranch); err != nil {
-					return err
+					return err, errors.Join(dispatchErrors...)
 				}
 			}
 			if tracked[pr.BaseBranch] || retargeted {
 				if err := p.dispatchPullRequest(ctx, r, pr, previous, retargeted); err != nil {
-					logger.Warnf("VCS poll of %s: dispatching pull request #%d: %v", r.target.Repository, pr.Number, err)
+					dispatchErrors = append(dispatchErrors, fmt.Errorf("dispatching pull request #%d: %w", pr.Number, err))
 					// Left as it was, and listed again, so the next poll repeats it.
 					etag = ""
 					delete(heads, pr.Number)
@@ -94,7 +97,7 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 		}
 		saved, err := p.polls.SavePullHead(ctx, r.target.ID, pr.Number, previous, revision)
 		if err != nil {
-			return err
+			return err, errors.Join(dispatchErrors...)
 		}
 		if saved {
 			current[pr.Number] = revision
@@ -132,7 +135,7 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 			}
 			latest, err := p.polls.PullHeads(ctx, r.target.ID)
 			if err != nil {
-				return err
+				return err, errors.Join(dispatchErrors...)
 			}
 			if latest[number] != revision {
 				continue
@@ -142,14 +145,14 @@ func (p *Poller) pollPullRequests(ctx context.Context, r *repo) error {
 				Repository: r.target.Repository, RepositoryID: repositoryID(r.target), Number: number, Source: models.VCSChangeSourcePoll,
 				CloseAlreadyRecorded: revision == models.ClosedPullHead,
 			}); err != nil {
-				logger.Warnf("VCS poll of %s: closing pull request #%d: %v", r.target.Repository, number, err)
+				dispatchErrors = append(dispatchErrors, fmt.Errorf("closing pull request #%d: %w", number, err))
 				heads[number], etag = revision, ""
 			}
 		}
 	}
 	// Publish the list ETag and remove closed heads only if the stored map still matches.
 	_, err = p.polls.SavePullHeads(ctx, r.target.ID, current, heads, etag)
-	return err
+	return err, errors.Join(dispatchErrors...)
 }
 
 // tracksBranch reports whether a workspace on the connection plans the pull requests into the branch.
