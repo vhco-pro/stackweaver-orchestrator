@@ -84,7 +84,7 @@ type JobAttributes struct {
 	// now; a job no schedule started is served without it (the Schedules spec, S2 and AC-06).
 	ScheduledFor *ScheduledSlot `json:"scheduled-for,omitempty"`
 	// LaunchType is the stored value, also when this release does not know it.
-	LaunchType models.JobLaunchType `json:"launch-type" doc:"How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."`
+	LaunchType models.JobLaunchType `json:"launch-type" doc:"How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push), callback (a provisioning callback), or inventory-change (a commit changed the inventory). A client treats any other value as unknown."`
 	CreatedAt  string               `json:"created-at"`
 	UpdatedAt  string               `json:"updated-at"`
 
@@ -164,6 +164,9 @@ type JobRelationships struct {
 	// Schedule is the schedule that started the job, by cron or Run now; omitted otherwise. A
 	// deleted schedule leaves its id here.
 	Schedule *jsonapi.Relationship `json:"schedule,omitempty"`
+	// InventorySync is the sync whose applied change started the job; omitted for any other launch.
+	// A sync deleted with its inventory leaves its id here.
+	InventorySync *jsonapi.Relationship `json:"inventory-sync,omitempty"`
 	// WorkflowJob is the workflow run the job belongs to; omitted for any other job.
 	WorkflowJob *jsonapi.Relationship `json:"workflow-job,omitempty"`
 }
@@ -364,6 +367,10 @@ type JobTemplateAttributes struct {
 	HasHostConfigKey   bool    `json:"has-host-config-key" doc:"Whether a host config key is stored, including when the caller cannot see its value."`
 	CreatedAt          string  `json:"created-at"`
 	UpdatedAt          string  `json:"updated-at"`
+	// LaunchOnInventoryChange launches the template once after a commit changed its VCS inventory.
+	// InventoryChangeLaunchError is why the last such launch was refused, null when it was not.
+	LaunchOnInventoryChange    bool                        `json:"launch-on-inventory-change"`
+	InventoryChangeLaunchError *InventoryChangeLaunchError `json:"inventory-change-launch-error"`
 	// RecentRuns is the template's eight newest runs, newest first, a sliced launch counted once.
 	// Null for a caller who may read the template but not the jobs of its project.
 	RecentRuns *[]TemplateRunAttributes `json:"recent-runs"`
@@ -759,6 +766,8 @@ type InventorySyncAttributes struct {
 	FinishedAt       *string `json:"finished-at"`
 	CreatedAt        string  `json:"created-at"`
 	SourceName       string  `json:"source-name,omitempty"`
+	// Commit is the commit an applied file sync of a VCS inventory brought; empty for any other sync.
+	Commit string `json:"commit"`
 	// Output is a pointer so the detail route emits the member even when the run produced
 	// no log, while listings omit it entirely.
 	Output *string `json:"output,omitempty"`

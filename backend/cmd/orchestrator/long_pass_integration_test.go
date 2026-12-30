@@ -160,7 +160,7 @@ func testLongPassRunTriggers(t *testing.T) {
 	for i := range skips + 1 {
 		target := &models.Workspace{
 			ProjectID: who.workspace.ProjectID, Name: fmt.Sprintf("target-%d", i),
-			AutoApply: i >= skips,
+			AutoApplyRunTrigger: i >= skips,
 		}
 		f.create(t, target)
 		// The repository reads newest first. Put the rejected insert after the skips.
@@ -175,7 +175,7 @@ func testLongPassRunTriggers(t *testing.T) {
 		}
 
 	}
-	// The target with auto-apply enabled reaches the INSERT, where PostgreSQL rejects it.
+	// PostgreSQL rejects the INSERT for the target with trigger auto-apply enabled.
 	if err := f.db.Exec("ALTER TABLE runs ADD CONSTRAINT test_reject_auto_apply CHECK (NOT auto_apply)").Error; err != nil {
 		t.Fatalf("adding the test constraint: %v", err)
 	}

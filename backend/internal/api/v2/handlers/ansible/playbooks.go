@@ -326,6 +326,8 @@ type CreateJobTemplateRequest struct {
 			// The template's run image and identity binding (#933, D6, D8); empty inherits.
 			RunImageID        *string `json:"run-image-id"`
 			IdentityBindingID *string `json:"identity-binding-id"`
+			// Launch the template when a commit changes its VCS inventory (#1398).
+			LaunchOnInventoryChange bool `json:"launch-on-inventory-change"`
 		} `json:"attributes"`
 		Relationships struct {
 			Project struct {
@@ -406,10 +408,11 @@ type UpdateJobTemplateRequest struct {
 			IdentityBindingID     jsonapi.Nullable[string] `json:"identity-binding-id,omitempty"`
 			AllowSimultaneous     *bool                    `json:"allow-simultaneous,omitempty"`
 			// A negative value clears the override (inherit the org setting).
-			RetentionDays   *int  `json:"retention-days,omitempty"`
-			JobSliceCount   *int  `json:"job-slice-count,omitempty"`
-			AllowCallbacks  *bool `json:"allow-callbacks,omitempty"`
-			LaunchOnWebhook *bool `json:"launch-on-webhook,omitempty"`
+			RetentionDays           *int  `json:"retention-days,omitempty"`
+			JobSliceCount           *int  `json:"job-slice-count,omitempty"`
+			AllowCallbacks          *bool `json:"allow-callbacks,omitempty"`
+			LaunchOnWebhook         *bool `json:"launch-on-webhook,omitempty"`
+			LaunchOnInventoryChange *bool `json:"launch-on-inventory-change,omitempty"`
 		} `json:"attributes"`
 		Relationships struct {
 			Playbook  jsonapi.FixedRelationshipUpdate `json:"playbook,omitempty"`
@@ -1461,8 +1464,24 @@ func (h *PlaybookHandler) CreateTemplateByOrganization(c *gin.Context) {
 		return
 	}
 
-	if err := h.templateRepo.CreateWithCredentials(c.Request.Context(), template, credentialIDs); err != nil {
-		if writeExtraVarsNotStorable(c, err) {
+	var prepare func(*gorm.DB) error
+	if req.Data.Attributes.LaunchOnInventoryChange {
+		template.LaunchOnInventoryChange = true
+		mayLaunch, err := h.mayLaunchTemplates(c.Request.Context(), user.ID, projectID)
+		if err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return
+		}
+		prepare = func(tx *gorm.DB) error {
+			if _, ok := h.boundTo(tx).applyInventoryTrigger(c, template, inventoryTriggerBefore{}, mayLaunch); !ok {
+				return errUpdateAnswered
+			}
+			return nil
+		}
+	}
+
+	if err := h.templateRepo.CreatePreparedWithCredentials(c.Request.Context(), template, credentialIDs, prepare); err != nil {
+		if errors.Is(err, errUpdateAnswered) || writeExtraVarsNotStorable(c, err) {
 			return
 		}
 		if repository.IsUniqueViolation(err) {
@@ -1798,9 +1817,21 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		return
 	}
 
+	// Enabling the setting, re-enabling a template, or changing the inventory can require execute
+	// permission. The locked row determines whether the edit activates the trigger.
+	mayLaunch := false
+	if newInventoryID != nil || (attrs.LaunchOnInventoryChange != nil && *attrs.LaunchOnInventoryChange) ||
+		(attrs.Enabled != nil && *attrs.Enabled) {
+		if mayLaunch, err = h.mayLaunchTemplates(c.Request.Context(), user.ID, current.ProjectID); err != nil {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to check permissions")
+			return
+		}
+	}
+
 	updatedTemplate, err := h.templateRepo.UpdateLocked(c.Request.Context(), id, func(tx *gorm.DB, template *models.AnsibleJobTemplate) (map[string]any, error) {
 		b := h.boundTo(tx)
 		beforeBinding, beforePool := template.IdentityBindingID, template.AgentPoolID
+		beforeTrigger := inventoryTriggerOf(template)
 		beforeRunImage, beforeBecome := template.RunImageID, template.BecomeEnabled
 		beforeExtraVars := template.ExtraVars
 		usedWith, err := templateCredentialUse(template)
@@ -1943,6 +1974,10 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 			template.LaunchOnWebhook = *attrs.LaunchOnWebhook
 			set("launch_on_webhook", template.LaunchOnWebhook)
 		}
+		if attrs.LaunchOnInventoryChange != nil {
+			template.LaunchOnInventoryChange = *attrs.LaunchOnInventoryChange
+			set("launch_on_inventory_change", template.LaunchOnInventoryChange)
+		}
 		if attrs.AllowCallbacks != nil {
 			wasAllowed := template.AllowCallbacks
 			template.AllowCallbacks = *attrs.AllowCallbacks
@@ -2062,6 +2097,13 @@ func (h *PlaybookHandler) UpdateTemplate(c *gin.Context) {
 		}
 		if !b.checkTemplateIdentityOffered(c, template, &beforeBinding, &beforePool) {
 			return nil, errUpdateAnswered
+		}
+		baseline, ok := b.applyInventoryTrigger(c, template, beforeTrigger, mayLaunch)
+		if !ok {
+			return nil, errUpdateAnswered
+		}
+		for column, value := range baseline {
+			set(column, value)
 		}
 
 		if credentialsProvided && h.credentialRepo != nil {
@@ -2311,40 +2353,42 @@ func formatJobTemplateResponse(template *models.AnsibleJobTemplate) jsonapi.Reso
 		ID:   template.ID.String(),
 		Type: "ansible-job-templates",
 		Attributes: JobTemplateAttributes{
-			Name:                  template.Name,
-			Description:           template.Description,
-			ExtraVars:             extraVars,
-			Limit:                 template.Limit,
-			Tags:                  template.Tags,
-			SkipTags:              template.SkipTags,
-			Verbosity:             template.Verbosity,
-			Forks:                 template.Forks,
-			BecomeEnabled:         template.BecomeEnabled,
-			DiffMode:              template.DiffMode,
-			JobType:               ansible.TemplateJobType(template),
-			AskJobTypeOnLaunch:    template.AskJobTypeOnLaunch,
-			AskDiffModeOnLaunch:   template.AskDiffModeOnLaunch,
-			AskVariablesOnLaunch:  template.AskVariablesOnLaunch,
-			AskLimitOnLaunch:      template.AskLimitOnLaunch,
-			AskTagsOnLaunch:       template.AskTagsOnLaunch,
-			AskSkipTagsOnLaunch:   template.AskSkipTagsOnLaunch,
-			AskSourceModeOnLaunch: template.AskSourceModeOnLaunch,
-			PlaybookSourceMode:    launchableSourceMode(&template.Playbook),
-			ScheduleEnabled:       template.ScheduleEnabled,
-			ScheduleCron:          template.ScheduleCron,
-			Enabled:               !template.Disabled,
-			TimeoutSeconds:        template.TimeoutSeconds,
-			RunImageID:            levelrefs.UUIDString(template.RunImageID),
-			IdentityBindingID:     levelrefs.UUIDString(template.IdentityBindingID),
-			AllowSimultaneous:     template.AllowSimultaneous,
-			RetentionDays:         template.RetentionDays,
-			JobSliceCount:         template.JobSliceCount,
-			AllowCallbacks:        template.AllowCallbacks,
-			LaunchOnWebhook:       template.LaunchOnWebhook,
-			HostConfigKey:         template.HostConfigKey,
-			HasHostConfigKey:      template.HostConfigKey != "",
-			CreatedAt:             jsonapi.FormatTime(template.CreatedAt),
-			UpdatedAt:             jsonapi.FormatTime(template.UpdatedAt),
+			Name:                       template.Name,
+			Description:                template.Description,
+			ExtraVars:                  extraVars,
+			Limit:                      template.Limit,
+			Tags:                       template.Tags,
+			SkipTags:                   template.SkipTags,
+			Verbosity:                  template.Verbosity,
+			Forks:                      template.Forks,
+			BecomeEnabled:              template.BecomeEnabled,
+			DiffMode:                   template.DiffMode,
+			JobType:                    ansible.TemplateJobType(template),
+			AskJobTypeOnLaunch:         template.AskJobTypeOnLaunch,
+			AskDiffModeOnLaunch:        template.AskDiffModeOnLaunch,
+			AskVariablesOnLaunch:       template.AskVariablesOnLaunch,
+			AskLimitOnLaunch:           template.AskLimitOnLaunch,
+			AskTagsOnLaunch:            template.AskTagsOnLaunch,
+			AskSkipTagsOnLaunch:        template.AskSkipTagsOnLaunch,
+			AskSourceModeOnLaunch:      template.AskSourceModeOnLaunch,
+			PlaybookSourceMode:         launchableSourceMode(&template.Playbook),
+			ScheduleEnabled:            template.ScheduleEnabled,
+			ScheduleCron:               template.ScheduleCron,
+			Enabled:                    !template.Disabled,
+			TimeoutSeconds:             template.TimeoutSeconds,
+			RunImageID:                 levelrefs.UUIDString(template.RunImageID),
+			IdentityBindingID:          levelrefs.UUIDString(template.IdentityBindingID),
+			AllowSimultaneous:          template.AllowSimultaneous,
+			RetentionDays:              template.RetentionDays,
+			JobSliceCount:              template.JobSliceCount,
+			AllowCallbacks:             template.AllowCallbacks,
+			LaunchOnWebhook:            template.LaunchOnWebhook,
+			HostConfigKey:              template.HostConfigKey,
+			HasHostConfigKey:           template.HostConfigKey != "",
+			CreatedAt:                  jsonapi.FormatTime(template.CreatedAt),
+			UpdatedAt:                  jsonapi.FormatTime(template.UpdatedAt),
+			LaunchOnInventoryChange:    template.LaunchOnInventoryChange,
+			InventoryChangeLaunchError: formatInventoryChangeLaunchError(template),
 		},
 		Relationships: relationships,
 	}

@@ -13,6 +13,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"os"
@@ -43,6 +44,61 @@ type systemTeamsFixture struct {
 	teams     map[string]*models.Team               // owners, viewers, managers, devs
 	users     map[string]*models.User               // owner, manager, dev
 	members   map[string]*models.OrganizationMember // by user
+}
+
+func TestTeamCreate_OrganizationAccessFailureRollsBackTeam(t *testing.T) {
+	f := setupSystemTeams(t)
+	name := "retry-team"
+	path := "/api/v2/organizations/" + f.org.Name + "/teams"
+	body := storedAsSentDocument(t, "teams", map[string]any{
+		"name": name, "visibility": "organization", "organization-access": map[string]bool{"read-projects": true},
+	})
+
+	t.Run("interrupted access insert", func(t *testing.T) {
+		const hook = "test:team-create-access-error"
+		creates := f.db.Callback().Create()
+		insertFailed := false
+		if err := creates.Before("gorm:create").Register(hook, func(tx *gorm.DB) {
+			if tx.Statement.Schema != nil && tx.Statement.Schema.ModelType == reflect.TypeFor[models.TeamOrganizationAccess]() {
+				insertFailed = true
+				_ = tx.AddError(errors.New("organization access insert unavailable"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := creates.Remove(hook); err != nil {
+				t.Error(err)
+			}
+		})
+		f.call(t, "owner", http.MethodPost, path, body, http.StatusInternalServerError)
+		if !insertFailed {
+			t.Fatal("the request did not reach the organization access insert")
+		}
+	})
+
+	var teams int64
+	if err := f.db.Model(&models.Team{}).Where("organization_id = ? AND name = ?", f.org.ID, name).Count(&teams).Error; err != nil {
+		t.Fatal(err)
+	}
+	if teams != 0 {
+		t.Errorf("the failed create left %d team rows, want 0", teams)
+	}
+
+	code, response := storedAsSentCall(t, f.router, http.MethodPost, path, f.users["owner"].ID, body)
+	if code != http.StatusCreated {
+		t.Fatalf("retrying the same create = %d, want 201: %s", code, response)
+	}
+	id, _ := storedAsSentResource(t, response)
+	code, response = storedAsSentCall(t, f.router, http.MethodGet, "/api/v2/teams/"+id, f.users["owner"].ID, "")
+	if code != http.StatusOK {
+		t.Fatalf("reading the created team = %d, want 200: %s", code, response)
+	}
+	_, attrs := storedAsSentResource(t, response)
+	access, ok := attrs["organization-access"].(map[string]any)
+	if !ok || access["read-projects"] != true {
+		t.Errorf("stored organization access does not grant reading projects: %v", attrs["organization-access"])
+	}
 }
 
 // setupSystemTeams seeds an organization with one owner, a manager whose team may manage teams, which

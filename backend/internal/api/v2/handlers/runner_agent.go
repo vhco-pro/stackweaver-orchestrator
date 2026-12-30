@@ -2303,13 +2303,24 @@ func (h *RunnerAgentHandler) getAnsibleJobArtifacts(c *gin.Context, jobIDStr str
 			}
 		}
 
-		// Generate inventory content using the inventory service (same approach as platform-managed runner)
-		if h.inventoryService != nil {
+		if job.TriggerInventorySyncID != nil || h.inventoryService != nil {
 			var inventoryJSON string
 			var err error
-			if job.CallbackAddress == "" {
+			switch {
+			case job.TriggerInventorySyncID != nil:
+				var snapshot *string
+				snapshot, err = h.ansibleJobRepo.InventorySnapshotForJob(job)
+				if err == nil {
+					if snapshot == nil {
+						jobFailure = "The inventory snapshot for this launch is missing."
+						jsonapi.WriteError(c, http.StatusConflict, "Conflict", jobFailure)
+						return
+					}
+					inventoryJSON = *snapshot
+				}
+			case job.CallbackAddress == "":
 				inventoryJSON, err = h.inventoryService.GenerateInventoryJSON(job.InventoryID)
-			} else {
+			default:
 				var ok bool
 				if inventoryJSON, ok, err = h.inventoryService.GenerateCallbackInventoryJSON(job); err == nil && !ok {
 					jobFailure = ansible.CallbackHostChanged

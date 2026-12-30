@@ -611,46 +611,24 @@ func (h *TeamHandlerV2) Create(c *gin.Context) {
 		Visibility:                 visibility,
 		AllowMemberTokenManagement: allowTokenMgmt,
 		SSOTeamID:                  ssoTeamID(attrs.SSOTeamID.Value),
+		OrganizationAccess:         &models.TeamOrganizationAccess{},
 	}
+	h.updateOrganizationAccessFromRequest(team.OrganizationAccess, attrs.OrganizationAccess)
 
+	// GORM saves the team's organization access in the same create transaction.
 	if err := h.teamRepo.WithContext(c.Request.Context()).CreateWithSSOProvider(team, attrs.SSOProviderID.Value); err != nil {
 		if repository.IsUniqueViolationOn(err, "idx_org_team") {
 			jsonapi.WriteError(c, http.StatusConflict, jsonapi.TitleConflict, "Team with this name already exists in this organization")
 			return
 		}
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create team")
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not create team")
 		return
-	}
-
-	// Create or update organization access
-	if attrs.OrganizationAccess != nil {
-		orgAccess, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create organization access")
-			return
-		}
-
-		// Update organization access permissions from request
-		loaded := *orgAccess
-		h.updateOrganizationAccessFromRequest(orgAccess, attrs.OrganizationAccess)
-
-		if err := h.teamRepo.UpdateOrganizationAccess(&loaded, orgAccess); err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to update organization access")
-			return
-		}
-	} else {
-		// Create default organization access (all false)
-		_, err := h.teamRepo.GetOrCreateOrganizationAccess(team.ID)
-		if err != nil {
-			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to create organization access")
-			return
-		}
 	}
 
 	// Load team with relationships
 	loadedTeam, err := h.teamRepo.GetByIDWithSSOProvider(team.ID)
 	if err != nil {
-		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to retrieve created team")
+		jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not read the created team")
 		return
 	}
 
@@ -1082,8 +1060,9 @@ func (h *TeamHandlerV2) GetByID(c *gin.Context) {
 		var err error
 		orgMemberships, err = h.orgRepo.GetMembersByUserIDs(team.OrganizationID, userIDs)
 		if err != nil {
-			// Log error but continue - relationship will be empty
-			logger.Errorf("Failed to get organization memberships for team %s: %v", teamID, err)
+			logger.Warnf("Reading organization memberships for team %s: %v", teamID, err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, jsonapi.TitleInternal, "Could not read team memberships")
+			return
 		} else {
 			// Debug: Log if we found fewer memberships than team members (data inconsistency)
 			if len(orgMemberships) != len(userIDs) {

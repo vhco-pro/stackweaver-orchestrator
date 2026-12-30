@@ -818,11 +818,17 @@ func (h *InventoryHandler) keepsProject(c *gin.Context, inventory *models.Ansibl
 	return false
 }
 
+const inventoryTriggerSourcePermissionDetail = "Changing this inventory's repository, branch or path requires permission to launch jobs in every project with an active inventory trigger for it"
+
+var errInventoryTriggerSourcePermission = errors.New("changing the inventory source needs launch permission for its inventory triggers")
+
 // updateInventory writes every attribute the request changes, the binding included, in one
 // transaction on the locked row; the binding only when the request sends it (#1113, D1).
-func (h *InventoryHandler) updateInventory(id uuid.UUID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edits ...ansible.InventoryEdit) (*models.AnsibleInventory, error) {
+func (h *InventoryHandler) updateInventory(ctx context.Context, id uuid.UUID, vcsConnectionID *uuid.UUID, req *UpdateInventoryRequest, identity ansible.IdentityChange, edits ...ansible.InventoryEdit) (*models.AnsibleInventory, error) {
 	attrs := &req.Data.Attributes
-	return h.inventoryService.UpdateInventory(id, attrs.Name, attrs.Description, attrs.Source, attrs.Variables,
+	// WithContext carries ctx into the repositories the update uses.
+	service := h.inventoryService.WithContext(ctx)
+	return service.UpdateInventory(id, attrs.Name, attrs.Description, attrs.Source, attrs.Variables, //nolint:contextcheck
 		vcsConnectionID, attrs.VCSRepository, attrs.VCSBranch, attrs.InventoryPath, identity, edits...)
 }
 
@@ -987,15 +993,36 @@ func (h *InventoryHandler) Update(c *gin.Context) {
 		return
 	}
 
-	inventory, err := h.updateInventory(id, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, ansible.InventoryEdit{
+	ctx := c.Request.Context()
+	inventory, err := h.updateInventory(ctx, id, vcsConnectionID, &req, ansible.IdentityChange{Set: identitySet, ID: identityID}, ansible.InventoryEdit{
 		ClearVCSConnection:      connection.Clears(),
 		SourceVars:              req.Data.Attributes.SourceVars,
 		ConstructedLimit:        req.Data.Attributes.ConstructedLimit,
 		ConstructedCacheTimeout: req.Data.Attributes.ConstructedCacheTimeout,
 		ConstructedInputs:       inputs,
 		ConstructedInputsKept:   inputsKept,
+		AuthorizeTriggerSourceEdit: func(tx *gorm.DB, projectID uuid.UUID) error {
+			may, err := h.rbacService.On(tx).CheckAnsibleResourcePermission(ctx, user.ID,
+				rbac.ResourceTypeAnsibleJob, "", rbac.PermissionAnsibleJobExecute, &projectID)
+			if err != nil {
+				return fmt.Errorf("checking permission to launch jobs from inventory changes: %w", err)
+			}
+			if !may {
+				return errInventoryTriggerSourcePermission
+			}
+			return nil
+		},
 	}, launchRefresh, credential, repositoryEdit)
+	if errors.Is(err, ansible.ErrInventoryRefreshPending) {
+		jsonapi.WriteCodedError(c, http.StatusConflict, "edit_conflict", "Conflict",
+			"A job started by an inventory change still waits for this inventory to refresh. This request saved no changes. Change the source after the refresh finishes.")
+		return
+	}
 	if writeCredentialRefusal(c, err) || writeVariablesNotStorable(c, err) || apierror.StateMutationConflict(c, err) {
+		return
+	}
+	if errors.Is(err, errInventoryTriggerSourcePermission) {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", inventoryTriggerSourcePermissionDetail)
 		return
 	}
 	if errors.Is(err, ansible.ErrIdentityBindingRefused) {

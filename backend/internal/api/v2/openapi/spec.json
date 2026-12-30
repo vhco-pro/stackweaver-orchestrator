@@ -2806,11 +2806,26 @@
                       "format": "uuid",
                       "nullable": true
                     },
+                    "inventory-change-launch-error": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "at": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
                     "job-slice-count": {
                       "type": "integer"
                     },
                     "job-type": {
                       "type": "string"
+                    },
+                    "launch-on-inventory-change": {
+                      "type": "boolean"
                     },
                     "launch-on-webhook": {
                       "type": "boolean"
@@ -3076,11 +3091,26 @@
                     "format": "uuid",
                     "nullable": true
                   },
+                  "inventory-change-launch-error": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "job-slice-count": {
                     "type": "integer"
                   },
                   "job-type": {
                     "type": "string"
+                  },
+                  "launch-on-inventory-change": {
+                    "type": "boolean"
                   },
                   "launch-on-webhook": {
                     "type": "boolean"
@@ -3387,7 +3417,7 @@
                     },
                     "launch-type": {
                       "type": "string",
-                      "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."
+                      "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push), callback (a provisioning callback), or inventory-change (a commit changed the inventory). A client treats any other value as unknown."
                     },
                     "limit": {
                       "type": "string"
@@ -3812,7 +3842,7 @@
                   },
                   "launch-type": {
                     "type": "string",
-                    "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."
+                    "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push), callback (a provisioning callback), or inventory-change (a commit changed the inventory). A client treats any other value as unknown."
                   },
                   "limit": {
                     "type": "string"
@@ -4000,6 +4030,23 @@
                     }
                   },
                   "inventory": {
+                    "type": "object",
+                    "properties": {
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "inventory-sync": {
                     "type": "object",
                     "properties": {
                       "data": {
@@ -16467,6 +16514,9 @@
                 "attributes": {
                   "type": "object",
                   "properties": {
+                    "commit": {
+                      "type": "string"
+                    },
                     "created-at": {
                       "type": "string",
                       "format": "date-time"
@@ -16622,6 +16672,9 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "commit": {
+                    "type": "string"
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
@@ -19964,6 +20017,10 @@
                     "type": "string",
                     "nullable": true
                   },
+                  "launch-on-inventory-change": {
+                    "type": "boolean",
+                    "nullable": true
+                  },
                   "launch-on-webhook": {
                     "type": "boolean",
                     "nullable": true
@@ -22063,6 +22120,28 @@
           }
         }
       },
+      "patch-api-v2-organizations-name-varsets-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-organizations-name-varsets-id-relationships-vars-variable_id-error-400": {
         "type": "object",
         "properties": {
@@ -22211,6 +22290,25 @@
               "id": {
                 "type": "string",
                 "description": "Optional. A nonempty ID must match the variable set ID in the URL or the API returns HTTP 400."
+              },
+              "meta": {
+                "type": "object",
+                "properties": {
+                  "expected-project-ids": {
+                    "type": "array",
+                    "description": "The project IDs seen before editing. When sent, with or without the projects relationship, the server returns HTTP 409 if the current IDs differ.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "expected-workspace-ids": {
+                    "type": "array",
+                    "description": "The workspace IDs seen before editing. When sent, with or without the workspaces relationship, the server returns HTTP 409 if the current IDs differ.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
               },
               "relationships": {
                 "type": "object",
@@ -24682,6 +24780,28 @@
           }
         }
       },
+      "patch-api-v2-varsets-id-error-409": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-varsets-id-relationships-vars-variable_id-error-400": {
         "type": "object",
         "properties": {
@@ -24830,6 +24950,25 @@
               "id": {
                 "type": "string",
                 "description": "Optional. A nonempty ID must match the variable set ID in the URL or the API returns HTTP 400."
+              },
+              "meta": {
+                "type": "object",
+                "properties": {
+                  "expected-project-ids": {
+                    "type": "array",
+                    "description": "The project IDs seen before editing. When sent, with or without the projects relationship, the server returns HTTP 409 if the current IDs differ.",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "expected-workspace-ids": {
+                    "type": "array",
+                    "description": "The workspace IDs seen before editing. When sent, with or without the workspaces relationship, the server returns HTTP 409 if the current IDs differ.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
               },
               "relationships": {
                 "type": "object",
@@ -25461,6 +25600,28 @@
           }
         }
       },
+      "patch-api-v2-workspaces-id-relationships-ssh-key-error-422": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch-api-v2-workspaces-id-relationships-ssh-key-request": {
         "type": "object",
         "properties": {
@@ -25472,9 +25633,13 @@
                 "type": "object",
                 "properties": {
                   "id": {
-                    "type": "string"
+                    "type": "string",
+                    "nullable": true
                   }
-                }
+                },
+                "required": [
+                  "id"
+                ]
               },
               "id": {
                 "type": "string",
@@ -31495,6 +31660,9 @@
                   },
                   "job-type": {
                     "type": "string"
+                  },
+                  "launch-on-inventory-change": {
+                    "type": "boolean"
                   },
                   "limit": {
                     "type": "string"
@@ -65891,6 +66059,15 @@
             }
           },
           {
+            "description": "Set to true to return only the IDs and names of projects where the caller can create variable sets.",
+            "in": "query",
+            "name": "filter[permissions][create-variable-sets]",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Set to true to list only projects the caller administers.",
             "in": "query",
             "name": "filter[permissions][update]",
@@ -68901,6 +69078,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-organizations-name-varsets-id-error-409"
+                }
+              }
+            },
+            "description": "The workspace or project attachments differ from the expected IDs. Reload the variable set before retrying."
           }
         },
         "summary": "PATCH /api/v2/organizations/:name/varsets/:id",
@@ -78570,6 +78757,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-varsets-id-error-409"
+                }
+              }
+            },
+            "description": "The workspace or project attachments differ from the expected IDs. Reload the variable set before retrying."
           }
         },
         "summary": "PATCH /api/v2/varsets/:id",
@@ -82042,6 +82239,30 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "missing-key-id": {
+                    "summary": "data.attributes.id is missing. Send a key ID to assign the key, or null to unassign it.",
+                    "value": {
+                      "errors": [
+                        {
+                          "detail": "data.attributes.id: is required (pass null to unassign the SSH key)",
+                          "status": "422",
+                          "title": "Unprocessable Entity"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/patch-api-v2-workspaces-id-relationships-ssh-key-error-422"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
           }
         },
         "summary": "PATCH /api/v2/workspaces/:id/relationships/ssh-key",

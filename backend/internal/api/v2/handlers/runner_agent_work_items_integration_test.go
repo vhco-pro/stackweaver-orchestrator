@@ -96,6 +96,127 @@ func setupWorkItemRunner(t *testing.T) *workItemRunnerFixture {
 	return &workItemRunnerFixture{agentPrepFixture: f, h: h, r: r, svc: svc, store: store, items: ansible.NewWorkItemService(f.db, nil)}
 }
 
+func (f *workItemRunnerFixture) applyInventoryCommit(t *testing.T, inventory *models.AnsibleInventory, commit, output string) uuid.UUID {
+	t.Helper()
+	item, err := f.items.RequestInventorySync(t.Context(), inventory, "manual")
+	require.NoError(t, err)
+	f.onPool(t, item)
+	f.offered(t, "a1")
+	token := "claim-" + item.ID
+	f.claim(t, "a1", item.ID, token)
+	f.completeItem(t, item.ID, token, &runnercontract.WorkResult{Commit: commit, Inventory: json.RawMessage(output)})
+	return *f.reload(t, item.ID).SyncRunID
+}
+
+func TestInventoryChangeClaimBindsArtifactsForEverySlice(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	f.h.inventoryService = ansible.NewInventoryService(f.h.inventoryRepo, repository.NewOrganizationRepository(f.db))
+	inventory := f.fileSyncInventory(t, models.InventoryTypeVCS)
+	playbook := f.seedPlaybook(t, playbookSpec{noVCS: true})
+	older := f.applyInventoryCommit(t, inventory, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", `{"ungrouped":{"hosts":["before-a","before-b"]}}`)
+	template := &models.AnsibleJobTemplate{
+		ProjectID: f.projectA, PlaybookID: playbook.ID, InventoryID: inventory.ID,
+		Name: "inventory-slices", LaunchOnInventoryChange: true,
+	}
+	if err := f.db.Create(template).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.db.Delete(template) })
+	group := uuid.New()
+	jobs := [2]*models.AnsibleJob{}
+	for i := range jobs {
+		jobs[i] = f.seedJob(t, &playbook.ID, nil)
+		if err := f.db.Model(jobs[i]).Updates(map[string]any{
+			"inventory_id": inventory.ID, "template_id": template.ID, "launch_type": models.JobLaunchInventoryChange,
+			"trigger_inventory_sync_id": older, "slice_group_id": group, "slice_number": i + 1,
+			"slice_count": len(jobs), "queued_at": time.Now(),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.claim(t, "a1", jobs[0].ID.String(), "inventory-slice-1")
+	var copies int64
+	if err := f.db.Model(&models.AnsibleJob{}).Where("slice_group_id = ? AND inventory_snapshot IS NOT NULL", group).Count(&copies).Error; err != nil {
+		t.Fatal(err)
+	}
+	if copies != 1 {
+		t.Errorf("the launch stored %d copies of its inventory, want one", copies)
+	}
+	siblings, err := f.h.ansibleJobRepo.ListBySliceGroup(f.projectA, group)
+	if err != nil || len(siblings) != len(jobs) {
+		t.Fatalf("listing slices: got %d, error %v", len(siblings), err)
+	}
+	for _, sibling := range siblings {
+		if sibling.InventorySnapshot != nil {
+			t.Errorf("slice %d metadata loaded the inventory payload", sibling.SliceNumber)
+		}
+	}
+	newer := f.applyInventoryCommit(t, inventory, "cccccccccccccccccccccccccccccccccccccccc", `{"ungrouped":{"hosts":["after-a","after-b"]}}`)
+	if err := f.db.First(template, "id = ?", template.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if pending := template.InventoryTriggerSyncID; pending == nil || *pending != newer {
+		t.Fatalf("the newer sync should be awaiting reconciliation, got %v", pending)
+	}
+	f.claim(t, "a2", jobs[1].ID.String(), "inventory-slice-2")
+
+	for i, token := range []string{"inventory-slice-1", "inventory-slice-2"} {
+		if i == 1 {
+			// A slice whose finished sibling has been deleted still needs the same snapshot.
+			require.NoError(t, f.db.Model(jobs[0]).Update("status", models.AnsibleJobStatusSuccessful).Error)
+			require.NoError(t, f.h.ansibleJobRepo.Delete(jobs[0].ID))
+		}
+		rec := runnerDo(t, f.r, token, http.MethodGet, "/api/v2/runner/jobs/"+jobs[i].ID.String()+"/artifacts", nil)
+		var artifacts runnercontract.AnsibleArtifacts
+		if err := json.Unmarshal(rec.Body.Bytes(), &artifacts); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("getting slice %d artifacts: %d %s (%v)", i+1, rec.Code, rec.Body, err)
+		}
+		want := []string{"before-a", "before-b"}
+		if !strings.Contains(artifacts.InventoryContent, want[i]) ||
+			strings.Contains(artifacts.InventoryContent, want[1-i]) || strings.Contains(artifacts.InventoryContent, "after-") {
+			t.Errorf("slice %d inventory = %s, want only %s", i+1, artifacts.InventoryContent, want[i])
+		}
+	}
+}
+
+func TestInventoryChangeClaimKeepsOriginalSource(t *testing.T) {
+	f := setupWorkItemRunner(t)
+	inventories := ansible.NewInventoryService(f.h.inventoryRepo, repository.NewOrganizationRepository(f.db))
+	f.h.inventoryService = inventories
+	sibling := &models.Project{OrganizationID: f.orgA, Name: "inventory-" + uuid.NewString()[:8]}
+	require.NoError(t, f.db.Create(sibling).Error)
+	t.Cleanup(func() { f.db.Delete(sibling) })
+	allowProjectOn(t, f.db, f.poolA, sibling.ID)
+	inventory := f.fileSyncInventory(t, models.InventoryTypeVCS)
+	require.NoError(t, f.db.Model(inventory).Update("project_id", sibling.ID).Error)
+	inventory.ProjectID = &sibling.ID
+	playbook := f.seedPlaybook(t, playbookSpec{noVCS: true})
+	original := f.applyInventoryCommit(t, inventory, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", `{"ungrouped":{"hosts":["original-host"]}}`)
+	template := &models.AnsibleJobTemplate{ProjectID: f.projectA, PlaybookID: playbook.ID, InventoryID: inventory.ID, Name: "inventory-trigger"}
+	require.NoError(t, f.db.Create(template).Error)
+	t.Cleanup(func() { f.db.Delete(template) })
+	job := f.seedJob(t, &playbook.ID, nil)
+	require.NoError(t, f.db.Model(job).Updates(map[string]any{
+		"inventory_id": inventory.ID, "template_id": template.ID, "launch_type": models.JobLaunchInventoryChange,
+		"trigger_inventory_sync_id": original, "queued_at": time.Now(),
+	}).Error)
+
+	replacement := "replacement.yml"
+	inventory, err := inventories.UpdateInventory(inventory.ID, nil, nil, nil, nil, nil, nil, nil, &replacement, ansible.IdentityChange{})
+	require.NoError(t, err)
+	f.applyInventoryCommit(t, inventory, "cccccccccccccccccccccccccccccccccccccccc", `{"ungrouped":{"hosts":["replacement-host"]}}`)
+
+	f.claim(t, "a1", job.ID.String(), "inventory-original")
+	rec := runnerDo(t, f.r, "inventory-original", http.MethodGet, "/api/v2/runner/jobs/"+job.ID.String()+"/artifacts", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var artifacts runnercontract.AnsibleArtifacts
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &artifacts))
+	require.Contains(t, artifacts.InventoryContent, "original-host")
+	require.NotContains(t, artifacts.InventoryContent, "replacement-host")
+	require.NoError(t, f.db.First(job, "id = ?", job.ID).Error)
+	require.Equal(t, &original, job.TriggerInventorySyncID)
+}
+
 // onPool moves a work item onto organization A's pool A, where runners a1 and a2 are.
 func (f *workItemRunnerFixture) onPool(t *testing.T, item *models.WorkItem) *models.WorkItem {
 	t.Helper()

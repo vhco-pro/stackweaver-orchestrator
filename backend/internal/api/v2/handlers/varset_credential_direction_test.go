@@ -88,6 +88,52 @@ func TestVarsetCredentialDirection(t *testing.T) {
 		return varsetAnswer(t, f, method, path, body, as)
 	}
 
+	t.Run("inline sensitive environment variables", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, key, value string
+			status           int
+		}{
+			{"application variable", "APP_TOKEN", "application-secret", http.StatusCreated},
+			{"Ansible connection variable", "ansible_user", "deploy", http.StatusForbidden},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				name := "vsdir-inline-" + uuid.NewString()[:8]
+				raw, err := json.Marshal(map[string]any{"data": map[string]any{
+					"type": "varsets", "attributes": map[string]any{"name": name, "global": true},
+					"relationships": map[string]any{"vars": map[string]any{"data": []any{
+						map[string]any{"type": "vars", "attributes": map[string]any{
+							"key": tc.key, "value": tc.value, "category": "env", "sensitive": true,
+						}},
+					}}},
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				code, body := send(http.MethodPost, "/organizations/"+f.orgName+"/varsets", string(raw), setter.ID)
+				if code != tc.status {
+					t.Fatalf("creating set = %d, want %d: %s", code, tc.status, body)
+				}
+				var sets []models.VariableSet
+				if err := f.db.Preload("Variables").Where("organization_id = ? AND name = ?", org, name).Find(&sets).Error; err != nil {
+					t.Fatal(err)
+				}
+				if tc.status == http.StatusForbidden {
+					if !strings.Contains(body, "permission to use credentials") || len(sets) != 0 {
+						t.Fatalf("refused create returned %s and stored %d sets", body, len(sets))
+					}
+					return
+				}
+				if len(sets) != 1 || len(sets[0].Variables) != 1 {
+					t.Fatal("expected one stored set with one variable")
+				}
+				variable := sets[0].Variables[0]
+				if variable.Key != tc.key || !variable.Sensitive || !variable.Encrypted || variable.Value == tc.value {
+					t.Error("the application variable was not stored as sensitive and encrypted")
+				}
+			})
+		}
+	})
+
 	refused := map[string]func() (int, string){
 		"a new connection variable": func() (int, string) {
 			return send(http.MethodPost, vars, doc("vars", map[string]any{"key": "ansible_host", "value": "198.51.100.7", "category": "env"}), setter.ID)

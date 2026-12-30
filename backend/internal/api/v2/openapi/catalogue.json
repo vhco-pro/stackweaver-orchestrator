@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "7b6c20d0a85a2bcef6474dc96a3c74611bed0926de4ee65bb60bdda5e8fd0a6f",
+  "fingerprint": "9a241c1b6b880c01943d3461d6aba5ff22f49d182e99f67e52ef029f7dd09d85",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -3294,6 +3294,13 @@
           "type": "string",
           "required": false,
           "description": "A comma-separated list of exact project names, ignoring case. Also matches a project named by the entire value. A nonempty filter takes precedence over q."
+        },
+        {
+          "name": "filter[permissions][create-variable-sets]",
+          "in": "query",
+          "type": "boolean",
+          "required": false,
+          "description": "Set to true to return only the IDs and names of projects where the caller can create variable sets."
         },
         {
           "name": "filter[permissions][update]",
@@ -11846,11 +11853,26 @@
                     "format": "uuid",
                     "nullable": true
                   },
+                  "inventory-change-launch-error": {
+                    "type": "object",
+                    "nullable": true,
+                    "properties": {
+                      "at": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
                   "job-slice-count": {
                     "type": "integer"
                   },
                   "job-type": {
                     "type": "string"
+                  },
+                  "launch-on-inventory-change": {
+                    "type": "boolean"
                   },
                   "launch-on-webhook": {
                     "type": "boolean"
@@ -12116,11 +12138,26 @@
                   "format": "uuid",
                   "nullable": true
                 },
+                "inventory-change-launch-error": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                },
                 "job-slice-count": {
                   "type": "integer"
                 },
                 "job-type": {
                   "type": "string"
+                },
+                "launch-on-inventory-change": {
+                  "type": "boolean"
                 },
                 "launch-on-webhook": {
                   "type": "boolean"
@@ -12427,7 +12464,7 @@
                   },
                   "launch-type": {
                     "type": "string",
-                    "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."
+                    "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push), callback (a provisioning callback), or inventory-change (a commit changed the inventory). A client treats any other value as unknown."
                   },
                   "limit": {
                     "type": "string"
@@ -12852,7 +12889,7 @@
                 },
                 "launch-type": {
                   "type": "string",
-                  "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push) or callback (a provisioning callback). A client treats any other value as unknown."
+                  "description": "How the job was launched: manual (a launch through the API or the UI, a schedule's Run now included), relaunch, scheduled (a schedule's tick), workflow, webhook (a push), callback (a provisioning callback), or inventory-change (a commit changed the inventory). A client treats any other value as unknown."
                 },
                 "limit": {
                   "type": "string"
@@ -13040,6 +13077,23 @@
                   }
                 },
                 "inventory": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "inventory-sync": {
                   "type": "object",
                   "properties": {
                     "data": {
@@ -18733,6 +18787,9 @@
               "attributes": {
                 "type": "object",
                 "properties": {
+                  "commit": {
+                    "type": "string"
+                  },
                   "created-at": {
                     "type": "string",
                     "format": "date-time"
@@ -18888,6 +18945,9 @@
             "attributes": {
               "type": "object",
               "properties": {
+                "commit": {
+                  "type": "string"
+                },
                 "created-at": {
                   "type": "string",
                   "format": "date-time"

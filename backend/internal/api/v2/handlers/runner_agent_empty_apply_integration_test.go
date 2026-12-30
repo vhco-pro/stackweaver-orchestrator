@@ -207,9 +207,11 @@ func TestCompleteRunPhase_AutomaticApplyPassesItsPreApplyGate(t *testing.T) {
 		name            string
 		autoApply       bool
 		allowEmptyApply bool
+		postPlan        bool
 		plan            models.PlanOutput
 	}{
 		{name: "auto-apply", autoApply: true, plan: changes},
+		{name: "auto-apply after post-plan", autoApply: true, postPlan: true, plan: changes},
 		{name: "empty apply", allowEmptyApply: true, plan: empty},
 	} {
 		for _, outcome := range []struct {
@@ -247,15 +249,42 @@ func TestCompleteRunPhase_AutomaticApplyPassesItsPreApplyGate(t *testing.T) {
 				if err := f.db.Create(stage).Error; err != nil {
 					t.Fatal(err)
 				}
+				var postPlan *models.TaskStage
+				if run.postPlan {
+					postPlan = &models.TaskStage{RunID: r.ID, Stage: models.TaskStagePostPlan, Status: models.TaskStageStatusRunning}
+					if err := f.db.Create(postPlan).Error; err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() {
+						if err := f.db.Delete(postPlan).Error; err != nil {
+							t.Errorf("cleanup post-plan stage: %v", err)
+						}
+					})
+				}
 
 				if err := h.completeRunPhase(t.Context(), r, "plan", time.Now()); err != nil {
 					t.Fatalf("completeRunPhase: %v", err)
 				}
-				if r.Status != models.RunStatusPreApplyRunning {
-					t.Fatalf("status %s after the plan, want pre_apply_running", r.Status)
+				wantAfterPlan := models.RunStatusPreApplyRunning
+				if postPlan != nil {
+					wantAfterPlan = models.RunStatusPostPlanRunning
+				}
+				if r.Status != wantAfterPlan {
+					t.Fatalf("status %s after the plan, want %s", r.Status, wantAfterPlan)
 				}
 				if err := f.db.Model(r).Select("status", "auto_apply_resolved").Updates(r).Error; err != nil {
 					t.Fatal(err)
+				}
+				if postPlan != nil {
+					if err := engine.FinalizeStage(postPlan); err != nil {
+						t.Fatal(err)
+					}
+					if err := f.db.Select("status").Take(r, "id = ?", r.ID).Error; err != nil {
+						t.Fatal(err)
+					}
+					if r.Status != models.RunStatusPreApplyRunning {
+						t.Fatalf("status %s after post-plan, want pre_apply_running", r.Status)
+					}
 				}
 
 				// The orchestrator starts the stage and the task answers.

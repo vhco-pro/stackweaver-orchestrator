@@ -615,7 +615,7 @@ func discardWaitingPlans(ctx context.Context, runs *repository.RunRepository, no
 }
 
 // processRunTriggers queues the downstream runs and marks their source fired in one transaction
-// per source. Only confirmed missing workspaces or usable configurations are skipped.
+// per source. Missing targets and targets without a usable latest configuration are skipped.
 func processRunTriggers(ctx context.Context, runRepo *repository.RunRepository) error {
 	applied, err := runRepo.WithContext(ctx).ListAppliedWithUnfiredTriggers(50)
 	if err != nil {
@@ -677,30 +677,42 @@ func createTriggeredRun(ctx context.Context, tx *gorm.DB, src *models.Run, trigg
 		if err != nil {
 			return nil, fmt.Errorf("reading the target workspace: %w", err)
 		}
-		// Use the latest uploaded, non-speculative version (#1227).
-		currentCV, err := versions.GetCurrentByWorkspaceID(target.ID)
+		// Judge the version under the workspace lock, so a capture cannot commit a newer one
+		// between the check and the run.
+		err = repository.LockRunCreation(tx, target.ID, target.ProjectID)
+		progress.Report(ctx)
+		if attempt == 0 && errors.Is(err, repository.ErrWorkspaceProjectChanged) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		// A trigger runs the latest version only if that version can be applied (#1297).
+		latest, err := versions.GetLatestByWorkspaceID(target.ID)
 		progress.Report(ctx)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.Warnf("Skipping run trigger %s for workspace %s: no configuration version", trigger.ID, target.ID)
 			return nil, nil //nolint:nilnil // The target has no configuration to run yet.
 		}
 		if err != nil {
 			return nil, fmt.Errorf("reading the target configuration: %w", err)
 		}
+		if latest.Status != models.ConfigurationVersionStatusUploaded || latest.Speculative {
+			logger.Warnf("Skipping run trigger %s for workspace %s: latest configuration %s has status %s (speculative: %t)",
+				trigger.ID, target.ID, latest.ID, latest.Status, latest.Speculative)
+			return nil, nil //nolint:nilnil // The latest configuration cannot be applied.
+		}
 		run := &models.Run{
-			WorkspaceID: target.ID, ConfigurationVersionID: &currentCV.ID, CreatedBy: src.CreatedBy,
+			WorkspaceID: target.ID, ConfigurationVersionID: &latest.ID, CreatedBy: src.CreatedBy,
 			Status: models.RunStatusPending, Operation: models.RunOperationPlanAndApply,
-			// A triggered plan auto-applies only when the target enables it and the
-			// configuration came from VCS. Uploaded configurations wait for confirmation.
 			AutoApplyAfterPlan: true,
-			AutoApply:          target.AutoApply && currentCV.Source == "tfe-vcs",
-			AgentPoolID:        target.AgentPoolID,
-			Source:             models.RunSourceAPI,
+			// An uploaded configuration waits for confirmation: nothing shows that its uploader
+			// may apply.
+			AutoApply:   target.AutoApplyRunTrigger && latest.Source == "tfe-vcs",
+			AgentPoolID: target.AgentPoolID,
+			Source:      models.RunSourceAPI,
 		}
 		wake, err := repository.CreateRunInTransaction(tx, run, target.ProjectID)
-		if attempt == 0 && errors.Is(err, repository.ErrWorkspaceProjectChanged) {
-			progress.Report(ctx)
-			continue
-		}
 		if err != nil {
 			return nil, err
 		}

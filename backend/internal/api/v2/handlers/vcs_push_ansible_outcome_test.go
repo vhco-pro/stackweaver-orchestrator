@@ -293,3 +293,146 @@ func TestPush_TheInventoryRefreshAppliesTheChangedVariable(t *testing.T) {
 		}
 	}
 }
+
+// A repeated push reaches the tracked inventory through the webhook handler. Its file
+// syncs produce one launch even while independent sources are refreshing the inventory.
+func TestPush_InventoryChangeLaunchesOnceWithMultipleSources(t *testing.T) {
+	f, hook, conn, repo, push := pushToPool(t)
+	inventory := f.fileSyncInventory(t, models.InventoryTypeVCS)
+	f.onConnection(t, inventory, conn.ID, repo)
+	playbook := f.seedPlaybook(t, playbookSpec{noVCS: true})
+	template := &models.AnsibleJobTemplate{
+		ProjectID: f.projectA, PlaybookID: playbook.ID, InventoryID: inventory.ID,
+		Name: "inventory-push", LaunchOnInventoryChange: true,
+	}
+	if err := f.db.Create(template).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		f.db.Delete(&models.AnsibleJob{}, "template_id = ?", template.ID)
+		f.db.Delete(&models.AnsibleJobTemplate{}, "id = ?", template.ID)
+		f.db.Delete(&models.AnsibleInventoryHost{}, "inventory_id = ?", inventory.ID)
+		f.db.Delete(&models.AnsibleInventoryGroup{}, "inventory_id = ?", inventory.ID)
+	})
+	jobRepo := repository.NewAnsibleJobRepository(f.db)
+	templateRepo := repository.NewAnsibleJobTemplateRepository(f.db)
+	playbookRepo := repository.NewAnsiblePlaybookRepository(f.db)
+	jobs := coreansible.NewJobService(jobRepo, playbookRepo, repository.NewAnsibleInventoryRepository(f.db), templateRepo, repository.NewProjectRepository(f.db), nil)
+	jobs.SetWorkItems(f.items)
+	scheduler := coreansible.NewSchedulerService(repository.NewAnsibleScheduleRepository(f.db), jobRepo, templateRepo, playbookRepo, nil, jobs)
+
+	const initialCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	initial := json.RawMessage(`{"ungrouped":{"hosts":["first"]}}`)
+	changed := json.RawMessage(`{"ungrouped":{"hosts":["first","second"]}}`)
+	complete := func(item *models.WorkItem, commit string, output json.RawMessage) {
+		t.Helper()
+		f.completeItem(t, item.ID, "claim-"+item.ID, &runnercontract.WorkResult{Commit: commit, Inventory: output})
+	}
+	claim := func(item *models.WorkItem) {
+		t.Helper()
+		f.onPool(t, item)
+		if offered := f.offered(t, "a1"); !slices.Contains(offered, item.ID) {
+			t.Fatalf("a1 was offered %v, want %s", offered, item.ID)
+		}
+		f.claim(t, "a1", item.ID, "claim-"+item.ID)
+	}
+	baseline, err := f.items.RequestInventorySync(t.Context(), inventory, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim(baseline)
+	complete(baseline, initialCommit, initial)
+
+	var sources []string
+	for _, name := range []string{"cloud-a", "cloud-b"} {
+		source := &models.AnsibleInventorySource{
+			InventoryID: inventory.ID, Name: name, Type: models.InventorySourceTypeCustom, Enabled: true,
+		}
+		if err := f.db.Create(source).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			f.db.Delete(&models.AnsibleInventorySync{}, "source_id = ?", source.ID)
+			f.db.Delete(&models.WorkItem{}, "inventory_source_id = ?", source.ID)
+			f.db.Delete(&models.AnsibleInventorySource{}, "id = ?", source.ID)
+		})
+		item, err := f.items.RequestSourceSync(t.Context(), source, "manual")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, item.ID)
+	}
+	claimPushSync := func() models.WorkItem {
+		t.Helper()
+		var items []models.WorkItem
+		if err := f.db.Find(&items, "inventory_id = ? AND kind = ? AND status = ? AND triggered_by = ?",
+			inventory.ID, models.WorkItemInventoryFileSync, models.WorkItemStatusPending, "webhook").Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 1 {
+			t.Fatalf("push queued %d inventory file syncs, want 1", len(items))
+		}
+		claim(&items[0])
+		return items[0]
+	}
+	push(inventory.InventoryPath)
+	first := claimPushSync()
+	complete(&first, pushedCommit, changed)
+	first = f.reload(t, first.ID)
+	push(inventory.InventoryPath)
+	replay := claimPushSync()
+	complete(&replay, pushedCommit, changed)
+
+	workItems := repository.NewWorkItemRepository(f.db)
+	runtime := coreansible.NewWorkItemRuntime(f.db, nil, nil)
+	for _, id := range sources {
+		if claimed, err := workItems.ClaimForRunner(id, f.runnerA1.ID); err != nil || !claimed {
+			t.Fatalf("claiming source sync %s: %t, %v", id, claimed, err)
+		}
+		item := f.reload(t, id)
+		if err := runtime.Started(&item); err != nil {
+			t.Fatal(err)
+		}
+		item = f.reload(t, id)
+		result := &runnercontract.WorkResult{Inventory: json.RawMessage(`{"ungrouped":{"hosts":["cloud"]}}`)}
+		if applied, err := runtime.FinishedContext(t.Context(), &item, models.WorkItemStatusCompleted, "", result); err != nil || !applied {
+			t.Fatalf("completing source sync %s: %t, %v", id, applied, err)
+		}
+	}
+
+	checkLaunch := func(commit string, syncID *uuid.UUID) {
+		t.Helper()
+		if err := scheduler.ReconcileInventoryChange(t.Context(), template.ID); err != nil {
+			t.Fatal(err)
+		}
+		var current models.AnsibleJobTemplate
+		if err := f.db.First(&current, "id = ?", template.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if current.InventoryTriggerCommit != commit {
+			t.Fatalf("scheduler adopted %q, want %q; refusal: %s", current.InventoryTriggerCommit, commit, current.InventoryTriggerError)
+		}
+		var launched []models.AnsibleJob
+		if err := f.db.Find(&launched, "template_id = ?", template.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(launched) != 1 {
+			t.Fatalf("after %s the template has %d jobs, want 1", commit, len(launched))
+		}
+		if got := launched[0].TriggerInventorySyncID; syncID == nil || got == nil || *got != *syncID || launched[0].LaunchType != "inventory-change" {
+			t.Fatalf("job attribution = %v (%s), want sync %v (inventory-change)", got, launched[0].LaunchType, syncID)
+		}
+	}
+	checkLaunch(pushedCommit, first.SyncRunID)
+
+	installation, err := strconv.ParseInt(conn.InstallationID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDelivered(t, githubPushOf(t, hook, repo, installation, captureNext, []map[string]any{
+		{"id": captureNext, "modified": []string{"README.md"}},
+	}))
+	neutral := claimPushSync()
+	complete(&neutral, captureNext, changed)
+	checkLaunch(captureNext, first.SyncRunID)
+}

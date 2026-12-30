@@ -1,0 +1,16 @@
+{
+  "method": "PATCH",
+  "path": "/api/v2/workspaces/:id/relationships/ssh-key",
+  "case": "missing-key-id",
+  "summary": "data.attributes.id is missing. Send a key ID to assign the key, or null to unassign it.",
+  "status": 422,
+  "body": {
+    "errors": [
+      {
+        "detail": "data.attributes.id: is required (pass null to unassign the SSH key)",
+        "status": "422",
+        "title": "Unprocessable Entity"
+      }
+    ]
+  }
+}

@@ -29,10 +29,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// A run a run trigger queues applies without a confirmation only when its target auto-applies and
-// the configuration it plans came from the target's repository, which is what the plan's completion
-// decided before it read only the run's own auto-apply. The run stores that decision when it is
-// queued. The target's auto-apply-run-trigger does not take part (#1297).
 func TestRunTriggerRunStoresTheTargetAutoApply(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -71,18 +67,29 @@ func TestRunTriggerRunStoresTheTargetAutoApply(t *testing.T) {
 	}
 
 	type target struct {
-		name                     string
-		autoApply                bool
-		configurationVersionFrom string
-		want                     bool
+		name        string
+		source      string
+		autoApply   bool
+		destroys    bool
+		newerStatus models.ConfigurationVersionStatus
+		speculative bool
 	}
 	targets := []target{
-		{"on-vcs", true, "tfe-vcs", true},
-		{"on-cli", true, "tfe-cli", false},
-		{"off-vcs", false, "tfe-vcs", false},
-		{"off-cli", false, "tfe-cli", false},
+		{name: "on-vcs", source: "tfe-vcs", autoApply: true},
+		{name: "on-cli", source: "tfe-cli", autoApply: true},
+		{name: "off-vcs", source: "tfe-vcs"},
+		{name: "off-cli", source: "tfe-cli"},
+		{name: "on-api", source: "tfe-api", autoApply: true},
+		{name: "on-ui", source: "tfe-ui", autoApply: true},
+		{name: "policy-holds-deletion", source: "tfe-vcs", autoApply: true, destroys: true},
+		{name: "newer-speculative", source: "tfe-vcs", autoApply: true, newerStatus: models.ConfigurationVersionStatusUploaded, speculative: true},
+		{name: "newer-fetching", source: "tfe-vcs", autoApply: true, newerStatus: models.ConfigurationVersionStatusFetching},
+		{name: "newer-pending", source: "tfe-cli", autoApply: true, newerStatus: models.ConfigurationVersionStatusPending},
+		{name: "newer-errored", source: "tfe-cli", autoApply: true, newerStatus: models.ConfigurationVersionStatusErrored},
+		{name: "no-configuration", autoApply: true},
 	}
 	ids := map[string]target{}
+	versions := map[string]string{}
 	for _, tc := range targets {
 		ws := models.Workspace{
 			ProjectID: project.ID, Name: tc.name, AgentPoolID: &pool.ID, ExecutionMode: "agent",
@@ -91,14 +98,25 @@ func TestRunTriggerRunStoresTheTargetAutoApply(t *testing.T) {
 		if err := db.Create(&ws).Error; err != nil {
 			t.Fatal(err)
 		}
-		// GORM skips a false bool on create, so the column default would decide; set both. The
-		// run-trigger setting is the opposite of auto-apply, to show it changes nothing.
-		if err := db.Model(&ws).Updates(map[string]any{"auto_apply": tc.autoApply, "auto_apply_run_trigger": !tc.autoApply}).Error; err != nil {
+		// Use opposing values to check that only the run-trigger setting controls the intent.
+		if err := db.Model(&ws).Updates(map[string]any{"auto_apply": !tc.autoApply, "auto_apply_run_trigger": tc.autoApply}).Error; err != nil {
 			t.Fatal(err)
 		}
-		cv := models.ConfigurationVersion{WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusUploaded, Source: tc.configurationVersionFrom}
-		if err := db.Create(&cv).Error; err != nil {
-			t.Fatal(err)
+		if tc.source != "" {
+			cv := models.ConfigurationVersion{WorkspaceID: ws.ID, Status: models.ConfigurationVersionStatusUploaded, Source: tc.source}
+			if err := db.Create(&cv).Error; err != nil {
+				t.Fatal(err)
+			}
+			versions[ws.ID] = cv.ID
+			if tc.newerStatus != "" {
+				newer := models.ConfigurationVersion{
+					WorkspaceID: ws.ID, Status: tc.newerStatus, Source: tc.source, Speculative: tc.speculative,
+					CreatedAt: cv.CreatedAt.Add(time.Second),
+				}
+				if err := db.Create(&newer).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 		if err := db.Create(&models.RunTrigger{WorkspaceID: ws.ID, SourceableID: source.ID}).Error; err != nil {
 			t.Fatal(err)
@@ -138,35 +156,61 @@ func TestRunTriggerRunStoresTheTargetAutoApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, tc := range ids {
-		var count int64
-		if err := db.Model(&models.Run{}).Where("workspace_id = ?", id).Count(&count).Error; err != nil || count != 1 {
-			t.Errorf("workspace %s received %d triggered runs, want 1 from the live source, error %v", tc.name, count, err)
-		}
-		var run models.Run
-		if err := db.First(&run, "workspace_id = ?", id).Error; err != nil {
-			t.Fatalf("the triggered run in %s: %v", tc.name, err)
-		}
-		keys, err := runs.RunVariableKeys(run.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly || len(keys) != 0 {
-			t.Errorf("triggered run in %s inherited options", tc.name)
-		}
-		if run.AutoApply != tc.want {
-			t.Errorf("triggered run in %s stores auto-apply %v, want %v", tc.name, run.AutoApply, tc.want)
-		}
-		if !run.AutoApplyAfterPlan {
-			t.Errorf("triggered run in %s has no apply phase", tc.name)
-		}
-		if run.AutoApplyExplicit {
-			t.Errorf("triggered run in %s stored an explicit approval", tc.name)
-		}
-		if tc.want {
-			t.Run("completing a triggered run holds deletion", func(t *testing.T) {
-				assertDeletingPlanHeld(t, db, &runner, run.ID)
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			wantCount := int64(1)
+			if tc.source == "" || tc.newerStatus != "" {
+				wantCount = 0
+			}
+			var count int64
+			if err := db.Model(&models.Run{}).Where("workspace_id = ?", id).Count(&count).Error; err != nil || count != wantCount {
+				t.Fatalf("queued %d triggered runs, want %d, error %v", count, wantCount, err)
+			}
+			if wantCount == 0 {
+				return
+			}
+			var run models.Run
+			if err := db.First(&run, "workspace_id = ?", id).Error; err != nil {
+				t.Fatalf("the triggered run in %s: %v", tc.name, err)
+			}
+			keys, err := runs.RunVariableKeys(run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(run.TargetAddrs) != 0 || len(run.ReplaceAddrs) != 0 || run.SkipRefresh || run.RefreshOnly || len(keys) != 0 {
+				t.Errorf("triggered run in %s inherited options", tc.name)
+			}
+			if run.ConfigurationVersionID == nil || *run.ConfigurationVersionID != versions[id] {
+				t.Errorf("triggered run uses configuration %v, want %s", run.ConfigurationVersionID, versions[id])
+			}
+			// A directly uploaded configuration stays confirmable: nothing shows that its
+			// uploader may apply.
+			wantAuto := tc.autoApply && tc.source == "tfe-vcs"
+			if run.AutoApply != wantAuto {
+				t.Errorf("stored auto-apply = %t, want %t", run.AutoApply, wantAuto)
+			}
+			if !run.AutoApplyAfterPlan {
+				t.Errorf("triggered run in %s has no apply phase", tc.name)
+			}
+			if run.AutoApplyExplicit {
+				t.Errorf("triggered run in %s stored an explicit approval", tc.name)
+			}
+			if err := db.Model(&models.Workspace{}).Where("id = ?", id).
+				Updates(map[string]any{"auto_apply": tc.autoApply, "auto_apply_run_trigger": !tc.autoApply}).Error; err != nil {
+				t.Fatal(err)
+			}
+			got := completeTriggeredPlan(t, db, &runner, run.ID, tc.destroys)
+			wantStatus := models.RunStatusPlanned
+			if wantAuto && !tc.destroys {
+				wantStatus = models.RunStatusApplying
+			}
+			if got.Status != wantStatus || got.AutoApply != wantAuto {
+				t.Errorf("after editing the settings, completed plan = %s with auto-apply %t, want %s with auto-apply %t",
+					got.Status, got.AutoApply, wantStatus, wantAuto)
+			}
+			if tc.destroys && !strings.Contains(got.StatusDetail, "destroys 1") {
+				t.Errorf("held plan reason = %q, want its deletion count", got.StatusDetail)
+			}
+		})
 	}
 
 	t.Run("completing a VCS push run holds deletion", func(t *testing.T) {
@@ -194,11 +238,16 @@ func TestRunTriggerRunStoresTheTargetAutoApply(t *testing.T) {
 			Update("status", models.ConfigurationVersionStatusUploaded).Error; err != nil {
 			t.Fatal(err)
 		}
-		assertDeletingPlanHeld(t, db, &runner, run.ID)
+		held := completeTriggeredPlan(t, db, &runner, run.ID, true)
+		if held.Status != models.RunStatusPlanned || !held.AutoApply || held.AutoApplyExplicit ||
+			held.DispatchedAt != nil || !strings.Contains(held.StatusDetail, "destroys 1") {
+			t.Errorf("push run = %s, %q, auto-apply %t, explicit %t, dispatch %v; want a held plan",
+				held.Status, held.StatusDetail, held.AutoApply, held.AutoApplyExplicit, held.DispatchedAt)
+		}
 	})
 }
 
-func assertDeletingPlanHeld(t *testing.T, db *gorm.DB, runner *models.Runner, id string) {
+func completeTriggeredPlan(t *testing.T, db *gorm.DB, runner *models.Runner, id string, destroys bool) models.Run {
 	t.Helper()
 	runs := repository.NewRunRepository(db)
 	if _, created, err := runs.ClaimAttempt(t.Context(), id, runner.ID, runnercontract.JobStartRequest{
@@ -221,14 +270,22 @@ func assertDeletingPlanHeld(t *testing.T, db *gorm.DB, runner *models.Runner, id
 	router := gin.New()
 	router.POST("/api/v2/runner/jobs/:id/complete", middleware.AuthMiddleware(authService), middleware.RunnerAuth(runners, nil), h.JobComplete)
 
-	plan, err := os.ReadFile("../../internal/services/autoapply/testdata/destroy.json")
+	fixture := "create"
+	if destroys {
+		fixture = "destroy"
+	}
+	plan, err := os.ReadFile("../../internal/services/autoapply/testdata/" + fixture + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(runnercontract.JobCompleteRequest{
+	completion := runnercontract.JobCompleteRequest{
 		RunnerID: runner.ID.String(), Status: "completed", Attempt: 1, Phase: "plan",
-		HasChanges: true, ResourceDestructions: 1, PlanJSON: string(plan),
-	})
+		HasChanges: true, ResourceAdditions: 1, PlanJSON: string(plan),
+	}
+	if destroys {
+		completion.ResourceAdditions, completion.ResourceDestructions = 0, 1
+	}
+	body, err := json.Marshal(completion)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,10 +301,84 @@ func assertDeletingPlanHeld(t *testing.T, db *gorm.DB, runner *models.Runner, id
 	if err := db.Take(&run, "id = ?", id).Error; err != nil {
 		t.Fatal(err)
 	}
-	if run.Status != models.RunStatusPlanned || !run.AutoApply || run.AutoApplyExplicit ||
-		run.DispatchedAt != nil || !strings.Contains(run.StatusDetail, "destroys 1") {
-		t.Errorf("queued run = %s, %q, auto-apply %t, explicit %t, dispatch %v; want a held plan",
-			run.Status, run.StatusDetail, run.AutoApply, run.AutoApplyExplicit, run.DispatchedAt)
+	return run
+}
+
+// A capture that commits while the trigger waits for the target is the version the trigger judges:
+// it is still fetching, so the trigger queues nothing on the older version (#1297).
+func TestRunTriggerSeesACaptureCommittedWhileItWaits(t *testing.T) {
+	db := dbtest.Throwaway(t, "sw_run_trigger_capture_", &gorm.Config{})
+	if err := testschema.Ensure(db); err != nil {
+		t.Fatal(err)
+	}
+	org := models.Organization{ID: uuid.New(), Name: "run-trigger-capture"}
+	project := models.Project{ID: uuid.New(), Name: "Fixture", OrganizationID: org.ID}
+	conn := models.VCSConnection{ID: uuid.New(), OrganizationID: org.ID, Provider: models.VCSProviderGitHub, AccountName: "capture"}
+	source := models.Workspace{ProjectID: project.ID, Name: "source"}
+	for _, row := range []any{&org, &project, &conn, &source} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := models.Workspace{
+		ProjectID: project.ID, Name: "target", VCSConnectionID: &conn.ID, VCSRepository: "acme/target",
+		AutoApplyRunTrigger: true,
+	}
+	if err := db.Create(&target).Error; err != nil {
+		t.Fatal(err)
+	}
+	completed := time.Now()
+	older := models.ConfigurationVersion{
+		WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusUploaded, Source: "tfe-vcs",
+		CreatedAt: completed.Add(-time.Minute),
+	}
+	applied := models.Run{WorkspaceID: source.ID, Status: models.RunStatusApplied, Operation: models.RunOperationPlanAndApply, CompletedAt: &completed}
+	for _, row := range []any{&older, &models.RunTrigger{WorkspaceID: target.ID, SourceableID: source.ID}, &applied} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	capture := db.Begin()
+	if capture.Error != nil {
+		t.Fatal(capture.Error)
+	}
+	t.Cleanup(func() { capture.Rollback() })
+	newer := models.ConfigurationVersion{WorkspaceID: target.ID, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs"}
+	if _, err := repository.AdmitFetchingVersion(capture, &newer, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- processRunTriggers(t.Context(), repository.NewRunRepository(db)) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for waiting := int64(0); waiting == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the trigger never waited for the capture")
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the trigger finished while the capture held the workspace: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		if err := db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'").
+			Scan(&waiting).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := capture.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var queued int64
+	if err := db.Model(&models.Run{}).Where("workspace_id = ?", target.ID).Count(&queued).Error; err != nil || queued != 0 {
+		t.Fatalf("queued %d runs on the superseded version, want 0, error %v", queued, err)
+	}
+	var fired models.Run
+	if err := db.Take(&fired, "id = ?", applied.ID).Error; err != nil || fired.RunTriggersFiredAt == nil {
+		t.Fatalf("the source's triggers are not marked fired: %v", err)
 	}
 }
 

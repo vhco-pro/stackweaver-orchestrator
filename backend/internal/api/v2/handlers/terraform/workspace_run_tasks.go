@@ -3,10 +3,12 @@
 package terraform
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -99,10 +101,21 @@ func formatWorkspaceTask(wt *models.WorkspaceTask) jsonapi.Resource[WorkspaceTas
 	}
 }
 
+// hasWorkspaceRunTaskAccess is the run-task permission rule of one workspace, shared by the workspace
+// task routes and the organization task documents. Org owners pass via the IsOrgOwner fallback
+// (CheckWorkspacePermission has no owners bypass).
+func hasWorkspaceRunTaskAccess(ctx context.Context, rbacService *rbac.Service, userID uuid.UUID, ws *models.Workspace, organizationID uuid.UUID, perm rbac.Permission) bool {
+	ok, err := rbacService.CheckWorkspacePermission(ctx, userID, ws.ID, perm, ws.ProjectID)
+	if err == nil && ok {
+		return true
+	}
+	owner, err := rbacService.IsOrgOwner(ctx, userID, organizationID)
+	return err == nil && owner
+}
+
 // authWorkspace checks run-task access on a workspace: write requires the run_tasks permission
 // (granted by workspace admin access, project maintain or admin access, the project WorkspaceRunTasks
-// bit, or the workspace RunTasks bit), read requires workspace read. Org owners pass via the IsOrgOwner fallback
-// (CheckWorkspacePermission has no owners bypass).
+// bit, or the workspace RunTasks bit), read requires workspace read.
 func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID string, write bool, missing string) (*models.Workspace, bool) {
 	user, err := h.authService.GetUserFromContext(c)
 	if err != nil {
@@ -118,11 +131,7 @@ func (h *WorkspaceRunTaskHandlerV2) authWorkspace(c *gin.Context, workspaceID st
 	if write {
 		perm = rbac.PermissionRunTasks
 	}
-	ok, err := h.rbacService.CheckWorkspacePermission(c.Request.Context(), user.ID, ws.ID, perm, ws.ProjectID)
-	if err == nil && ok {
-		return ws, true
-	}
-	if owner, oerr := h.rbacService.IsOrgOwner(c.Request.Context(), user.ID, ws.Project.OrganizationID); oerr == nil && owner {
+	if hasWorkspaceRunTaskAccess(c.Request.Context(), h.rbacService, user.ID, ws, ws.Project.OrganizationID, perm) {
 		return ws, true
 	}
 	apierror.RefuseInProject(c, h.rbacService, user.ID, ws.ProjectID, "You do not have permission to manage this workspace's run tasks", missing)

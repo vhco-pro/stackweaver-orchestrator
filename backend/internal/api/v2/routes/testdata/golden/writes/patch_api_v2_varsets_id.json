@@ -45,6 +45,25 @@
               "type": "string",
               "description": "Optional. A nonempty ID must match the variable set ID in the URL or the API returns HTTP 400."
             },
+            "meta": {
+              "type": "object",
+              "properties": {
+                "expected-project-ids": {
+                  "type": "array",
+                  "description": "The project IDs seen before editing. When sent, with or without the projects relationship, the server returns HTTP 409 if the current IDs differ.",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "expected-workspace-ids": {
+                  "type": "array",
+                  "description": "The workspace IDs seen before editing. When sent, with or without the workspaces relationship, the server returns HTTP 409 if the current IDs differ.",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
             "relationships": {
               "type": "object",
               "properties": {

@@ -163,6 +163,25 @@ func TestRegistryProviderListPagingHidesPrivateProviders(t *testing.T) {
 			t.Errorf("member %s: %d providers and next_offset %d, want one provider and a next page at 1", path, len(page.Providers), page.Meta.NextOffset)
 		}
 	}
+
+	t.Run("unpublished providers do not consume page slots", func(t *testing.T) {
+		draft := &models.Provider{
+			OrganizationID: org.ID, Name: prefix + "-draft", RegistryName: "private", Namespace: org.Name,
+			CreatedAt: time.Now().Add(time.Hour),
+		}
+		if err := db.Create(draft).Error; err != nil {
+			t.Fatalf("creating an unpublished provider: %v", err)
+		}
+		for _, path := range []string{
+			fmt.Sprintf("/v1/providers/%s?limit=2", org.Name),
+			fmt.Sprintf("/v1/providers/search?q=%s&namespace=%s&limit=2", prefix, org.Name),
+		} {
+			page := getProviderPage(t, router, path, member.ID.String())
+			if len(page.Providers) != 2 || page.Meta.NextOffset != 0 {
+				t.Errorf("%s: providers %v, next offset %d, want both published providers and no next page", path, page.Providers, page.Meta.NextOffset)
+			}
+		}
+	})
 }
 
 // TestRegistryModuleListPagingHidesOtherOrganizations: modules are private to their organization, so
