@@ -36,10 +36,10 @@ func TestProjectUsesInstanceRelationshipsAndSafeFields(t *testing.T) {
 		t.Fatalf("unexpected projected counts: %+v", graph)
 	}
 	for _, link := range graph.InstanceEdges {
-		if link.Target == "terraform_data.gateway" && (link.Source != `terraform_data.app["api"]` || link.Scope != "") {
+		if link.Source == "terraform_data.gateway" && (link.Target != `terraform_data.app["api"]` || link.Scope != "") {
 			t.Fatalf("gateway must depend on its exact instance: %+v", link)
 		}
-		if link.Target == "terraform_data.monitor" && link.Scope != "configuration" {
+		if link.Source == "terraform_data.monitor" && link.Scope != "configuration" {
 			t.Fatalf("unindexed dependency must carry its scope: %+v", link)
 		}
 	}
@@ -64,7 +64,9 @@ func TestProjectRetainsCommonModuleContextAndProviderGrouping(t *testing.T) {
 	    {"mode":"managed","type":"aws_subnet","name":"public","provider":"provider[\"registry.terraform.io/hashicorp/aws\"]","instances":[{"attributes":{"id":"subnet-abc","vpc_id":"vpc-012"},"dependencies":["aws_vpc.main"]}]},
 	    {"module":"module.cluster[\"east\"].module.jobs","mode":"managed","type":"terraform_data","name":"worker","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{"dependencies":["module.cluster.module.queue.terraform_data.work"]}]},
 	    {"module":"module.cluster[\"east\"].module.queue[1]","mode":"managed","type":"terraform_data","name":"work","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{}]},
-	    {"module":"module.cluster[\"east\"].module.queue[2]","mode":"managed","type":"terraform_data","name":"work","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{}]},
+	    {"module":"module.cluster[\"east\"].module.jobs","mode":"managed","type":"terraform_data","name":"unsure","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{"dependencies":["module.cluster.module.store.terraform_data.work"]}]},
+	    {"module":"module.cluster[\"east\"].module.store[1]","mode":"managed","type":"terraform_data","name":"work","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{}]},
+	    {"module":"module.cluster[\"east\"].module.store[2]","mode":"managed","type":"terraform_data","name":"work","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{}]},
 	    {"module":"module.cluster[\"west\"].module.queue[1]","mode":"managed","type":"terraform_data","name":"work","provider":"provider[\"terraform.io/builtin/terraform\"]","instances":[{}]}
 	  ]}`), registry)
 	if err != nil {
@@ -78,15 +80,19 @@ func TestProjectRetainsCommonModuleContextAndProviderGrouping(t *testing.T) {
 		}
 	}
 	for _, link := range graph.InstanceEdges {
-		if strings.HasSuffix(link.Target, "terraform_data.worker") {
+		// The state does not say which of the two stores it needs, so there is no line to either.
+		if strings.HasSuffix(link.Source, "terraform_data.unsure") {
+			t.Fatalf("a dependency on one of two module uses must not be guessed: %+v", link)
+		}
+		if strings.HasSuffix(link.Source, "terraform_data.worker") {
 			upstream++
-			if !strings.HasPrefix(link.Source, `module.cluster["east"].`) || link.Scope != "configuration" {
+			if !strings.HasPrefix(link.Target, `module.cluster["east"].`) || link.Scope != "configuration" {
 				t.Fatalf("wrong module instance: %+v", link)
 			}
 		}
 	}
-	if !grouped || upstream != 2 {
-		t.Fatalf("expected VPC containment and both east queues: grouped=%t, upstream=%d", grouped, upstream)
+	if !grouped || upstream != 1 {
+		t.Fatalf("expected VPC containment and the east queue: grouped=%t, upstream=%d", grouped, upstream)
 	}
 }
 

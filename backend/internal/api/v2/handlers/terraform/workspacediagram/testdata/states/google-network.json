@@ -1,0 +1,294 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.14",
+  "serial": 3,
+  "lineage": "c1c6b0a2-2e55-4a59-8a55-4d2c1a7f9f10",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "google_compute_network",
+      "name": "shop",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "auto_create_subnetworks": false,
+            "id": "projects/shop-example/global/networks/shop",
+            "name": "shop",
+            "project": "shop-example",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-example/global/networks/shop"
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_compute_subnetwork",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "projects/shop-example/regions/europe-west1/subnetworks/web",
+            "ip_cidr_range": "10.50.0.0/24",
+            "name": "web",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-example/global/networks/shop",
+            "region": "europe-west1",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-example/regions/europe-west1/subnetworks/web"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_compute_firewall",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "projects/shop-example/global/firewalls/web",
+            "name": "web",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-example/global/networks/shop",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-example/global/firewalls/web",
+            "target_tags": [
+              "web"
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_compute_router",
+      "name": "shop",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "projects/shop-example/regions/europe-west1/routers/shop",
+            "name": "shop",
+            "network": "https://www.googleapis.com/compute/v1/projects/shop-example/global/networks/shop",
+            "region": "europe-west1",
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-example/regions/europe-west1/routers/shop"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_compute_router_nat",
+      "name": "shop",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop-example/europe-west1/shop/shop",
+            "name": "shop",
+            "router": "shop",
+            "region": "europe-west1"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop",
+            "google_compute_router.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_service_account",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "email": "web@shop-example.iam.gserviceaccount.com",
+            "id": "projects/shop-example/serviceAccounts/web@shop-example.iam.gserviceaccount.com",
+            "name": "projects/shop-example/serviceAccounts/web@shop-example.iam.gserviceaccount.com"
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_compute_instance",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "index_key": "blue",
+          "schema_version": 0,
+          "attributes": {
+            "id": "projects/shop-example/zones/europe-west1-b/instances/web-blue",
+            "name": "web-blue",
+            "network_interface": [
+              {
+                "network": "https://www.googleapis.com/compute/v1/projects/shop-example/global/networks/shop",
+                "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-example/regions/europe-west1/subnetworks/web"
+              }
+            ],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-example/zones/europe-west1-b/instances/web-blue",
+            "service_account": [
+              {
+                "email": "web@shop-example.iam.gserviceaccount.com",
+                "scopes": [
+                  "cloud-platform"
+                ]
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop",
+            "google_compute_subnetwork.web",
+            "google_service_account.web"
+          ]
+        },
+        {
+          "index_key": "green",
+          "schema_version": 0,
+          "attributes": {
+            "id": "projects/shop-example/zones/europe-west1-b/instances/web-green",
+            "name": "web-green",
+            "network_interface": [
+              {
+                "network": "https://www.googleapis.com/compute/v1/projects/shop-example/global/networks/shop",
+                "subnetwork": "https://www.googleapis.com/compute/v1/projects/shop-example/regions/europe-west1/subnetworks/web"
+              }
+            ],
+            "self_link": "https://www.googleapis.com/compute/v1/projects/shop-example/zones/europe-west1-b/instances/web-green",
+            "service_account": [
+              {
+                "email": "web@shop-example.iam.gserviceaccount.com",
+                "scopes": [
+                  "cloud-platform"
+                ]
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop",
+            "google_compute_subnetwork.web",
+            "google_service_account.web"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_sql_database_instance",
+      "name": "shop",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop",
+            "name": "shop",
+            "self_link": "https://sqladmin.googleapis.com/sql/v1beta4/projects/shop-example/instances/shop",
+            "settings": [
+              {
+                "ip_configuration": [
+                  {
+                    "ipv4_enabled": false,
+                    "private_network": "projects/shop-example/global/networks/shop"
+                  }
+                ],
+                "tier": "db-custom-2-7680"
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_sql_database",
+      "name": "orders",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "projects/shop-example/instances/shop/databases/orders",
+            "instance": "shop",
+            "name": "orders"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_compute_network.shop",
+            "google_sql_database_instance.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_storage_bucket",
+      "name": "assets",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop-assets-example",
+            "name": "shop-assets-example",
+            "self_link": "https://www.googleapis.com/storage/v1/b/shop-assets-example"
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "google_storage_bucket_iam_member",
+      "name": "assets",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/google\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "bucket": "b/shop-assets-example",
+            "id": "b/shop-assets-example/roles/storage.objectViewer/serviceAccount:web@shop-example.iam.gserviceaccount.com",
+            "member": "serviceAccount:web@shop-example.iam.gserviceaccount.com",
+            "role": "roles/storage.objectViewer"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "google_service_account.web",
+            "google_storage_bucket.assets"
+          ]
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}

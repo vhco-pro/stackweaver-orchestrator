@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/api/pagination"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
@@ -32,8 +33,34 @@ var diagramMappings = sync.OnceValues(mapping.LoadEmbedded)
 // diagramReadTimeout bounds the storage read of one graph; the browser gives up after 12 seconds.
 const diagramReadTimeout = 10 * time.Second
 
-// A replica performs at most one graph-sized read and conversion at a time.
-var diagramSlot = make(chan struct{}, 1)
+// diagramWork holds the organizations a replica is reading and drawing a graph for. One graph each and
+// two in all: an organization cannot keep the others waiting, and two of the largest states with their
+// graphs stay near 150 MiB.
+var diagramWork = organizationSlots{total: 2}
+
+type organizationSlots struct {
+	total int
+	mu    sync.Mutex
+	held  map[uuid.UUID]bool
+}
+
+// acquire takes a slot for an organization without waiting. The caller releases it once.
+func (s *organizationSlots) acquire(organization uuid.UUID) (release func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[organization] || len(s.held) >= s.total {
+		return nil, false
+	}
+	if s.held == nil {
+		s.held = make(map[uuid.UUID]bool)
+	}
+	s.held[organization] = true
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.held, organization)
+	}), true
+}
 
 type diagramResponse struct {
 	Status  string                  `json:"status"`
@@ -174,15 +201,13 @@ func (h *StateVersionHandlerV2) projectDiagram(c *gin.Context, tx *gorm.DB, work
 		return response, true
 	}
 
-	// One slot for every organization on the replica: it covers reading and drawing only, never a
-	// wait for the database or for a client taking the answer.
-	select {
-	case diagramSlot <- struct{}{}:
-	default:
+	// The slot covers reading and drawing only, never a wait for the database or for a client taking
+	// the answer.
+	release, ok := diagramWork.acquire(workspace.Project.OrganizationID)
+	if !ok {
 		diagramUnavailable(c, "diagram-busy", "Diagram is busy")
 		return response, false
 	}
-	release := sync.OnceFunc(func() { <-diagramSlot })
 	defer release()
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), diagramReadTimeout)

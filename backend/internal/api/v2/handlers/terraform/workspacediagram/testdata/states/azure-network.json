@@ -1,0 +1,646 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.14",
+  "serial": 3,
+  "lineage": "5a0d4b1e-8f0f-4d7f-8f21-2f8f3bb1c0a1",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "azurerm_resource_group",
+      "name": "orders",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders",
+            "location": "westeurope",
+            "managed_by": "",
+            "name": "rg-orders",
+            "tags": {
+              "environment": "production"
+            }
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_virtual_network",
+      "name": "main",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "address_space": [
+              "10.40.0.0/16"
+            ],
+            "dns_servers": [],
+            "guid": "7a1f0f8e-5d0c-4a53-9f0b-1c2f6f0a9b11",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders",
+            "location": "westeurope",
+            "name": "vnet-orders",
+            "resource_group_name": "rg-orders",
+            "subnet": [
+              {
+                "address_prefixes": [
+                  "10.40.1.0/24"
+                ],
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-web",
+                "name": "snet-web",
+                "security_group": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkSecurityGroups/nsg-web"
+              },
+              {
+                "address_prefixes": [
+                  "10.40.2.0/24"
+                ],
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-data",
+                "name": "snet-data",
+                "security_group": ""
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_subnet",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "address_prefixes": [
+              "10.40.1.0/24"
+            ],
+            "delegation": [],
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-web",
+            "name": "snet-web",
+            "resource_group_name": "rg-orders",
+            "service_endpoints": [],
+            "virtual_network_name": "vnet-orders"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_subnet",
+      "name": "data",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "address_prefixes": [
+              "10.40.2.0/24"
+            ],
+            "delegation": [],
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-data",
+            "name": "snet-data",
+            "resource_group_name": "rg-orders",
+            "service_endpoints": [
+              "Microsoft.Storage"
+            ],
+            "virtual_network_name": "vnet-orders"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_network_security_group",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkSecurityGroups/nsg-web",
+            "location": "westeurope",
+            "name": "nsg-web",
+            "resource_group_name": "rg-orders",
+            "security_rule": []
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_network_security_rule",
+      "name": "https",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "access": "Allow",
+            "direction": "Inbound",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkSecurityGroups/nsg-web/securityRules/https",
+            "name": "https",
+            "network_security_group_name": "nsg-web",
+            "priority": 100,
+            "protocol": "Tcp",
+            "resource_group_name": "rg-orders",
+            "destination_port_range": "443",
+            "source_address_prefix": "Internet"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_network_security_group.web",
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_subnet_network_security_group_association",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-web",
+            "network_security_group_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkSecurityGroups/nsg-web",
+            "subnet_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-web",
+            "timeouts": null
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_network_security_group.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_public_ip",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "allocation_method": "Static",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/publicIPAddresses/pip-web",
+            "ip_address": "192.0.2.10",
+            "location": "westeurope",
+            "name": "pip-web",
+            "resource_group_name": "rg-orders",
+            "sku": "Standard"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_lb",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "frontend_ip_configuration": [
+              {
+                "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web/frontendIPConfigurations/public",
+                "name": "public",
+                "public_ip_address_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/publicIPAddresses/pip-web",
+                "subnet_id": ""
+              }
+            ],
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web",
+            "location": "westeurope",
+            "name": "lb-web",
+            "private_ip_address": "",
+            "resource_group_name": "rg-orders",
+            "sku": "Standard"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_public_ip.web",
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_lb_backend_address_pool",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "backend_ip_configurations": [],
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web/backendAddressPools/web",
+            "loadbalancer_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web",
+            "name": "web",
+            "virtual_network_id": ""
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_lb.web",
+            "azurerm_public_ip.web",
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_network_interface",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "index_key": 0,
+          "schema_version": 0,
+          "attributes": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-0",
+            "ip_configuration": [
+              {
+                "name": "internal",
+                "private_ip_address": "10.40.1.4",
+                "private_ip_address_allocation": "Dynamic",
+                "public_ip_address_id": "",
+                "subnet_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-web",
+                "primary": true
+              }
+            ],
+            "location": "westeurope",
+            "name": "nic-web-0",
+            "resource_group_name": "rg-orders",
+            "virtual_machine_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-0"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        },
+        {
+          "index_key": 1,
+          "schema_version": 0,
+          "attributes": {
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-1",
+            "ip_configuration": [
+              {
+                "name": "internal",
+                "private_ip_address": "10.40.1.5",
+                "private_ip_address_allocation": "Dynamic",
+                "public_ip_address_id": "",
+                "subnet_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-web",
+                "primary": true
+              }
+            ],
+            "location": "westeurope",
+            "name": "nic-web-1",
+            "resource_group_name": "rg-orders",
+            "virtual_machine_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-1"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_network_interface_backend_address_pool_association",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "index_key": 0,
+          "schema_version": 0,
+          "attributes": {
+            "backend_address_pool_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web/backendAddressPools/web",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-0/ipConfigurations/internal|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web/backendAddressPools/web",
+            "ip_configuration_name": "internal",
+            "network_interface_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-0"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_lb.web",
+            "azurerm_lb_backend_address_pool.web",
+            "azurerm_network_interface.web",
+            "azurerm_public_ip.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        },
+        {
+          "index_key": 1,
+          "schema_version": 0,
+          "attributes": {
+            "backend_address_pool_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web/backendAddressPools/web",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-1/ipConfigurations/internal|/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/loadBalancers/lb-web/backendAddressPools/web",
+            "ip_configuration_name": "internal",
+            "network_interface_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-1"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_lb.web",
+            "azurerm_lb_backend_address_pool.web",
+            "azurerm_network_interface.web",
+            "azurerm_public_ip.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_linux_virtual_machine",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "index_key": 0,
+          "schema_version": 0,
+          "attributes": {
+            "admin_password": null,
+            "admin_username": "azureuser",
+            "computer_name": "vm-web-0",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-0",
+            "identity": [],
+            "location": "westeurope",
+            "name": "vm-web-0",
+            "network_interface_ids": [
+              "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-0"
+            ],
+            "os_disk": [
+              {
+                "caching": "ReadWrite",
+                "disk_size_gb": 30,
+                "name": "osdisk-web-0",
+                "storage_account_type": "Premium_LRS"
+              }
+            ],
+            "private_ip_address": "10.40.1.4",
+            "resource_group_name": "rg-orders",
+            "size": "Standard_B2s"
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "admin_password"
+              }
+            ]
+          ],
+          "dependencies": [
+            "azurerm_network_interface.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        },
+        {
+          "index_key": 1,
+          "schema_version": 0,
+          "attributes": {
+            "admin_password": null,
+            "admin_username": "azureuser",
+            "computer_name": "vm-web-1",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-1",
+            "identity": [],
+            "location": "westeurope",
+            "name": "vm-web-1",
+            "network_interface_ids": [
+              "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/networkInterfaces/nic-web-1"
+            ],
+            "os_disk": [
+              {
+                "caching": "ReadWrite",
+                "disk_size_gb": 30,
+                "name": "osdisk-web-1",
+                "storage_account_type": "Premium_LRS"
+              }
+            ],
+            "private_ip_address": "10.40.1.5",
+            "resource_group_name": "rg-orders",
+            "size": "Standard_B2s"
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "admin_password"
+              }
+            ]
+          ],
+          "dependencies": [
+            "azurerm_network_interface.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_managed_disk",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "index_key": 0,
+          "schema_version": 0,
+          "attributes": {
+            "create_option": "Empty",
+            "disk_size_gb": 64,
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/disks/disk-web-0",
+            "location": "westeurope",
+            "name": "disk-web-0",
+            "resource_group_name": "rg-orders",
+            "storage_account_type": "Premium_LRS"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders"
+          ]
+        },
+        {
+          "index_key": 1,
+          "schema_version": 0,
+          "attributes": {
+            "create_option": "Empty",
+            "disk_size_gb": 64,
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/disks/disk-web-1",
+            "location": "westeurope",
+            "name": "disk-web-1",
+            "resource_group_name": "rg-orders",
+            "storage_account_type": "Premium_LRS"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_virtual_machine_data_disk_attachment",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "index_key": 0,
+          "schema_version": 0,
+          "attributes": {
+            "caching": "ReadOnly",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-0/dataDisks/disk-web-0",
+            "lun": 10,
+            "managed_disk_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/disks/disk-web-0",
+            "virtual_machine_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-0"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_linux_virtual_machine.web",
+            "azurerm_managed_disk.web",
+            "azurerm_network_interface.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        },
+        {
+          "index_key": 1,
+          "schema_version": 0,
+          "attributes": {
+            "caching": "ReadOnly",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-1/dataDisks/disk-web-1",
+            "lun": 10,
+            "managed_disk_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/disks/disk-web-1",
+            "virtual_machine_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Compute/virtualMachines/vm-web-1"
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_linux_virtual_machine.web",
+            "azurerm_managed_disk.web",
+            "azurerm_network_interface.web",
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.web",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_storage_account",
+      "name": "orders",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "account_kind": "StorageV2",
+            "account_replication_type": "LRS",
+            "account_tier": "Standard",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Storage/storageAccounts/stordersexample",
+            "location": "westeurope",
+            "name": "stordersexample",
+            "network_rules": [
+              {
+                "bypass": [
+                  "AzureServices"
+                ],
+                "default_action": "Deny",
+                "ip_rules": [],
+                "virtual_network_subnet_ids": [
+                  "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Network/virtualNetworks/vnet-orders/subnets/snet-data"
+                ]
+              }
+            ],
+            "primary_access_key": "",
+            "resource_group_name": "rg-orders"
+          },
+          "sensitive_attributes": [
+            [
+              {
+                "type": "get_attr",
+                "value": "primary_access_key"
+              }
+            ]
+          ],
+          "dependencies": [
+            "azurerm_resource_group.orders",
+            "azurerm_subnet.data",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "azurerm_storage_container",
+      "name": "exports",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/azurerm\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "container_access_type": "private",
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Storage/storageAccounts/stordersexample/blobServices/default/containers/exports",
+            "name": "exports",
+            "storage_account_id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-orders/providers/Microsoft.Storage/storageAccounts/stordersexample",
+            "storage_account_name": ""
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "azurerm_resource_group.orders",
+            "azurerm_storage_account.orders",
+            "azurerm_subnet.data",
+            "azurerm_virtual_network.main"
+          ]
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}

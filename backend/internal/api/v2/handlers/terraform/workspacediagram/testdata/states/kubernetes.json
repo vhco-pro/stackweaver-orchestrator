@@ -1,0 +1,194 @@
+{
+  "version": 4,
+  "terraform_version": "1.13.14",
+  "serial": 3,
+  "lineage": "f2f1f7c8-0a43-4b0b-9a4b-0b9c7d3c2e55",
+  "outputs": {},
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "kubernetes_namespace_v1",
+      "name": "shop",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/kubernetes\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop",
+            "metadata": [
+              {
+                "generate_name": "",
+                "labels": {},
+                "name": "shop"
+              }
+            ]
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "kubernetes_config_map_v1",
+      "name": "shop",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/kubernetes\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "data": {
+              "LOG_LEVEL": "info"
+            },
+            "id": "shop/shop",
+            "metadata": [
+              {
+                "generate_name": "",
+                "generation": 1,
+                "labels": {
+                  "app": "shop"
+                },
+                "name": "shop",
+                "namespace": "shop"
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "kubernetes_namespace_v1.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "kubernetes_deployment_v1",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/kubernetes\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop/web",
+            "metadata": [
+              {
+                "generate_name": "",
+                "generation": 1,
+                "labels": {
+                  "app": "shop"
+                },
+                "name": "web",
+                "namespace": "shop"
+              }
+            ],
+            "spec": [
+              {
+                "replicas": "2"
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "kubernetes_config_map_v1.shop",
+            "kubernetes_namespace_v1.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "kubernetes_service_v1",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/kubernetes\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop/web",
+            "metadata": [
+              {
+                "generate_name": "",
+                "generation": 1,
+                "labels": {
+                  "app": "shop"
+                },
+                "name": "web",
+                "namespace": "shop"
+              }
+            ],
+            "spec": [
+              {
+                "type": "ClusterIP"
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "kubernetes_config_map_v1.shop",
+            "kubernetes_deployment_v1.web",
+            "kubernetes_namespace_v1.shop"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "kubernetes_ingress_v1",
+      "name": "web",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/kubernetes\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop/web",
+            "metadata": [
+              {
+                "generate_name": "",
+                "generation": 1,
+                "labels": {
+                  "app": "shop"
+                },
+                "name": "web",
+                "namespace": "shop"
+              }
+            ],
+            "spec": [
+              {
+                "ingress_class_name": "nginx"
+              }
+            ]
+          },
+          "sensitive_attributes": [],
+          "dependencies": [
+            "kubernetes_config_map_v1.shop",
+            "kubernetes_deployment_v1.web",
+            "kubernetes_namespace_v1.shop",
+            "kubernetes_service_v1.web"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "kubernetes_cluster_role_v1",
+      "name": "reader",
+      "provider": "provider[\"registry.opentofu.org/hashicorp/kubernetes\"]",
+      "instances": [
+        {
+          "schema_version": 0,
+          "attributes": {
+            "id": "shop-reader",
+            "metadata": [
+              {
+                "generate_name": "",
+                "labels": {},
+                "name": "shop-reader"
+              }
+            ]
+          },
+          "sensitive_attributes": []
+        }
+      ]
+    }
+  ],
+  "check_results": null
+}
