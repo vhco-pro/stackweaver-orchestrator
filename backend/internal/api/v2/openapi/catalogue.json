@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "afd52d2f2c440958b9704a009c48cb1994c420d5a688352e7c514117e2d19685",
+  "fingerprint": "8263a1ecbd76a8a2a6b24fa6048695f56f773d821a1e26ca1e0301d5e22e3619",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -4646,6 +4646,25 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-preparation-tools",
+      "method": "GET",
+      "path": "/api/v2/preparation-tools",
+      "summary": "GET /api/v2/preparation-tools",
+      "inputs": [],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/preparation-tools-collection"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-projects-id",
       "method": "GET",
       "path": "/api/v2/projects/{id}",
@@ -6517,6 +6536,32 @@
       "effect": "read"
     },
     {
+      "key": "get-api-v2-workspaces-id-preparation",
+      "method": "GET",
+      "path": "/api/v2/workspaces/{id}/preparation",
+      "summary": "GET /api/v2/workspaces/:id/preparation",
+      "inputs": [
+        {
+          "name": "id",
+          "in": "path",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "response": {
+        "status": 200,
+        "media-type": "application/json",
+        "schema": {
+          "$ref": "#/schemas/workspace-preparation-response"
+        }
+      },
+      "pagination": [],
+      "credentials": [
+        "api-token"
+      ],
+      "effect": "read"
+    },
+    {
       "key": "get-api-v2-workspaces-id-relationships-team-access",
       "method": "GET",
       "path": "/api/v2/workspaces/{id}/relationships/team-access",
@@ -7929,6 +7974,16 @@
       "reason": "no recorded success"
     },
     {
+      "method": "GET",
+      "path": "/api/v2/preparations/{id}",
+      "reason": "no recorded success"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/preparations/{id}/output",
+      "reason": "no recorded success"
+    },
+    {
       "method": "DELETE",
       "path": "/api/v2/projects/{id}",
       "reason": "not a read"
@@ -8656,6 +8711,11 @@
     {
       "method": "POST",
       "path": "/api/v2/workspaces/{id}/notification-configurations",
+      "reason": "not a read"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v2/workspaces/{id}/preparation",
       "reason": "not a read"
     },
     {
@@ -20392,6 +20452,104 @@
         }
       }
     },
+    "preparation-tools-collection": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "languages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "command": {
+                          "type": "string"
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "image": {
+                          "type": "string"
+                        },
+                        "language": {
+                          "type": "string"
+                        },
+                        "package-manager": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "mark": {
+                    "type": "string"
+                  },
+                  "markers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "needs-own-settings": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "pagination": {
+              "type": "object",
+              "properties": {
+                "current-page": {
+                  "type": "integer"
+                },
+                "next-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "page-size": {
+                  "type": "integer"
+                },
+                "prev-page": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-count": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "total-pages": {
+                  "type": "integer",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "projects-collection": {
       "type": "object",
       "properties": {
@@ -27190,6 +27348,48 @@
                   "nullable": true
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "workspace-preparation-response": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string"
+                },
+                "directory": {
+                  "type": "string"
+                },
+                "language": {
+                  "type": "string"
+                },
+                "resolved-command": {
+                  "type": "string"
+                },
+                "resolved-image": {
+                  "type": "string"
+                },
+                "run-image-id": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                }
+              }
+            },
+            "id": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
             }
           }
         }

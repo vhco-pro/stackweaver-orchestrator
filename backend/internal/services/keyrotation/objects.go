@@ -133,7 +133,7 @@ func visitObjects(ctx context.Context, store storage.Client, visit func(string, 
 					if schema.UnsealedObject(object.Key) {
 						continue
 					}
-					suspect, err := canBeSealed(ctx, store, object.Key)
+					suspect, err := canBeSealed(ctx, store, kind, object.Key)
 					if err != nil {
 						return fmt.Errorf("reading object %s: %w", object.Key, err)
 					}
@@ -154,6 +154,46 @@ func visitObjects(ctx context.Context, store storage.Client, visit func(string, 
 	return nil
 }
 
+// countObjectKeys counts named keys from object headers. The empty key counts
+// objects that look sealed and leave their key unknown.
+func countObjectKeys(ctx context.Context, db *gorm.DB, store storage.Client) (map[string]int, error) {
+	givenUp, err := givenUpValues(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int)
+	err = visitObjects(ctx, store, func(kind string, object storage.ObjectInfo) error {
+		id, err := objectKeyID(ctx, store, object.Key)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading object %s: %w", object.Key, err)
+		}
+		if id == "" {
+			sealed, err := canBeSealed(ctx, store, kind, object.Key)
+			if err != nil {
+				return fmt.Errorf("reading object %s: %w", object.Key, err)
+			}
+			if !sealed {
+				return nil
+			}
+		}
+		if forgotten, ok := givenUp[objectLocation(object.Key)]; ok {
+			digest, err := objectDigest(ctx, store, object.Key)
+			if errors.Is(err, storage.ErrNotFound) || err == nil && bytes.Equal(forgotten, digest) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("reading object %s: %w", object.Key, err)
+			}
+		}
+		counts[id]++
+		return nil
+	})
+	return counts, err
+}
+
 // objectAttempts is how often a pass reads an object again that changed under it.
 const objectAttempts = 3
 
@@ -171,6 +211,8 @@ func (p *pass) reencryptObject(ctx context.Context, kind string, object storage.
 	if err != nil {
 		return fmt.Errorf("reading object %s: %w", object.Key, err)
 	}
+	// Use the kind's format limit. SealRule.MaxBytes governs new writes through
+	// the sealed client, while this pass streams existing objects through the raw store.
 	limit, _ := schema.SealedObjectLimit(kind)
 	if object.Size > int64(crypto.SealedSize(limit)) {
 		p.fail(object.Key, "it is larger than any object of its kind")
@@ -344,7 +386,7 @@ func objectKeyID(ctx context.Context, store storage.Client, key string) (string,
 
 // canBeSealed reports whether an object starts like a sealed one, which is always base64 text or an
 // envelope.
-func canBeSealed(ctx context.Context, store storage.Client, key string) (bool, error) {
+func canBeSealed(ctx context.Context, store storage.Client, kind, key string) (bool, error) {
 	body, err := store.GetStream(ctx, key)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
@@ -356,6 +398,9 @@ func canBeSealed(ctx context.Context, store storage.Client, key string) (bool, e
 	start, err := io.ReadAll(io.LimitReader(body, 4096))
 	if err != nil || len(start) == 0 {
 		return false, err
+	}
+	if kind == "legacy state" && string(start) == "null" {
+		return false, nil // a valid unsealed state document
 	}
 	if crypto.IsSealedEnvelope(string(start)) {
 		return true, nil

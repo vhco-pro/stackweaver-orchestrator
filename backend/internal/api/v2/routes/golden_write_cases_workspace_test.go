@@ -164,6 +164,16 @@ func init() {
 			},
 		},
 		writeCase{
+			route: "PATCH /api/v2/workspaces/:id/preparation",
+			prepare: func(t *testing.T, w *writeRun) *http.Request {
+				// A tool needs a working directory that the preparation writes.
+				w.mustSend(t, w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/workspaces/:id"),
+					document("workspaces", map[string]any{"working-directory": "cdktf.out/stacks/network"})))
+				return w.jsonRequest(t, http.MethodPatch, w.path("/api/v2/workspaces/:id/preparation"),
+					document("workspace-preparation", map[string]any{"tool": "cdk-terrain", "directory": "", "command": "npm ci && npx cdktn synth"}))
+			},
+		},
+		writeCase{
 			// The body is optional and is not a JSON:API document: go-tfe sends the reason bare.
 			route: "POST /api/v2/workspaces/:id/actions/lock",
 			prepare: func(t *testing.T, w *writeRun) *http.Request {

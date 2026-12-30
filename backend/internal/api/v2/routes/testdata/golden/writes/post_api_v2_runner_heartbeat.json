@@ -88,6 +88,10 @@
         "workspace_id": "\u003cid\u003e",
         "workspace_name": "analytics-warehouse"
       }
+    ],
+    "toolchain_digests": [
+      "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+      "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
     ]
   },
   "response_variants": [
@@ -102,7 +106,11 @@
           "mutation-recovery-v1",
           "playbook-snapshot"
         ],
-        "pending_jobs": []
+        "pending_jobs": [],
+        "toolchain_digests": [
+          "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+          "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
+        ]
       },
       "response_null_types": {
         "properties": {
@@ -161,7 +169,11 @@
           "mutation-recovery-v1",
           "playbook-snapshot"
         ],
-        "pending_jobs": []
+        "pending_jobs": [],
+        "toolchain_digests": [
+          "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+          "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
+        ]
       }
     }
   ]

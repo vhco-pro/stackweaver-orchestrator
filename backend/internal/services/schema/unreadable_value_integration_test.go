@@ -18,6 +18,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/storage"
 	"github.com/michielvha/stackweaver/core/storage/storagetest"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -153,4 +154,39 @@ func TestFirstStartDoesNotDependOnOneUnreadableValue(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A preparation can already own a captured source while its configuration version is still fetching.
+func TestFirstStartChecksThePreparationSource(t *testing.T) {
+	db := throwaway(t)
+	require.NoError(t, Migrate(t.Context(), db, Options{}))
+	w := seedWorld(t, db)
+	cv := models.ConfigurationVersion{WorkspaceID: w.workspace, Status: models.ConfigurationVersionStatusFetching, Source: "tfe-vcs"}
+	require.NoError(t, db.Create(&cv).Error)
+	key := models.ConfigurationCaptureKey(cv.ID, uuid.NewString())
+	require.NoError(t, db.Create(&models.Preparation{ConfigurationVersionID: &cv.ID, SourceArchiveKey: key}).Error)
+	ring, err := crypto.NewKeyring(bytes.Repeat([]byte{1}, 32))
+	require.NoError(t, err)
+	store := storagetest.NewMemory()
+	opts := Options{StateCrypto: ring, OpenObjectStore: func(context.Context) (storage.Client, error) {
+		return store, nil
+	}}
+
+	err = Migrate(t.Context(), db, opts)
+	require.ErrorContains(t, err, "the object store did not return the object")
+	require.ErrorContains(t, err, key)
+
+	sealed, err := ring.EncryptAtRest([]byte("captured CDK source"))
+	require.NoError(t, err)
+	require.NoError(t, store.Put(t.Context(), key, sealed))
+
+	wrong, err := crypto.NewKeyring(bytes.Repeat([]byte{2}, 32))
+	require.NoError(t, err)
+	opts.StateCrypto = wrong
+	err = Migrate(t.Context(), db, opts)
+	require.ErrorIs(t, err, repository.ErrEncryptionKeyRefused)
+	require.ErrorContains(t, err, key)
+
+	opts.StateCrypto = ring
+	require.NoError(t, Migrate(t.Context(), db, opts))
 }

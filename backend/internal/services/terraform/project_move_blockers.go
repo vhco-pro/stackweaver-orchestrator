@@ -82,17 +82,33 @@ func projectMoveBlockers(db *gorm.DB, proposed *models.Workspace, allowedRegistr
 			out = append(out, ProjectMoveBlocker{"run-image", "Select a run image from a registry allowed by this installation."})
 		}
 	}
-	var run, snapshot, hold bool
+	if imageID := proposed.PreparationRunImageID; imageID != nil {
+		var image models.RunImage
+		err := db.Take(&image, "id = ? AND organization_id = ? AND kind = ?", *imageID, orgID, models.RunImageKindTofu).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			out = append(out, ProjectMoveBlocker{"preparation-image", "Select a preparation image available in this organization."})
+		case err != nil:
+			return nil, fmt.Errorf("reading the preparation image: %w", err)
+		case !settings.RegistryAllowed(image.Image, allowedRegistries):
+			out = append(out, ProjectMoveBlocker{"preparation-image", "Select a preparation image from a registry allowed by this installation."})
+		}
+	}
+	var run, snapshot, preparing, hold bool
+	endedItems := []string{models.WorkItemStatusCompleted, models.WorkItemStatusFailed, models.WorkItemStatusCanceled}
 	err = db.Raw(`SELECT
 		EXISTS (SELECT 1 FROM runs WHERE workspace_id = ? AND status NOT IN ?),
 		EXISTS (SELECT 1 FROM work_items JOIN runs ON runs.id = work_items.run_id
 			WHERE runs.workspace_id = ? AND work_items.kind = ? AND work_items.status NOT IN ?
 			AND `+repository.LiveScopeSQL("work_items", "work_items")+`),
+		EXISTS (SELECT 1 FROM work_items JOIN runs ON runs.id = work_items.run_id
+			WHERE runs.workspace_id = ? AND work_items.kind = ? AND work_items.status NOT IN ?
+			AND `+repository.LiveScopeSQL("work_items", "work_items")+`),
 		EXISTS (SELECT 1 FROM runner_mutation_attempts WHERE workspace_id = ? AND settled_at IS NULL)`,
 		proposed.ID, models.FinalRunStatuses(),
-		proposed.ID, models.WorkItemConfigurationSnapshot,
-		[]string{models.WorkItemStatusCompleted, models.WorkItemStatusFailed, models.WorkItemStatusCanceled},
-		proposed.ID).Row().Scan(&run, &snapshot, &hold)
+		proposed.ID, models.WorkItemConfigurationSnapshot, endedItems,
+		proposed.ID, models.WorkItemConfigurationPrepare, endedItems,
+		proposed.ID).Row().Scan(&run, &snapshot, &preparing, &hold)
 	if err != nil {
 		return nil, fmt.Errorf("checking unfinished workspace work: %w", err)
 	}
@@ -106,6 +122,9 @@ func projectMoveBlockers(db *gorm.DB, proposed *models.Workspace, allowedRegistr
 	}
 	if snapshot {
 		out = append(out, ProjectMoveBlocker{"unfinished-snapshot", "Wait for the configuration snapshot to finish before moving the workspace."})
+	}
+	if preparing {
+		out = append(out, ProjectMoveBlocker{"unfinished-preparation", "Wait for the preparation to finish before moving the workspace."})
 	}
 	if hold {
 		out = append(out, ProjectMoveBlocker{"state-write-hold", "Settle the workspace's state-writing hold before moving it."})

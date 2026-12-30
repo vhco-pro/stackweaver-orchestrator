@@ -51,9 +51,14 @@ func TestEngines_OfferOnlyTheDeclaredEngines(t *testing.T) {
 			t.Fatalf("register %v: %d (%s)", engines, rec.Code, rec.Body.String())
 		}
 		var resp struct {
-			RunnerID string `json:"runner_id"`
+			RunnerID         string   `json:"runner_id"`
+			ToolchainDigests []string `json:"toolchain_digests"`
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+		// A registration names the toolchain copies to keep, one for each C library.
+		if len(resp.ToolchainDigests) != 2 {
+			t.Errorf("toolchain digests %v at registration, want two", resp.ToolchainDigests)
+		}
 		var runner models.Runner
 		if err := f.db.First(&runner, "id = ?", resp.RunnerID).Error; err != nil {
 			t.Fatal(err)

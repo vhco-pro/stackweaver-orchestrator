@@ -131,6 +131,17 @@ func TestProjectMoveBlockers(t *testing.T) {
 		}},
 		{name: "disallowed image registry", prepare: func(_ *testing.T, w *models.Workspace) { withImage(w) }, want: []string{"run-image"}},
 		{name: "missing image", prepare: func(_ *testing.T, w *models.Workspace) { w.RunImageID = &unknown }, want: []string{"run-image"}},
+		{name: "preparation image of a disallowed registry", prepare: func(_ *testing.T, w *models.Workspace) {
+			w.PreparationTool, w.PreparationRunImageID = "cdk-terrain", &image.ID
+		}, want: []string{"preparation-image"}},
+		{name: "missing preparation image", prepare: func(_ *testing.T, w *models.Workspace) {
+			w.PreparationTool, w.PreparationRunImageID = "cdk-terrain", &unknown
+		}, want: []string{"preparation-image"}},
+		{name: "active preparation of a canceled run", prepare: func(t *testing.T, w *models.Workspace) {
+			run := &models.Run{WorkspaceID: w.ID, Status: models.RunStatusCancelled}
+			create(t, run)
+			create(t, &models.WorkItem{Kind: models.WorkItemConfigurationPrepare, OrganizationID: org.ID, RunID: &run.ID})
+		}, want: []string{"unfinished-preparation"}},
 		{name: "repository connection limited to the source", prepare: func(t *testing.T, w *models.Workspace) {
 			w.VCSConnectionID = &limitedConnection(t, source).ID
 		}, want: []string{"vcs-connection"}},

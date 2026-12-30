@@ -64,6 +64,8 @@ type RunHandlerV2 struct {
 	// orgResolver answers the org wall's membership questions for POST /runs, whose
 	// target org arrives in the request body and so is invisible to the wall (#806).
 	orgResolver middleware.OrgResolver
+	// preparations reads the preparation a run's configuration version has; nil reads none.
+	preparations *repository.PreparationRepository
 }
 
 func NewRunHandlerV2(
@@ -1342,6 +1344,9 @@ func (h *RunHandlerV2) Get(c *gin.Context) {
 	res := h.runResource(c, run, runTaskStageRelationship(stageIDs))
 	res.Attributes.HasChanges = hasChanges
 	res.Attributes.Variables = runVariableKeyList(keys)
+	if !h.linkPreparation(c, run, &res) {
+		return
+	}
 	if isCloudIntegration(c.GetHeader("X-Terraform-Integration")) {
 		waiting, err := stageRepo.AwaitsOverride(run.ID)
 		if err != nil {
@@ -2664,3 +2669,24 @@ func AutoCancelSupersededSpeculativeRuns(runRepo *repository.RunRepository, vers
 }
 
 func (h *RunHandlerV2) SetStateService(s *state.Service) { h.stateService = s }
+
+// linkPreparation adds the relationship to the preparation of the run's configuration version. It answers
+// a failure itself and reports whether the response can be written.
+func (h *RunHandlerV2) linkPreparation(c *gin.Context, run *models.Run, res *jsonapi.Resource[RunAttributes]) bool {
+	relationships, ok := res.Relationships.(RunRelationships)
+	if !ok || h.preparations == nil || run.ConfigurationVersionID == nil {
+		return true
+	}
+	p, err := h.preparations.GetByConfigurationVersion(c.Request.Context(), *run.ConfigurationVersionID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true
+	}
+	if err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return false
+	}
+	link := jsonapi.ToOne(p.ID, "preparations")
+	relationships.Preparation = &link
+	res.Relationships = relationships
+	return true
+}

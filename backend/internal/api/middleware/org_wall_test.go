@@ -40,6 +40,7 @@ func (f *fakeResolver) ByOrgMembershipID(string) (uuid.UUID, error)          { r
 func (f *fakeResolver) ByProjectID(string) (uuid.UUID, error)                { return f.resolve() }
 func (f *fakeResolver) ByWorkspaceID(string) (uuid.UUID, error)              { return f.resolve() }
 func (f *fakeResolver) ByRunID(string) (uuid.UUID, error)                    { return f.resolve() }
+func (f *fakeResolver) ByPreparationID(string) (uuid.UUID, error)            { return f.resolve() }
 func (f *fakeResolver) ByRunTriggerID(string) (uuid.UUID, error)             { return f.resolve() }
 func (f *fakeResolver) ByNotificationConfigID(string) (uuid.UUID, error)     { return f.resolve() }
 func (f *fakeResolver) ByChangeRequestID(string) (uuid.UUID, error)          { return f.resolve() }
@@ -304,6 +305,10 @@ func TestOrgWall_ResolveNotFoundReturns404(t *testing.T) {
 func TestOrgWall_VarsetAnswersAsMissing(t *testing.T) {
 	org, user := uuid.New(), uuid.New()
 	for _, kind := range []string{models.APIKeyKindJob, models.APIKeyKindHosted, models.APIKeyKindStateRecovery, models.APIKeyKindUser} {
+		want := http.StatusNotFound
+		if kind == models.APIKeyKindJob {
+			want = http.StatusForbidden // refused before the set is looked up
+		}
 		for name, resolver := range map[string]*fakeResolver{
 			"existing": {org: org},
 			"missing":  {err: gorm.ErrRecordNotFound},
@@ -312,8 +317,8 @@ func TestOrgWall_VarsetAnswersAsMissing(t *testing.T) {
 				if code := runWall(t, wallTestCase{
 					route: "/api/v2/varsets/:id/relationships/vars", reqPath: "/api/v2/varsets/varset-1/relationships/vars",
 					method: method, tokenKind: kind, tokenOrgID: &org, userID: &user, resolver: resolver,
-				}); code != http.StatusNotFound {
-					t.Errorf("%s token, %s on a %s set = %d, want 404", kind, method, name, code)
+				}); code != want {
+					t.Errorf("%s token, %s on a %s set = %d, want %d", kind, method, name, code, want)
 				}
 			}
 		}

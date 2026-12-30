@@ -688,6 +688,21 @@ func TestWebhookCapture_PullRequestsFromForksStartNoRun(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a workspace whose configuration a tool generates", func(t *testing.T) {
+		f.reset(t)
+		settings := models.Workspace{PreparationTool: "cdk-terrain", WorkingDirectory: "cdktf.out/stacks/network"}
+		if err := f.db.Model(&models.Workspace{}).Where("id = ?", f.wsApp.ID).Updates(settings).Error; err != nil {
+			t.Fatal(err)
+		}
+		f.github(t, "pull_request", fromRepo(map[string]any{"full_name": "contributor/infra"}))
+		if got := len(f.pairs(t, f.wsApp)); got != 0 {
+			t.Errorf("a pull request from a fork created %d runs, want none", got)
+		}
+		f.github(t, "pull_request", fromRepo(map[string]any{"full_name": f.repo}))
+		if got := len(f.pairs(t, f.wsApp)); got != 1 {
+			t.Errorf("a pull request from the repository itself created %d runs, want 1", got)
+		}
+	})
 	t.Run("the same repository in another letter case", func(t *testing.T) {
 		f.reset(t)
 		f.github(t, "pull_request", fromRepo(map[string]any{"full_name": strings.ToUpper(f.repo)}))

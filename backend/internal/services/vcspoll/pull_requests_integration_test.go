@@ -219,9 +219,27 @@ func TestPollKeepsCompletedPullRevisionWhenLeaseExpires(t *testing.T) {
 // A pull request from a fork plans nothing, when it opens and when it is updated, beside one from the
 // repository itself that does.
 func TestPollIgnoresPullRequestsFromForks(t *testing.T) {
+	pollForks(t, models.Workspace{})
+}
+
+// The same holds for a workspace whose configuration a tool generates, which matches by its prepare
+// directory.
+func TestPollIgnoresPullRequestsFromForksForAPreparedWorkspace(t *testing.T) {
+	pollForks(t, models.Workspace{
+		PreparationTool: "cdk-terrain", PreparationDirectory: "infra", WorkingDirectory: "infra/cdktf.out/stacks/network",
+	})
+}
+
+func pollForks(t *testing.T, settings models.Workspace) {
+	t.Helper()
 	onEachProvider(t, func(t *testing.T, remote *remote) {
 		db, repo := testDB(t), repoName()
 		f := newTenant(t, db, repo)
+		if settings.PreparationTool != "" {
+			if err := db.Model(&f.workspace).Updates(settings).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
 		g := newRig(t, db, remote, f)
 		remote.push(repo, "main", sha(repo+"1"), "ahead")
 		g.tick(t)

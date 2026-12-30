@@ -358,6 +358,7 @@ var physicalTombstoneReads = map[string]map[string]string{
 		"work_items": "The read only orders runs that wait, and a delete cancels their waiting work items.",
 	},
 	"core/repository/run.go:runUnstartable": {
+		"work_items":  "The condition judges a run that waits, and a delete cancels its waiting work items.",
 		"agent_pools": "The condition judges a run that waits, and a delete ends the waiting runs of its workspaces.",
 		"workspaces":  "The condition judges a run that waits, and a delete ends the waiting runs of its workspaces.",
 		"projects":    "The condition judges a run that waits, and a delete ends the waiting runs of its workspaces.",

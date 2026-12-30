@@ -19,6 +19,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -127,6 +128,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		placement         models.JobPlacement
 		authorize         func() bool
 		planRun           *models.Run
+		prepare           *models.WorkItem // set for a prepare item
 	)
 	metadata := map[string]any{}
 	limits := settings.RunTimeoutLimits(os.Getenv)
@@ -163,6 +165,9 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		recovery, active = item.ClaimRecovery, item.Status == models.WorkItemStatusRunning
 		target, placement = &models.WorkItem{ID: item.ID}, item.Placement
 		authorize = func() bool { return h.authorizeRunnerForWorkItem(c, item, true) }
+		if item.Kind == models.WorkItemConfigurationPrepare {
+			prepare = item
+		}
 	case strings.HasPrefix(jobID, "run-"):
 		if err := repository.LockRunnerMutationWorkspace(h.db, jobID); err != nil {
 			writeRunnerJobReadError(c, err)
@@ -268,6 +273,16 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", "the job has no active claim")
 		return nil, false
 	}
+	if prepare != nil {
+		switch err := stillAwaited(c.Request.Context(), h.db, prepare); {
+		case errors.Is(err, repository.ErrPreparationNotAwaited):
+			jsonapi.WriteCodedError(c, http.StatusForbidden, runnercontract.ErrorCodeJobTerminal, "Forbidden", err.Error())
+			return nil, false
+		case err != nil:
+			jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+			return nil, false
+		}
+	}
 	if attempt < 0 || (recovery && attempt == 0) {
 		writeRunnerClaimError(c, repository.ErrClaimConflict)
 		return nil, false
@@ -344,8 +359,22 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 	}
 	// The run image is fixed at admission (#1276, D1): the first token resolves it and its decision
 	// records it, and a later token of the attempt returns the recorded image.
-	var image *runnercontract.JobImage
-	if placement.IdentityAttempt == attempt && placement.Identity != nil {
+	var image, toolchain *runnercontract.JobImage
+	switch {
+	case prepare != nil:
+		// A prepare item's images follow from what its version recorded (D3), so every token of an
+		// attempt resolves them again.
+		image, toolchain, err = h.preparationImages(c.Request.Context(), prepare, orgID, pool)
+		if errors.Is(err, preparation.ErrNoDefaultImage) {
+			message := "preparing the configuration failed: " + err.Error()
+			if err := h.settleRefusal(jobID, runner.ID, attempt, message); err != nil {
+				jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+				return nil, false
+			}
+			*refusal = message
+			return nil, true
+		}
+	case placement.IdentityAttempt == attempt && placement.Identity != nil:
 		image, err = h.recordedJobImage(placement, pool, orgID, imageBound)
 		if imageBound && (errors.Is(err, errImageNotAllowed) || errors.Is(err, errRunImageGone)) {
 			if placement.PlacementID == "" && !expected.Placed {
@@ -362,7 +391,7 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 			}
 			err = nil // its placement exists already, so the launcher only attaches to it again
 		}
-	} else {
+	default:
 		image, err = h.jobImage(kind, jobID, pool)
 	}
 	if err != nil {
@@ -412,7 +441,8 @@ func (h *RunnerAgentHandler) jobTokenForClaim(c *gin.Context, runnerID uuid.UUID
 		Token: raw, JobID: jobID, Attempt: attempt, Phase: phase, RunType: runType,
 		ExpiresAt: expiresAt.UTC(), ContractVersion: runnercontract.Version,
 		TimeoutSeconds: timeout, Pool: placementSettings, Identity: identity, Image: image, ImagePull: pull,
-		RequiresIsolation: isolated,
+		Toolchain:         toolchain,
+		RequiresIsolation: isolated, Preparation: prepare != nil,
 	}, true
 }
 

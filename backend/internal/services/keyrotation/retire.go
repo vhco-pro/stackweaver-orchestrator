@@ -73,6 +73,16 @@ func (r *Rotation) Retire(ctx context.Context, keyID string) error {
 		case len(counts.AmbiguousVCSTokens) > 0:
 			return refuseRetire("%d VCS tokens open with no held key: %s", len(counts.AmbiguousVCSTokens), strings.Join(counts.AmbiguousVCSTokens, ", "))
 		}
+		objects, err := countObjectKeys(ctx, r.DB, r.Store)
+		if err != nil {
+			return err
+		}
+		if objects[keyID] > 0 {
+			return refuseRetire("%d objects are still sealed with key %s. Run keys reencrypt again", objects[keyID], keyID)
+		}
+		if objects[""] > 0 {
+			return refuseRetire("%d objects look sealed and name no key. Run keys reencrypt again", objects[""])
+		}
 		// The heartbeats wait for this lock, so the conditions are read again and hold when the key is
 		// marked. The count above is not repeated: nothing seals with the key any more.
 		if err := db.Transaction(func(tx *gorm.DB) error {

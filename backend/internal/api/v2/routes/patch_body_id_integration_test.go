@@ -78,7 +78,11 @@ func TestPatchBodyID(t *testing.T) {
 	member := &models.OrganizationMember{OrganizationID: org.ID, UserID: user.ID}
 	seed(owners, project, member,
 		&models.TeamMember{TeamID: owners.ID, UserID: user.ID})
-	workspace := &models.Workspace{ID: "ws-" + suffix, ProjectID: project.ID, Name: "workspace"}
+	// A tool and the working directory it writes, so that its settings can be changed.
+	workspace := &models.Workspace{
+		ID: "ws-" + suffix, ProjectID: project.ID, Name: "workspace",
+		PreparationTool: "cdk-terrain", WorkingDirectory: "cdktf.out/stacks/network",
+	}
 	inventory := &models.AnsibleInventory{OrganizationID: org.ID, ProjectID: &project.ID, Name: "inventory"}
 	playbook := &models.AnsiblePlaybook{ProjectID: project.ID, Name: "playbook"}
 	set := &models.VariableSet{OrganizationID: org.ID, Name: "set", Description: "original"}
@@ -232,6 +236,7 @@ func TestPatchBodyID(t *testing.T) {
 		patchCase{orgPath + "/workspaces/" + workspace.Name, "workspaces", "workspaces", workspace.ID, workspace.Name, nil, "", ""},
 		patchCase{wsPath, "workspaces", "workspaces", workspace.ID, workspace.ID, nil, "", ""},
 		patchCase{"/api/v2/ssh-keys/" + ssh.ID, "ssh-keys", "git_credentials", ssh.ID, ssh.ID, []patchAttribute{{"name", "name", "renamed"}}, "", ""},
+		patchCase{wsPath + "/preparation", "workspace-preparation", "workspaces", workspace.ID, workspace.ID, []patchAttribute{{"command", "preparation_command", "make synth"}}, "", ""},
 		patchCase{wsPath + "/relationships/ssh-key", "workspaces", "workspaces", workspace.ID, workspace.ID, []patchAttribute{{"id", "ssh_key_id", ssh.ID}}, "", ""},
 		patchCase{"/api/v2/git-credentials/" + gitCredential.ID, "git-credentials", "git_credentials", gitCredential.ID, gitCredential.ID, []patchAttribute{{"path-prefix", "path_prefix", "platform/modules"}}, "", ""},
 		patchCase{"/api/v2/admin/terraform-versions/" + tofu.ID, "terraform-versions", "tofu_versions", tofu.ID, tofu.ID, []patchAttribute{{"enabled", "enabled", false}}, "", ""},

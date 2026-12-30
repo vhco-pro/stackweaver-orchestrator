@@ -332,6 +332,7 @@ func (h *RunImageHandler) Delete(c *gin.Context) {
 			column string
 		}{
 			{&models.Workspace{}, "run_image_id"},
+			{&models.Workspace{}, "preparation_run_image_id"},
 			{&models.AnsibleJobTemplate{}, "run_image_id"},
 			{&models.AnsibleInventorySource{}, "run_image_id"},
 			{&models.Project{}, "tofu_run_image_id"},

@@ -28,7 +28,9 @@ import (
 //   - trigger_prefixes      - directory paths relative to the repository root, monitored
 //     alongside the working directory.
 //   - working_directory     - the fallback when neither list is set. Empty (or "/") means
-//     the repository root, which matches any change.
+//     the repository root, which matches any change. A workspace whose configuration a tool
+//     generates uses its prepare directory instead: the generated working directory never
+//     appears in a commit.
 //
 // Everything routes through WorkspaceAffected so a push, a pull request and a poll of either
 // provider reach the same verdict for the same change (#678).
@@ -59,15 +61,15 @@ func WorkspaceAffected(workspace *models.Workspace, files Files) bool {
 
 	prefixes := decodeTriggerList(workspace.TriggerPrefixes)
 
-	// Monitored directories: the working directory plus every configured prefix. A root
+	// Monitored directories: the source directory plus every configured prefix. A root
 	// entry ("" or "/") in either position means the whole repository is monitored.
 	monitored := make([]string, 0, len(prefixes)+1)
-	workingDir := normalizeRepoPath(workspace.WorkingDirectory)
-	if workingDir != "" {
-		monitored = append(monitored, workingDir)
+	directory := sourceDirectory(workspace)
+	if directory != "" {
+		monitored = append(monitored, directory)
 	} else if len(prefixes) == 0 {
 		// Root-level workspace with no prefixes: any change in the repository counts.
-		logger.Infof("Workspace %s - working directory is empty/root, matching all changes", workspace.ID)
+		logger.Infof("Workspace %s - source directory is the repository root, matching all changes", workspace.ID)
 		return len(changedFiles) > 0
 	}
 	for _, prefix := range prefixes {
@@ -93,6 +95,22 @@ func WorkspaceAffected(workspace *models.Workspace, files Files) bool {
 
 	logger.Infof("Workspace %s - no files match monitored paths %v", workspace.ID, monitored)
 	return false
+}
+
+// sourceDirectory is the directory of the repository whose files make the workspace's configuration,
+// empty for the root.
+func sourceDirectory(workspace *models.Workspace) string {
+	if workspace.PreparationTool == "" {
+		return normalizeRepoPath(workspace.WorkingDirectory)
+	}
+	directory := normalizeRepoPath(workspace.PreparationDirectory)
+	if directory == "" {
+		return ""
+	}
+	if directory = path.Clean(directory); directory == "." {
+		return ""
+	}
+	return directory
 }
 
 // workspaceMatchesPatterns reports whether any changed file matches any trigger pattern.
@@ -219,7 +237,7 @@ func NeedsFileList(resource any) bool {
 		if slices.ContainsFunc(prefixes, func(prefix string) bool { return normalizeRepoPath(prefix) == "" }) {
 			return false
 		}
-		return normalizeRepoPath(value.WorkingDirectory) != "" || len(prefixes) > 0
+		return sourceDirectory(value) != "" || len(prefixes) > 0
 	case *models.AnsibleInventory:
 		return normalizeRepoPath(value.InventoryPath) != ""
 	case *models.AnsiblePlaybook:

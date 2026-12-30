@@ -4,6 +4,7 @@ package terraform
 
 import (
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -273,7 +274,17 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 	// Read uploaded file (Terraform sends configuration as tar.gz)
 	// Store in MinIO so runners can access it
 	// TFE expects raw binary data in PUT request body
+	// An archive that is stored encrypted is held in memory, so it has the installation's size at most.
+	storageKey := models.ConfigurationTarballKey(configVersion.ID)
+	if limit := storage.SealedLimit(h.storageClient, storageKey); limit > 0 {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	}
 	uploadData, err := c.GetRawData()
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", (&storage.SealedSizeError{Max: tooLarge.Limit}).Error())
+		return
+	}
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", fmt.Sprintf("Failed to read upload data: %v", err))
 		return
@@ -286,7 +297,6 @@ func (h *ConfigurationVersionHandlerV2) Upload(c *gin.Context) {
 
 	// Store configuration files in MinIO
 	// Path: configuration-versions/{config_version_id}/config.tar.gz
-	storageKey := models.ConfigurationTarballKey(configVersion.ID)
 	if h.storageClient == nil {
 		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Storage client not initialized")
 		return

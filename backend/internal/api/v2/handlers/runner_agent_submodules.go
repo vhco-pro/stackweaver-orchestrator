@@ -267,8 +267,8 @@ func submoduleSource(db *gorm.DB, item *models.WorkItem) (captureSource, error) 
 		if err := db.Preload("Workspace").First(&run, "id = ?", *item.RunID).Error; err != nil {
 			return captureSource{}, fmt.Errorf("loading run: %w", err)
 		}
-		if run.Workspace.VCSConnectionID == nil || !run.Workspace.VCSIngressSubmodules {
-			return captureSource{}, fmt.Errorf("the workspace does not include submodules: %w", errSubmoduleRefused)
+		if run.Workspace.VCSConnectionID == nil {
+			return captureSource{}, fmt.Errorf("the workspace has no VCS connection: %w", errSubmoduleRefused)
 		}
 		cv, err := captureVersion(db, &run)
 		if errors.Is(err, repository.ErrCaptureLinkChanged) || errors.Is(err, gorm.ErrRecordNotFound) {
@@ -280,9 +280,21 @@ func submoduleSource(db *gorm.DB, item *models.WorkItem) (captureSource, error) 
 		if !captureLinkMatches(cv, &run.Workspace) {
 			return captureSource{}, errSubmoduleRefused
 		}
+		if !capturesSubmodules(cv, &run.Workspace) {
+			return captureSource{}, fmt.Errorf("the capture does not include submodules: %w", errSubmoduleRefused)
+		}
 		return workspaceSource(&run.Workspace), nil
 	}
 	return captureSource{}, fmt.Errorf("a %s clones no submodules: %w", item.Kind, errSubmoduleRefused)
+}
+
+// capturesSubmodules reports whether the capture of cv reads submodules. A version with a tool
+// recorded the setting when it was created; any other follows the workspace.
+func capturesSubmodules(cv *models.ConfigurationVersion, ws *models.Workspace) bool {
+	if cv.PreparationSettings != nil {
+		return cv.PreparationSettings.Submodules
+	}
+	return ws.VCSIngressSubmodules
 }
 
 // playbookSource is the source of a playbook that has a VCS connection.

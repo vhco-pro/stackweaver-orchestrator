@@ -217,6 +217,21 @@ func (r *dbOrgResolver) ByRunID(id string) (uuid.UUID, error) {
 	return r.orgByWorkspaceStr(run.WorkspaceID)
 }
 
+// ByPreparationID resolves a preparation through the workspace of its configuration version.
+func (r *dbOrgResolver) ByPreparationID(id string) (uuid.UUID, error) {
+	var workspaces []string
+	err := r.db.Model(&models.Preparation{}).
+		Joins("JOIN configuration_versions v ON v.id = preparations.configuration_version_id").
+		Where("preparations.id = ?", id).Limit(1).Pluck("v.workspace_id", &workspaces).Error
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if len(workspaces) == 0 {
+		return uuid.Nil, gorm.ErrRecordNotFound
+	}
+	return r.orgByWorkspaceStr(workspaces[0])
+}
+
 func (r *dbOrgResolver) ByRunTriggerID(id string) (uuid.UUID, error) {
 	rt, err := r.runTrigger.GetByID(id)
 	if err != nil {

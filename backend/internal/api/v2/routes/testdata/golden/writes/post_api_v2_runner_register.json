@@ -123,7 +123,11 @@
     ],
     "poll_interval_seconds": 10,
     "runner_api_key": "\u003csecret\u003e",
-    "runner_id": "\u003cuuid\u003e"
+    "runner_id": "\u003cuuid\u003e",
+    "toolchain_digests": [
+      "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+      "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
+    ]
   },
   "response_variants": [
     {
@@ -139,7 +143,11 @@
         ],
         "poll_interval_seconds": 10,
         "runner_api_key": "\u003csecret\u003e",
-        "runner_id": "\u003cuuid\u003e"
+        "runner_id": "\u003cuuid\u003e",
+        "toolchain_digests": [
+          "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+          "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
+        ]
       },
       "response_null_types": {
         "properties": {
@@ -186,7 +194,11 @@
         "pending_jobs": [],
         "runner_api_key": "\u003csecret\u003e",
         "runner_id": "\u003cuuid\u003e",
-        "status": "re-registered"
+        "status": "re-registered",
+        "toolchain_digests": [
+          "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+          "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
+        ]
       },
       "response_null_types": {
         "properties": {
@@ -248,7 +260,11 @@
         "pending_jobs": [],
         "runner_api_key": "\u003csecret\u003e",
         "runner_id": "\u003cuuid\u003e",
-        "status": "re-registered"
+        "status": "re-registered",
+        "toolchain_digests": [
+          "sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33",
+          "sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e"
+        ]
       }
     }
   ]

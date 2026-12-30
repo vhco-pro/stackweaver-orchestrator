@@ -325,6 +325,7 @@ type RunRelationships struct {
 	ConfigurationVersion *jsonapi.Relationship     `json:"configuration-version,omitempty"`
 	Plan                 *jsonapi.Relationship     `json:"plan,omitempty"`
 	Apply                *jsonapi.Relationship     `json:"apply,omitempty"`
+	Preparation          *jsonapi.Relationship     `json:"preparation,omitempty"`
 }
 
 // PhaseStatusTimestamps is the shared status-timestamps block of a plan or apply resource;

@@ -74,15 +74,31 @@ func (d *Dispatcher) QueueRun(ctx context.Context, ws *models.Workspace, c Captu
 	}
 	// A move can also edit the settings used to match the delivery. Keep its decision only
 	// when the repository, branch and path rules still match the workspace that was read.
-	if !repository.SameWorkspaceCaptureLink(ws, current) || current.VCSBranch != ws.VCSBranch ||
-		current.AutoQueueRuns != ws.AutoQueueRuns || current.SpeculativeEnabled != ws.SpeculativeEnabled ||
-		current.FileTriggersEnabled != ws.FileTriggersEnabled || current.WorkingDirectory != ws.WorkingDirectory ||
-		current.TriggerPatterns != ws.TriggerPatterns || current.TriggerPrefixes != ws.TriggerPrefixes ||
-		current.QueueAllRuns != ws.QueueAllRuns {
+	if !sameMatchSettings(ws, current) {
 		return nil, false, repository.ErrCaptureLinkChanged
 	}
 	// Admission rechecks the connection in the current project under the capture lock.
 	return d.queueRun(ctx, current, c, supersede)
+}
+
+// sameMatchSettings reports whether what matched a delivery to the workspace that was read still holds for
+// the workspace as it is now.
+func sameMatchSettings(read, current *models.Workspace) bool {
+	return repository.SameWorkspaceCaptureLink(read, current) && current.VCSBranch == read.VCSBranch &&
+		current.AutoQueueRuns == read.AutoQueueRuns && current.SpeculativeEnabled == read.SpeculativeEnabled &&
+		current.FileTriggersEnabled == read.FileTriggersEnabled && current.WorkingDirectory == read.WorkingDirectory &&
+		current.TriggerPatterns == read.TriggerPatterns && current.TriggerPrefixes == read.TriggerPrefixes &&
+		current.QueueAllRuns == read.QueueAllRuns &&
+		current.PreparationTool == read.PreparationTool && current.PreparationCommand == read.PreparationCommand &&
+		current.PreparationDirectory == read.PreparationDirectory &&
+		samePointee(read.PreparationRunImageID, current.PreparationRunImageID)
+}
+
+func samePointee[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func (d *Dispatcher) queueRun(ctx context.Context, ws *models.Workspace, c Capture, supersede Supersede) (run *models.Run, created bool, err error) {

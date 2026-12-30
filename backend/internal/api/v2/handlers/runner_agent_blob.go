@@ -129,6 +129,17 @@ func (h *RunnerAgentHandler) GetJobBlob(c *gin.Context) {
 	scoped := *h
 	scoped.db = h.db.WithContext(c.Request.Context())
 	h = &scoped
+	// A prepare item's token reads its source archive and nothing else, the cache included (D4).
+	if isWorkItem(c.Param("id")) {
+		item, ok := h.loadWorkItem(c, c.Param("id"))
+		if !ok {
+			return
+		}
+		if item.Kind == models.WorkItemConfigurationPrepare {
+			h.getPreparationSource(c, item, strings.TrimPrefix(c.Param("name"), "/"))
+			return
+		}
+	}
 	if rest, ok := strings.CutPrefix(strings.TrimPrefix(c.Param("name"), "/"), "cache/"); ok {
 		h.getJobCacheBlob(c, rest)
 		return

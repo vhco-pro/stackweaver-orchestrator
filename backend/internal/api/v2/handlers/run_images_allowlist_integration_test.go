@@ -111,3 +111,41 @@ func TestRunImages_JobStartRefusesAnImageOutsideTheAllowlist(t *testing.T) {
 		t.Errorf("a job whose image left the allowlist = %d %s, want 409 naming the setting", rec.Code, rec.Body.String())
 	}
 }
+
+// Deleting a workspace's own preparation image returns it to the tool's default image (D7, AC-10).
+func TestRunImages_DeleteClearsThePreparationImage(t *testing.T) {
+	f := setupPlatformAdminFixture(t)
+	orgs := repository.NewOrganizationRepository(f.db)
+	h := NewRunImageHandler(f.db, orgs, f.authSvc, rbac.NewServiceWithTeams(orgs, repository.NewTeamRepository(f.db), repository.NewProjectRepository(f.db)))
+	r := platformAdminRouter()
+	r.DELETE("/api/v2/run-images/:id", h.Delete)
+
+	image := &models.RunImage{ID: uuid.New(), OrganizationID: f.orgA.ID, Name: "own-prepare", Kind: models.RunImageKindTofu, Image: "registry.example.com/prepare:1"}
+	project := &models.Project{ID: uuid.New(), OrganizationID: f.orgA.ID, Name: "prepare-images-" + image.ID.String()[:8]}
+	ws := &models.Workspace{
+		ID: "ws-" + image.ID.String()[:13], ProjectID: project.ID, Name: "prepared",
+		PreparationTool: "custom", PreparationCommand: "make", PreparationRunImageID: &image.ID,
+	}
+	for _, row := range []any{image, project, ws} {
+		if err := f.db.Create(row).Error; err != nil {
+			t.Fatalf("seed %T: %v", row, err)
+		}
+	}
+	t.Cleanup(func() {
+		f.db.Unscoped().Where("id = ?", ws.ID).Delete(&models.Workspace{})
+		f.db.Unscoped().Where("id = ?", project.ID).Delete(&models.Project{})
+		f.db.Where("id = ?", image.ID).Delete(&models.RunImage{})
+	})
+
+	rec := platformAdminCall(t, r, http.MethodDelete, "/api/v2/run-images/"+image.ID.String(), browserAs(f.owner), "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body.String())
+	}
+	var after models.Workspace
+	if err := f.db.Take(&after, "id = ?", ws.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.PreparationRunImageID != nil || after.PreparationCommand != "make" {
+		t.Errorf("after the deletion the image is %v and the command %q, want no image and the command kept", after.PreparationRunImageID, after.PreparationCommand)
+	}
+}

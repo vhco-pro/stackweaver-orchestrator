@@ -316,6 +316,21 @@
                 "lfs_pointer_count": {
                   "type": "integer"
                 },
+                "preparation": {
+                  "type": "object",
+                  "nullable": true,
+                  "properties": {
+                    "language": {
+                      "type": "string"
+                    },
+                    "package_manager": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    }
+                  }
+                },
                 "submodules": {
                   "type": "array",
                   "items": {

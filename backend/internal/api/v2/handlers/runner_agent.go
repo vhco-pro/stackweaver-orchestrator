@@ -38,6 +38,7 @@ import (
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/preparation"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/ansible"
@@ -114,6 +115,8 @@ type RunnerAgentHandler struct {
 	mirror *runnercontract.Mirror
 	// allowedRegistries is images.allowed_registries, checked again at job start (SetAllowedRegistries).
 	allowedRegistries []string
+	// tools are the preparation tool definitions, nil for the default ones (SetPreparationTools).
+	tools *preparation.Table
 	// logLimits caps one job's stored output; the zero value reads the deployment's cap.
 	logLimits logbuffer.Limits
 	// outputBodyCap bounds one output request; zero means DefaultOutputBodyCap.
@@ -506,12 +509,14 @@ func (h *RunnerAgentHandler) Register(c *gin.Context) {
 		c.JSON(http.StatusOK, RunnerReRegisterResponse{
 			RunnerID: runner.ID.String(), RunnerAPIKey: raw, Status: "re-registered",
 			PendingJobs: pendingJobs, Capabilities: runnercontract.APICapabilities, ActiveClaims: active,
+			ToolchainDigests: h.toolchainDigests(),
 		})
 		return
 	}
 	c.JSON(http.StatusCreated, RunnerRegisterResponse{
 		RunnerID: runner.ID.String(), RunnerAPIKey: raw, PollIntervalSeconds: 10,
 		ActiveClaims: active, Capabilities: runnercontract.APICapabilities,
+		ToolchainDigests: h.toolchainDigests(),
 	})
 }
 
@@ -598,7 +603,7 @@ func (h *RunnerAgentHandler) registerHosted(c *gin.Context, req RegisterRequest)
 		return
 	}
 	logger.Infof("Hosted launcher registered: %s (ID: %s, group: %s)", runner.Name, runner.ID, group)
-	c.JSON(status, RunnerRegisterResponse{RunnerID: runner.ID.String(), RunnerAPIKey: token, PollIntervalSeconds: 10, Capabilities: runnercontract.APICapabilities, ActiveClaims: h.activeClaims(c.Request.Context(), runner.ID)})
+	c.JSON(status, RunnerRegisterResponse{RunnerID: runner.ID.String(), RunnerAPIKey: token, PollIntervalSeconds: 10, Capabilities: runnercontract.APICapabilities, ActiveClaims: h.activeClaims(c.Request.Context(), runner.ID), ToolchainDigests: h.toolchainDigests()})
 }
 
 // HeartbeatRequest is runnercontract.HeartbeatRequest, the shared runner wire contract.
@@ -732,6 +737,7 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 	resp := HeartbeatResponse{
 		PendingJobs: pendingJobs, Capabilities: runnercontract.APICapabilities,
 		Drain: draining, ActiveClaims: h.activeClaims(c.Request.Context(), runner.ID),
+		ToolchainDigests: h.toolchainDigests(),
 	}
 	if !h.pauseRegistration {
 		if hasPoolInventory {
@@ -1456,6 +1462,9 @@ func (h *RunnerAgentHandler) completeStartupFailure(c *gin.Context, id string, r
 		}
 		if message != "" {
 			req.ErrorMessage = message
+			if err := refusePreparation(tx, id, message); err != nil {
+				return err
+			}
 		}
 		kind, outcome, err = failStartedClaim(tx, id, req)
 		if err != nil {
@@ -2644,6 +2653,12 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		return
 	}
 
+	workingDirectory, _, err := repository.RunWorkingDirectory(c.Request.Context(), h.db, &run)
+	if err != nil {
+		logger.Errorf("Reading the working directory of run %s: %v", runID, err)
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
 	var assignment *runnercontract.ProviderLockAssignment
 	plan, err := h.planDescriptor(c.Request.Context(), &run, &assignment)
 	if err != nil {
@@ -2655,7 +2670,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 		JobType:          "tofu_run",
 		ContractVersion:  runnercontract.Version,
 		TofuVersion:      tfVersion,
-		WorkingDirectory: run.Workspace.WorkingDirectory,
+		WorkingDirectory: workingDirectory,
 		Plan:             plan,
 		ProviderLock:     assignment,
 		Mirror:           h.jobMirror(),
@@ -2728,7 +2743,7 @@ func (h *RunnerAgentHandler) prepareTerraformRunArtifacts(c *gin.Context, runID 
 			}
 		}
 	}
-	response.Cache = h.runCacheDescriptor(&run, tfVersion, tarball)
+	response.Cache = h.runCacheDescriptor(c.Request.Context(), &run, tfVersion, tarball)
 	stateInput := models.RunnerPlanInput{
 		RunID: run.ID, Attempt: max(run.Attempt, 1), WorkspaceID: run.WorkspaceID, Generation: run.Workspace.StateGeneration,
 	}
@@ -3231,6 +3246,8 @@ type RunnerReRegisterResponse struct {
 	// Capabilities are the API's (runnercontract.APICapabilities).
 	Capabilities []string                     `json:"capabilities,omitempty"`
 	ActiveClaims []runnercontract.ActiveClaim `json:"active_claims"`
+	// ToolchainDigests follows runnercontract.RegisterResponse's ToolchainDigests.
+	ToolchainDigests []string `json:"toolchain_digests,omitzero"`
 }
 
 // RunnerRegisterResponse answers a first-time runner registration.
@@ -3241,6 +3258,8 @@ type RunnerRegisterResponse struct {
 	// Capabilities are the API's (runnercontract.APICapabilities).
 	Capabilities []string                     `json:"capabilities,omitempty"`
 	ActiveClaims []runnercontract.ActiveClaim `json:"active_claims"`
+	// ToolchainDigests follows runnercontract.RegisterResponse's ToolchainDigests.
+	ToolchainDigests []string `json:"toolchain_digests,omitzero"`
 }
 
 // PendingJobsResponse is the runner poll response.
