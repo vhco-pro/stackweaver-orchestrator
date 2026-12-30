@@ -36,6 +36,9 @@ const (
 	// stateGitHubAppAuthorize: payload "stackweaverOrg|returnPath|userID|installationID|nonce",
 	// the state a person's authorization of the GitHub App comes back with.
 	stateGitHubAppAuthorize oauthStatePurpose = "github-app-authorize"
+	// stateGitHubAppChoose: payload "stackweaverOrg|returnPath|userID|choose|nonce", the state
+	// an authorization that lists the person's installations comes back with.
+	stateGitHubAppChoose oauthStatePurpose = "github-app-choose"
 )
 
 // oauthStateSecret is the HMAC key for signed OAuth state, set once at startup from ENCRYPTION_KEY.

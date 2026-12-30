@@ -274,6 +274,9 @@ func TestOrganizationMembershipDuplicateGuard(t *testing.T) {
 		if detail := detailOf(t, body); !strings.Contains(detail, fresh) {
 			t.Errorf("re-invite detail %q does not name the address", detail)
 		}
+		if detail := detailOf(t, body); !strings.Contains(detail, "pending invitation") || strings.Contains(detail, "already a member") {
+			t.Errorf("re-invite detail %q does not say the invitation is pending", detail)
+		}
 		if n := countMembershipsFor(t, fresh); n != 1 {
 			t.Fatalf("re-invite left %d memberships for one address, want 1", n)
 		}

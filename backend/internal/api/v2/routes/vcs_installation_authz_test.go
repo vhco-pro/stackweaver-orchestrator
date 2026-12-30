@@ -156,6 +156,8 @@ var vcsInstallRoutes = []vcsInstallRoute{
 	// refusal is pinned in TestGitHubInstallation_CompletionTakesTheStateItsStartIssued.
 	{"complete a GitHub App installation", http.MethodPost, "/vcs-connections/github/installations/424242", http.StatusForbidden},
 	{"start an Azure DevOps installation", http.MethodGet, "/vcs-connections/azure-devops/install?ado_org=acme", http.StatusOK},
+	// Past the permission check, the listing takes the state its start issued, as completing does.
+	{"list the GitHub App installations to connect", http.MethodPost, "/vcs-connections/github/available-installations", http.StatusForbidden},
 }
 
 func vcsInstallPath(orgName, suffix string) string {
@@ -261,13 +263,14 @@ func TestVCSInstallation_OrgBoundKeyIsHeldToItsOrganizationAndScope(t *testing.T
 			}
 		})
 	}
-	t.Run("a read-only key completing an installation", func(t *testing.T) {
-		complete := vcsInstallRoutes[1]
-		rec := f.do(t, complete.method, vcsInstallPath(f.org.Name, complete.suffix), readOnly)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
-		}
-	})
+	for _, route := range []vcsInstallRoute{vcsInstallRoutes[1], vcsInstallRoutes[3]} {
+		t.Run("a read-only key/"+route.name, func(t *testing.T) {
+			rec := f.do(t, route.method, vcsInstallPath(f.org.Name, route.suffix), readOnly)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("got %d, want 403.\nbody: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
 
 	if n := f.connections(t); n != 0 {
 		t.Errorf("the two organizations hold %d VCS connection(s) after these requests, want none", n)
@@ -421,25 +424,33 @@ func TestVCSInstallation_StartingTakesAdminScope(t *testing.T) {
 
 	const install, authorize = "/vcs-connections/github/install", "/vcs-connections/github/installations/111/authorize"
 	const azureDevOps = "/vcs-connections/azure-devops/install?ado_org=acme"
-	// The person's own token starts the installation the authorize step continues.
-	started, _ := stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, install), f.manager))
-	for _, start := range []struct{ name, suffix, route string }{
-		{"start a GitHub App installation", install, install},
-		{"authorize a GitHub App installation", authorize + "?state=" + url.QueryEscape(started), "/vcs-connections/github/installations/:installation_id/authorize"},
-		{"start an Azure DevOps installation", azureDevOps, "/vcs-connections/azure-devops/install"},
+	const listing = "/vcs-connections/github/available-installations"
+	const code = `{"data":{"type":"vcs-connections","attributes":{"code":"code-manager"}}}`
+	// The person's own token starts the installation that the listing and the authorize step
+	// continue.
+	chooseState, _ := stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, install), f.manager))
+	started := listedState(t, f, f.manager)
+	for _, start := range []struct{ name, method, suffix, route, body string }{
+		{"start a GitHub App installation", http.MethodGet, install, install, ""},
+		{"list the GitHub App installations to connect", http.MethodPost, listing + "?state=" + url.QueryEscape(chooseState), listing, code},
+		{"authorize a GitHub App installation", http.MethodGet, authorize + "?state=" + url.QueryEscape(started), "/vcs-connections/github/installations/:installation_id/authorize", ""},
+		{"start an Azure DevOps installation", http.MethodGet, azureDevOps, "/vcs-connections/azure-devops/install", ""},
 	} {
-		route := "GET /api/v2/organizations/:name" + start.route
+		route := start.method + " /api/v2/organizations/:name" + start.route
 		refuse := func(t *testing.T, key startKey, status int) {
 			t.Helper()
 			var rec *httptest.ResponseRecorder
-			logged := capturingLog(t, func() { rec = f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, start.suffix), key.token) })
+			logged := capturingLog(t, func() {
+				rec = f.doBody(t, start.method, vcsInstallPath(f.org.Name, start.suffix), key.token, start.body)
+			})
 			if rec.Code != status {
 				t.Errorf("got %d, want %d.\nbody: %s", rec.Code, status, rec.Body.String())
 			}
 			if got := providerURL(rec); got != "" {
 				t.Errorf("the answer carries a provider URL: %s", got)
 			}
-			if !key.forLevel {
+			// The org wall refuses a read-only key's POST itself, before the handler's check.
+			if !key.forLevel || (start.method == http.MethodPost && key.name == "a read-only key") {
 				if len(logged) > 0 {
 					t.Errorf("a refusal for another reason was logged as one for the level: %v", logged)
 				}
@@ -458,9 +469,8 @@ func TestVCSInstallation_StartingTakesAdminScope(t *testing.T) {
 		t.Errorf("the two organizations hold %d VCS connection(s) after these requests, want none", n)
 	}
 
-	const code = `{"data":{"type":"vcs-connections","attributes":{"code":"code-manager"}}}`
 	t.Run("an admin key completes a GitHub App installation", func(t *testing.T) {
-		state, _ := stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, install), admin))
+		state := listedState(t, f, admin)
 		state, _ = stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, authorize+"?state="+url.QueryEscape(state)), admin))
 		rec := f.doBody(t, http.MethodPost, vcsInstallPath(f.org.Name, "/vcs-connections/github/installations/111?state="+url.QueryEscape(state)), admin, code)
 		if rec.Code != http.StatusCreated {

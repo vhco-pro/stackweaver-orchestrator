@@ -393,6 +393,7 @@ var wallRegistry = map[string]routeEntry{
 	// --- VCS connections ---
 	"/api/v2/organizations/:name/vcs-connections/actions/scan-host-keys":                          orgByName(),
 	"/api/v2/organizations/:name/vcs-connections":                                                 orgByName(),
+	"/api/v2/organizations/:name/vcs-connections/github/available-installations":                  orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/github/install":                                  orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/github/installations/:installation_id":           orgByName(),
 	"/api/v2/organizations/:name/vcs-connections/github/installations/:installation_id/authorize": orgByName(),

@@ -98,7 +98,7 @@ func completeGitHub(t *testing.T, f *vcsInstallAuthzFixture, installation string
 func authorizeGitHub(t *testing.T, f *vcsInstallAuthzFixture, installation string) string {
 	t.Helper()
 	base := vcsInstallPath(f.org.Name, "/vcs-connections/github")
-	installState, _ := stateOf(t, f.do(t, http.MethodGet, base+"/install", f.manager))
+	installState := listedState(t, f, f.manager)
 	authState, _ := stateOf(t, f.do(t, http.MethodGet,
 		base+"/installations/"+installation+"/authorize?state="+url.QueryEscape(installState), f.manager))
 	return authState

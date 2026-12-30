@@ -35,6 +35,7 @@ import (
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/storage"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -68,7 +69,8 @@ type VCSAppInstallationHandlerV2 struct {
 
 	// appURL is the SPA's public origin (STACKWEAVER_APP_URL). GitHub returns a person who
 	// authorized the App to its /vcs/github/authorized page (SetAppURL).
-	appURL string
+	appURL     string
+	usedStates *redis.Client
 
 	// orgResolver answers the token checks of a completion whose organization is in its state
 	// (SetOrgResolver). Without one such a completion refuses every token.

@@ -1420,7 +1420,11 @@ func SetupV2Routes(
 			// The App's user authorization returns to the SPA's /vcs/github/authorized page.
 			appHandler.SetAppURL(os.Getenv("STACKWEAVER_APP_URL"))
 			appHandler.SetOrgResolver(orgResolver)
+			if q, ok := ansibleQueueForInstall.(*queue.RedisQueue); ok {
+				appHandler.SetUsedStateStore(q.Client())
+			}
 			orgVCSConnections.GET("/github/install", appHandler.InitiateInstallation)
+			orgVCSConnections.POST("/github/available-installations", appHandler.ListAvailableInstallations)
 			orgVCSConnections.GET("/github/installations/:installation_id/authorize", appHandler.AuthorizeInstallation)
 			orgVCSConnections.POST("/github/installations/:installation_id", appHandler.CreateConnectionFromInstallation)
 

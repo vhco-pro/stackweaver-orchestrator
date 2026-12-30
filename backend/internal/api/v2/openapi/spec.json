@@ -34849,6 +34849,153 @@
           }
         }
       },
+      "post-api-v2-organizations-name-vcs-connections-github-available-installations-200": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attributes": {
+                  "type": "object",
+                  "properties": {
+                    "icon-url": {
+                      "type": "string"
+                    },
+                    "installation-id": {
+                      "type": "integer"
+                    },
+                    "installation-type": {
+                      "type": "string"
+                    },
+                    "installation-url": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "id": {
+                  "type": "string"
+                },
+                "links": {},
+                "meta": {},
+                "relationships": {},
+                "type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "install-url": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string"
+              },
+              "unchecked-count": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-github-available-installations-error-403": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-github-available-installations-error-404": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-github-available-installations-error-502": {
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "detail": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post-api-v2-organizations-name-vcs-connections-github-available-installations-request": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  }
+                }
+              },
+              "type": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "post-api-v2-organizations-name-vcs-connections-github-installations-installation_id-200": {
         "type": "object",
         "properties": {
@@ -69947,6 +70094,86 @@
           }
         },
         "summary": "GET /api/v2/organizations/:name/vcs-connections/azure-devops/install",
+        "tags": [
+          "vcs-connections"
+        ]
+      }
+    },
+    "/api/v2/organizations/{name}/vcs-connections/github/available-installations": {
+      "post": {
+        "description": "Not recorded: a successful call needs a system outside the machine. The server exchanges the code GitHub issued when a person authorized the GitHub App and asks GitHub which installations of the App that person administers. It stores nothing. Success needs a browser sign-in at GitHub and GitHub to answer. The code is sent as the code attribute of a vcs-connections document. No request was sent: the request body and the answers are described from their types. Connecting a GitHub App installation that exists already: the state and code are the ones GitHub returned after the authorization the start step sent the person to. The state is taken once. Installations GitHub would not say the person's role for are counted in unchecked-count and not listed. To connect one, pass meta.state to the authorize step.",
+        "operationId": "post-api-v2-organizations-name-vcs-connections-github-available-installations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-available-installations-request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-available-installations-200"
+                }
+              }
+            },
+            "description": "The installations of the GitHub App the signed-in person administers."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-available-installations-error-403"
+                }
+              }
+            },
+            "description": "The state is not one this start issued to the caller, was used already, or GitHub did not accept the authorization."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-available-installations-error-404"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/post-api-v2-organizations-name-vcs-connections-github-available-installations-error-502"
+                }
+              }
+            },
+            "description": "GitHub could not be asked which installations the person administers."
+          }
+        },
+        "summary": "POST /api/v2/organizations/:name/vcs-connections/github/available-installations",
         "tags": [
           "vcs-connections"
         ]

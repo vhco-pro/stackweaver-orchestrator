@@ -65,6 +65,10 @@ func TestOAuthState(t *testing.T) {
 			{stateAzureDevOpsInstall, stateGitHubAppInstall},
 			{stateGitHubAppInstall, stateAzureDevOpsInstall},
 			{stateGitHubAppInstall, stateGitHubAppAuthorize},
+			{stateGitHubAppChoose, stateGitHubAppAuthorize},
+			{stateGitHubAppAuthorize, stateGitHubAppChoose},
+			{stateGitHubAppChoose, stateGitHubAppInstall},
+			{stateGitHubAppInstall, stateGitHubAppChoose},
 			{stateGitHubAppAuthorize, stateGitHubAppInstall},
 			{stateGitHubAppAuthorize, stateAzureDevOpsInstall},
 		} {

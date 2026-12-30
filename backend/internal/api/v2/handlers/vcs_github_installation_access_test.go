@@ -1,6 +1,9 @@
 // Copyright (c) 2026 VH & Co BV. Licensed under the Business Source License 1.1. See LICENSE for details.
 
-// Connecting a GitHub App installation is three requests, each holding the next to what the
+// Connecting a GitHub App installation that already exists starts with the start step's
+// authorization URL and POST .../github/available-installations, which lists what the person
+// administers and issues the install state. From there it is three requests, and a new
+// installation enters at the second of them, each holding the next to what the
 // previous one issued:
 //
 //  1. GET  .../github/install                                 issues the install state;
@@ -36,6 +39,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
@@ -43,6 +47,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -263,7 +268,12 @@ func setupGitHubFlowWithDB(t *testing.T, db *gorm.DB, codes map[string][]int64) 
 	f.router = gin.New()
 	f.router.Use(testUserAuth())
 	group := f.router.Group("/organizations/:name/vcs-connections")
+	redisServer := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	h.SetUsedStateStore(rdb)
 	group.GET("/github/install", h.InitiateInstallation)
+	group.POST("/github/available-installations", h.ListAvailableInstallations)
 	group.GET("/github/installations/:installation_id/authorize", h.AuthorizeInstallation)
 	group.POST("/github/installations/:installation_id", h.CreateConnectionFromInstallation)
 	group.GET("/azure-devops/install", h.InitiateAzureDevOpsInstallation)
@@ -305,10 +315,58 @@ func (f *githubFlowFixture) providerState(t *testing.T, path string, user uuid.U
 	return state
 }
 
-// installState is the state a start for orgName issues to the user.
-func (f *githubFlowFixture) installState(t *testing.T, orgName string, user uuid.UUID) string {
+// chooseState is the state a start for orgName sends the user to GitHub's authorization with.
+func (f *githubFlowFixture) chooseState(t *testing.T, orgName string, user uuid.UUID) string {
 	t.Helper()
 	return f.providerState(t, "/organizations/"+orgName+"/vcs-connections/github/install?return=%2Fapp%2F"+orgName+"%2Fworkspaces", user)
+}
+
+func (f *githubFlowFixture) list(t *testing.T, orgName string, user uuid.UUID, code, state string) *httptest.ResponseRecorder {
+	t.Helper()
+	path := "/organizations/" + orgName + "/vcs-connections/github/available-installations?state=" + url.QueryEscape(state)
+	body := map[string]any{"data": map[string]any{"type": "vcs-connections", "attributes": map[string]string{"code": code}}}
+	return authzRequest(t, f.router, http.MethodPost, path, user, body)
+}
+
+type availableDocument struct {
+	Data []struct {
+		ID         string `json:"id"`
+		Type       string `json:"type"`
+		Attributes struct {
+			Name             string `json:"name"`
+			InstallationType string `json:"installation-type"`
+		} `json:"attributes"`
+	} `json:"data"`
+	Meta struct {
+		State      string `json:"state"`
+		InstallURL string `json:"install-url"`
+		Unchecked  int    `json:"unchecked-count"`
+	} `json:"meta"`
+}
+
+func decodeAvailable(t *testing.T, rec *httptest.ResponseRecorder) availableDocument {
+	t.Helper()
+	var doc availableDocument
+	if rec.Code != http.StatusOK {
+		t.Fatalf("listing = %d, want 200.\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("decode the listing: %v", err)
+	}
+	return doc
+}
+
+// installState is the state the listing issues to the user after their own start for orgName,
+// which the authorize step takes. It goes through both steps with a code of its own.
+func (f *githubFlowFixture) installState(t *testing.T, orgName string, user uuid.UUID) string {
+	t.Helper()
+	revoked := f.gh.revoked
+	defer func() { f.gh.revoked = revoked }()
+	if f.gh.codes == nil {
+		f.gh.codes = map[string][]int64{}
+	}
+	f.gh.codes["code-start"] = nil
+	return decodeAvailable(t, f.list(t, orgName, user, "code-start", f.chooseState(t, orgName, user))).Meta.State
 }
 
 func (f *githubFlowFixture) authorizePath(installation, state string) string {
@@ -541,6 +599,137 @@ func TestGitHubInstallation_TellsAnOutageFromARefusal(t *testing.T) {
 	}
 	if rows := f.connections(t); len(rows) != 0 {
 		t.Errorf("failed completions left %d connection(s)", len(rows))
+	}
+}
+
+// The listing offers what the person administers, whatever Stackweaver already holds, and says
+// how many it could not check without naming them.
+func TestGitHubAvailableInstallations_ListsWhatThePersonAdministers(t *testing.T) {
+	f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111, 444, 555}, "code-none": {}})
+	f.gh.memberOnly = map[int64]bool{444: true}
+	f.gh.unreadable = map[int64]bool{555: true}
+	// Another organization's connection is no reason to offer or to hide an installation.
+	if err := f.db.Create(&models.VCSConnection{OrganizationID: f.otherOrg.ID, Provider: models.VCSProviderGitHub, InstallationID: "999", AccountName: "gh-account-999", AccountType: "organization"}).Error; err != nil {
+		t.Fatalf("seed a connection: %v", err)
+	}
+
+	rec := f.list(t, f.org.Name, f.owner.ID, "code-owner", f.chooseState(t, f.org.Name, f.owner.ID))
+	doc := decodeAvailable(t, rec)
+	if len(doc.Data) != 1 || doc.Data[0].ID != "111" || doc.Data[0].Type != "github-app-installations" ||
+		doc.Data[0].Attributes.Name != "gh-account-111" || doc.Data[0].Attributes.InstallationType != "organization" {
+		t.Errorf("offered %+v, want installation 111 alone", doc.Data)
+	}
+	if doc.Meta.Unchecked != 1 {
+		t.Errorf("unchecked-count = %d, want 1", doc.Meta.Unchecked)
+	}
+	for _, hidden := range []string{"gh-account-555", "gh-account-444", "gh-account-999", "ghu_"} {
+		if strings.Contains(rec.Body.String(), hidden) {
+			t.Errorf("the answer names %s: %s", hidden, rec.Body.String())
+		}
+	}
+	if !strings.HasPrefix(doc.Meta.InstallURL, "https://github.com/apps/stackweaver-access-test/installations/new?state="+url.QueryEscape(doc.Meta.State)) {
+		t.Errorf("install-url %q does not carry the install state", doc.Meta.InstallURL)
+	}
+
+	t.Run("the install state it issues connects the installation", func(t *testing.T) {
+		state := f.providerState(t, f.authorizePath("111", doc.Meta.State), f.owner.ID)
+		if rec := f.complete(t, f.owner.ID, "111", "code-owner", state); rec.Code != http.StatusCreated {
+			t.Fatalf("got %d, want 201.\nbody: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("without any installation the list is empty, not absent", func(t *testing.T) {
+		rec := f.list(t, f.org.Name, f.owner.ID, "code-none", f.chooseState(t, f.org.Name, f.owner.ID))
+		if doc := decodeAvailable(t, rec); len(doc.Data) != 0 || !strings.Contains(rec.Body.String(), `"data":[]`) {
+			t.Errorf("answered %s, want an empty data array", rec.Body.String())
+		}
+	})
+}
+
+// The listing's state and the states of the connecting steps are not interchangeable, and the
+// listing's is good once, for the organization and the person it was issued to.
+func TestGitHubAvailableInstallations_TakesItsOwnStateOnce(t *testing.T) {
+	f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111}})
+
+	for name, state := range map[string]string{
+		"no state":                            "",
+		"a state for another organization":    f.chooseState(t, f.otherOrg.Name, f.owner.ID),
+		"a state issued to another caller":    f.chooseState(t, f.org.Name, f.coOwner.ID),
+		"an install state":                    f.installState(t, f.org.Name, f.owner.ID),
+		"an authorization (completion) state": f.authorizationState(t, "111", f.owner.ID),
+	} {
+		t.Run("the listing refuses "+name, func(t *testing.T) {
+			revoked := len(f.gh.revoked)
+			requireForbiddenShape(t, f.list(t, f.org.Name, f.owner.ID, "code-owner", state))
+			if len(f.gh.revoked) != revoked {
+				t.Error("GitHub was asked for a refused state")
+			}
+		})
+	}
+
+	t.Run("the listing state is refused by the completion and the authorize step", func(t *testing.T) {
+		state := f.chooseState(t, f.org.Name, f.owner.ID)
+		requireForbiddenShape(t, f.complete(t, f.owner.ID, "111", "code-owner", state))
+		requireForbiddenShape(t, authzRequest(t, f.router, http.MethodGet, f.authorizePath("111", state), f.owner.ID, nil))
+	})
+
+	t.Run("a listing state is good once", func(t *testing.T) {
+		state := f.chooseState(t, f.org.Name, f.owner.ID)
+		decodeAvailable(t, f.list(t, f.org.Name, f.owner.ID, "code-owner", state))
+		requireForbiddenShape(t, f.list(t, f.org.Name, f.owner.ID, "code-owner", state))
+	})
+
+	if rows := f.connections(t); len(rows) != 0 {
+		t.Errorf("listing left %d connection(s)", len(rows))
+	}
+}
+
+// Without OAuth client credentials, or without Redis to take a state once, nothing is listed:
+// the start opens the installation page as it did before, and the listing route says why.
+func TestGitHubAvailableInstallations_NeedsOAuthCredentialsAndRedis(t *testing.T) {
+	for name, remove := range map[string]func(*testing.T, *githubFlowFixture){
+		"no Redis": func(_ *testing.T, f *githubFlowFixture) { f.handler.SetUsedStateStore(nil) },
+		"no OAuth client credentials": func(t *testing.T, f *githubFlowFixture) {
+			t.Setenv("GITHUB_APP_CLIENT_ID", "")
+			t.Setenv("GITHUB_APP_CLIENT_SECRET", "")
+			m, err := vcs.NewGitHubAppManager()
+			if err != nil {
+				t.Fatalf("configure the GitHub App: %v", err)
+			}
+			f.handler.githubAppManager = m
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111}})
+			remove(t, f)
+
+			rec := authzRequest(t, f.router, http.MethodGet, "/organizations/"+f.org.Name+"/vcs-connections/github/install", f.owner.ID, nil)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/installations/new?state=") {
+				t.Errorf("the start answered %d %s, want the installation page", rec.Code, rec.Body.String())
+			}
+			rec = f.list(t, f.org.Name, f.owner.ID, "code-owner", mintGitHubChooseState(f.org.Name, "", f.owner.ID))
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("the listing answered %d, want 500.\nbody: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestGitHubAvailableInstallations_SaysWhenItCannotAnswer(t *testing.T) {
+	f := setupGitHubFlow(t, map[string][]int64{"code-owner": {111}})
+
+	f.gh.rateLimited = true
+	rec := f.list(t, f.org.Name, f.owner.ID, "code-owner", f.chooseState(t, f.org.Name, f.owner.ID))
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "trace-1234") {
+		t.Errorf("with GitHub limiting requests got %d %s, want a 502 without what GitHub said", rec.Code, rec.Body.String())
+	}
+
+	state := f.chooseState(t, f.org.Name, f.owner.ID)
+	down := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	t.Cleanup(func() { _ = down.Close() })
+	f.handler.SetUsedStateStore(down)
+	if rec := f.list(t, f.org.Name, f.owner.ID, "code-owner", state); rec.Code != http.StatusInternalServerError {
+		t.Errorf("with Redis down got %d, want 500.\nbody: %s", rec.Code, rec.Body.String())
 	}
 }
 
