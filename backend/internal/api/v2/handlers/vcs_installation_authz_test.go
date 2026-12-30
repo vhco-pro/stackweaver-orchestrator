@@ -78,6 +78,7 @@ func TestVCSInstallationAuthz_SessionCallers(t *testing.T) {
 	router.Use(testUserAuth())
 	group := router.Group("/organizations/:name/vcs-connections")
 	group.GET("/github/install", h.InitiateInstallation)
+	group.POST("/github/available-installations", h.ListAvailableInstallations)
 	group.GET("/github/installations/:installation_id/authorize", h.AuthorizeInstallation)
 	group.POST("/github/installations/:installation_id", h.CreateConnectionFromInstallation)
 	group.GET("/azure-devops/install", h.InitiateAzureDevOpsInstallation)
@@ -92,6 +93,7 @@ func TestVCSInstallationAuthz_SessionCallers(t *testing.T) {
 		owner int
 	}{
 		{"start a GitHub App installation", http.MethodGet, "/github/install", http.StatusInternalServerError},
+		{"list the GitHub installations to connect", http.MethodPost, "/github/available-installations", http.StatusForbidden},
 		{"authorize a GitHub App installation", http.MethodGet, "/github/installations/424242/authorize", http.StatusForbidden},
 		{"complete a GitHub App installation", http.MethodPost, "/github/installations/424242", http.StatusForbidden},
 		{"start an Azure DevOps installation", http.MethodGet, "/azure-devops/install?ado_org=acme", http.StatusInternalServerError},

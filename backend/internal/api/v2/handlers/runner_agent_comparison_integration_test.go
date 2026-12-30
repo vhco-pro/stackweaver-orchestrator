@@ -40,14 +40,28 @@ func (f *workItemRunnerFixture) newComparison(t *testing.T, conn *models.VCSConn
 			BaseCommit: strings.Repeat("a", 40), HeadCommit: strings.Repeat("b", 40), RequestedAt: time.Now(),
 		},
 	}
-	// In one transaction, so a poll test's reconcile on this database adds no checkpoint in between.
-	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&x.target).Error; err != nil {
-			return err
+	// In one transaction, so a poll test's reconcile on this database adds no checkpoint in between. The
+	// reconcile may have added the playbook's target already, or do so meanwhile: this one replaces it.
+	create := func() error {
+		return f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Delete(&models.VCSPollTarget{}, "vcs_connection_id = ? AND repository = ?", conn.ID, x.target.Repository).Error; err != nil {
+				return err
+			}
+			if err := tx.Create(&x.target).Error; err != nil {
+				return err
+			}
+			x.cp.TargetID = x.target.ID
+			return tx.Create(&x.cp).Error
+		})
+	}
+	err := create()
+	for range 5 {
+		if err == nil || !strings.Contains(err.Error(), "idx_vcs_poll_targets_connection_repository") {
+			break
 		}
-		x.cp.TargetID = x.target.ID
-		return tx.Create(&x.cp).Error
-	}); err != nil {
+		err = create()
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.db.Delete(&models.VCSPollTarget{}, "id = ?", x.target.ID) })

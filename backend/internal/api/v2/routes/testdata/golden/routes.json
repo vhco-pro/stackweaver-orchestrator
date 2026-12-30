@@ -3957,6 +3957,15 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/api/v2/organizations/:name/vcs-connections/github/available-installations",
+      "mutating": true,
+      "handler": "github.com/michielvha/stackweaver/backend/internal/api/v2/handlers.(*VCSAppInstallationHandlerV2).ListAvailableInstallations-fm",
+      "query": [
+        "state"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/api/v2/organizations/:name/vcs-connections/github/install",
       "mutating": false,

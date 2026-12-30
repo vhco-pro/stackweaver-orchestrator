@@ -94,6 +94,18 @@ func setupGitHubAccessRouter(t *testing.T) (*vcsInstallAuthzFixture, *httptest.S
 	return setupVCSInstallAuthzWithGitHub(t, m), gh
 }
 
+// listedState starts connecting GitHub as token and lists the installations to connect, as the
+// page does, and returns the state the listing answers with, which the authorize step takes.
+func listedState(t *testing.T, f *vcsInstallAuthzFixture, token string) string {
+	t.Helper()
+	base := "/vcs-connections/github"
+	choose, _ := stateOf(t, f.do(t, http.MethodGet, vcsInstallPath(f.org.Name, base+"/install"), token))
+	state, _ := stateOf(t, f.doBody(t, http.MethodPost,
+		vcsInstallPath(f.org.Name, base+"/available-installations?state="+url.QueryEscape(choose)), token,
+		`{"data":{"type":"vcs-connections","attributes":{"code":"code-manager"}}}`))
+	return state
+}
+
 // stateOf returns the state in the provider URL a start or an authorize step answered with.
 func stateOf(t *testing.T, rec *httptest.ResponseRecorder) (string, *url.URL) {
 	t.Helper()
@@ -116,7 +128,7 @@ func TestGitHubInstallation_RouterTakesAPersonWhoCanAccessTheInstallation(t *tes
 	// state for installation.
 	authorize := func(t *testing.T, token, installation string) string {
 		t.Helper()
-		installState, _ := stateOf(t, f.do(t, http.MethodGet, base+"/install", token))
+		installState := listedState(t, f, token)
 		authState, authURL := stateOf(t, f.do(t, http.MethodGet,
 			base+"/installations/"+installation+"/authorize?state="+url.QueryEscape(installState), token))
 		if got := authURL.Scheme + "://" + authURL.Host + authURL.Path; got != gh.URL+"/login/oauth/authorize" {
@@ -178,7 +190,7 @@ func TestGitHubInstallation_RouterTakesAPersonWhoCanAccessTheInstallation(t *tes
 		if err != nil {
 			t.Fatalf("mint a read-only key: %v", err)
 		}
-		installState, _ := stateOf(t, f.do(t, http.MethodGet, base+"/install", f.manager))
+		installState := listedState(t, f, f.manager)
 		rec := f.do(t, http.MethodGet, base+"/installations/111/authorize?state="+url.QueryEscape(installState), readOnly)
 		if rec.Code != http.StatusForbidden || providerURL(rec) != "" {
 			t.Fatalf("got %d %s, want a 403 without a provider URL", rec.Code, rec.Body.String())

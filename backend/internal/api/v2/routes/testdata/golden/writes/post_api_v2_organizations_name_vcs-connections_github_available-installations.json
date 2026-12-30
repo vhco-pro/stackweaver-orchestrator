@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/api/v2/organizations/:name/vcs-connections/github/available-installations",
+  "named": {
+    "reason": "needs a system outside the machine",
+    "detail": "The server exchanges the code GitHub issued when a person authorized the GitHub App and asks GitHub which installations of the App that person administers. It stores nothing. Success needs a browser sign-in at GitHub and GitHub to answer. The code is sent as the code attribute of a vcs-connections document."
+  }
+}

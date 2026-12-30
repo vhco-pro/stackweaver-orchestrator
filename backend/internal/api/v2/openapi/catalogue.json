@@ -1,7 +1,7 @@
 {
   "format": 1,
   "api-version": "2.0.0",
-  "fingerprint": "9a241c1b6b880c01943d3461d6aba5ff22f49d182e99f67e52ef029f7dd09d85",
+  "fingerprint": "afd52d2f2c440958b9704a009c48cb1994c420d5a688352e7c514117e2d19685",
   "operations": [
     {
       "key": "get-api-v2-account-details",
@@ -7877,6 +7877,11 @@
       "method": "GET",
       "path": "/api/v2/organizations/{name}/vcs-connections/azure-devops/install",
       "reason": "no recorded success"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/organizations/{name}/vcs-connections/github/available-installations",
+      "reason": "not a read"
     },
     {
       "method": "GET",

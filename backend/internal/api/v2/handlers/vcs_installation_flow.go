@@ -2,10 +2,10 @@
 
 package handlers
 
-// The installation flow: the four steps of connecting a VCS provider's app that a signed-in
-// person drives from the organization's VCS settings, all mounted on the authenticated
+// The installation flow: the steps of connecting a VCS provider's app that a signed-in person
+// drives from the organization's VCS settings, all mounted on the authenticated
 // orgVCSConnections group. They answer JSON:API like every other handler (#858, D12): the three
-// URL-issuing steps answer the URL as meta alone, and the GitHub completion takes a
+// URL-issuing steps answer the URL as meta alone, and the GitHub listing and completion take a
 // vcs-connections document. The Azure DevOps completion, which the SPA posts for the signed-in
 // person, and the webhook receivers, which a provider calls on an unauthenticated root group,
 // stay in vcs_app_installation.go, the protocol file the writer guard exempts.
@@ -31,6 +31,7 @@ import (
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/vcs"
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -66,7 +67,13 @@ const gitHubAuthorizedPath = "/vcs/github/authorized"
 // to reads them to know where to complete and where to go next. Returns "" when state signing
 // is not configured.
 func mintGitHubInstallState(orgName, returnPath string, userID uuid.UUID) string {
-	payload := strings.Join([]string{orgName, url.QueryEscape(returnPath), userID.String(), uuid.NewString()}, "|")
+	return mintGitHubInstallStateFor(orgName, url.QueryEscape(returnPath), userID)
+}
+
+// mintGitHubInstallStateFor is mintGitHubInstallState for a return path already escaped, as an
+// earlier state carries it.
+func mintGitHubInstallStateFor(orgName, escapedReturn string, userID uuid.UUID) string {
+	payload := strings.Join([]string{orgName, escapedReturn, userID.String(), uuid.NewString()}, "|")
 	return mintOAuthState(stateGitHubAppInstall, payload)
 }
 
@@ -102,6 +109,31 @@ func verifyGitHubAuthorizeState(state, orgName string, userID uuid.UUID, install
 	}
 	parts := strings.Split(payload, "|")
 	return len(parts) == 5 && parts[0] == orgName && parts[2] == userID.String() && parts[3] == installationID
+}
+
+// gitHubChooseStateMarker is the fourth field of a choose state, which tells the page GitHub
+// returns to that there is no installation yet. An installation id is a number, so it is no id.
+const gitHubChooseStateMarker = "choose"
+
+// mintGitHubChooseState issues the state of the authorization that lists, for orgName, the
+// installations userID administers. The payload is "orgName|returnPath|userID|choose|nonce".
+func mintGitHubChooseState(orgName, returnPath string, userID uuid.UUID) string {
+	payload := strings.Join([]string{orgName, url.QueryEscape(returnPath), userID.String(), gitHubChooseStateMarker, uuid.NewString()}, "|")
+	return mintOAuthState(stateGitHubAppChoose, payload)
+}
+
+// readGitHubChooseState returns the escaped return path and the nonce of a state
+// mintGitHubChooseState issued, not yet expired, for orgName and to userID.
+func readGitHubChooseState(state, orgName string, userID uuid.UUID) (escapedReturn, nonce string, ok bool) {
+	payload, ok := verifyOAuthState(stateGitHubAppChoose, state)
+	if !ok {
+		return "", "", false
+	}
+	parts := strings.Split(payload, "|")
+	if len(parts) != 5 || parts[0] != orgName || parts[2] != userID.String() || parts[3] != gitHubChooseStateMarker {
+		return "", "", false
+	}
+	return parts[1], parts[4], true
 }
 
 // validGitHubInstallationID reports whether id has the shape of a GitHub installation id, a
@@ -164,6 +196,22 @@ func readAzureDevOpsInstallState(state string) (started azureDevOpsInstallState,
 // SetOrgResolver sets what CompleteAzureDevOpsInstallation holds a token to its organization with.
 func (h *VCSAppInstallationHandlerV2) SetOrgResolver(resolver middleware.OrgResolver) {
 	h.orgResolver = resolver
+}
+
+// SetUsedStateStore sets where a spent listing state is recorded, so that it is taken once.
+// Without one, connecting starts at GitHub's installation page and nothing is listed.
+func (h *VCSAppInstallationHandlerV2) SetUsedStateStore(store *redis.Client) {
+	h.usedStates = store
+}
+
+// listsInstallations reports whether connecting can start by listing the person's installations.
+func (h *VCSAppInstallationHandlerV2) listsInstallations() bool {
+	return h.usedStates != nil && h.githubAppManager.UserAuthorizationConfigured()
+}
+
+// gitHubInstallURL is GitHub's page for installing the App, which returns state to the Setup URL.
+func (h *VCSAppInstallationHandlerV2) gitHubInstallURL(query url.Values) string {
+	return fmt.Sprintf("https://github.com/apps/%s/installations/new?%s", h.githubAppManager.GetAppName(), query.Encode())
 }
 
 // SetAppURL sets the SPA's public origin (STACKWEAVER_APP_URL). The App's user authorization
@@ -282,6 +330,19 @@ func (h *VCSAppInstallationHandlerV2) InitiateInstallation(c *gin.Context) {
 		return
 	}
 
+	// A person may connect an installation that exists already, which GitHub's installation page
+	// gives no way back from. So GitHub is asked first who they are, and the listing step offers
+	// what they administer. The meta keeps its name: it is where the start sends the browser.
+	if h.listsInstallations() {
+		state := mintGitHubChooseState(org.Name, returnPath, user.ID)
+		if state == "" {
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Configuration Error", "OAuth state signing is not configured (ENCRYPTION_KEY unset)")
+			return
+		}
+		jsonapi.WriteMeta(c, http.StatusOK, VCSInstallURLMeta{InstallURL: h.githubAppManager.UserAuthorizationURL(state, h.gitHubAuthorizeRedirectURI())})
+		return
+	}
+
 	// GitHub returns the state unchanged on the redirect to the app's Setup URL, together with
 	// the installation id. The installation id says nothing about who started the installation,
 	// so the state is what ties the completion to this start: signed, expiring, and naming both
@@ -299,10 +360,94 @@ func (h *VCSAppInstallationHandlerV2) InitiateInstallation(c *gin.Context) {
 	if redirect != "" {
 		query.Set("redirect_url", redirect)
 	}
-	installURL := fmt.Sprintf("https://github.com/apps/%s/installations/new?%s", h.githubAppManager.GetAppName(), query.Encode())
-
 	// Return the installation URL as JSON (frontend will handle redirect)
-	jsonapi.WriteMeta(c, http.StatusOK, VCSInstallURLMeta{InstallURL: installURL})
+	jsonapi.WriteMeta(c, http.StatusOK, VCSInstallURLMeta{InstallURL: h.gitHubInstallURL(query)})
+}
+
+// GitHubAvailableInstallationsMeta accompanies the listing of the installations a person can
+// connect: the install state the authorize step takes for any of them, GitHub's page for
+// installing the App on another account with that state, and how many installations GitHub would
+// not say the person's standing for. Those are counted and never named.
+type GitHubAvailableInstallationsMeta struct {
+	State      string `json:"state"`
+	InstallURL string `json:"install-url"`
+	Unchecked  int    `json:"unchecked-count"`
+}
+
+// ListAvailableInstallations lists the installations of the GitHub App that the signed-in person
+// administers, as GitHub says it of them: never from this deployment's connections. It takes the
+// state the start issued (query `state`, once) and the code GitHub returned with it, in a
+// vcs-connections document. It connects nothing: connecting one goes on at AuthorizeInstallation.
+// POST /api/v2/organizations/:name/vcs-connections/github/available-installations
+func (h *VCSAppInstallationHandlerV2) ListAvailableInstallations(c *gin.Context) {
+	org, err := h.orgRepo.GetByName(c.Param("name"))
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Organization not found")
+		return
+	}
+	if !h.authorizeConnecting(c, org.ID) {
+		return
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		jsonapi.WriteError(c, http.StatusUnauthorized, "Unauthorized", "Authentication required")
+		return
+	}
+	escapedReturn, nonce, ok := readGitHubChooseState(c.Query("state"), org.Name, user.ID)
+	if !ok {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", gitHubInstallStateRefusal)
+		return
+	}
+	if h.githubAppManager == nil || !h.githubAppManager.IsEnabled() || !h.listsInstallations() {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Configuration Error", gitHubUserAuthorizationNotConfigured)
+		return
+	}
+	var req InstallationCompletionRequest
+	if !jsonapi.BindDocument(c, &req, vcsConnectionsType) {
+		return
+	}
+	ctx := c.Request.Context()
+	first, err := h.usedStates.SetNX(ctx, "vcs:github-choose-state:"+nonce, 1, oauthStateTTL).Result()
+	if err != nil {
+		logger.Errorf("Recording a GitHub connection state as used: %v", err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "The GitHub connection could not be continued. Try again.")
+		return
+	}
+	if !first {
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", gitHubInstallStateRefusal)
+		return
+	}
+
+	administered, unchecked, err := h.githubAppManager.ListAdministeredInstallations(ctx, req.Data.Attributes.Code, h.gitHubAuthorizeRedirectURI())
+	switch {
+	case err == nil:
+	case errors.Is(err, vcs.ErrUserAuthorizationNotGranted):
+		jsonapi.WriteError(c, http.StatusForbidden, "Forbidden", gitHubAuthorizationRefusal)
+		return
+	default:
+		logger.Warnf("Listing the GitHub installations for organization %s: %v", org.Name, err)
+		jsonapi.WriteError(c, http.StatusBadGateway, "Bad Gateway", "GitHub could not be asked which installations you administer. Try again.")
+		return
+	}
+
+	state := mintGitHubInstallStateFor(org.Name, escapedReturn, user.ID)
+	if state == "" {
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Configuration Error", "OAuth state signing is not configured (ENCRYPTION_KEY unset)")
+		return
+	}
+	resources := make([]jsonapi.Resource[GitHubAppInstallationAttributes], 0, len(administered))
+	for _, installation := range administered {
+		resources = append(resources, installationResource(installationRow{
+			InstallationID: strconv.FormatInt(installation.ID, 10),
+			AccountName:    installation.AccountLogin,
+			AccountType:    installation.AccountType,
+		}))
+	}
+	jsonapi.WriteDocumentMeta(c, http.StatusOK, resources, GitHubAvailableInstallationsMeta{
+		State:      state,
+		InstallURL: h.gitHubInstallURL(url.Values{"state": {state}}),
+		Unchecked:  unchecked,
+	})
 }
 
 // InitiateAzureDevOpsInstallation initiates the Azure DevOps OAuth2 installation flow

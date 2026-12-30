@@ -249,7 +249,7 @@ func (h *OrganizationMembershipHandlerV2) Create(c *gin.Context) {
 	// organization larger than the page, which is exactly where a duplicate hurts (#798).
 	switch existing, err := h.orgRepo.GetMemberByEmail(org.ID, email); {
 	case err == nil:
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("User with email '%s' is already a member of this organization", existing.User.Email))
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", duplicateMembershipDetail(&existing.User))
 		return
 	case !errors.Is(err, gorm.ErrRecordNotFound):
 		// Never fall through on an unexpected failure. The previous version ran the whole check
@@ -292,7 +292,7 @@ func (h *OrganizationMembershipHandlerV2) Create(c *gin.Context) {
 	member, err := h.orgRepo.CreateInvitation(c.Request.Context(), org.ID, email, teamIDs)
 	switch {
 	case errors.Is(err, repository.ErrInvitationExists):
-		jsonapi.WriteError(c, http.StatusConflict, "Conflict", fmt.Sprintf("User with email '%s' is already a member of this organization", member.User.Email))
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", duplicateMembershipDetail(&member.User))
 		return
 	case err != nil:
 		logger.Warnf("Creating organization invitation: %v", err)
@@ -586,6 +586,19 @@ func (h *OrganizationMembershipHandlerV2) Delete(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// isInvitedPlaceholder reports whether the user row stands for an invitation nobody has accepted.
+func isInvitedPlaceholder(user *models.User) bool {
+	return strings.HasPrefix(user.ZitadelSubject, "invited-")
+}
+
+// duplicateMembershipDetail says why an email cannot be invited again.
+func duplicateMembershipDetail(user *models.User) string {
+	if isInvitedPlaceholder(user) {
+		return fmt.Sprintf("User with email '%s' already has a pending invitation to this organization", user.Email)
+	}
+	return fmt.Sprintf("User with email '%s' is already a member of this organization", user.Email)
+}
+
 // formatOrganizationMembershipResponse formats an OrganizationMember as TFE OrganizationMembership
 // orgName is the organization name (TFE uses names, not UUIDs, in relationships)
 func formatOrganizationMembershipResponse(member *models.OrganizationMember, orgName string) *OrgMembershipResource {
@@ -597,7 +610,7 @@ func formatOrganizationMembershipResponse(member *models.OrganizationMember, org
 
 	if member.User.ID != uuid.Nil {
 		userID = member.User.ID.String()
-		if member.User.ZitadelSubject != "" && strings.HasPrefix(member.User.ZitadelSubject, "invited-") {
+		if isInvitedPlaceholder(&member.User) {
 			status = "invited"
 		}
 		if member.User.Email != "" {
