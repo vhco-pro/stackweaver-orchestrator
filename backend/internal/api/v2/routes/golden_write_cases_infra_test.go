@@ -316,6 +316,12 @@ func infraClaimedWorkItem(t *testing.T, w *writeRun, r infraRunner) string {
 	if err := w.db.First(&playbook, "id = ?", w.id("playbooks")).Error; err != nil {
 		t.Fatalf("loading the playbook: %v", err)
 	}
+	if err := w.db.Model(&playbook).Updates(map[string]any{
+		"vcs_connection_id": ansibleVCSConnection(t, w),
+		"vcs_repository":    "stackweaver-demo/playbooks",
+	}).Error; err != nil {
+		t.Fatalf("linking the playbook to a VCS source: %v", err)
+	}
 	item, err := ansible.NewWorkItemService(w.db, nil).RequestPlaybookSnapshot(t.Context(), &playbook, "manual")
 	if err != nil {
 		t.Fatalf("requesting the playbook snapshot: %v", err)

@@ -146,6 +146,26 @@ func TestCheckPreparedArchive(t *testing.T) {
 	})
 }
 
+func TestCheckPreparedArchiveRejectsOversizeBeforeReadingFile(t *testing.T) {
+	floor := preparedArchiveLimits.Floor
+	t.Cleanup(func() { preparedArchiveLimits.Floor = floor })
+	preparedArchiveLimits.Floor = 1 << 20
+
+	var header bytes.Buffer
+	archive := tar.NewWriter(&header)
+	if err := archive.WriteHeader(&tar.Header{
+		Name: "main.tf", Mode: 0o600, Size: 2 << 20,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The body is missing, so reading it would mask the size refusal with a truncation error.
+	compressed := gzipped(t, header.Bytes())
+	err := checkPreparedArchive(t.Context(), bytes.NewReader(compressed), int64(len(compressed)), nil)
+	if err == nil || !strings.Contains(err.Error(), "unpack to more than") {
+		t.Fatalf("%v, want the unpacked size limit from the header", err)
+	}
+}
+
 // A spool file has no name, so none stays behind a process that is killed.
 func TestSnapshotSpoolIsUnlinked(t *testing.T) {
 	spool, size, err := spoolSnapshot(strings.NewReader("abc"))

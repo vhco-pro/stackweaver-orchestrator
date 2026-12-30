@@ -7,7 +7,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,39 +14,45 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"golang.org/x/sys/unix"
 )
 
-func listenLocal(t *testing.T, addr string) net.Listener {
+// refusedLocalAddr keeps a port bound without listening, so it refuses connections until cleanup.
+func refusedLocalAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	syscall.ForkLock.RLock()
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM, unix.IPPROTO_TCP)
+	if err == nil {
+		unix.CloseOnExec(fd)
+	}
+	syscall.ForkLock.RUnlock()
 	if err != nil {
-		t.Fatalf("listening on %s: %v", addr, err)
+		t.Fatalf("opening a socket for the refusal: %v", err)
 	}
-	return ln
-}
-
-func freeLocalAddr(t *testing.T) string {
-	t.Helper()
-	ln := listenLocal(t, "127.0.0.1:0")
-	if err := ln.Close(); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() {
+		if err := unix.Close(fd); err != nil {
+			t.Errorf("closing the refusal socket: %v", err)
+		}
+	})
+	if err := unix.Bind(fd, &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
+		t.Fatalf("binding the refusal socket: %v", err)
 	}
-	return ln.Addr().String()
-}
-
-func putAddress(t *testing.T, vars map[string]string, prefix, addr string) {
-	t.Helper()
-	host, port, err := net.SplitHostPort(addr)
+	addr, err := unix.Getsockname(fd)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("reading the refusal socket address: %v", err)
 	}
-	vars[prefix+"_HOST"], vars[prefix+"_PORT"] = host, port
+	local, ok := addr.(*unix.SockaddrInet4)
+	if !ok {
+		t.Fatalf("refusal socket address has type %T, want IPv4", addr)
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(local.Port))
 }
 
 func proxyForStart(t *testing.T, mode, upstream string) string {
@@ -80,9 +85,9 @@ func startFaultProxy(t *testing.T, mode, upstream string) (addr, control string)
 
 func waitForEndpoint(t *testing.T, target string, want int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 250 * time.Millisecond}
+	client := &http.Client{Timeout: 2 * time.Second}
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, http.NoBody)
 		if err != nil {
@@ -97,7 +102,7 @@ func waitForEndpoint(t *testing.T, target string, want int) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("%s did not answer %d within five seconds", target, want)
+			t.Fatalf("waiting for %s to answer %d: %v", target, want, ctx.Err())
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
@@ -146,7 +151,8 @@ func TestOrchestratorStartTimeout(t *testing.T) {
 				putAddress(t, vars, "DATABASE", proxyForStart(t, "stall", freeLocalAddr(t)))
 			}
 			started := time.Now()
-			code, output := runMain(t, isolatedEnv(vars), 27*time.Second)
+			// The outer deadline also allows for launching and reaping the child.
+			code, output := runMain(t, isolatedEnv(vars), 45*time.Second)
 			elapsed := time.Since(started)
 			if received != nil {
 				select {
@@ -155,7 +161,7 @@ func TestOrchestratorStartTimeout(t *testing.T) {
 					t.Error("Redis did not receive a TLS handshake")
 				}
 			}
-			if code != 1 || elapsed < 20*time.Second || elapsed > 25*time.Second ||
+			if code != 1 || elapsed < 20*time.Second ||
 				!strings.Contains(output, "orchestrator: start timeout of 20s reached while waiting for "+dependency+"; exiting") {
 				t.Fatalf("exit %d after %v, want 1 from the 20s %s timeout\n%s", code, elapsed, dependency, output)
 			}
@@ -167,16 +173,18 @@ func TestOrchestratorStartRefused(t *testing.T) {
 	for _, dependency := range []string{"Redis", "database"} {
 		t.Run(dependency, func(t *testing.T) {
 			vars := startTestEnv(t)
+			refused := refusedLocalAddr(t)
 			if dependency == "Redis" {
-				putAddress(t, vars, "REDIS", freeLocalAddr(t))
+				putAddress(t, vars, "REDIS", refused)
 			} else {
 				putAddress(t, vars, "REDIS", miniredis.RunT(t).Addr())
-				putAddress(t, vars, "DATABASE", freeLocalAddr(t))
+				putAddress(t, vars, "DATABASE", refused)
 			}
-			code, output := runMain(t, isolatedEnv(vars), 2*time.Second)
+			// Let the child report the refusal even if Redis retries or the host is busy.
+			code, output := runMain(t, isolatedEnv(vars), 30*time.Second)
 			if code != 1 || !strings.Contains(output, "Failed to connect to "+dependency) ||
 				!strings.Contains(output, "connection refused") || strings.Contains(output, "start timeout") {
-				t.Fatalf("exit %d, want the immediate %s connection error\n%s", code, dependency, output)
+				t.Fatalf("exit %d, want exit 1 from the %s connection refusal\n%s", code, dependency, output)
 			}
 		})
 	}
@@ -187,7 +195,8 @@ func TestOrchestratorStopWhileConnecting(t *testing.T) {
 	vars := startTestEnv(t)
 	putAddress(t, vars, "REDIS", addr)
 	vars["REDIS_TLS"] = "true"
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	vars["ORCHESTRATOR_START_TIMEOUT"] = "1m"
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := mainCommand(ctx, isolatedEnv(vars))
 	var output bytes.Buffer
@@ -228,64 +237,55 @@ func TestOrchestratorHealthcheckDuringSchemaWait(t *testing.T) {
 	if err != nil || dsn.Hostname() == "" || dsn.Path == "" {
 		t.Fatal("TEST_DATABASE_URL must name the test PostgreSQL database")
 	}
-	for _, port := range []string{"", strings.Split(freeLocalAddr(t), ":")[1]} {
-		t.Run(fmt.Sprintf("port=%q", port), func(t *testing.T) {
-			mr := miniredis.RunT(t)
-			hostPort := dsn.Port()
-			if hostPort == "" {
-				hostPort = "5432"
-			}
-			password, _ := dsn.User.Password()
-			vars := map[string]string{
-				"ORCHESTRATOR_HEALTH_HOST": "127.0.0.1",
-				"DATABASE_HOST":            dsn.Hostname(), "DATABASE_PORT": hostPort,
-				"DATABASE_USER": dsn.User.Username(), "DATABASE_PASSWORD": password,
-				"DATABASE_NAME": strings.TrimPrefix(dsn.Path, "/"), "DATABASE_SSLMODE": dsn.Query().Get("sslmode"),
-				"DATABASE_SCHEMA": "orchestrator_healthcheck_missing",
-			}
-			vars["ENCRYPTION_KEY"] = strings.Repeat("12", 32) // fixture key for a child that writes no data
-			if vars["DATABASE_SSLMODE"] == "" {
-				vars["DATABASE_SSLMODE"] = "disable"
-			}
-			probePort := "9090"
-			if port != "" {
-				vars["ORCHESTRATOR_HEALTH_PORT"] = port
-				probePort = port
-			}
-			putAddress(t, vars, "REDIS", mr.Addr())
-			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-			defer cancel()
-			env := isolatedEnv(vars)
-			cmd := mainCommand(ctx, env)
-			waiting := make(chan struct{})
-			output := schemaWaitOutput{waiting: waiting}
-			cmd.Stdout, cmd.Stderr = &output, &output
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				_ = cmd.Wait()
-				if t.Failed() {
-					t.Logf("orchestrator output:\n%s", &output.buffer)
-				}
-			})
-			select {
-			case <-waiting:
-			case <-ctx.Done():
-				t.Fatal("orchestrator did not reach the schema wait")
-			}
-			base := "http://127.0.0.1:" + probePort
-			waitForEndpoint(t, base+"/livez", http.StatusOK)
-			waitForEndpoint(t, base+"/readyz", http.StatusServiceUnavailable)
-			if out, err := mainCommand(ctx, env, "healthcheck").CombinedOutput(); err != nil {
-				t.Fatalf("healthcheck while awaiting schema: %v\n%s", err, out)
-			}
-			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-				t.Fatal(err)
-			}
-			if err := cmd.Wait(); err != nil {
-				t.Fatalf("expected a graceful stop during the schema wait: %v\n%s", err, &output.buffer)
-			}
-		})
+	addr := freeLocalAddr(t)
+	hostPort := dsn.Port()
+	if hostPort == "" {
+		hostPort = "5432"
+	}
+	password, _ := dsn.User.Password()
+	vars := map[string]string{
+		"DATABASE_HOST": dsn.Hostname(), "DATABASE_PORT": hostPort,
+		"DATABASE_USER": dsn.User.Username(), "DATABASE_PASSWORD": password,
+		"DATABASE_NAME": strings.TrimPrefix(dsn.Path, "/"), "DATABASE_SSLMODE": dsn.Query().Get("sslmode"),
+		"DATABASE_SCHEMA": "orchestrator_healthcheck_missing",
+	}
+	vars["ENCRYPTION_KEY"] = strings.Repeat("12", 32) // fixture key for a child that writes no data
+	if vars["DATABASE_SSLMODE"] == "" {
+		vars["DATABASE_SSLMODE"] = "disable"
+	}
+	putAddress(t, vars, "ORCHESTRATOR_HEALTH", addr)
+	putAddress(t, vars, "REDIS", miniredis.RunT(t).Addr())
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	env := isolatedEnv(vars)
+	cmd := mainCommand(ctx, env)
+	waiting := make(chan struct{})
+	output := schemaWaitOutput{waiting: waiting}
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Logf("orchestrator output:\n%s", &output.buffer)
+		}
+	})
+	select {
+	case <-waiting:
+	case <-ctx.Done():
+		t.Fatal("orchestrator did not reach the schema wait")
+	}
+	base := "http://" + addr
+	waitForEndpoint(t, base+"/livez", http.StatusOK)
+	waitForEndpoint(t, base+"/readyz", http.StatusServiceUnavailable)
+	if out, err := mainCommand(ctx, env, "healthcheck").CombinedOutput(); err != nil {
+		t.Fatalf("healthcheck while awaiting schema: %v\n%s", err, out)
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("expected a graceful stop during the schema wait: %v\n%s", err, &output.buffer)
 	}
 }

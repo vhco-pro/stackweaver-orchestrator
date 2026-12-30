@@ -132,7 +132,8 @@ func (h *PlaybookHandler) GetPlaybookSourceStatus(c *gin.Context) {
 		CheckedAt: jsonapi.FormatTime(time.Now()),
 	}
 	// A snapshot of another source says nothing about the repository the playbook has now.
-	if playbook.SnapshotCurrent() {
+	snapshotCurrent := playbook.SnapshotCurrent()
+	if snapshotCurrent {
 		upload, err := h.playbookRepo.PublishedUpload(playbook)
 		switch {
 		case err == nil:
@@ -147,7 +148,7 @@ func (h *PlaybookHandler) GetPlaybookSourceStatus(c *gin.Context) {
 		// provider call: an old row can name another organization's connection.
 		if conn := h.storedVCSConnection(c.Request.Context(), playbook); conn == nil {
 			status.State, status.Reason = sourceUnknown, "the playbook's VCS connection is not available in its organization"
-		} else {
+		} else if snapshotCurrent {
 			h.compareSource(c.Request.Context(), conn, playbook, &status)
 		}
 	}

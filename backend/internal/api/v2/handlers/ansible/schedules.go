@@ -899,6 +899,10 @@ func (h *ScheduleHandler) RunNow(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", "Inventory source is disabled")
 		return
 	}
+	if errors.Is(err, ansible.ErrPlaybookNoVCSSource) {
+		jsonapi.WriteError(c, http.StatusConflict, "Conflict", ansible.ErrPlaybookNoVCSSource.Error())
+		return
+	}
 	if errors.Is(err, ansible.ErrWorkflowQueueFull) {
 		jsonapi.WriteError(c, http.StatusConflict, "Conflict", ansible.ErrWorkflowQueueFull.Error())
 		return

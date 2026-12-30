@@ -30,8 +30,32 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/security/runenv"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestScheduleRunNow_DetachedPlaybookAnswersConflict(t *testing.T) {
+	f := setupErrorEnvelope(t)
+	playbook := models.AnsiblePlaybook{ProjectID: f.projectID, Name: "detached-" + uuid.NewString()[:8], VCSRepository: "acme/playbooks"}
+	require.NoError(t, f.db.Create(&playbook).Error)
+	t.Cleanup(func() { require.NoError(t, f.db.Delete(&playbook).Error) })
+	schedule := models.AnsibleSchedule{
+		OrganizationID: f.orgID, Name: playbook.Name, Type: models.ScheduleTypePlaybookSync, PlaybookID: &playbook.ID,
+		CronExpression: "0 2 * * *", Timezone: "UTC", Status: models.ScheduleStatusEnabled,
+	}
+	require.NoError(t, f.db.Create(&schedule).Error)
+	t.Cleanup(func() { require.NoError(t, f.db.Delete(&schedule).Error) })
+	t.Cleanup(func() {
+		require.NoError(t, f.db.Where("playbook_id = ?", playbook.ID).Delete(&models.WorkItem{}).Error)
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/ansible/schedules/"+schedule.ID.String()+"/actions/run-now", nil)
+	req.Header.Set("X-Test-User", f.owner.ID.String())
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Contains(t, rec.Body.String(), "no VCS source")
+}
 
 func TestScheduleRunNow_InventorySourceAnswersWithTheRequestedWorkItem(t *testing.T) {
 	f := setupErrorEnvelope(t)

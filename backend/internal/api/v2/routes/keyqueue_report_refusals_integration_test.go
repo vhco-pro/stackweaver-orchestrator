@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,10 +167,11 @@ func TestKeyQueue_ReportRefusals(t *testing.T) {
 		defer func() { leave(); <-left }()
 		eventually(t, "the queue is full", func() bool { return queues.JobReports.WaitingFor(key) == 1 })
 		for name, req := range reports {
-			start := time.Now()
-			wantRefusal(t, name, f.serve(req()), http.StatusTooManyRequests)
-			if took := time.Since(start); took > 300*time.Millisecond {
-				t.Errorf("%s was refused after %v, want at once", name, took)
+			log := captureLog(t, func() {
+				wantRefusal(t, name, f.serve(req()), http.StatusTooManyRequests)
+			})
+			if !strings.Contains(log, "for "+key+": "+keyqueue.ErrQueueFull.Error()) {
+				t.Errorf("want the queue to refuse %s as full, got %s", name, log)
 			}
 		}
 		nothingStored(t)

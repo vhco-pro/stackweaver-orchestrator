@@ -1111,6 +1111,10 @@ func (h *PlaybookHandler) SyncPlaybook(c *gin.Context) {
 	// failed: the caller is told to ask again, and the last sync stays what it is.
 	if h.workItems != nil {
 		if _, err := h.workItems.RequestPlaybookSnapshot(c.Request.Context(), playbook, "manual"); err != nil {
+			if errors.Is(err, ansible.ErrPlaybookNoVCSSource) {
+				jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "Playbook has no VCS connection configured")
+				return
+			}
 			if !errors.Is(err, repository.ErrWorkItemParentDeleting) {
 				h.setSyncStatus(playbook, "failed", "Failed to request the sync: "+err.Error())
 			}
