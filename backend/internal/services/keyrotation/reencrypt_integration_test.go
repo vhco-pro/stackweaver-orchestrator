@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/storage"
@@ -246,6 +247,21 @@ func TestReencryptNamesWhatItCannotOpen(t *testing.T) {
 	for location := range remaining {
 		require.True(t, in.ring.UnderSealingKey(remaining[location]), location)
 	}
+}
+
+// The upload limit can be lowered after an archive was stored. The archive still belongs to the
+// installation: it is re-encrypted, and it is not lost.
+func TestReencryptAnArchiveAboveALoweredUploadLimit(t *testing.T) {
+	in := newInstallation(t, time.Hour)
+	archive := strings.Repeat("a", 2<<20)
+	object := in.addObject("configuration archives", []byte(legacyCiphertext(t, oldKey, archive)), archive)
+	t.Setenv("STACKWEAVER_MAX_CONFIG_UPLOAD_MB", "1")
+
+	opens, err := schema.SealedObjectOpens(t.Context(), in.store, in.ring, "configuration archives", object)
+	require.NoError(t, err)
+	require.True(t, opens)
+	require.NoError(t, in.rotation().Reencrypt(t.Context(), ReencryptOptions{}))
+	in.requireUnder(newKey)
 }
 
 // A sealed object the registry does not know must not be passed over: nobody could open it any more

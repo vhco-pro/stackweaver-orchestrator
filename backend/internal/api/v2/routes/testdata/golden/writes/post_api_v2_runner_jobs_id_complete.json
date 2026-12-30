@@ -225,6 +225,89 @@
                 }
               }
             },
+            "cost_estimate": {
+              "type": "object",
+              "nullable": true,
+              "properties": {
+                "estimate": {
+                  "type": "object",
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "delta": {},
+                    "free": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "matched": {
+                      "type": "integer"
+                    },
+                    "prior": {},
+                    "proposed": {},
+                    "resources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "address": {
+                            "type": "string"
+                          },
+                          "delta": {},
+                          "lines": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "monthly": {
+                                  "nullable": true
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "price": {
+                                  "nullable": true
+                                },
+                                "quantity": {
+                                  "nullable": true
+                                },
+                                "unit": {
+                                  "type": "string"
+                                },
+                                "usage": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "prior": {},
+                          "proposed": {},
+                          "reason": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "unmatched": {
+                      "type": "integer"
+                    },
+                    "unsupported": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
             "inventory": {},
             "manifest": {
               "type": "object",

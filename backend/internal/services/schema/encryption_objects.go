@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -235,7 +234,7 @@ func SealedObjectLimit(kind string) (int, bool) {
 	case "kept state parts":
 		return models.KeptStatePartBytes, false
 	case configurationArchives:
-		return settings.ConfigurationUploadBytes(os.Getenv), true
+		return settings.MaxConfigurationUploadBytes, true
 	case "configuration captures":
 		return runnercontract.MaxSnapshotBytes, true
 	case "playbook captures", "fixed playbook snapshots":
