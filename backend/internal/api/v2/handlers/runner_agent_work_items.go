@@ -578,7 +578,10 @@ func (h *RunnerAgentHandler) fileSyncCloneSource(ctx context.Context, item *mode
 	// A lookup may have refreshed a token that the clone inputs were built before, so the clone gets the
 	// one the lookups worked with. A GitHub App's is of the repository alone and stays.
 	if conn.UsesStoredCloneCredential() && conn.Provider != models.VCSProviderGit {
-		clone.Token = h.vcsRegistry.StoredToken(conn)
+		clone.Token, err = h.vcsRegistry.StoredToken(conn)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", errProviderUnanswered, err)
+		}
 	}
 	// The full name, for the fetch of a commit the branch has moved past: a tag may share the short one.
 	clone.FetchRef = "refs/heads/" + clone.Branch

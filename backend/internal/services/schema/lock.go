@@ -36,6 +36,12 @@ var sessionSettings = []string{
 	"SET client_connection_check_interval = 10000",
 }
 
+// WithMigrationLock runs fn on a session that holds the migration lock, which every API start and the
+// migrate command wait for. It waits for a migration that is running.
+func WithMigrationLock(ctx context.Context, db *gorm.DB, fn func(conn *gorm.DB) error) error {
+	return withLockedSession(ctx, db, false, fn)
+}
+
 // withLockedSession pins one pool connection, takes the migration lock on it and runs fn with a handle
 // bound to that connection. Afterwards it unlocks and discards the physical connection, so neither the
 // lock nor the session settings can reach the pool. A broken session fails every later statement:

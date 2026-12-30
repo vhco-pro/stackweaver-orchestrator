@@ -76,4 +76,12 @@ func TestHeartbeat_EnsuresThePoolsPullSecrets(t *testing.T) {
 	if s.Name != "sw-pull-ghcr" || s.Registry != "ghcr.io" || s.Username != "robot" || s.Password != "pull-s3cret" || s.PoolID != f.poolA.String() {
 		t.Errorf("pull Secret to create = %+v", s)
 	}
+	const stored = "sw1:12345678:unreadable"
+	if err := f.db.Model(cred).Update("password", stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	broken := runnerDo(t, r, "a1", http.MethodPost, "/api/v2/runner/heartbeat", runnercontract.HeartbeatRequest{RunnerID: f.runnerA1.ID.String(), Status: "online"})
+	if broken.Code != http.StatusInternalServerError {
+		t.Errorf("heartbeat returned %d for an unreadable password, want 500", broken.Code)
+	}
 }

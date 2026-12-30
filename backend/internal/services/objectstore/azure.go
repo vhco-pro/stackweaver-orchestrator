@@ -44,6 +44,18 @@ var (
 	_ storage.ImmutableWriter = (*azureClient)(nil)
 )
 
+// The conditional overwrites that the key re-encryption needs (the interfaces are the storage package's own).
+var (
+	_ interface {
+		GetWithETag(context.Context, string) ([]byte, string, error)
+		PutIfMatch(context.Context, string, []byte, string) error
+	} = (*azureClient)(nil)
+	_ interface {
+		GetStreamWithETag(context.Context, string) (io.ReadCloser, string, error)
+		PutStreamIfMatch(context.Context, string, io.ReadSeeker, int64, string) error
+	} = (*azureClient)(nil)
+)
+
 func newAzureClient(endpoint, account, key, containerName string, options azureOptions) (*azureClient, error) {
 	if account == "" {
 		return nil, &SignInConfigError{message: "STORAGE_AZURE_ACCOUNT is required for Azure storage"}
@@ -125,6 +137,11 @@ func (c *azureClient) upload(ctx context.Context, key string, reader io.ReadSeek
 }
 
 func (c *azureClient) PutStream(ctx context.Context, key string, reader io.Reader, size int64) error {
+	return c.putStream(ctx, key, reader, size, nil)
+}
+
+// putStream is PutStream with the options of the one upload request that stores the blob.
+func (c *azureClient) putStream(ctx context.Context, key string, reader io.Reader, size int64, options *blockblob.UploadOptions) error {
 	if size > maxAzureUploadSize {
 		return fmt.Errorf("uploading blob %q: size %d exceeds the %d byte limit", key, size, maxAzureUploadSize)
 	}
@@ -141,9 +158,9 @@ func (c *azureClient) PutStream(ctx context.Context, key string, reader io.Reade
 					return fmt.Errorf("uploading blob %q: stream has %d bytes remaining, expected %d", key, remaining, size)
 				}
 				if remaining == 0 {
-					return c.Put(ctx, key, nil)
+					return c.upload(ctx, key, bytes.NewReader(nil), options)
 				}
-				return c.upload(ctx, key, remainingStream{ReadSeeker: seeker, start: start}, nil)
+				return c.upload(ctx, key, remainingStream{ReadSeeker: seeker, start: start}, options)
 			}
 		}
 	}
@@ -159,7 +176,71 @@ func (c *azureClient) PutStream(ctx context.Context, key string, reader io.Reade
 	if err := spoolAzureStream(file, reader, size); err != nil {
 		return fmt.Errorf("preparing stream for blob %q: %w", key, err)
 	}
-	return c.upload(ctx, key, file, nil)
+	return c.upload(ctx, key, file, options)
+}
+
+// GetWithETag reads a blob and the ETag of those same bytes.
+func (c *azureClient) GetWithETag(ctx context.Context, key string) ([]byte, string, error) {
+	body, etag, err := c.GetStreamWithETag(ctx, key)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = body.Close() }()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading blob %q: %w", key, err)
+	}
+	return data, etag, nil
+}
+
+// GetStreamWithETag opens a blob and returns the ETag of the bytes the stream reads. The SDK's retry
+// reader asks again for the rest of the blob only while that ETag still matches, so a stream never
+// mixes two versions.
+func (c *azureClient) GetStreamWithETag(ctx context.Context, key string) (io.ReadCloser, string, error) {
+	response, err := c.container.NewBlobClient(key).DownloadStream(ctx, nil)
+	if err != nil {
+		return nil, "", fmt.Errorf("opening blob %q: %w", key, c.objectError(ctx, err))
+	}
+	if response.ETag == nil || *response.ETag == "" {
+		_ = response.Body.Close()
+		return nil, "", fmt.Errorf("opening blob %q: download response is missing an ETag", key)
+	}
+	return azureStream{
+		ReadCloser: response.NewRetryReader(ctx, nil),
+		size:       valueOrZero(response.ContentLength),
+	}, string(*response.ETag), nil
+}
+
+// PutIfMatch replaces a blob only while it still has the ETag that was read.
+func (c *azureClient) PutIfMatch(ctx context.Context, key string, data []byte, etag string) error {
+	return c.PutStreamIfMatch(ctx, key, bytes.NewReader(data), int64(len(data)), etag)
+}
+
+// PutStreamIfMatch is PutIfMatch for a body of a known size. The condition rides on the one request
+// that stores the blob, so nothing is visible before it holds. A blob that was replaced or deleted
+// meanwhile is storage.ErrObjectChanged, and the request is never sent again: a repeat of a request
+// that did succeed would find its own ETag changed.
+func (c *azureClient) PutStreamIfMatch(ctx context.Context, key string, body io.ReadSeeker, size int64, etag string) error {
+	if len(etag) < 3 || etag[0] != '"' || etag[len(etag)-1] != '"' {
+		return fmt.Errorf("overwriting blob %q: the ETag must be a single strong one", key)
+	}
+	ctx = policy.WithRetryOptions(ctx, policy.RetryOptions{MaxRetries: -1})
+	err := c.putStream(ctx, key, body, size, &blockblob.UploadOptions{
+		AccessConditions: &blob.AccessConditions{
+			ModifiedAccessConditions: &blob.ModifiedAccessConditions{IfMatch: to.Ptr(azcore.ETag(etag))},
+		},
+	})
+	if err == nil {
+		return nil
+	}
+	if bloberror.HasCode(err, bloberror.ConditionNotMet, bloberror.BlobNotFound) {
+		return storage.ErrObjectChanged
+	}
+	var responseErr *azcore.ResponseError
+	if errors.As(err, &responseErr) && (responseErr.StatusCode == http.StatusPreconditionFailed || responseErr.StatusCode == http.StatusNotFound) {
+		return storage.ErrObjectChanged
+	}
+	return err
 }
 
 // remainingStream presents the caller's starting offset as position zero to the SDK.

@@ -66,8 +66,9 @@ func TestStartSealsStoredAnsibleConfigs(t *testing.T) {
 		t.Fatal("creating the file did not store encrypted content")
 	}
 
-	models.SetPlanOutputSealer(testKey(t, "fedcba9876543210fedcba9876543210"))
-	for _, opts := range []Options{{}, {RefuseAuditLegacyRename: true}} {
+	wrong := testKey(t, "fedcba9876543210fedcba9876543210")
+	models.SetPlanOutputSealer(wrong)
+	for _, opts := range []Options{{StateCrypto: wrong}, {StateCrypto: wrong, RefuseAuditLegacyRename: true}} {
 		if err := Migrate(t.Context(), db, opts); err == nil || !strings.Contains(err.Error(), "ENCRYPTION_KEY") {
 			t.Errorf("checking an unrelated encryption key: got %v, want an ENCRYPTION_KEY error", err)
 		}
@@ -76,7 +77,7 @@ func TestStartSealsStoredAnsibleConfigs(t *testing.T) {
 		}
 	}
 	models.SetPlanOutputSealer(key)
-	if err := Migrate(t.Context(), db, Options{}); err != nil {
+	if err := Migrate(t.Context(), db, Options{StateCrypto: key}); err != nil {
 		t.Fatal(err)
 	}
 	if stored() != updated {

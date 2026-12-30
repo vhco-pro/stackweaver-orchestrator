@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -24,6 +25,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/michielvha/logger"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/redis/go-redis/v9"
 )
@@ -59,7 +61,7 @@ func newExchangeHandler(t *testing.T) (*OAuthLoginHandler, *recordingTokens, *mi
 	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	t.Cleanup(func() { _ = client.Close() })
 	tokens := &recordingTokens{}
-	return &OAuthLoginHandler{apiKeyService: tokens, redis: client, codeKey: loginCodeKey(exchangeKey)}, tokens, mr
+	return &OAuthLoginHandler{apiKeyService: tokens, redis: client, codeKeys: crypto.FixedSigningKey(loginCodeKey(exchangeKey))}, tokens, mr
 }
 
 func postExchange(h *OAuthLoginHandler, code string) *httptest.ResponseRecorder {
@@ -116,7 +118,7 @@ func TestTokenExchangesAStoredCodeOnce(t *testing.T) {
 	h, tokens, mr := newExchangeHandler(t)
 	entry := exchangeEntry("issued")
 	// Sealed under a key derived again from the same ENCRYPTION_KEY, as another replica would.
-	sealed, err := sealLoginCode(loginCodeKey(exchangeKey), entry)
+	sealed, err := sealLoginCode(crypto.FixedSigningKey(loginCodeKey(exchangeKey)), entry)
 	if err != nil {
 		t.Fatalf("sealing: %v", err)
 	}
@@ -136,7 +138,7 @@ func TestTokenExchangesAStoredCodeOnce(t *testing.T) {
 
 func TestTokenRefusesAnEntryThatIsNotTheOneIssued(t *testing.T) {
 	mustSeal := func(key []byte, e storedAuthCode) string {
-		sealed, err := sealLoginCode(key, e)
+		sealed, err := sealLoginCode(crypto.FixedSigningKey(key), e)
 		if err != nil {
 			t.Fatalf("sealing: %v", err)
 		}
@@ -147,12 +149,14 @@ func TestTokenRefusesAnEntryThatIsNotTheOneIssued(t *testing.T) {
 	expired.ExpiresAt = time.Now().Add(-time.Minute).Unix()
 	_, signature, _ := cutLast(mustSeal(key, exchangeEntry("code")), ".")
 	otherBody, _, _ := cutLast(mustSeal(key, exchangeEntry("code")), ".")
+	emptyKeyMAC := hmac.New(sha256.New, nil)
+	emptyKeyMAC.Write([]byte(otherBody))
 
 	for name, sealed := range map[string]string{
 		"issued for another code":   mustSeal(key, exchangeEntry("other")),
 		"past its expiry":           mustSeal(key, expired),
 		"signed under another key":  mustSeal(loginCodeKey([]byte("another-encryption-key-32-bytes!")), exchangeEntry("code")),
-		"signed under no key":       mustSeal(nil, exchangeEntry("code")),
+		"signed under no key":       otherBody + "." + base64.RawURLEncoding.EncodeToString(emptyKeyMAC.Sum(nil)),
 		"another entry's signature": otherBody + "." + signature,
 		"no signature":              otherBody,
 		"an empty signature":        otherBody + ".",
@@ -169,7 +173,7 @@ func TestTokenRefusesAnEntryThatIsNotTheOneIssued(t *testing.T) {
 
 // TestLoginCodeExpiresAtItsExpiry: the entry is good up to its expiry second, not through it.
 func TestLoginCodeExpiresAtItsExpiry(t *testing.T) {
-	key := loginCodeKey(exchangeKey)
+	key := crypto.FixedSigningKey(loginCodeKey(exchangeKey))
 	entry := exchangeEntry("code")
 	sealed, err := sealLoginCode(key, entry)
 	if err != nil {
@@ -250,7 +254,7 @@ func TestTokenExchangesACodeOnceWhenTwoRace(t *testing.T) {
 
 func storeEntry(t *testing.T, mr *miniredis.Miniredis, code string) {
 	t.Helper()
-	sealed, err := sealLoginCode(loginCodeKey(exchangeKey), exchangeEntry(code))
+	sealed, err := sealLoginCode(crypto.FixedSigningKey(loginCodeKey(exchangeKey)), exchangeEntry(code))
 	if err != nil {
 		t.Fatalf("sealing: %v", err)
 	}

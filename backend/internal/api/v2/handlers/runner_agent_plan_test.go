@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/middleware"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -33,10 +34,7 @@ import (
 
 func (f *agentPrepFixture) planRouter(t *testing.T, store *snapshotStore) (*gin.Engine, *apikey.Service, *crypto.CryptoService) {
 	t.Helper()
-	cs, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	cs := legacy.Keyring(t)
 	svc := apikey.NewService(repository.NewAPIKeyRepository(f.db), nil, nil, nil)
 	states := state.NewService(repository.NewStateVersionRepository(f.db), repository.NewStateLockRepository(f.db), repository.NewWorkspaceRepository(f.db), store, nil, cs)
 	h := &RunnerAgentHandler{
@@ -100,7 +98,8 @@ func TestSavedPlan_RoundTrip(t *testing.T) {
 	store := newSnapshotStore()
 	r, svc, cs := f.planRouter(t, store)
 	run := f.seedRun(t, f.runnerA1)
-	plan := []byte("PK\x03\x04 a saved plan with a sensitive value: hunter2")
+	legacyPlan := legacy.Values(t)["bound saved plans"]
+	plan := []byte(legacyPlan.Plaintext)
 
 	if code, _ := f.mintJobToken(t, r, svc, "a1", run.ID, "plan-job"); code != http.StatusOK {
 		t.Fatalf("mint: %d", code)
@@ -131,6 +130,11 @@ func TestSavedPlan_RoundTrip(t *testing.T) {
 	}
 	if opened, err := cs.DecryptAtRest(raw, nil); err != nil || !bytes.Equal(opened, plan) {
 		t.Fatalf("the stored plan does not open with the at-rest helper: %v", err)
+	}
+
+	legacy.CheckSealed(t, cs, string(raw))
+	if err := store.Put(t.Context(), artifact.ObjectKey(), []byte(legacyPlan.Ciphertext)); err != nil {
+		t.Fatal("storing the legacy bound plan fixture")
 	}
 
 	// The apply phase: a new claim, a new attempt, a new token.
@@ -256,6 +260,86 @@ func TestSavedPlan_RejectsChangedPlanningState(t *testing.T) {
 			f.startSavedPlanApply(t, r, svc, run.ID)
 			if rec := runnerDo(t, r, "apply-job", http.MethodGet, path+"/artifacts", nil); rec.Code != http.StatusConflict {
 				t.Fatalf("fetching apply artifacts with different state: %d, want 409", rec.Code)
+			}
+		})
+	}
+}
+
+// TestSavedPlan_UnboundPlanThatDoesNotOpenIsRefused pins the terminal prefix through the reader
+// of a saved plan with no finalized binding, the one plan reader that accepts a payload stored
+// before encryption at rest. A stored plan that carries the envelope prefix and does not open is
+// an error and is never served: a truncated envelope is not base64 text, so the legacy check alone
+// would hand it to the apply job as the plan.
+func TestSavedPlan_UnboundPlanThatDoesNotOpenIsRefused(t *testing.T) {
+	f := setupAgentPrepFixture(t)
+	store := newSnapshotStore()
+	r, svc, cs := f.planRouter(t, store)
+	plan := []byte("PK\x03\x04 a saved plan with a sensitive value: hunter2")
+
+	other, err := crypto.NewCryptoService([]byte("fedcba9876543210fedcba9876543210"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := other.EncryptAtRest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, err := cs.EncryptAtRest(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flipped := bytes.Clone(good)
+	at := len(flipped) - 6
+	if flipped[at] == 'A' {
+		flipped[at] = 'B'
+	} else {
+		flipped[at] = 'A'
+	}
+
+	run := f.seedRun(t, f.runnerA1)
+	f.startSavedPlanApply(t, r, svc, run.ID)
+	path := "/api/v2/runner/jobs/" + run.ID + "/plan"
+
+	// The reader itself works: the same run serves a plan that opens.
+	if err := store.Put(t.Context(), planFileKey(run.ID), good); err != nil {
+		t.Fatal(err)
+	}
+	if got := runnerDo(t, r, "apply-job", http.MethodGet, path, nil); got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), plan) {
+		t.Fatalf("a plan that opens: %d, %d bytes; want the plan back", got.Code, got.Body.Len())
+	}
+
+	legacyPlan := legacy.Values(t)["fixed saved plans"]
+	if err := store.Put(t.Context(), planFileKey(run.ID), []byte(legacyPlan.Ciphertext)); err != nil {
+		t.Fatal("storing the legacy fixed plan fixture")
+	}
+	if got := runnerDo(t, r, "apply-job", http.MethodGet, path, nil); got.Code != http.StatusOK || got.Body.String() != legacyPlan.Plaintext {
+		t.Fatalf("the legacy fixed plan did not open, status %d", got.Code)
+	}
+
+	for name, stored := range map[string][]byte{
+		"a key that is not held": foreign,
+		"a truncated envelope":   good[:crypto.EnvelopeOverhead+7],
+		"a seal that fails":      flipped,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := store.Put(t.Context(), planFileKey(run.ID), stored); err != nil {
+				t.Fatal(err)
+			}
+			got := runnerDo(t, r, "apply-job", http.MethodGet, path, nil)
+			// The conflict has to come from the plan that does not open, not from another check of the run.
+			const reason = "The saved plan cannot be opened"
+			if got.Code != http.StatusConflict || !strings.Contains(got.Body.String(), reason) {
+				t.Fatalf("download: %d %s, want 409 with %q", got.Code, got.Body, reason)
+			}
+			var recorded string
+			if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).Pluck("status_detail", &recorded).Error; err != nil || !strings.HasPrefix(recorded, reason) {
+				t.Fatalf("the run records %q, %v; want %q", recorded, err, reason)
+			}
+			if err := f.db.Model(&models.Run{}).Where("id = ?", run.ID).UpdateColumn("status_detail", "").Error; err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(got.Body.Bytes(), stored) || bytes.Contains(got.Body.Bytes(), []byte("sw1:")) {
+				t.Fatal("the response carries the stored payload")
 			}
 		})
 	}

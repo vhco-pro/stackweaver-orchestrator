@@ -20,6 +20,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/audit"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/terraform"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -32,9 +33,9 @@ var (
 	errWorkspaceMovePreviewStale = errors.New("the workspace changed after the move was previewed")
 )
 
-// SetProjectMoveVariableKey supplies the run variable key used to compare effective inputs in previews.
-func (h *WorkspaceHandlerV2) SetProjectMoveVariableKey(key []byte) {
-	h.projectMoveVariableKey = key
+// SetProjectMoveKeyring supplies the keyring used to compare effective inputs in previews.
+func (h *WorkspaceHandlerV2) SetProjectMoveKeyring(keyring *crypto.Keyring) {
+	h.projectMoveKeyring = keyring
 }
 
 // PreviewProjectMove describes what a workspace would inherit in another project of its organization.
@@ -62,7 +63,7 @@ func (h *WorkspaceHandlerV2) PreviewProjectMove(c *gin.Context) {
 	}
 	proposed := *source
 	proposed.Project, proposed.ProjectID = *destination, destination.ID
-	preview, err := terraform.ProjectMoveConsequences(db, source, &proposed, h.projectMoveVariableKey, settings.AllowedRegistries(os.Getenv))
+	preview, err := terraform.ProjectMoveConsequences(db, source, &proposed, h.projectMoveKeyring, settings.AllowedRegistries(os.Getenv))
 	if err != nil {
 		apierror.Internal(c, "Could not preview the project move", err)
 		return
@@ -304,7 +305,7 @@ func (h *WorkspaceHandlerV2) moveWorkspace(c *gin.Context, tx *gorm.DB, routed *
 		jsonapi.WritePointedErrors(c, http.StatusUnprocessableEntity, "Workspace move blocked", details...)
 		return nil, false, errWorkspaceMoveAnswered
 	}
-	consequences, err := terraform.DescribeProjectMove(tx, source, &proposed, h.projectMoveVariableKey)
+	consequences, err := terraform.DescribeProjectMove(tx, source, &proposed, h.projectMoveKeyring)
 	if err != nil {
 		return nil, false, err
 	}

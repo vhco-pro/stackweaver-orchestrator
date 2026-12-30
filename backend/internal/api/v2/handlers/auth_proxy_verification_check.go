@@ -4,9 +4,6 @@ package handlers
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -37,17 +34,18 @@ const verificationCheckHMACDomain = "stackweaver-verification-check-v1:"
 const verificationCheckPath = "/auth/users"
 
 func (p *AuthProxy) verificationCheckTag(userID string, expires int64) string {
-	mac := hmac.New(sha256.New, p.sessionCookieKey)
-	mac.Write([]byte(verificationCheckHMACDomain))
-	mac.Write([]byte(userID + "." + strconv.FormatInt(expires, 10)))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return p.sessionCookieKeys.Sign(verificationCheckHMACDomain + userID + "." + strconv.FormatInt(expires, 10))
 }
 
 // verificationCheckValue is the cookie value recording a verification of userID that is good
 // until expires: `<tag>.<user id>.<expiry unix seconds>`.
 func (p *AuthProxy) verificationCheckValue(userID string, expires time.Time) string {
 	exp := expires.Unix()
-	return p.verificationCheckTag(userID, exp) + "." + userID + "." + strconv.FormatInt(exp, 10)
+	tag := p.verificationCheckTag(userID, exp)
+	if tag == "" {
+		return ""
+	}
+	return tag + "." + userID + "." + strconv.FormatInt(exp, 10)
 }
 
 // hasVerificationCheck reports whether the request carries an unexpired verification check
@@ -65,12 +63,16 @@ func (p *AuthProxy) hasVerificationCheck(c *gin.Context, userID string) bool {
 	if err != nil || time.Now().Unix() >= exp {
 		return false
 	}
-	return hmac.Equal([]byte(parts[0]), []byte(p.verificationCheckTag(userID, exp)))
+	return p.sessionCookieKeys.Verify(verificationCheckHMACDomain+userID+"."+strconv.FormatInt(exp, 10), parts[0])
 }
 
 func (p *AuthProxy) setVerificationCheckCookie(c *gin.Context, userID string) {
+	value := p.verificationCheckValue(userID, time.Now().Add(verificationCheckTTL))
+	if value == "" {
+		return
+	}
 	c.SetSameSite(http.SameSiteStrictMode)
-	c.SetCookie(VerificationCheckCookieName, p.verificationCheckValue(userID, time.Now().Add(verificationCheckTTL)),
+	c.SetCookie(VerificationCheckCookieName, value,
 		int(verificationCheckTTL.Seconds()), verificationCheckPath, "", p.config.IsProduction || requestIsHTTPS(c), true)
 }
 

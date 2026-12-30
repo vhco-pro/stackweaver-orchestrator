@@ -25,6 +25,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -96,7 +97,11 @@ func TestWorkspaceProjectMoveInheritance(t *testing.T) {
 	permissions := rbac.NewServiceWithTeams(orgs, teams, projects)
 	resolver := middleware.NewDBOrgResolver(db)
 	encryptionKey := []byte("0123456789abcdef0123456789abcdef")
-	variableService := variable.NewServiceWithVariableSetsAndWorkspace(repository.NewVariableRepository(db), repository.NewVariableSetRepository(db), workspaces, encryptionKey)
+	keyring, err := crypto.NewCryptoService(encryptionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	variableService := variable.NewServiceWithKeyring(repository.NewVariableRepository(db), repository.NewVariableSetRepository(db), workspaces, nil, keyring)
 	git := repository.NewGitCredentialRepository(db)
 	type side struct {
 		project    *models.Project
@@ -176,7 +181,7 @@ func TestWorkspaceProjectMoveInheritance(t *testing.T) {
 	})
 
 	wsHandler := terraform.NewWorkspaceHandlerV2(workspaces, projects, orgs, connections, teams, pools, runs, authService, nil, permissions, nil, db)
-	wsHandler.SetProjectMoveVariableKey(encryptionKey)
+	wsHandler.SetProjectMoveKeyring(keyring)
 	runHandler := terraform.NewRunHandlerV2(runs, workspaces, orgs, authService, nil, versions, connections, nil, nil,
 		repository.NewRunPhaseStateRepository(db), permissions, nil, nil, nil, repository.NewTaskStageRepository(db), nil, resolver)
 	runnerHandler := handlers.NewRunnerAgentHandlerWithRepos(launchers, repository.NewRunnerJobExecutionRepository(db), pools, keys,

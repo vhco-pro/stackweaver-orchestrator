@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/apikey"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/redis/go-redis/v9"
 )
@@ -70,18 +71,24 @@ type OAuthLoginHandler struct {
 	apiKeyService userTokenCreator
 	authService   *auth.Service
 	redis         *redis.Client
-	codeKey       []byte
+	codeKeys      crypto.SigningKeys
 }
 
 // NewOAuthLoginHandler constructs the handler. `redisClient` backs the
 // short-lived one-time authorization-code store; the entries are signed with a key derived from
-// encryptionKey, the resolved ENCRYPTION_KEY.
-func NewOAuthLoginHandler(apiKeyService *apikey.Service, authService *auth.Service, redisClient *redis.Client, encryptionKey []byte) *OAuthLoginHandler {
+// the installation's signing keys.
+func NewOAuthLoginHandler(apiKeyService *apikey.Service, authService *auth.Service, redisClient *redis.Client, encryptionKey []byte, signingKeys crypto.SigningKeys) *OAuthLoginHandler {
+	var keys crypto.SigningKeys
+	if signingKeys == nil {
+		keys = crypto.FixedSigningKey(loginCodeKey(encryptionKey))
+	} else {
+		keys = deriveSigningKeys(signingKeys, loginCodeKeyLabel, randomProxyKey())
+	}
 	return &OAuthLoginHandler{
 		apiKeyService: apiKeyService,
 		authService:   authService,
 		redis:         redisClient,
-		codeKey:       loginCodeKey(encryptionKey),
+		codeKeys:      keys,
 	}
 }
 
@@ -137,7 +144,7 @@ func (h *OAuthLoginHandler) MintCode(c *gin.Context) {
 		return
 	}
 
-	payload, err := sealLoginCode(h.codeKey, storedAuthCode{
+	payload, err := sealLoginCode(h.codeKeys, storedAuthCode{
 		Code:          code,
 		UserID:        user.ID.String(),
 		CodeChallenge: req.CodeChallenge,
@@ -189,7 +196,7 @@ func (h *OAuthLoginHandler) Token(c *gin.Context) {
 		return
 	}
 
-	stored, err := openLoginCode(h.codeKey, code, raw, time.Now())
+	stored, err := openLoginCode(h.codeKeys, code, raw, time.Now())
 	if err != nil {
 		writeOAuthError(c, http.StatusBadRequest, "invalid_grant")
 		return

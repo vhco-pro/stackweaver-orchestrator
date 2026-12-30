@@ -2743,7 +2743,8 @@ func TestDerivedKeys_SharedEncryptionKeyAcrossReplicas(t *testing.T) {
 	if deriveDecoySnowflake(a.decoySecret, "user:"+loginName) != deriveDecoySnowflake(b.decoySecret, "user:"+loginName) {
 		t.Errorf("decoy ids must be stable across replicas sharing ENCRYPTION_KEY")
 	}
-	if bytes.Equal(a.sessionCookieKey, a.decoySecret) || bytes.Equal(a.sessionCookieKey, key) || bytes.Equal(a.decoySecret, key) {
+	cookieKey, _ := a.sessionCookieKeys()
+	if bytes.Equal(cookieKey, a.decoySecret) || bytes.Equal(cookieKey, key) || bytes.Equal(a.decoySecret, key) {
 		t.Errorf("the cookie key, the decoy key and ENCRYPTION_KEY must all differ (distinct HKDF labels)")
 	}
 }
@@ -2761,7 +2762,8 @@ func TestDerivedKeys_InsecureZeroKeyIsNotUsed(t *testing.T) {
 	defer a.StopDecoyOrgIDsSweeper()
 	defer b.StopDecoyOrgIDsSweeper()
 
-	if bytes.Equal(a.sessionCookieKey, deriveProxyKey(zero, sessionCookieKeyLabel)) {
+	cookieKey, _ := a.sessionCookieKeys()
+	if bytes.Equal(cookieKey, deriveProxyKey(zero, sessionCookieKeyLabel)) {
 		t.Fatalf("the cookie key must not be derived from the all-zero dev key")
 	}
 	payload := []byte(`[{"id":"s1"}]`)

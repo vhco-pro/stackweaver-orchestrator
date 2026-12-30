@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/michielvha/stackweaver/backend/internal/services/schema"
 	"github.com/michielvha/stackweaver/backend/internal/services/schema/schematest"
 
 	"github.com/michielvha/stackweaver/core/models"
@@ -18,6 +19,7 @@ import (
 
 func TestRunTriggersRecoverAfterProcessDeath(t *testing.T) {
 	db := schematest.Throwaway(t, "orchestrator_trigger_kill_", nil)
+	require.NoError(t, schema.Migrate(t.Context(), db, schema.Options{StateCrypto: childKeyring(t)}))
 	source, _ := seedRunTriggerSource(t, &deliveryFixture{db: db}, 2)
 	var database string
 	require.NoError(t, db.Raw("SELECT current_database()").Scan(&database).Error)

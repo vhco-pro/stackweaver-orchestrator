@@ -22,6 +22,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcspoll"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/dbtest"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
@@ -110,6 +111,8 @@ func genericGitRouter(t *testing.T) *genericGitFixture {
 
 func TestGenericGitCreateTestAndBranches(t *testing.T) {
 	t.Setenv("STACKWEAVER_VCS_PRIVATE_HOSTS", "127.0.0.1")
+	previousKey := strings.Repeat("ba", 32)
+	t.Setenv("ENCRYPTION_KEY_PREVIOUS", previousKey)
 	server := gitfixture.NewHTTPS(t)
 	const secret = "test-credential-used-only-by-git"
 	const repo = "team/infra/network.git"
@@ -223,6 +226,29 @@ func TestGenericGitCreateTestAndBranches(t *testing.T) {
 	if remote.Secret == "" || strings.Contains(remote.Secret, secret) {
 		t.Fatal("the stored credential is empty or plaintext")
 	}
+	key, err := crypto.DeriveKey(previousKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, err := crypto.NewCryptoService(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := previous.Decrypt(remote.Secret); err == nil {
+		t.Fatal("the API sealed a new credential with an open-only key")
+	}
+	sealed, err := previous.Encrypt(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.db.Model(&remote).Update("secret", sealed).Error; err != nil {
+		t.Fatal("storing the previous-key Git credential")
+	}
+	read := f.doBody(t, http.MethodGet, byID+"/branches?repository="+repo, f.manager, "")
+	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), `"id":"main"`) {
+		t.Fatalf("listing branches using a credential sealed with a previous key returned %d, want the main branch", read.Code)
+	}
+
 	if err := f.h.db.Model(&remote).Update("secret", "unreadable-ciphertext").Error; err != nil {
 		t.Fatal(err)
 	}

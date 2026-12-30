@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/variable"
@@ -88,6 +89,9 @@ func (f *templateVariableFixture) wantStored(t *testing.T, sensitive bool, plain
 	}
 	if sensitive && row.Value == plain {
 		t.Errorf("the value is stored in plain text on a sensitive variable")
+	}
+	if sensitive && !crypto.IsSealedEnvelope(row.Value) {
+		t.Error("the sensitive variable does not carry the encryption envelope")
 	}
 	got, err := f.vars.GetDecryptedTemplateVariableValue(&row)
 	if err != nil {

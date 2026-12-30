@@ -20,7 +20,7 @@ import (
 	"github.com/michielvha/logger"
 	"github.com/michielvha/stackweaver/backend/internal/services/auth"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
-	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/dbtest/testschema"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
@@ -38,11 +38,9 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cryptoSvc, err := crypto.NewCryptoService([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const original = "{\n  \"format_version\":\"1.2\",\n  \"resource_changes\":[{\"address\":\"terraform_data.fixture[\\\"secret-key-canary\\\"]\",\"name\":\"fixture\",\"type\":\"terraform_data\",\"mode\":\"managed\",\"change\":{\"actions\":[\"create\"],\"after\":{\"value\":\"secret-value-canary\"}}}],\n  \"output_changes\":{\"fixture\":{\"actions\":[\"create\"],\"after\":\"secret-output-canary\"}}\n}\n"
+	cryptoSvc := legacy.Keyring(t)
+	value := legacy.Values(t)["private plan JSON"]
+	original := value.Plaintext
 	var normalized models.PlanOutput
 	if err := json.Unmarshal([]byte(original), &normalized); err != nil {
 		t.Fatal(err)
@@ -57,10 +55,7 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := storagetest.NewMemory()
-	sealed, err := cryptoSvc.EncryptAtRest([]byte(original))
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealed := []byte(value.Ciphertext)
 	if err := store.Put(t.Context(), models.RunPrivatePlanJSONKey(run.ID, run.PlanJSONDigest), sealed); err != nil {
 		t.Fatal(err)
 	}
@@ -170,9 +165,9 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 	if err := db.Create(&stage).Error; err != nil {
 		t.Fatal(err)
 	}
-	oldSecret := taskTokenSecret
+	oldKeys := taskTokenKeys
 	SetTaskTokenSecret([]byte("fixture-only-task-signature-key"))
-	t.Cleanup(func() { SetTaskTokenSecret(oldSecret) })
+	t.Cleanup(func() { SetTaskTokenSigningKeys(oldKeys) })
 	makeResult := func(t *testing.T, requirement, endpoint string) (models.TaskResult, TaskPlanTokenClaims) {
 		t.Helper()
 		task := models.RunTask{

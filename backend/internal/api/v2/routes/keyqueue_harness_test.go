@@ -87,7 +87,7 @@ func (f *keyQueueFixture) startAPI(queues v2routes.KeyQueues) {
 	f.keys = apikey.NewService(repository.NewAPIKeyRepository(api), repository.NewOrganizationRepository(api), repository.NewProjectRepository(api), repository.NewTeamRepository(api))
 	authService := auth.NewService(repository.NewUserRepository(api))
 	authService.SetAPIKeyService(f.keys)
-	f.router, _ = apiroutes.SetupRoutes(api, f.pool, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, f.github, nil, v2routes.WithKeyQueues(queues), v2routes.WithStorage(f.store))
+	f.router, _ = apiroutes.SetupRoutes(api, f.pool, nil, queue.Prepared{}, authService, nil, nil, nil, f.keys, f.github, nil, nil, v2routes.WithKeyQueues(queues), v2routes.WithStorage(f.store))
 }
 
 // anotherReplica returns the fixture on a second API replica over the same database.

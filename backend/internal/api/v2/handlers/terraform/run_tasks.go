@@ -430,9 +430,16 @@ func (h *RunTaskHandlerV2) Update(c *gin.Context) {
 	switch {
 	case keyChanged:
 		plaintextKey = *a.HMACKey
-	case t.HMACKey != "":
-		if dec, err := h.cryptoService.Decrypt(t.HMACKey); err == nil {
-			plaintextKey = dec
+	case urlChanged && t.HMACKey != "":
+		if h.cryptoService == nil {
+			taskError(c, http.StatusInternalServerError, "Internal Server Error", "The run task's HMAC key cannot be decrypted")
+			return
+		}
+		var err error
+		plaintextKey, err = h.cryptoService.Decrypt(t.HMACKey)
+		if err != nil {
+			apierror.Internal(c, "Decrypting the run task's HMAC key", err)
+			return
 		}
 	}
 

@@ -30,6 +30,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/autoapply"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/state"
@@ -57,9 +58,9 @@ type WorkspaceHandlerV2 struct {
 	// recorder writes the workspace's create, update and delete events; nil records nothing.
 	recorder coreaudit.Recorder
 	// nameChecked, set only by tests, runs after a request found its workspace name free.
-	nameChecked            func()
-	projectMoveVariableKey []byte
-	projectMoveStep        func(int) error // Tests can pause or interrupt the move after a numbered step.
+	nameChecked        func()
+	projectMoveKeyring *crypto.Keyring
+	projectMoveStep    func(int) error // Tests can pause or interrupt the move after a numbered step.
 }
 
 func NewWorkspaceHandlerV2(

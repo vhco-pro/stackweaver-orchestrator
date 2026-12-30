@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/michielvha/stackweaver/core/crypto"
 )
 
 // fakePinger stands in for the API's *sql.DB. Its behavior is chosen per test.
@@ -159,6 +161,33 @@ func TestReadyzAnswers(t *testing.T) {
 			assertSameHeaders(t, get, resp)
 		})
 	}
+}
+
+func TestReadyzRefusesAnExpiredEncryptionLease(t *testing.T) {
+	ring, err := crypto.NewKeyring(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring.RequireLease()
+	if err := ring.RenewLease(ring.SealingKeyID(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/readyz", NewReadiness(&fakePinger{}))
+	mux.Handle("/livez", Livez())
+	handler := WithEncryptionLease(mux, ring.CheckLease)
+	check := func(path string, want int, body string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		if rec.Code != want || rec.Body.String() != body {
+			t.Errorf("%s returned %d %q, want %d %q", path, rec.Code, rec.Body.String(), want, body)
+		}
+	}
+	check("/readyz", http.StatusOK, wantOK)
+	ring.RequireLease()
+	check("/readyz", http.StatusServiceUnavailable, `{"status":"unavailable","failing":["encryption-key-lease"]}`)
+	check("/livez", http.StatusOK, wantOK)
 }
 
 func TestReadyzTimesOutAtTwoSeconds(t *testing.T) {

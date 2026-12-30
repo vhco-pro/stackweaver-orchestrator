@@ -72,6 +72,11 @@ func setupGitCredFixture(t *testing.T) *gitCredFixture {
 
 func setupGitCredFixtureWithAudit(t *testing.T, recorder coreaudit.Recorder) *gitCredFixture {
 	t.Helper()
+	return setupGitCredFixtureWithCipher(t, recorder, fakeCipher{})
+}
+
+func setupGitCredFixtureWithCipher(t *testing.T, recorder coreaudit.Recorder, cipher SecretCipher) *gitCredFixture {
+	t.Helper()
 	db := setupAuthzTestDB(t)
 	sfx := uuid.NewString()[:8]
 	f := &gitCredFixture{db: db}
@@ -141,7 +146,7 @@ func setupGitCredFixtureWithAudit(t *testing.T, recorder coreaudit.Recorder) *gi
 	projectRepo := repository.NewProjectRepository(db)
 	authService := auth.NewService(repository.NewUserRepository(db))
 	rbacService := rbac.NewServiceWithTeams(orgRepo, repository.NewTeamRepository(db), projectRepo)
-	h := NewGitCredentialHandler(repo, orgRepo, repository.NewVCSConnectionRepository(db), authService, rbacService, fakeCipher{}, recorder)
+	h := NewGitCredentialHandler(repo, orgRepo, repository.NewVCSConnectionRepository(db), authService, rbacService, cipher, recorder)
 	wsHandler := terraform.NewWorkspaceHandlerV2(repository.NewWorkspaceRepository(db), projectRepo, orgRepo,
 		repository.NewVCSConnectionRepository(db), repository.NewTeamRepository(db), nil, nil, authService, nil, rbacService, nil, db)
 

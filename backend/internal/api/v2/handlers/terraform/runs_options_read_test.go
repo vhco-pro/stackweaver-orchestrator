@@ -71,9 +71,9 @@ func TestRunRead_OptionsUseFullPlanPermissionAndNeverReturnValues(t *testing.T) 
 			}
 		}
 	})
-	previousSecret := taskTokenSecret
+	previousKeys := taskTokenKeys
 	SetTaskTokenSecret([]byte("run-options-fixture-key"))
-	t.Cleanup(func() { SetTaskTokenSecret(previousSecret) })
+	t.Cleanup(func() { SetTaskTokenSigningKeys(previousKeys) })
 	task := MintTaskPlanToken(TaskPlanTokenClaims{
 		ResultID: "taskrs-fixture", RunID: f.runID, StageID: "ts-fixture", WorkspaceID: f.workspaceID, Purpose: "callback",
 	})

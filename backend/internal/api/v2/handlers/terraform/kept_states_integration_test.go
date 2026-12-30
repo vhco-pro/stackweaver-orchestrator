@@ -26,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	coreaudit "github.com/michielvha/stackweaver/core/audit"
 	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/crypto/testdata/legacy"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -181,7 +182,12 @@ func setupKeptStateAccess(t *testing.T) *keptStateAccess {
 // object storage and a kept row. The fixture has no encryption key, so the parts are not sealed.
 func (a *keptStateAccess) keep(t *testing.T, org uuid.UUID) {
 	t.Helper()
-	a.body = []byte(`{"version":4,"serial":7,"lineage":"kept-` + uuid.NewString() + `"}`)
+	a.keepBody(t, org, []byte(`{"version":4,"serial":7,"lineage":"kept-`+uuid.NewString()+`"}`))
+}
+
+func (a *keptStateAccess) keepBody(t *testing.T, org uuid.UUID, body []byte) {
+	t.Helper()
+	a.body = body
 	sum := sha256.Sum256(a.body)
 	// The apply attempt the state belongs to, open, as the upload route requires. It goes with its run.
 	attempt := &models.ApplyAttempt{
@@ -648,6 +654,29 @@ func TestKeptStates_ADownloadIsTheKeptBytesOrBreaks(t *testing.T) {
 	rec := a.request(t, a.owner, http.MethodGet, path)
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), a.body) || rec.Header().Get("Content-Length") != strconv.Itoa(len(a.body)) {
 		t.Errorf("the download of the restored parts: %d with %d bytes, want 200 and the %d bytes that were kept", rec.Code, rec.Body.Len(), len(a.body))
+	}
+}
+
+func TestKeptStates_LegacyPartOpensWithTheHeldKey(t *testing.T) {
+	a := setupKeptStateAccess(t)
+	value := legacy.Values(t)["kept state parts"]
+	keyring := legacy.Keyring(t)
+	second := bytes.Repeat([]byte{' '}, len(value.Plaintext))
+	a.keepBody(t, a.organization(t), append([]byte(value.Plaintext), second...))
+	a.handler.crypto = keyring
+	current, err := keyring.EncryptAtRest(second)
+	if err != nil {
+		t.Fatal("sealing the second part of the fixture")
+	}
+	for part, data := range [][]byte{[]byte(value.Ciphertext), current} {
+		key := models.KeptStatePartKey(a.workspace.ID, a.kept.ID, part)
+		if err := a.store.Put(t.Context(), key, data); err != nil {
+			t.Fatal("storing the kept state part")
+		}
+	}
+	reply := a.request(t, a.owner, http.MethodGet, "/kept-states/"+a.kept.ID.String()+"/download")
+	if reply.Code != http.StatusOK || !bytes.Equal(reply.Body.Bytes(), a.body) {
+		t.Fatalf("the legacy part did not download unchanged, status %d, length %d", reply.Code, reply.Body.Len())
 	}
 }
 

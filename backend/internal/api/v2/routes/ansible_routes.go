@@ -128,13 +128,13 @@ func SetupAnsibleRoutes(
 	authService *auth.Service,
 	rbacService *rbac.Service,
 	redisQueue queue.Queue,
-	encryptionKey []byte,
+	cryptoService *crypto.Keyring,
 	vcsRegistry *vcs.ProviderRegistry,
 	vcsConnectionRepo *repository.VCSConnectionRepository,
 	inventoryDeletes *keyqueue.Queue,
 ) *AnsibleRouteServices {
 	// Initialize Ansible Services
-	credentialService := ansible.NewCredentialService(credentialRepo, encryptionKey)
+	credentialService := ansible.NewCredentialServiceWithKeyring(credentialRepo, cryptoService)
 	inventoryService := ansible.NewInventoryService(inventoryRepo, orgRepo)
 
 	// Initialize variable service for Ansible (with variable sets, workspace, and template variable support)
@@ -143,7 +143,7 @@ func SetupAnsibleRoutes(
 	variableRepo := repository.NewVariableRepository(db)
 	variableSetRepo := repository.NewVariableSetRepository(db)
 	templateVariableRepo := repository.NewAnsibleJobTemplateVariableRepository(db)
-	variableService := variable.NewServiceWithTemplateVariables(variableRepo, variableSetRepo, workspaceRepo, templateVariableRepo, encryptionKey)
+	variableService := variable.NewServiceWithKeyring(variableRepo, variableSetRepo, workspaceRepo, templateVariableRepo, cryptoService)
 
 	// Create job service with variable set support
 	jobService := ansible.NewJobServiceWithVariables(jobRepo, playbookRepo, inventoryRepo, templateRepo, projectRepo, variableService, redisQueue)
@@ -162,12 +162,6 @@ func SetupAnsibleRoutes(
 	// Enforce the ad hoc module allowlist at the launch choke point (covers Run
 	// Command and relaunch of ad hoc jobs).
 	jobService.SetOrganizationRepo(orgRepo)
-
-	// Initialize crypto service for secure credential handling
-	cryptoService, err := crypto.NewCryptoService(encryptionKey)
-	if err != nil {
-		logger.Warnf("Failed to initialize crypto service: %v (credential decryption will fail)", err)
-	}
 
 	// Initialize Inventory Source Service
 	inventorySourceService := ansible.NewInventorySourceService(inventorySourceRepo, inventoryRepo, credentialRepo, cryptoService)

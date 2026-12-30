@@ -13,6 +13,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
@@ -171,9 +172,8 @@ func (h *RunHandlerV2) readProtectedDiagnosticExcerpt(c *gin.Context, key string
 		return nil, false
 	}
 	defer func() { _ = stream.Close() }()
-	// The at-rest encoding is base64 plus the AEAD nonce and tag.
-	const sealedLimit = 2 * runnercontract.MaxPrivateDiagnosticReportBytes
-	sealed, err := io.ReadAll(io.LimitReader(stream, sealedLimit+1))
+	sealedLimit := crypto.SealedSize(runnercontract.MaxPrivateDiagnosticReportBytes)
+	sealed, err := io.ReadAll(io.LimitReader(stream, int64(sealedLimit)+1))
 	if err != nil || len(sealed) > sealedLimit || h.cryptoSvc == nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusServiceUnavailable, "Encrypted run diagnostics are temporarily unavailable")
 		return nil, false

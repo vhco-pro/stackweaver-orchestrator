@@ -4,7 +4,6 @@ package terraform
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/download"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
@@ -203,7 +203,7 @@ func (h *RunHandlerV2) serveExactPrivatePlan(c *gin.Context, run *models.Run) {
 		return
 	}
 	defer func() { _ = raw.Close() }()
-	sealedLimit := base64.StdEncoding.EncodedLen(artifactLimit + 64)
+	sealedLimit := crypto.SealedSize(artifactLimit)
 	sealed, err := io.ReadAll(io.LimitReader(raw, int64(sealedLimit+1)))
 	if err != nil || len(sealed) > sealedLimit {
 		taskError(c, http.StatusServiceUnavailable, "Service Unavailable", "The private plan artifact could not be verified")

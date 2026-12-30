@@ -395,6 +395,10 @@ var physicalTombstoneReads = map[string]map[string]string{
 		"projects":    "The audit event names the organization of every stored key, also of a kept project.",
 		"agent_pools": "The audit event names the organization of every stored key, also of a kept pool.",
 	},
+	"backend/internal/services/schema/key_evidence.go:Organization": {
+		"workspaces": "A stored value still needs its key under a kept workspace, so its organization is named too.",
+		"projects":   "A stored value still needs its key under a kept project, so its organization is named too.",
+	},
 }
 
 func TestTombstoneSQL(t *testing.T) {

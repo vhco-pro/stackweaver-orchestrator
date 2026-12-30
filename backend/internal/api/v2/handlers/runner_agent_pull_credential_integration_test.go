@@ -222,6 +222,19 @@ func TestPullCredential_RefusedWithoutAnAdmittedCurrentAttempt(t *testing.T) {
 	}
 }
 
+func TestPullCredential_RefusesUnreadablePassword(t *testing.T) {
+	f := setupPullCredentialFixtureWith(t, setupAgentPrepFixture(t))
+	img, cred := f.seedImage(t, true, "original")
+	if err := f.db.Model(cred).Update("password", "sw1:12345678:unreadable").Error; err != nil {
+		t.Fatal(err)
+	}
+	run := f.imageRun(t, f.runnerA1, img)
+	f.admit(t, "a1", run.ID, "job")
+	if code, _ := f.pull(t, "a1", run.ID, run.Attempt); code != http.StatusConflict {
+		t.Fatalf("pull credential returned %d for an unreadable password, want 409", code)
+	}
+}
+
 func TestPullCredential_RefusedToAJobToken(t *testing.T) {
 	f := setupPullCredentialFixture(t)
 	img, _ := f.seedImage(t, true, "s3cret")

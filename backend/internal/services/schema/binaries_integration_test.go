@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/michielvha/stackweaver/core/crypto"
+	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
 )
 
@@ -64,6 +66,20 @@ func binary(t *testing.T, name, override string) string {
 	}
 	built[key] = path
 	return path
+}
+
+// testKeyring holds the key the built binaries start with.
+func testKeyring(t *testing.T) *crypto.Keyring {
+	t.Helper()
+	key, err := crypto.DeriveKey(testEncryptionKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring, err := crypto.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ring
 }
 
 // databaseEnv is the environment both binaries read their database from.
@@ -200,7 +216,7 @@ func TestBuiltMigrateCommand(t *testing.T) {
 // version is then refused.
 func TestBuiltBinariesStopOnALateFailure(t *testing.T) {
 	db := throwaway(t)
-	if err := Migrate(t.Context(), db, Options{}); err != nil {
+	if err := Migrate(t.Context(), db, Options{StateCrypto: testKeyring(t)}); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, db, `UPDATE schema_version SET version = 2, in_progress_version = 2`)
@@ -363,6 +379,10 @@ func TestOrchestratorWaitsForThePublishedVersion(t *testing.T) {
 	db := throwaway(t)
 	env := orchestratorEnv(t, db)
 	killAt(t, db, "after:"+stepNameAutoMigrate) // tables exist, the version is not published
+	// The start that was killed had registered its key before it created the tables.
+	if err := repository.RegisterEncryptionKeys(db, nil, testKeyring(t)); err != nil {
+		t.Fatal(err)
+	}
 	run, job := sweepRows(t, db)
 
 	_, out := startOrchestrator(t, env)
@@ -372,7 +392,7 @@ func TestOrchestratorWaitsForThePublishedVersion(t *testing.T) {
 	if d, p := sweepsRan(t, db, run, job); d || p {
 		t.Fatalf("a startup sweep ran before the version was published (dispatch released %v, job pooled %v)", d, p)
 	}
-	if err := Migrate(t.Context(), db, Options{}); err != nil {
+	if err := Migrate(t.Context(), db, Options{StateCrypto: testKeyring(t)}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "both startup sweeps", func() bool { d, p := sweepsRan(t, db, run, job); return d && p })

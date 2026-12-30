@@ -735,7 +735,13 @@ func (h *RunnerAgentHandler) Heartbeat(c *gin.Context) {
 	}
 	if !h.pauseRegistration {
 		if hasPoolInventory {
-			resp.Ensure = h.ensurePoolObjects(*runner.AgentPoolID)
+			ensure, err := h.ensurePoolObjects(*runner.AgentPoolID)
+			if err != nil {
+				logger.Warnf("Reconciling the pool's pull Secrets: %v", err)
+				jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+				return
+			}
+			resp.Ensure = ensure
 		}
 		resp.HostedDepth = h.hostedDepth(runner)
 		resp.ReapRunners = h.lostPeers(runner)
@@ -1544,7 +1550,7 @@ func (h *RunnerAgentHandler) lockWorkspaceForRun(run *models.Run) (bool, error) 
 }
 
 // MaxStateUploadBytes bounds one uploaded state.
-const MaxStateUploadBytes = 512 << 20
+const MaxStateUploadBytes = models.MaxStateUploadBytes
 
 // readStateUpload reads an uploaded state: the raw state file when the body is
 // application/octet-stream, otherwise the base64 state member of the JSON form. It writes the error

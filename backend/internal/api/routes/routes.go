@@ -26,6 +26,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/backend/internal/services/sessions"
 	"github.com/michielvha/stackweaver/backend/internal/services/totp"
+	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/queue"
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/services/encryptionkey"
@@ -50,6 +51,7 @@ func SetupRoutes(
 	apiKeyService *apikey.Service,
 	githubAppManager *vcs.GitHubAppManager,
 	authProxy *v2handlers.AuthProxy,
+	signingKeys crypto.SigningKeys,
 	v2opts ...v2routes.Option,
 ) (*gin.Engine, *v2routes.AnsibleRouteServices) {
 	if probe == nil {
@@ -72,7 +74,7 @@ func SetupRoutes(
 	// token. MintCode is Bearer-authed (the SPA session); Token is public (the
 	// CLI has no session yet - PKCE + the one-time code are the authentication).
 	// ==========================================
-	setupOAuthLoginRoutes(r, redisQueue, authService, apiKeyService, os.Getenv("ENCRYPTION_KEY"))
+	setupOAuthLoginRoutes(r, redisQueue, authService, apiKeyService, os.Getenv("ENCRYPTION_KEY"), signingKeys)
 
 	// ==========================================
 	// Auth Proxy Routes (unauthenticated - login flow, /auth/* at root per DR-5)
@@ -87,6 +89,7 @@ func SetupRoutes(
 	ansibleServices := v2routes.SetupV2Routes(r, db, authService, githubAppManager, append([]v2routes.Option{
 		v2routes.WithProfileService(profileService),
 		v2routes.WithRedisConfig(redisConfig),
+		v2routes.WithEncryptionSigningKeys(signingKeys),
 	}, v2opts...)...)
 
 	// Settings endpoints (v2). This is the signed-in person's own account: every handler below
@@ -138,15 +141,18 @@ func SetupRoutes(
 // API's Redis startup wait verified, which holds the short-lived one-time authorization codes. With
 // no client the feature is disabled (discovery still advertises login.v1, but no exchange endpoint
 // is registered) rather than blocking startup - mirroring how log streaming degrades. A client that
-// later loses its connection reconnects; the routes stay. The stored codes are signed under
-// encryptionKey, the raw ENCRYPTION_KEY.
-func setupOAuthLoginRoutes(r *gin.Engine, redisQueue *queue.RedisQueue, authService *auth.Service, apiKeyService *apikey.Service, encryptionKey string) {
+// later loses its connection reconnects. A code is signed with the installation's active key.
+func setupOAuthLoginRoutes(r *gin.Engine, redisQueue *queue.RedisQueue, authService *auth.Service, apiKeyService *apikey.Service, encryptionKey string, signingKeys crypto.SigningKeys) {
 	if redisQueue == nil {
 		logger.Warn("Redis was not reachable at startup: terraform login (login.v1) is disabled until the API restarts")
 		return
 	}
 
-	oauthHandler := v2handlers.NewOAuthLoginHandler(apiKeyService, authService, redisQueue.Client(), encryptionkey.Resolve(encryptionKey))
+	var fixedKey []byte
+	if signingKeys == nil {
+		fixedKey = encryptionkey.Resolve(encryptionKey)
+	}
+	oauthHandler := v2handlers.NewOAuthLoginHandler(apiKeyService, authService, redisQueue.Client(), fixedKey, signingKeys)
 
 	// MintCode requires the SPA Bearer session; Token is public (PKCE + code). InteractiveOnly
 	// is what makes "requires the SPA session" true: the code MintCode stores becomes a
