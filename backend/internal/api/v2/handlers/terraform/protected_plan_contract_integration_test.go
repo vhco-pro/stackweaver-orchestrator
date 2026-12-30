@@ -198,6 +198,41 @@ func TestProtectedPlanContractServesOnlyExactAuthorizedBytes(t *testing.T) {
 		}
 		return result, claims
 	}
+	t.Run("task output reads", func(t *testing.T) {
+		router.GET("/api/v2/task-results/:id", h.GetTaskResult)
+		router.GET("/api/v2/task-results/:id/outcomes", h.ListTaskResultOutcomes)
+		router.GET("/api/v2/task-result-outcomes/:id", h.GetTaskResultOutcome)
+		router.GET("/api/v2/task-stages/:id", h.GetTaskStage)
+		result, _ := makeResult(t, models.TaskPlanStructure, "https://task-output.example/plan")
+		const message, description = "task-message-canary", "task-outcome-canary"
+		if err := db.Model(&result).Update("message", message).Error; err != nil {
+			t.Fatal(err)
+		}
+		outcome := models.TaskResultOutcome{TaskResultID: result.ID, OutcomeID: "fixture", Description: description}
+		if err := db.Create(&outcome).Error; err != nil {
+			t.Fatal(err)
+		}
+		resultURL := "/api/v2/task-results/" + result.ID
+		for _, tc := range []struct{ path, canary string }{
+			{resultURL, message},
+			{resultURL + "/outcomes", description},
+			{"/api/v2/task-result-outcomes/" + outcome.ID, description},
+			{"/api/v2/task-stages/" + stage.ID + "?include=task_results", message},
+		} {
+			for _, delivery := range []string{"true", "false"} {
+				t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", delivery)
+				for _, user := range []models.User{ordinary, full} {
+					res := request(t, user, http.MethodGet, tc.path, "", "", http.StatusOK)
+					if got, want := strings.Contains(res.Body.String(), tc.canary), user.ID == full.ID || delivery == "false"; got != want {
+						t.Errorf("%s as %s with delivery %s: contains %q = %v, want %v", tc.path, user.ZitadelSubject, delivery, tc.canary, got, want)
+					}
+					if delivery == "true" && res.Header().Get("Cache-Control") != "private, no-store" {
+						t.Errorf("%s has Cache-Control %q", tc.path, res.Header().Get("Cache-Control"))
+					}
+				}
+			}
+		}
+	})
 	for _, protected := range []string{"false", "true"} {
 		t.Run("protected delivery "+protected, func(t *testing.T) {
 			t.Setenv("STACKWEAVER_PROTECTED_PLAN_DELIVERY", protected)

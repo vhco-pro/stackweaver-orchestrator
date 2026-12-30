@@ -212,9 +212,10 @@ func (h *RunHandlerV2) GetTaskStage(c *gin.Context) {
 	resp := jsonapi.Document{Data: formatTaskStage(ts, h.callerCanOverride(c, run))}
 	includes := splitList(c.Query("include"))
 	if slices.Contains(includes, "task_results") || slices.Contains(includes, "task-results") {
+		private := !ProtectedPlanDeliveryEnabled() || h.canReadRunOutput(c, run)
 		included := make([]jsonapi.Resource[TaskResultAttributes], 0, len(ts.TaskResults))
 		for i := range ts.TaskResults {
-			included = append(included, formatTaskResult(&ts.TaskResults[i]))
+			included = append(included, formatTaskResultView(&ts.TaskResults[i], private))
 		}
 		resp.Included = included
 	}
@@ -301,9 +302,11 @@ func (h *RunHandlerV2) ListTaskResultOutcomes(c *gin.Context) {
 		taskError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to list outcomes")
 		return
 	}
-	page, pageSize, _ := paginate(c)
-	data := make([]jsonapi.Resource[TaskResultOutcomeAttributes], 0, len(outcomes))
-	for i := range outcomes {
+	page, pageSize, offset := paginate(c)
+	start := min(offset, len(outcomes))
+	end := start + min(pageSize, len(outcomes)-start)
+	data := make([]jsonapi.Resource[TaskResultOutcomeAttributes], 0, end-start)
+	for i := start; i < end; i++ {
 		data = append(data, formatTaskResultOutcome(&outcomes[i], private))
 	}
 	jsonapi.WriteDocumentMeta(c, http.StatusOK, data, jsonapi.NewPaginationMeta(page, pageSize, int64(len(outcomes))))
@@ -340,5 +343,5 @@ func (h *RunHandlerV2) taskOutcomeView(c *gin.Context, run *models.Run) (private
 	if c.Query("private") == "true" {
 		return true, h.authorizeFullPlanRead(c, run)
 	}
-	return false, true
+	return h.canReadRunOutput(c, run), true
 }

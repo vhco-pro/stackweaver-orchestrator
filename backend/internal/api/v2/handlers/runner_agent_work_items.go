@@ -1012,36 +1012,44 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 			jsonapi.WriteError(c, http.StatusRequestEntityTooLarge, "Request Entity Too Large", oversizedPlaybookSnapshot)
 			return
 		}
-		if !snapshotbudget.TryAcquire() {
+		if !snapshotbudget.TryReceive(item.OrganizationID) {
 			snapshotbudget.WriteBusy(c)
 			return
 		}
-		defer snapshotbudget.Release()
+		defer snapshotbudget.ReleaseReceive(item.OrganizationID)
 	}
-	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
 	// A module's snapshot is not stored encrypted; the others are, up to the installation's size.
-	overSealed := ""
+	oversized := "the snapshot exceeds the size limit"
+	if snapshotOfPlaybook {
+		oversized = oversizedPlaybookSnapshot
+	}
 	if !snapshotOfModule {
 		key := models.ConfigurationCaptureKey("cv", "upload")
 		if snapshotOfPlaybook {
 			key = ansible.PlaybookCaptureKey(uuid.Nil, uuid.Nil)
 		}
 		if sealed, refusal := sealedUploadLimit(h.storageClient, key, limit-manifestSize, ""); refusal != "" {
-			limit, overSealed = sealed+manifestSize, refusal
+			limit, oversized = sealed+manifestSize, refusal
 		}
 	}
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	if snapshotOfModule {
 		finish, ok := h.publishLimiter.admit(c, item.OrganizationID)
 		if !ok {
 			return
 		}
 		defer finish()
+	}
 
+	defer runnerArtifactUpload.start(c)()
+	commit := strings.TrimSpace(c.GetHeader(runnercontract.HeaderSnapshotCommit))
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, limit)
+	var data []byte
+	switch {
+	case snapshotOfModule:
 		// The publisher unpacks a module on disk, so its archive goes there too.
 		file, size, err := spoolSnapshot(body)
 		defer closeSpool(file)
-		if !acceptSnapshotBody(c, size-manifestSize, err, "the snapshot exceeds the size limit") {
+		if !acceptSnapshotBody(c, size-manifestSize, err, oversized) {
 			return
 		}
 		// A module version records nothing of its capture, so the manifest is checked and dropped.
@@ -1060,19 +1068,32 @@ func (h *RunnerAgentHandler) UploadSnapshot(c *gin.Context) {
 		}
 		h.publishModuleSnapshot(c, item, commit, file)
 		return
-	}
-	data, err := io.ReadAll(body)
-	oversized := "the snapshot exceeds the size limit"
-	if snapshotOfPlaybook {
-		oversized = oversizedPlaybookSnapshot
-	}
-	if overSealed != "" {
-		oversized = overSealed
+	case snapshotOfPlaybook:
+		file, size, err := spoolSnapshot(body)
+		defer closeSpool(file)
+		if !acceptSnapshotBody(c, size-manifestSize, err, oversized) {
+			return
+		}
+		// The shared memory slot only covers loading and storing the completed upload.
+		if err := snapshotbudget.Acquire(c.Request.Context()); err != nil {
+			jsonapi.WriteError(c, http.StatusRequestTimeout, "Request Timeout", "the upload timed out waiting to process the snapshot")
+			return
+		}
+		defer snapshotbudget.Release()
+		data = make([]byte, size)
+		if _, err := io.ReadFull(file, data); err != nil {
+			logger.Errorf("loading a spooled playbook snapshot: %v", err)
+			jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "storing the snapshot failed")
+			return
+		}
+	default:
+		var err error
+		data, err = io.ReadAll(body)
+		if !acceptSnapshotBody(c, int64(len(data))-manifestSize, err, oversized) {
+			return
+		}
 	}
 	archiveSize := int64(len(data)) - manifestSize
-	if !acceptSnapshotBody(c, archiveSize, err, oversized) {
-		return
-	}
 	manifest, ok := uploadedManifest(c, data[archiveSize:])
 	if !ok {
 		return

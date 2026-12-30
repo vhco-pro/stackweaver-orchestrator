@@ -212,17 +212,20 @@ func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
 		t.PollTags = false
 	}
 	var pace vcs.Pace
-	class := ""
-	if err := p.poll(vcs.WithPace(ctx, &pace), conn, &t); err != nil {
-		class = vcs.ErrorClass(err)
+	pollErr, dispatchErr := p.poll(vcs.WithPace(ctx, &pace), conn, &t)
+	class := vcs.ErrorClass(pollErr)
+	if class == "" && hasDispatchFailure(dispatchErr) {
+		class = repository.VCSPollErrorDispatch
+	}
+	if err := errors.Join(pollErr, dispatchErr); err != nil {
 		logger.Warnf("VCS poll of %s through VCS connection %s: %v", t.Repository, conn.ID, err)
 	}
 	if err := p.health.RecordPoll(writeCtx, conn.ID, pace.RetryAt()); err != nil {
 		logger.Warnf("VCS poll: %v", err)
 	}
 	failures, lastWebhook := 0, (*time.Time)(nil)
-	if class != "" {
-		failures = t.ConsecutiveFailures + 1
+	if class != repository.VCSPollErrorDispatch {
+		failures = repository.VCSPollFailuresAfterPoll(t, class)
 	}
 	if health != nil {
 		lastWebhook = health.LastWebhookAt
@@ -236,6 +239,20 @@ func (p *Poller) pollTarget(ctx context.Context, t models.VCSPollTarget) {
 	}
 }
 
+// hasDispatchFailure reports whether any dispatch failed apart from calls held by provider pacing.
+func hasDispatchFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, vcs.ErrHeld) {
+		return true
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(joined.Unwrap(), hasDispatchFailure)
+	}
+	return hasDispatchFailure(errors.Unwrap(err))
+}
+
 // repo is a target opened for polling.
 type repo struct {
 	conn        *models.VCSConnection
@@ -244,25 +261,25 @@ type repo struct {
 	owner, name string
 }
 
-// poll reads everything the target asks for. The error joins what the provider failed to answer; a
-// dispatch that failed is left for the next poll to repeat.
-func (p *Poller) poll(ctx context.Context, conn *models.VCSConnection, t *models.VCSPollTarget) error {
+// poll reads everything the target asks for. Dispatch errors keep the change eligible for
+// retry and do not hold up the next repository read.
+func (p *Poller) poll(ctx context.Context, conn *models.VCSConnection, t *models.VCSPollTarget) (pollErr, dispatchErr error) {
 	provider, err := p.dispatcher.Providers.GetProvider(conn)
 	if err != nil {
-		return err
+		return err, nil
 	}
 	poller, ok := provider.(vcs.RepositoryPoller)
 	if !ok {
-		return nil // the provider's repositories cannot be polled
+		return nil, nil // the provider's repositories cannot be polled
 	}
 	r := &repo{conn: conn, target: t, provider: poller}
 	name, err := vcs.ResolveRepositoryIdentity(ctx, provider, conn, repositoryID(t), t.Repository)
 	if errors.Is(err, vcs.ErrRepositoryIdentityNotFound) {
 		return fmt.Errorf("checking the poll target: %w: %w", err,
-			&vcs.CallError{Provider: conn.Provider, Class: models.VCSErrorNotFound})
+			&vcs.CallError{Provider: conn.Provider, Class: models.VCSErrorNotFound}), nil
 	}
 	if err != nil {
-		return err
+		return err, nil
 	}
 	path := name
 	if conn.Provider == models.VCSProviderGitHub {
@@ -271,38 +288,43 @@ func (p *Poller) poll(ctx context.Context, conn *models.VCSConnection, t *models
 	if path != t.Repository {
 		owned, err := p.polls.RenameTarget(ctx, t, path)
 		if err != nil {
-			return err
+			return err, nil
 		}
 		if !owned {
-			return vcs.ErrRepositoryIdentityUnconfirmed
+			return vcs.ErrRepositoryIdentityUnconfirmed, nil
 		}
 		t.Repository = path
 	}
 	if r.owner, r.name, ok = vcs.RepositoryParts(conn.Provider, name); !ok {
-		return &vcs.CallError{Provider: conn.Provider, Class: models.VCSErrorNotFound}
+		return &vcs.CallError{Provider: conn.Provider, Class: models.VCSErrorNotFound}, nil
 	}
 	if defaults, ok := provider.(vcs.DefaultBranchPoller); ok && t.PollDefault {
 		// Without the answer nothing else is polled: a pull request judged against a former default branch
 		// would count as handled.
 		state, err := defaults.PolledDefaultBranch(ctx, conn, r.owner, r.name, t.DefaultETag)
 		if err != nil {
-			return err
+			return err, nil
 		}
 		if !state.NotModified && (state.Name != t.DefaultBranch || state.ETag != t.DefaultETag) {
 			if err := p.polls.SaveDefaultBranch(ctx, t, state.Name, state.ETag); err != nil {
-				return err
+				return err, nil
 			}
 			t.DefaultBranch = state.Name
 		}
 	}
-	errs := []error{p.pollBranches(ctx, r)}
+	branchErr, branchDispatchErr := p.pollBranches(ctx, r)
+	errs, dispatchErrors := []error{branchErr}, []error{branchDispatchErr}
 	if t.PollPulls && worthAsking(errs) {
-		errs = append(errs, p.pollPullRequests(ctx, r))
+		pullErr, pullDispatchErr := p.pollPullRequests(ctx, r)
+		errs = append(errs, pullErr)
+		dispatchErrors = append(dispatchErrors, pullDispatchErr)
 	}
 	if t.PollTags && worthAsking(errs) {
-		errs = append(errs, p.pollTags(ctx, r))
+		tagErr, tagDispatchErr := p.pollTags(ctx, r)
+		errs = append(errs, tagErr)
+		dispatchErrors = append(dispatchErrors, tagDispatchErr)
 	}
-	return errors.Join(errs...)
+	return errors.Join(errs...), errors.Join(dispatchErrors...)
 }
 
 func repositoryID(t *models.VCSPollTarget) string {
@@ -320,13 +342,13 @@ func worthAsking(errs []error) bool {
 }
 
 // pollBranches dispatches the branches that moved since their checkpoint.
-func (p *Poller) pollBranches(ctx context.Context, r *repo) error {
+func (p *Poller) pollBranches(ctx context.Context, r *repo) (pollErr, dispatchErr error) {
 	checkpoints, err := p.polls.Checkpoints(ctx, r.target.ID)
 	if err != nil {
-		return err
+		return err, nil
 	}
 	if len(checkpoints) == 0 {
-		return nil
+		return nil, nil
 	}
 	etags := make(map[string]string, len(checkpoints))
 	for _, cp := range checkpoints {
@@ -337,6 +359,7 @@ func (p *Poller) pollBranches(ctx context.Context, r *repo) error {
 	}
 	heads, err := r.provider.BranchHeads(ctx, r.conn, r.owner, r.name, etags)
 	errs := []error{err}
+	var dispatchErrors []error
 	for i := range checkpoints {
 		cp := &checkpoints[i]
 		head, read := heads[cp.Branch]
@@ -356,11 +379,20 @@ func (p *Poller) pollBranches(ctx context.Context, r *repo) error {
 			head.Commit = cp.Commit
 		}
 		if err := p.pollBranch(ctx, r, cp, head); err != nil {
-			errs = append(errs, fmt.Errorf("branch %s: %w", cp.Branch, err))
+			err = fmt.Errorf("polling branch %s: %w", cp.Branch, err)
+			if _, dispatched := errors.AsType[pushDispatchError](err); dispatched {
+				dispatchErrors = append(dispatchErrors, err)
+			} else {
+				errs = append(errs, err)
+			}
 		}
 	}
-	return errors.Join(errs...)
+	return errors.Join(errs...), errors.Join(dispatchErrors...)
 }
+
+type pushDispatchError struct{ error }
+
+func (e pushDispatchError) Unwrap() error { return e.error }
 
 func (p *Poller) pollBranch(ctx context.Context, r *repo, cp *models.VCSRefCheckpoint, head vcs.BranchState) error {
 	if r.conn.Provider == models.VCSProviderGit {
@@ -446,8 +478,7 @@ func (p *Poller) pollBranch(ctx context.Context, r *repo, cp *models.VCSRefCheck
 	})
 	if err != nil {
 		// The checkpoint stays owed, and the next poll dispatches it again.
-		logger.Warnf("VCS poll of %s@%s: dispatching %s: %v", r.target.Repository, cp.Branch, head.Commit, err)
-		return nil
+		return pushDispatchError{fmt.Errorf("dispatching commit %s: %w", head.Commit, err)}
 	}
 	return claim.Finish()
 }

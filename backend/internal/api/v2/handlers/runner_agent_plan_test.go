@@ -106,16 +106,8 @@ func TestSavedPlan_RoundTrip(t *testing.T) {
 	}
 	originalInput := collectPlanInputs(t, r, "plan-job", run.ID).StateInput
 	invocation, engine := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/runner/jobs/"+run.ID+"/plan", bytes.NewReader(plan))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("X-Test-Key", "plan-job")
-	req.Header.Set(runnercontract.PlanInvocationHeader, invocation)
-	req.Header.Set(runnercontract.PlanEngineHeader, engine)
-	upload := httptest.NewRecorder()
-	r.ServeHTTP(upload, req)
-	if upload.Code != http.StatusOK {
-		t.Fatalf("upload: %d (%s)", upload.Code, upload.Body.String())
-	}
+	slowRunnerUpload(t, r, "/api/v2/runner/jobs/"+run.ID+"/plan", "plan-job", plan,
+		map[string]string{runnercontract.PlanInvocationHeader: invocation, runnercontract.PlanEngineHeader: engine})
 
 	artifact, found, err := repository.NewRunRepository(f.db).RunnerPlanArtifact(t.Context(), run.ID, 1)
 	if err != nil || !found {

@@ -43,8 +43,18 @@ type Tagged struct {
 // one of the targets. The error joins the captures
 // that could not be created, which a repeat tries again; a refused tag is only logged.
 func (d *Dispatcher) Tag(ctx context.Context, c TagChange) (tagged Tagged, err error) {
-	if c.Provider != models.VCSProviderGit && gitargs.RepoFullNameRe.FindString(c.Repository) == "" {
-		return tagged, fmt.Errorf("%w: invalid repository name", ErrTagRefused)
+	switch c.Provider { //nolint:exhaustive // only Azure DevOps and Generic Git have distinct name rules
+	case models.VCSProviderAzureDevOps:
+		project, name, ok := strings.Cut(c.Repository, "/")
+		if !ok || !gitargs.ValidRepositorySegment(project) || !gitargs.ValidRepositorySegment(name) {
+			return tagged, fmt.Errorf("%w: invalid repository name", ErrTagRefused)
+		}
+	case models.VCSProviderGit:
+		// The polled repository is already scoped to its connection.
+	default:
+		if !gitargs.RepoFullNameRe.MatchString(c.Repository) {
+			return tagged, fmt.Errorf("%w: invalid repository name", ErrTagRefused)
+		}
 	}
 	conns := connections(c.Targets, current)
 	modules, err := d.Modules.MatchRepositoryDelivery(ctx, c.Provider, c.Repository, c.RepositoryID, slices.Collect(maps.Keys(conns)))

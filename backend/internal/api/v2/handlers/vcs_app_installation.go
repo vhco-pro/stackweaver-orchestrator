@@ -873,6 +873,8 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 	var pushEvent struct {
 		Ref        string `json:"ref"`
 		RefType    string `json:"ref_type"`
+		After      string `json:"after"`
+		Deleted    bool   `json:"deleted"`
 		Repository struct {
 			FullName string `json:"full_name"`
 			ID       int64  `json:"id"`
@@ -897,6 +899,11 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 		return
 	}
 
+	if pushEvent.Deleted || branchDeleted(pushEvent.After) {
+		response.Message(c, http.StatusOK, "Tag deletion ignored")
+		return
+	}
+
 	// Extract tag name
 	tagName := strings.TrimPrefix(pushEvent.Ref, "refs/tags/")
 	repositoryFullName := pushEvent.Repository.FullName
@@ -918,14 +925,16 @@ func (h *VCSAppInstallationHandlerV2) handlePushEvent(c *gin.Context, payload []
 		RepositoryID: repositoryID,
 		Tag:          tagName,
 	})
-	if err != nil {
-		logger.Errorf("Tag %s of %s: %v", tagName, repositoryFullName, err)
-	}
-	message := fmt.Sprintf("Tag push event processed: %d module capture(s) queued", tagged.Queued)
+	message := fmt.Sprintf("%d module capture(s) queued", tagged.Queued)
 	if n := len(tagged.Deleting); n > 0 {
 		message += fmt.Sprintf("; %d not queued because the organization is being deleted: %s", n, strings.Join(tagged.Deleting, ", "))
 	}
-	response.Message(c, http.StatusOK, message)
+	if err != nil {
+		logger.Errorf("Tag %s of %s: %v", tagName, repositoryFullName, err)
+		jsonapi.WriteError(c, http.StatusInternalServerError, "Internal Server Error", "Some module captures could not be queued. "+message)
+		return
+	}
+	response.Message(c, http.StatusOK, "Tag push event processed: "+message)
 }
 
 func deliveryGitHubRepositoryID(id int64) string {

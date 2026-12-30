@@ -143,6 +143,9 @@ func (d *Dispatcher) postStatus(ctx context.Context, ws *models.Workspace, c *Pu
 	if err != nil {
 		return err
 	}
+	if c.Provider == models.VCSProviderGitHub && conn.InstallationID == "" {
+		return nil
+	}
 	repo, err := d.checkedWorkspacePath(ctx, conn, ws, c.Repository)
 	if err != nil {
 		return fmt.Errorf("checking the repository for a workspace status: %w", err)
@@ -152,9 +155,6 @@ func (d *Dispatcher) postStatus(ctx context.Context, ws *models.Workspace, c *Pu
 		return fmt.Errorf("repository %q is not of the form owner/name", repo)
 	}
 	if c.Provider == models.VCSProviderGitHub {
-		if conn.InstallationID == "" {
-			return errors.New("the VCS connection has no installation")
-		}
 		return d.GitHubStatus.CreateStatusCheck(ctx, conn.InstallationID, owner, repoName, c.HeadCommit, name, state, description, link)
 	}
 	token := conn.AccessToken

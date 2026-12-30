@@ -60,6 +60,7 @@ func (l *RegistryPublishLimiter) tryAcquire(orgID uuid.UUID) (release func(), ok
 // admit starts the publish deadline before the first body read. Canceling a context alone
 // cannot interrupt a blocked net/http body read, so also expire the connection's read deadline
 // if this context ends. Until then the server's own read timeout still applies.
+// Runner module captures replace it with a paced read deadline within their own five-minute budget.
 func (l *RegistryPublishLimiter) admit(c *gin.Context, orgID uuid.UUID) (finish func(), ok bool) {
 	release := func() {}
 	deadline := registryPublishDeadline

@@ -63,7 +63,7 @@ func (h *AdminTofuVersionsHandler) List(c *gin.Context) {
 
 	// Order by semantic version: split into major.minor.patch numeric parts for proper sorting
 	// e.g. 1.13.0 > 1.9.8 > 1.5.0 (not lexicographic where 1.9 > 1.13)
-	query := h.db.Model(&models.TofuVersion{}).Order(`
+	query := h.db.WithContext(c.Request.Context()).Model(&models.TofuVersion{}).Order(`
 		CAST(split_part(regexp_replace(version, '-.*$', ''), '.', 1) AS INTEGER) DESC,
 		CAST(split_part(regexp_replace(version, '-.*$', ''), '.', 2) AS INTEGER) DESC,
 		CAST(split_part(regexp_replace(version, '-.*$', ''), '.', 3) AS INTEGER) DESC,
@@ -99,10 +99,16 @@ func (h *AdminTofuVersionsHandler) List(c *gin.Context) {
 	}
 
 	var totalCount int64
-	query.Count(&totalCount)
+	if err := query.Count(&totalCount).Error; err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, jsonapi.TitleInternal)
+		return
+	}
 
 	offset := (page - 1) * pageSize
-	query.Offset(offset).Limit(pageSize).Find(&versions)
+	if err := query.Offset(offset).Limit(pageSize).Find(&versions).Error; err != nil {
+		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, jsonapi.TitleInternal)
+		return
+	}
 
 	// Compute live workspace usage counts for the fetched page.
 	type usageRow struct {

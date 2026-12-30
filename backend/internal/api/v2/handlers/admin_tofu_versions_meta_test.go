@@ -22,10 +22,59 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/settings"
 	"github.com/michielvha/stackweaver/core/tofu"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+func TestAdminTofuVersionsList_ReportsReadErrors(t *testing.T) {
+	db, admin, routes := installationDefaultRefusalFixture(t)
+	t.Setenv(settings.EnvTofuDefaultVersion, tofu.BundledVersion)
+
+	for _, read := range []string{"count", "page"} {
+		t.Run(read, func(t *testing.T) {
+			// Make PostgreSQL reject only the selected catalogue query.
+			const callback = "test:reject_catalogue_read"
+			faultInjected := false
+			queries := db.Callback().Query()
+			if err := queries.Before("gorm:query").Register(callback, func(tx *gorm.DB) {
+				_, count := tx.Statement.Dest.(*int64)
+				_, page := tx.Statement.Dest.(*[]models.TofuVersion)
+				if (read == "count" && count) || (read == "page" && page) {
+					faultInjected = true
+					tx.Statement.AddClause(clause.Where{Exprs: []clause.Expression{
+						clause.Expr{SQL: "missing_catalogue_test_column IS NULL"},
+					}})
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := queries.Remove(callback); err != nil {
+					t.Error(err)
+				}
+			})
+
+			code, body := storedAsSentCall(t, routes(db), http.MethodGet, "/api/v2/admin/terraform-versions", admin.ID, "")
+			if !faultInjected {
+				t.Fatal("the selected catalogue query did not run")
+			}
+			if code != http.StatusInternalServerError {
+				t.Fatalf("GET with a %s error = %d %s, want 500", read, code, body)
+			}
+			var doc jsonapi.ErrorDocument
+			if err := json.Unmarshal(body, &doc); err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Errors) != 1 || doc.Errors[0].Status != "500" {
+				t.Fatalf("expected a JSON:API 500 error, got %s", body)
+			}
+		})
+	}
+}
 
 // tfeTerraformVersionAttributes are the attributes of the admin terraform-versions resource as the
 // TFE API documents them; no change here may add to them.

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 	"gorm.io/gorm"
 )
 
@@ -102,6 +103,30 @@ func TestPollPublishesNewTags(t *testing.T) {
 	})
 }
 
+func TestPollPublishesAzureDevOpsTagsWithSpacesInRepositoryPath(t *testing.T) {
+	db, remote := testDB(t), newRemote()
+	remote.azure = true
+	repo := "My Project/infra " + uuid.NewString()[:8]
+	f := newTenant(t, db, repo)
+	module := f.publishes(t, f.conn.ID, true)
+	g := newRig(t, db, remote, f)
+	remote.push(repo, "main", sha(repo+"1"), "ahead")
+	g.tick(t)
+
+	remote.tag(repo, "v1.0.0", "nightly")
+	g.tick(t)
+	g.tick(t)
+
+	if got := f.captures(t, module); len(got) != 1 || got[0] != "v1.0.0" {
+		t.Errorf("captured %v, want v1.0.0 once", got)
+	}
+	target := f.target(t)
+	if len(target.KnownTags) != 2 || target.ConsecutiveFailures != 0 {
+		t.Errorf("known tags %v and %d consecutive failures, want both tags known and zero failures",
+			target.KnownTags, target.ConsecutiveFailures)
+	}
+}
+
 // A webhook that delivers the same tag before, after or while it is polled adds no second capture.
 func TestPollAndWebhookPublishATagOnce(t *testing.T) {
 	onEachProvider(t, func(t *testing.T, remote *remote) {
@@ -161,9 +186,15 @@ func TestPollRepeatsAFailedTag(t *testing.T) {
 		if got, target := f.captures(t, module), f.target(t); len(got) != 0 || len(target.KnownTags) != 0 || target.TagsETag != "" {
 			t.Fatalf("captured %v, known %v; want the tag still unknown", got, target.KnownTags)
 		}
+		if target := f.target(t); target.ConsecutiveFailures != 1 || target.LastErrorClass != repository.VCSPollErrorDispatch {
+			t.Errorf("poll recorded %d failures with class %q, want 1 dispatch failure", target.ConsecutiveFailures, target.LastErrorClass)
+		}
 		g.tick(t)
 		if got := f.captures(t, module); len(got) != 1 {
 			t.Errorf("captured %v after the failure passed, want the tag", got)
+		}
+		if target := f.target(t); target.ConsecutiveFailures != 0 {
+			t.Errorf("poll recorded %d consecutive failures after recovery, want 0", target.ConsecutiveFailures)
 		}
 	})
 }

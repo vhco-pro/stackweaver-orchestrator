@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -16,6 +17,7 @@ import (
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/models"
 	"github.com/michielvha/stackweaver/core/repository"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 	"gorm.io/gorm"
 )
 
@@ -92,6 +94,51 @@ func (h *WorkItemHandler) visibility(c *gin.Context, org *models.Organization) (
 	return h.rbacService.WorkItemVisibility(c.Request.Context(), user.ID, org.ID)
 }
 
+// withholdRunOutput applies the workspace's full-state permission to a run's work item.
+func (h *WorkItemHandler) withholdRunOutput(c *gin.Context, orgID uuid.UUID, orgOwner bool, items []models.WorkItem) error {
+	if !runtask.ProtectedPlanDeliveryEnabled() {
+		return nil
+	}
+	var runIDs []string
+	for i := range items {
+		if items[i].RunID != nil {
+			runIDs = append(runIDs, *items[i].RunID)
+		}
+	}
+	if len(runIDs) == 0 {
+		return nil
+	}
+
+	c.Header("Cache-Control", "private, no-store")
+	if orgOwner {
+		return nil
+	}
+	user, err := h.authService.GetUserFromContext(c)
+	if err != nil {
+		return err
+	}
+	ctx := c.Request.Context()
+	scope, err := h.rbacService.WorkspaceReadScope(ctx, user.ID, orgID, rbac.PermissionFullStateRead)
+	if err != nil {
+		return err
+	}
+	readable, err := h.items.WithContext(ctx).RunIDsInWorkspaceScope(runIDs, scope)
+	if err != nil {
+		return fmt.Errorf("checking access to work item run output: %w", err)
+	}
+	for i := range items {
+		item := &items[i]
+		if item.RunID == nil || slices.Contains(readable, *item.RunID) {
+			continue
+		}
+		item.Output = ""
+		if item.ErrorMessage != "" {
+			item.ErrorMessage = runtask.PrivateDiagnosticsNotice
+		}
+	}
+	return nil
+}
+
 // List returns the organization's work items the caller can read, newest first.
 //
 // GET /api/v2/organizations/:name/work-items
@@ -115,6 +162,10 @@ func (h *WorkItemHandler) List(c *gin.Context) {
 	items, total, err := h.items.ListVisible(org.ID, visible, pageSize, (page-1)*pageSize)
 	if err != nil {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
+		return
+	}
+	if err := h.withholdRunOutput(c, org.ID, visible.All, items); err != nil {
+		apierror.Internal(c, "Checking access to work item output", err)
 		return
 	}
 	data := make([]jsonapi.Resource[WorkItemAttributes], 0, len(items))
@@ -166,7 +217,12 @@ func (h *WorkItemHandler) Get(c *gin.Context) {
 		jsonapi.WriteError(c, http.StatusNotFound, "Not Found", "Work item not found")
 		return
 	}
-	jsonapi.WriteDocument(c, http.StatusOK, workItemResource(item, true))
+	items := []models.WorkItem{*item}
+	if err := h.withholdRunOutput(c, org.ID, visible.All, items); err != nil {
+		apierror.Internal(c, "Checking access to work item output", err)
+		return
+	}
+	jsonapi.WriteDocument(c, http.StatusOK, workItemResource(&items[0], true))
 }
 
 // workItemResource renders a work item; withOutput adds its stored output.

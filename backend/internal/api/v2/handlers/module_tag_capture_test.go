@@ -37,6 +37,7 @@ import (
 	"github.com/michielvha/stackweaver/core/repository"
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	coreansible "github.com/michielvha/stackweaver/core/services/ansible"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -324,6 +325,77 @@ func TestModuleTagCapture_EachTagIsCapturedOnce(t *testing.T) {
 	}
 }
 
+func TestModuleTagCapture_TagDeletionQueuesNothing(t *testing.T) {
+	f := setupCapture(t)
+	f.tagPublishing()
+	module := seedTagModule(t, f.installationWebhookFixture, f.org.ID, &f.connA.ID, f.repo)
+
+	f.github(t, "push", map[string]any{
+		"ref":          "refs/tags/v2.0.0",
+		"before":       strings.Repeat("a", 40),
+		"after":        strings.Repeat("0", 40),
+		"deleted":      true,
+		"repository":   map[string]any{"full_name": f.repo, "id": 1},
+		"installation": map[string]any{"id": f.instA},
+	})
+	if got := captures(t, f.installationWebhookFixture, module); len(got) != 0 {
+		t.Fatalf("deleting a tag queued %d module captures, want 0", len(got))
+	}
+
+	f.tagPush(t, "v2.0.0")
+	if got := captures(t, f.installationWebhookFixture, module); len(got) != 1 {
+		t.Fatalf("recreating the tag queued %d module captures, want 1", len(got))
+	}
+}
+
+func TestModuleTagCapture_DeliveryReportsPartialQueueFailure(t *testing.T) {
+	f := setupCapture(t)
+	f.tagPublishing()
+	queued := seedTagModule(t, f.installationWebhookFixture, f.org.ID, &f.connA.ID, f.repo)
+	delayed := seedTagModule(t, f.installationWebhookFixture, f.org.ID, &f.connA.ID, f.repo)
+
+	fail := true
+	callback := "test:tag-capture:" + delayed.ID.String()
+	if err := f.db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+		if item, ok := tx.Statement.Dest.(*models.WorkItem); ok && item.ModuleID != nil && *item.ModuleID == delayed.ID && fail {
+			_ = tx.AddError(context.DeadlineExceeded)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.db.Callback().Create().Remove(callback); err != nil {
+			t.Error(err)
+		}
+	})
+	payload, err := json.Marshal(map[string]any{
+		"ref":          "refs/tags/v2.0.0",
+		"repository":   map[string]any{"full_name": f.repo, "id": 1},
+		"installation": map[string]any{"id": f.instA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v2/vcs-connections/github/webhook", bytes.NewReader(payload))
+	c.Request.Header.Set("X-GitHub-Event", "push")
+	c.Request.Header.Set("X-Hub-Signature-256", githubSign(payload, f.secret))
+	f.handler.HandleInstallationWebhook(c)
+	if first, second := captures(t, f.installationWebhookFixture, queued), captures(t, f.installationWebhookFixture, delayed); len(first) != 1 || len(second) != 0 {
+		t.Fatalf("delivery queued %d and %d captures, want 1 and 0", len(first), len(second))
+	}
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("partial delivery answered %d %s, want HTTP 500", w.Code, w.Body.String())
+	}
+
+	fail = false
+	f.tagPush(t, "v2.0.0")
+	if first, second := captures(t, f.installationWebhookFixture, queued), captures(t, f.installationWebhookFixture, delayed); len(first) != 1 || len(second) != 1 {
+		t.Errorf("redelivery left %d and %d captures, want 1 and 1", len(first), len(second))
+	}
+}
+
 func TestModuleTagCapture_CloneUsesTheModulesConnection(t *testing.T) {
 	f := setupCapture(t)
 	f.tagPublishing()
@@ -453,9 +525,20 @@ func (f *moduleCaptureFixture) published(t *testing.T, version string) (*models.
 func TestModuleTagCapture_SnapshotPublishesTheVersion(t *testing.T) {
 	f := setupModuleCapture(t)
 	item := f.claimedCapture(t, "v1.2.3", "wi")
-	if code := f.uploadAs(t, "wi", item.ID, captureCommit, moduleTarball(t, `variable "a" {}`)); code != http.StatusOK {
-		t.Fatalf("the capture's snapshot answered %d, want 200", code)
+	f.h.publishLimiter = &RegistryPublishLimiter{
+		deadline: registryPublishDeadline, total: 1, perOrganization: 1, byOrganization: make(map[uuid.UUID]int),
 	}
+	path := "/api/v2/runner/jobs/" + item.ID + "/snapshot"
+	headers := map[string]string{runnercontract.HeaderSnapshotCommit: captureCommit}
+	t.Run("past the total limit", func(t *testing.T) {
+		setRunnerUploadLimits(t, uploadLimits{bytesPerWindow: 4, window: 500 * time.Millisecond, total: 1500 * time.Millisecond})
+		body := uploadChunks{source: bytes.NewReader(make([]byte, 128)), chunk: 4, interval: 250 * time.Millisecond}
+		code, answer := runnerUploadOverHTTP(t, f.r, path, "wi", body, headers)
+		require.Equal(t, http.StatusBadRequest, code, "%s", answer)
+		require.Contains(t, answer, "reading the snapshot failed")
+		require.False(t, f.versions.Exists(f.module.ID, "1.2.3"))
+	})
+	slowRunnerUpload(t, f.r, path, "wi", moduleTarball(t, `variable "a" {}`), headers)
 	f.completeAs(t, "wi", item.ID, captureCommit)
 	if got := f.reload(t, item.ID).Status; got != models.WorkItemStatusCompleted {
 		t.Errorf("the capture ended %s, want completed", got)

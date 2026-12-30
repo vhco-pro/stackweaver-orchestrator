@@ -97,6 +97,7 @@ func (h *RunnerAgentHandler) UploadPlan(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	defer runnerArtifactUpload.start(c)()
 	plan, err := io.ReadAll(io.LimitReader(c.Request.Body, MaxPlanFileBytes+1))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "reading the plan file")

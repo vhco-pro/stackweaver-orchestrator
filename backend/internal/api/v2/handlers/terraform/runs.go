@@ -34,6 +34,7 @@ import (
 	"github.com/michielvha/stackweaver/core/runnercontract"
 	"github.com/michielvha/stackweaver/core/services/logbuffer"
 	"github.com/michielvha/stackweaver/core/services/logparser"
+	"github.com/michielvha/stackweaver/core/services/runtask"
 	"github.com/michielvha/stackweaver/core/services/state"
 	"github.com/michielvha/stackweaver/core/services/vcs"
 	"github.com/michielvha/stackweaver/core/settings"
@@ -52,6 +53,7 @@ type RunHandlerV2 struct {
 	vcsConnectionRepo *repository.VCSConnectionRepository
 	vcsRegistry       *vcs.ProviderRegistry     // Multi-provider VCS support
 	logBufferService  *logbuffer.RedisLogBuffer // Optional: nil if Redis not available
+	guardedApplies    bool
 	phaseStateRepo    *repository.RunPhaseStateRepository
 	rbacService       *rbac.Service
 	stateVersionRepo  *repository.StateVersionRepository
@@ -107,6 +109,9 @@ func NewRunHandlerV2(
 		orgResolver:       orgResolver,
 	}
 }
+
+// SetGuardedApplies selects the log stream used when mutation admission is installed.
+func (h *RunHandlerV2) SetGuardedApplies(enabled bool) { h.guardedApplies = enabled }
 
 // runListMeta is the workspace run list's meta: the page, and the optional run-create attributes
 // this API honours, so the UI can tell it from an older API that accepts a document carrying them
@@ -472,14 +477,18 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsona
 			projects[run.WorkspaceID] = run.Workspace.ProjectID
 		}
 		out[i] = formatRunResponse(run, c, h.configVersionRepo, sourceConnection, runTaskStageRelationship(stageIDs[run.ID]))
-		if out[i].Attributes.AddressesRedacted {
+		attrs := &out[i].Attributes
+		if privateError := hasPrivateRunError(run); attrs.AddressesRedacted || privateError {
 			exact, checked := fullPlan[run.WorkspaceID]
 			if !checked {
-				exact = h.canReadPrivatePlan(c, run)
+				exact = h.canReadRunOutput(c, run)
 				fullPlan[run.WorkspaceID] = exact
 			}
 			if exact {
-				exactRunAddresses(&out[i].Attributes, run)
+				exactRunAddresses(attrs, run)
+				if privateError {
+					attrs.ErrorMessage = run.ErrorMessage
+				}
 			}
 		}
 		out[i].Attributes.Permissions = h.runPermissions(c, &runs[i])
@@ -493,8 +502,11 @@ func (h *RunHandlerV2) runCollection(c *gin.Context, runs []models.Run) ([]jsona
 func (h *RunHandlerV2) runResource(c *gin.Context, run *models.Run, taskStages *jsonapi.ManyRelationship) jsonapi.Resource[RunAttributes] {
 	res := formatRunResponse(run, c, h.configVersionRepo, h.runSourceConnection, taskStages)
 	res.Attributes.Permissions = h.runPermissions(c, run)
-	if res.Attributes.AddressesRedacted && h.canReadPrivatePlan(c, run) {
+	if privateError := hasPrivateRunError(run); (res.Attributes.AddressesRedacted || privateError) && h.canReadRunOutput(c, run) {
 		exactRunAddresses(&res.Attributes, run)
+		if privateError {
+			res.Attributes.ErrorMessage = run.ErrorMessage
+		}
 	}
 	forceable, err := h.runRepo.HoldCanBeForced(run)
 	if err != nil {
@@ -510,6 +522,10 @@ func runTaskStageRelationship(ids []string) *jsonapi.ManyRelationship {
 		data = append(data, jsonapi.ResourceID{ID: id, Type: "task-stages"})
 	}
 	return &jsonapi.ManyRelationship{Data: data}
+}
+
+func hasPrivateRunError(run *models.Run) bool {
+	return ProtectedPlanDeliveryEnabled() && run.ErrorMessage != "" && serverRunError(run) == ""
 }
 
 func exactRunAddresses(attrs *RunAttributes, run *models.Run) {
@@ -678,7 +694,7 @@ func formatRunResponse(run *models.Run, c *gin.Context, configVersionRepo *repos
 	} else if ProtectedPlanDeliveryEnabled() {
 		attributes.ErrorMessage = ""
 		if run.Status == models.RunStatusErrored {
-			attributes.ErrorMessage = "Execution failed. Private diagnostics are available to authorized readers."
+			attributes.ErrorMessage = runtask.PrivateDiagnosticsNotice
 		}
 	}
 
@@ -1663,13 +1679,16 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 	// count from the plan output until the claim (#1476).
 	readsProgress := runHasApplyPhase(run.Operation) &&
 		(run.Status != models.RunStatusApplying || run.DispatchedAt != nil)
+	protected := ProtectedPlanDeliveryEnabled()
+	readsOutput := !protected || h.canReadRunOutput(c, run)
 	var phaseState *models.RunPhaseState
 	if readsProgress {
-		phase := "apply"
-		if ProtectedPlanDeliveryEnabled() {
-			phase = runnercontract.MutationProgressPhase(run.Attempt)
+		if protected {
+			phaseState, err = h.phaseStateRepo.GetByRunIDAndPhase(run.ID, runnercontract.MutationProgressPhase(run.Attempt))
 		}
-		phaseState, err = h.phaseStateRepo.GetByRunIDAndPhase(run.ID, phase)
+		if readsOutput && (err != nil || phaseState == nil) {
+			phaseState, err = h.phaseStateRepo.GetByRunIDAndPhase(run.ID, "apply")
+		}
 	}
 	if err == nil && phaseState != nil {
 		// Use stored state
@@ -1677,7 +1696,7 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 		resourceAdditions = phaseState.Summary.Additions
 		resourceChanges = phaseState.Summary.Changes
 		resourceDestructions = phaseState.Summary.Destructions
-	} else if !ProtectedPlanDeliveryEnabled() && h.storageClient != nil && readsProgress {
+	} else if readsOutput && h.storageClient != nil && readsProgress {
 		// Fallback: parse apply logs from storage (e.g. self-hosted destroy runs) so apply-resources and status update
 		logsKey := models.RunLogKey(run.ID, "apply")
 		if logsBytes, getErr := h.storageClient.Get(c.Request.Context(), logsKey); getErr == nil && len(logsBytes) > 0 {
@@ -1722,6 +1741,14 @@ func (h *RunHandlerV2) GetApply(c *gin.Context) {
 
 	// The apply's own status (applyPhase): pending until it starts, unreachable when it never will.
 	applyStatus, applyStatusTimestamps := applyPhase(run)
+	if protected && readsOutput && applyStatus == phaseCanceled && h.canceledApplyMayReport(run) {
+		key := runnercontract.PrivateDiagnosticExcerptKey(run.ID, "apply", run.Attempt)
+		if _, err := h.storageClient.Stat(c.Request.Context(), key); errors.Is(err, storage.ErrNotFound) {
+			// go-tfe also checks apply status after repeated empty log reads.
+			applyStatus = phaseRunning
+			applyStatusTimestamps.CanceledAt = ""
+		}
+	}
 
 	attributes := ApplyAttributes{
 		ExecutionDetails:     ExecutionDetails{Mode: "remote"},
@@ -1811,7 +1838,7 @@ func sliceLogBytes(logs []byte, offset, limit int) []byte {
 //
 // Returns (log, length, true) when the caller should continue. When it returns false the HTTP response
 // has already been written.
-func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase string, offset, limit int) (io.Reader, int64, bool) {
+func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase string, offset, limit int, fallback []byte) (io.Reader, int64, bool) {
 	runID := run.ID
 
 	if h.logBufferService != nil {
@@ -1829,6 +1856,10 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 	}
 
 	if h.storageClient == nil {
+		if fallback != nil {
+			logs := sliceLogBytes(fallback, offset, limit)
+			return bytes.NewReader(logs), int64(len(logs)), true
+		}
 		jsonapi.WriteError(c, http.StatusServiceUnavailable, "Service Unavailable", "Storage client not initialized")
 		return nil, 0, false
 	}
@@ -1839,6 +1870,9 @@ func (h *RunHandlerV2) fetchPhaseLogs(c *gin.Context, run *models.Run, phase str
 		// The phase stopped without a completion report. While an attempt runs, the output of the one
 		// before it is left out: it ends with ETX, at which a reader stops.
 		stored, err = h.storageClient.Get(c.Request.Context(), models.RunPartialLogKey(runID, phase))
+	}
+	if errors.Is(err, storage.ErrNotFound) && fallback != nil {
+		stored, err = fallback, nil
 	}
 	if errors.Is(err, storage.ErrNotFound) {
 		// TFE returns 200 OK with an empty body when logs do not exist yet.
@@ -1940,8 +1974,7 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 		}
 	}
 
-	if ProtectedPlanDeliveryEnabled() {
-		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+	if h.serveProtectedPhaseLog(c, workspace, run, phase, offset, limit) {
 		return
 	}
 	// Handle different execution modes
@@ -1950,7 +1983,7 @@ func (h *RunHandlerV2) GetLogs(c *gin.Context) {
 	case "remote", "agent":
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
-		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit); ok {
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, nil); ok {
 			// The length is announced, so a log that ends early does not look complete.
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
@@ -2020,8 +2053,7 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 
 	// Always use "plan" phase for this endpoint
 	phase := "plan"
-	if ProtectedPlanDeliveryEnabled() {
-		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+	if h.serveProtectedPhaseLog(c, workspace, run, phase, offset, limit) {
 		return
 	}
 
@@ -2031,7 +2063,7 @@ func (h *RunHandlerV2) GetPlanLogs(c *gin.Context) {
 	case "remote", "agent":
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
-		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit); ok {
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, nil); ok {
 			// The length is announced, so a log that ends early does not look complete.
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}
@@ -2104,8 +2136,7 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 
 	// Always use "apply" phase for this endpoint
 	phase := "apply"
-	if ProtectedPlanDeliveryEnabled() {
-		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+	if h.serveProtectedPhaseLog(c, workspace, run, phase, offset, limit) {
 		return
 	}
 
@@ -2115,7 +2146,7 @@ func (h *RunHandlerV2) GetApplyLogs(c *gin.Context) {
 	case "remote", "agent":
 		// Remote and agent runs both stream through the Redis buffer and land in object storage
 		// at completion, so they read identically. See fetchPhaseLogs.
-		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit); ok {
+		if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, nil); ok {
 			// The length is announced, so a log that ends early does not look complete.
 			c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
 		}

@@ -28,7 +28,7 @@ func TestFetchPhaseLogs_ALogThatExpiresHalfwayIsNotWhole(t *testing.T) {
 	expire := false
 	r := gin.New()
 	r.GET("/", func(c *gin.Context) {
-		log, size, ok := h.fetchPhaseLogs(c, &models.Run{ID: "run-1"}, "plan", 0, 0)
+		log, size, ok := h.fetchPhaseLogs(c, &models.Run{ID: "run-1"}, "plan", 0, 0, nil)
 		if !ok {
 			return
 		}

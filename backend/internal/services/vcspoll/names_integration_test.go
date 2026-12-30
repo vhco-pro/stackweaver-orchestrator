@@ -11,6 +11,7 @@ import (
 
 	"github.com/michielvha/stackweaver/backend/internal/services/vcsdispatch"
 	"github.com/michielvha/stackweaver/core/models"
+	"github.com/michielvha/stackweaver/core/repository"
 )
 
 // Resources that write one GitHub repository's name in different capitals share its target, and a
@@ -89,6 +90,9 @@ func TestPollRepeatsARunItCouldNotQueue(t *testing.T) {
 	}
 	g.tick(t)
 	f.expect(t, "while the workspace is locked", did{snapshots: 1, syncs: 1, jobs: 1})
+	if target := f.target(t); target.ConsecutiveFailures != 1 || target.LastErrorClass != repository.VCSPollErrorDispatch {
+		t.Errorf("poll recorded %d failures with class %q, want one visible failure", target.ConsecutiveFailures, target.LastErrorClass)
+	}
 	var events []models.WebhookEvent
 	if err := db.Order("created_at").Find(&events, "organization_id = ?", f.org.ID).Error; err != nil {
 		t.Fatal(err)
@@ -99,4 +103,7 @@ func TestPollRepeatsARunItCouldNotQueue(t *testing.T) {
 	holder.Rollback()
 	g.tick(t)
 	f.expect(t, "after the lock is gone", did{1, 1, 1, 1})
+	if target := f.target(t); target.ConsecutiveFailures != 0 {
+		t.Errorf("poll recorded %d consecutive failures after recovery, want 0", target.ConsecutiveFailures)
+	}
 }

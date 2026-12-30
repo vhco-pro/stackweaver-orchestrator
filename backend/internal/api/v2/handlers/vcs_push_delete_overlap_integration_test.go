@@ -128,6 +128,15 @@ func TestTagPush_BesideTheDeleteOfItsOrganization(t *testing.T) {
 			f := setupCapture(t)
 			f.tagPublishing()
 			module := seedTagModule(t, f.installationWebhookFixture, f.org.ID, &f.connA.ID, f.repo)
+			otherOrg := f.organization(t)
+			otherConn := &models.VCSConnection{
+				ID: uuid.New(), OrganizationID: otherOrg.ID, Provider: models.VCSProviderGitHub,
+				InstallationID: f.connA.InstallationID, AccountName: f.connA.AccountName,
+			}
+			if err := f.db.Create(otherConn).Error; err != nil {
+				t.Fatal(err)
+			}
+			otherModule := seedTagModule(t, f.installationWebhookFixture, otherOrg.ID, &otherConn.ID, f.repo)
 			onTry := rolledBackOnTry(t, f.db)
 			rollBack := deletingOrganization(t, f.db, f.org.ID)
 			if !outlasts {
@@ -146,15 +155,18 @@ func TestTagPush_BesideTheDeleteOfItsOrganization(t *testing.T) {
 			f.handler.HandleInstallationWebhook(c)
 			c.Writer.WriteHeaderNow()
 			body, queued := w.Body.String(), len(captures(t, f.installationWebhookFixture, module))
+			if got := len(captures(t, f.installationWebhookFixture, otherModule)); got != 1 {
+				t.Errorf("the push queued %d captures in the other organization, want one", got)
+			}
 			if outlasts {
 				rollBack()
-				if queued != 0 || !strings.Contains(body, "1 not queued") || !strings.Contains(body, module.Name) {
-					t.Errorf("the push queued %d captures and answered %s, want it to name the module that got none", queued, body)
+				if w.Code != http.StatusInternalServerError || queued != 0 || !strings.Contains(body, "1 not queued") || !strings.Contains(body, module.Name) {
+					t.Errorf("the push queued %d captures and answered %d %s, want HTTP 500 naming the module that got none", queued, w.Code, body)
 				}
 				return
 			}
-			if queued != 1 || strings.Contains(body, "not queued") {
-				t.Errorf("the push queued %d captures and answered %s, want one", queued, body)
+			if w.Code != http.StatusOK || queued != 1 || strings.Contains(body, "not queued") {
+				t.Errorf("the push queued %d captures and answered %d %s, want one and HTTP 200", queued, w.Code, body)
 			}
 		})
 	}

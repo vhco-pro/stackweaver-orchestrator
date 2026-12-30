@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/apierror"
 	"github.com/michielvha/stackweaver/backend/internal/api/v2/jsonapi"
+	"github.com/michielvha/stackweaver/backend/internal/services/logarchive"
 	"github.com/michielvha/stackweaver/backend/internal/services/rbac"
 	"github.com/michielvha/stackweaver/core/crypto"
 	"github.com/michielvha/stackweaver/core/models"
@@ -24,6 +26,19 @@ import (
 
 func ProtectedPlanDeliveryEnabled() bool {
 	return runtask.ProtectedPlanDeliveryEnabled()
+}
+
+const applyLogOpening = logbuffer.MarkerSTX + "OpenTofu apply started.\nProtected plan delivery\n\n"
+
+// Allow for the launcher's 60-second stop grace, plus time to notice the
+// cancellation and send diagnostics. An unsettled apply can stay dispatched.
+const canceledApplyLogGrace = 90 * time.Second
+
+func (h *RunHandlerV2) canceledApplyMayReport(run *models.Run) bool {
+	return h.guardedApplies && h.storageClient != nil && run.Attempt > 0 &&
+		run.Status == models.RunStatusCancelled && run.ApplyStartedAt != nil &&
+		run.DispatchedAt != nil && run.CompletedAt != nil &&
+		time.Since(*run.CompletedAt) < canceledApplyLogGrace
 }
 
 // publicPhaseLog is derived from persisted server state. Legacy runner text,
@@ -47,8 +62,8 @@ func publicPhaseLog(run *models.Run, phase string) []byte {
 			return nil
 		}
 		// Terraform and OpenTofu skip three lines before displaying the result.
-		body := logbuffer.MarkerSTX + "OpenTofu apply started.\nProtected plan delivery\n\n"
-		if run.CompletedAt != nil {
+		body := applyLogOpening
+		if run.CompletedAt != nil || logarchive.PhaseEnded(run, phase) {
 			body += publicPhaseResult(run) + logbuffer.MarkerETX
 		}
 		return []byte(body)
@@ -76,7 +91,7 @@ func publicPhaseResult(run *models.Run) string {
 		if reason := serverRunError(run); reason != "" {
 			return "Execution failed. " + reason + "\n"
 		}
-		return "Execution failed. Private diagnostics are available to authorized readers.\n"
+		return runtask.PrivateDiagnosticsNotice + "\n"
 	}
 	if status == models.RunStatusCancelled || status == models.RunStatusForceCanceled || status == models.RunStatusDiscarded {
 		return "Execution canceled.\n"
@@ -91,6 +106,72 @@ func writePublicPhaseLog(c *gin.Context, workspace *models.Workspace, run *model
 		body = sliceLogBytes(publicPhaseLog(run, phase), offset, limit)
 	}
 	c.Data(http.StatusOK, "text/plain", body)
+}
+
+// canReadRunOutput is the full-state check for a response whose content varies by caller.
+func (h *RunHandlerV2) canReadRunOutput(c *gin.Context, run *models.Run) bool {
+	c.Header("Cache-Control", "private, no-store")
+	return h.canReadPrivatePlan(c, run)
+}
+
+// serveProtectedPhaseLog serves the protected view, including the original output for
+// full-state readers. It leaves the ordinary log path to the caller when delivery is off.
+func (h *RunHandlerV2) serveProtectedPhaseLog(c *gin.Context, workspace *models.Workspace, run *models.Run, phase string, offset, limit int) bool {
+	if !ProtectedPlanDeliveryEnabled() {
+		return false
+	}
+	if workspace.ExecutionMode == "local" || !h.canReadRunOutput(c, run) {
+		writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+		return true
+	}
+
+	if phase == "apply" {
+		if run.Status == models.RunStatusApplying && run.DispatchedAt == nil {
+			// A re-queued apply still names the lost attempt until the next claim.
+			c.Data(http.StatusOK, "text/plain", nil)
+			return true
+		}
+		if h.storageClient != nil && run.Attempt > 0 {
+			excerpt, available := h.readProtectedDiagnosticExcerpt(c, runnercontract.PrivateDiagnosticExcerptKey(run.ID, phase, run.Attempt))
+			if !available {
+				return true
+			}
+			if excerpt != nil {
+				if h.authorizeFullPlanRead(c, run) {
+					// The stock CLI skips the first three lines of the apply stream.
+					log := applyLogOpening + string(excerpt) + logbuffer.MarkerETX
+					c.Data(http.StatusOK, "text/plain", sliceLogBytes([]byte(log), offset, limit))
+				}
+				return true
+			}
+		}
+		if h.guardedApplies {
+			// Preflight uses a separate buffer. Keep offsets on the opening shared
+			// by the diagnostic excerpt and the terminal status summary.
+			switch {
+			case h.canceledApplyMayReport(run):
+				c.Data(http.StatusOK, "text/plain", sliceLogBytes([]byte(applyLogOpening), offset, limit))
+			case run.Status == models.RunStatusErrored && run.ApplyStartedAt != nil &&
+				run.ErrorMessage != "" && serverRunError(run) == "":
+				if h.authorizeFullPlanRead(c, run) {
+					log := applyLogOpening + "Execution failed. " + run.ErrorMessage + "\n" + logbuffer.MarkerETX
+					c.Data(http.StatusOK, "text/plain", sliceLogBytes([]byte(log), offset, limit))
+				}
+			default:
+				writePublicPhaseLog(c, workspace, run, phase, offset, limit)
+			}
+			return true
+		}
+	}
+
+	var fallback []byte
+	if logarchive.PhaseEnded(run, phase) || serverRunError(run) != "" {
+		fallback = publicPhaseLog(run, phase)
+	}
+	if log, size, ok := h.fetchPhaseLogs(c, run, phase, offset, limit, fallback); ok && h.authorizeFullPlanRead(c, run) {
+		c.DataFromReader(http.StatusOK, size, "text/plain", log, nil)
+	}
+	return true
 }
 
 // GetPrivateDiagnostics returns only the named run's authorized diagnostic
@@ -142,7 +223,7 @@ func (h *RunHandlerV2) GetPrivateDiagnostics(c *gin.Context) {
 			}
 		}
 		if logs == nil {
-			log, _, found := h.fetchPhaseLogs(c, run, phase, offset, limit)
+			log, _, found := h.fetchPhaseLogs(c, run, phase, offset, limit, nil)
 			if !found {
 				return
 			}

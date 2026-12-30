@@ -177,28 +177,14 @@ func (h *RunnerAgentHandler) KeepState(c *gin.Context) {
 		}
 	}
 
-	// The upload has its own time, apart from the server's limits for an ordinary request: the
-	// state can be large and its link slow, and this request is the last way to hand it over. A
-	// writer that cannot move its deadlines keeps the server's.
-	deadline := now.Add(keptStateUploadTime)
-	control := http.NewResponseController(c.Writer)
-	if err := control.SetWriteDeadline(deadline.Add(time.Minute)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		logger.Warnf("Kept state of run %s keeps the server's write timeout: %v", run.ID, err)
+	limits := uploadLimits{
+		bytesPerWindow: models.KeptStatePartBytes,
+		window:         keptStatePartTime,
+		total:          time.Until(now.Add(keptStateUploadTime)),
 	}
-	// Each part gets its own time to arrive, never past the upload's: a body that stalls is cut off
-	// and gives its room back.
-	nextPart := func() {
-		by := time.Now().Add(keptStatePartTime)
-		if by.After(deadline) {
-			by = deadline
-		}
-		if err := control.SetReadDeadline(by); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			logger.Warnf("Kept state of run %s keeps the server's read timeout: %v", run.ID, err)
-		}
-	}
-	uploadCtx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
-	size, parts, err := h.storeKeptParts(uploadCtx, c.Request.Body, row, digest, nextPart)
+	defer limits.start(c)()
+	uploadCtx := c.Request.Context()
+	size, parts, err := h.storeKeptParts(uploadCtx, c.Request.Body, row, digest)
 	if err == nil {
 		// An upload that ran out of its time is not kept, even if its last part was stored.
 		err = uploadCtx.Err()
@@ -310,15 +296,14 @@ var (
 
 // storeKeptParts reads body a part at a time, seals each part and stores it under the kept state's
 // prefix. It returns the size and the number of parts once all bytes arrived and their digest is the
-// one announced. It never holds more than one part, and calls nextPart before it reads each.
-func (h *RunnerAgentHandler) storeKeptParts(ctx context.Context, body io.Reader, row *models.KeptState, digest []byte, nextPart func()) (size int64, parts int, err error) {
+// one announced. It never holds more than one part.
+func (h *RunnerAgentHandler) storeKeptParts(ctx context.Context, body io.Reader, row *models.KeptState, digest []byte) (size int64, parts int, err error) {
 	if h.storageClient == nil {
 		return 0, 0, errors.New("state storage unavailable")
 	}
 	sum := sha256.New()
 	buf := make([]byte, models.KeptStatePartBytes)
 	for {
-		nextPart()
 		n, readErr := io.ReadFull(body, buf)
 		if n > 0 {
 			size += int64(n)

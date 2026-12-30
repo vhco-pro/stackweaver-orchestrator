@@ -49,6 +49,7 @@ func (h *RunnerAgentHandler) UploadPlanModules(c *gin.Context) {
 		jsonapi.WriteErrorNoDetail(c, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
+	defer runnerArtifactUpload.start(c)()
 	archive, err := io.ReadAll(io.LimitReader(c.Request.Body, MaxPlanModulesBytes+1))
 	if err != nil {
 		jsonapi.WriteError(c, http.StatusBadRequest, "Bad Request", "reading the modules archive")
